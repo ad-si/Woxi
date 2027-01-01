@@ -57,10 +57,23 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // can be a numeric expression (e.g. N[Pi, Pi] uses ≈3.14159… as
     // the precision marker); we preserve the full f64 value so the
     // emitted BigFloat carries the exact precision tag wolframscript
-    // shows.
+    // shows. Infinite precision leaves the expression as it is.
+    if matches!(&args[1], Expr::Identifier(s) if s == "Infinity") {
+      return Ok(args[0].clone());
+    }
     let precision_f64 = match &args[1] {
       Expr::Integer(n) if *n > 0 => *n as f64,
       other => {
+        // Without a goal for the accuracy the precision stands alone.
+        let other = match other {
+          Expr::List(goals)
+            if goals.len() == 2
+              && matches!(&goals[1], Expr::Identifier(s) if s == "Infinity") =>
+          {
+            &goals[0]
+          }
+          _ => other,
+        };
         let (min_precision, _) = crate::precision_bounds();
         if let Some(v) = try_eval_to_f64(other)
           && v.is_finite()
@@ -88,7 +101,10 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else {
           crate::emit_message(&crate::syntax::format_message_with_expr(
             "N::precbd: Requested precision ",
-            other,
+            match other {
+              Expr::List(items) if items.len() == 2 => &items[0],
+              _ => other,
+            },
             " is not a machine-sized real number between $MinPrecision and $MaxPrecision.",
           ));
           return Ok(unevaluated("N", args));
@@ -123,6 +139,15 @@ crate::syntax::MessagePiece::Text(" instead. $MaxPrecision = Infinity specifies 
 /// a zero whose accuracy is -Log10 of its absolute value (`N[Pi, 0]` is
 /// ``0``-0.497…``). An exact zero stays exact.
 fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
+  // The magnitudes are read off a value of a few more digits than a
+  // machine number has.
+  let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
+  Ok(only_magnitudes(value))
+}
+
+/// Every arbitrary-precision number of `e` as a zero with the accuracy of its
+/// magnitude.
+fn only_magnitudes(e: Expr) -> Expr {
   fn zero(e: Expr) -> Expr {
     match &e {
       Expr::BigFloat(..) | Expr::Real(_) => {
@@ -163,10 +188,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
       _ => e,
     }
   }
-  // The magnitudes are read off a value of a few more digits than a
-  // machine number has.
-  let value = n_eval_arbitrary_precision_form(expr, 20.0)?;
-  Ok(zero(value))
+  zero(e)
 }
 
 /// `Log10` of the absolute value of a stored digit string, rounded once
@@ -174,7 +196,7 @@ fn n_zero_precision(expr: &Expr) -> Result<Expr, InterpreterError> {
 /// themselves: the machine number nearest the value and then the platform's
 /// `log10` round twice, which leaves the last digit off on some systems
 /// (`N[1/3, 0]`). `None` for a zero.
-fn log10_abs_of_digits(digits: &str) -> Option<f64> {
+pub(super) fn log10_abs_of_digits(digits: &str) -> Option<f64> {
   use astro_float::RoundingMode;
   let abs_digits = digits.strip_prefix('-').unwrap_or(digits);
   let mantissa = split_compact_digits(abs_digits)
@@ -265,7 +287,7 @@ fn keeps_exact_power_arg(name: &str, index: usize, arg: &Expr) -> bool {
 
 /// Is this an exact rational literal (integer, big integer, `p/q`, or a
 /// negation of one)?
-fn is_exact_rational(expr: &Expr) -> bool {
+pub(crate) fn is_exact_rational(expr: &Expr) -> bool {
   match expr {
     Expr::Integer(_) | Expr::BigInteger(_) => true,
     Expr::FunctionCall { name, args } if name == "Rational" => {
@@ -297,6 +319,13 @@ pub(crate) const MACHINE_OVERFLOW_PRECISION: f64 =
 
 /// Recursively convert an expression to numeric (Real) form
 pub fn n_eval(expr: &Expr) -> Result<Expr, InterpreterError> {
+  // The positions of a part stay exact.
+  if let Expr::Part { expr: inner, index } = expr {
+    return crate::evaluator::evaluate_expr_to_expr(&Expr::Part {
+      expr: Box::new(part_base(inner, n_eval)?),
+      index: index.clone(),
+    });
+  }
   let value = n_eval_machine(expr)?;
   // An exact quantity whose parts overflow a machine number (a solution
   // formula with `Sqrt[10^400]` inside) is evaluated at higher precision.
@@ -307,6 +336,21 @@ pub fn n_eval(expr: &Expr) -> Result<Expr, InterpreterError> {
     return Ok(beyond);
   }
   Ok(value)
+}
+
+/// What `expr[[i, j, …]]`, stored as nested parts, is taken from, with `n`
+/// applied to it.
+fn part_base(
+  expr: &Expr,
+  n: impl Fn(&Expr) -> Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  match expr {
+    Expr::Part { expr, index } => Ok(Expr::Part {
+      expr: Box::new(part_base(expr, n)?),
+      index: index.clone(),
+    }),
+    _ => n(expr),
+  }
 }
 
 /// `N` of a `SparseArray[Automatic, dims, background, {1, {rowptr, cols},
@@ -346,12 +390,82 @@ fn n_sparse_array(
 /// `expr` with every numeric subexpression free of slots and symbols
 /// numericized and everything else left unevaluated.
 fn n_held_numbers(expr: &Expr) -> Expr {
-  let numeric = matches!(expr, Expr::Integer(_) | Expr::BigInteger(_))
+  n_held_numbers_with(expr, &n_eval)
+}
+
+/// [`n_held_numbers`] with `convert` as the conversion of one number.
+/// Arguments that `N` leaves alone (`NHoldAll` and the like, exact
+/// exponents) stay exact here as well.
+fn n_held_numbers_with(
+  expr: &Expr,
+  convert: &dyn Fn(&Expr) -> Result<Expr, InterpreterError>,
+) -> Expr {
+  let numeric = matches!(
+    expr,
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Constant(_)
+  ) && !matches!(expr, Expr::Constant(c) if c == "I")
     || matches!(expr, Expr::FunctionCall { name, .. } if name == "Rational");
-  if numeric && let Ok(v) = n_eval(expr) {
+  if numeric && let Ok(v) = convert(expr) {
     return v;
   }
-  crate::syntax::map_children(expr, &n_held_numbers)
+  let walk = |e: &Expr| n_held_numbers_with(e, convert);
+  let number = |e: &Expr| is_exact_rational(e);
+  match expr {
+    // The imaginary unit is no number to convert.
+    Expr::FunctionCall { name, args }
+      if name == "Complex"
+        && matches!(args.as_slice(), [Expr::Integer(0), Expr::Integer(1)]) =>
+    {
+      expr.clone()
+    }
+    // A power is evaluated when its exponent is a number and its base has a
+    // value; a quotient is a product with the reciprocal.
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if number(right)
+      && crate::functions::predicate_ast::is_numeric_q(left) =>
+    {
+      convert(expr).unwrap_or_else(|_| expr.clone())
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left,
+      right,
+    } if number(right) => {
+      let reciprocal = pow2(right.as_ref().clone(), Expr::Integer(-1));
+      match crate::evaluator::evaluate_expr_to_expr(&reciprocal)
+        .and_then(|r| convert(&r))
+      {
+        Ok(r) => times2(walk(left), r),
+        Err(_) => expr.clone(),
+      }
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+          if n_holds_arg(name, args, i) || keeps_exact_power_arg(name, i, a) {
+            a.clone()
+          } else {
+            walk(a)
+          }
+        })
+        .collect(),
+    },
+    Expr::BinaryOp { op, left, right } if keeps_exact_exponent(*op, right) => {
+      binop(*op, walk(left), right.as_ref().clone())
+    }
+    _ => crate::syntax::map_children(expr, &walk),
+  }
+}
+
+/// Is this a head whose held arguments `N` enters without evaluating them?
+fn is_n_held_head(name: &str) -> bool {
+  matches!(name, "Hold" | "HoldForm" | "HoldComplete" | "HoldPattern")
 }
 
 /// Can `N` take the machine value `v` of a whole expression as is? Only a
@@ -410,6 +524,15 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
     Expr::Function { body } => Ok(Expr::Function {
       body: Box::new(n_held_numbers(body)),
     }),
+    Expr::NamedFunction {
+      params,
+      body,
+      bracketed,
+    } => Ok(Expr::NamedFunction {
+      params: params.clone(),
+      body: Box::new(n_held_numbers(body)),
+      bracketed: *bracketed,
+    }),
     Expr::BigInteger(n) => Ok(Expr::Real(
       n.to_string().parse::<f64>().unwrap_or(f64::INFINITY),
     )),
@@ -419,6 +542,10 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       }
       if let Some(value) = user_n_value(expr, None)? {
         return n_eval(&value);
+      }
+      // Held arguments stay as written but for their numbers.
+      if is_n_held_head(name) {
+        return Ok(crate::syntax::map_children(expr, &n_held_numbers));
       }
       // First try to evaluate the whole expression to a number
       if let Some(v) = try_eval_to_f64(expr).filter(|v| is_normal_machine(*v)) {
@@ -444,19 +571,8 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       {
         return r;
       }
-      // N[Integrate[expr, {var, a, b}]] — when symbolic Integrate
-      // didn't simplify (e.g. Abs[Sin[phi]]), fall back to NIntegrate.
-      // Matches wolframscript's behavior of computing the value
-      // numerically rather than returning the unevaluated form.
-      if name == "Integrate"
-        && args.len() == 2
-        && let Expr::List(spec) = &args[1]
-        && spec.len() == 3
-        && matches!(&spec[0], Expr::Identifier(_))
-        && let Ok(r) = crate::functions::calculus_ast::nintegrate_ast(args)
-        && crate::functions::math_ast::try_extract_complex_f64(&r).is_some()
-      {
-        return Ok(r);
+      if let Some(r) = n_of_open_iteration(name, args) {
+        return r;
       }
       // Special case for functions that stay symbolic when called
       // directly with a Real but have a numeric value triggered by N[].
@@ -977,12 +1093,17 @@ pub fn machine_power_out_of_range(
   // An exact integer power of a machine real keeps all but one bit of the
   // mantissa (`Precision[10.^400]` is `15.653559774527023`, 52 bits); an
   // inexact exponent loses the digits `b ln a` amplifies its error by.
-  let result_prec = if integer_exponent {
+  // A reciprocal is good to the whole mantissa.
+  let result_prec = if integer_exponent && b == -1.0 {
+    MACHINE_OVERFLOW_PRECISION
+  } else if integer_exponent {
     52.0 / std::f64::consts::LOG2_10
   } else {
     MACHINE_PRECISION_DIGITS - (b * a.ln()).abs().max(1.0).log10()
   };
-  let bits = nominal_bits(MACHINE_PRECISION_DIGITS.ceil() as usize);
+  // (An integer power shows more digits than those bits resolve.)
+  let bits = nominal_bits(MACHINE_PRECISION_DIGITS.ceil() as usize)
+    + if integer_exponent { 128 } else { 0 };
   let computed = with_astro_consts(|cc| {
     let base =
       crate::functions::math_ast::numerical::bigfloat_from_f64(a, bits);
@@ -2082,8 +2203,8 @@ pub fn set_precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A precision is a real number.
   if !matches!(target, Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity")
-    && !matches!(target, Expr::List(_))
-    && !crate::functions::predicate_ast::is_numeric_q(target)
+    && (!crate::functions::predicate_ast::is_numeric_q(target)
+      || crate::functions::predicate_ast::is_complex_number(target))
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "SetPrecision::precbd: Requested precision ",
@@ -2109,6 +2230,22 @@ pub fn set_precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && v > 0.0
       {
         v
+      } else if try_eval_to_f64(other).is_some() {
+        // No precision at all leaves the magnitude of each number.
+        if !matches!(other, Expr::Integer(0) | Expr::Real(0.0)) {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "SetPrecision::precsm: Requested precision ",
+            other,
+            " is smaller than $MinPrecision. Using $MinPrecision instead.",
+          ));
+        }
+        let digits = crate::evaluator::evaluate_function_call_ast(
+          "SetPrecision",
+          &[expr.clone(), Expr::Integer(20)],
+        )?;
+        return crate::evaluator::evaluate_expr_to_expr(&only_magnitudes(
+          digits,
+        ));
       } else {
         return Ok(unevaluated("SetPrecision", args));
       }
@@ -2762,35 +2899,46 @@ pub(crate) fn n_eval_beyond_machine_range(expr: &Expr) -> Option<Expr> {
   }
 }
 
-/// A digit string cut to the digits a machine-precision computation past the
-/// machine range carries (128 bits): `10^400 + 1.5` is computed exactly but
-/// has only those.
+/// A digit string rounded to the limb grid of a machine-precision number past
+/// the machine range (see [`wl_fraction_digits`]): `10^400 + 1.5` is computed
+/// exactly but has only those digits.
 pub(crate) fn round_long_digits(digits: &str) -> String {
-  const SIGNIFICANT: usize = 40;
   let rm = astro_float::RoundingMode::ToEven;
-  let (mantissa, _) = split_compact_digits(digits).unwrap_or((digits, 0));
-  let significant = mantissa
-    .trim_start_matches(['-', '0', '.'])
-    .trim_end_matches(['0', '.']);
-  if significant.len() <= SIGNIFICANT + 1 {
-    return digits.to_string();
-  }
   with_astro_consts(|cc| {
     let value = astro_float::BigFloat::parse(
       digits,
       astro_float::Radix::Dec,
-      128,
+      256,
       rm,
       cc,
     );
-    // As many fraction digits as keep `SIGNIFICANT` in total.
-    let leading = bigfloat_log10_abs(&value)?.floor() as i64;
-    bigfloat_to_string(&value, Some(SIGNIFICANT as i64 - 1 - leading), rm, cc)
-      .ok()
+    let shown = wl_fraction_digits(&value, MACHINE_OVERFLOW_PRECISION);
+    bigfloat_to_string(&value, Some(shown), rm, cc).ok()
   })
   .ok()
   .flatten()
   .unwrap_or_else(|| digits.to_string())
+}
+
+/// The quotient of two machine numbers that is past the machine range.
+pub(crate) fn machine_quotient_overflow(a: f64, b: f64) -> Option<Expr> {
+  if !a.is_finite() || !b.is_finite() || !(a / b).is_infinite() || b == 0.0 {
+    return None;
+  }
+  let rm = astro_float::RoundingMode::ToEven;
+  let digits = with_astro_consts(|cc| {
+    // (A subnormal divisor is scaled up first: `from_f64` misreads it.)
+    let scale = 2f64.powi(100);
+    let big = |v: f64| astro_float::BigFloat::from_f64(v, 256);
+    let value = big(a)
+      .mul(&big(scale), 256, rm)
+      .div(&big(b * scale), 256, rm);
+    let shown = wl_fraction_digits(&value, MACHINE_OVERFLOW_PRECISION);
+    bigfloat_to_string(&value, Some(shown), rm, cc).ok()
+  })
+  .ok()
+  .flatten()?;
+  Some(Expr::BigFloat(digits, MACHINE_OVERFLOW_PRECISION))
 }
 
 /// Whether `expr` is a number, real or complex, all of whose parts are
@@ -2871,7 +3019,22 @@ pub(crate) fn continue_past_machine_range(
     }
   }
   let _done = Done;
-  let exact = call(head, args.iter().map(set_precision_exact).collect());
+  // Only the machine numbers are made exact. An operand that already left
+  // machine range (`Exp[6.*^6]` is about 10^2605766) is an
+  // arbitrary-precision number the arbitrary-precision evaluation takes
+  // as it is: its exact value would be a numerator or denominator of
+  // millions of digits, whose arithmetic took a quarter of a second per
+  // operation (seconds for one FindRoot whose trial point overflows).
+  let exact = call(
+    head,
+    args
+      .iter()
+      .map(|a| match a {
+        Expr::BigFloat(..) => a.clone(),
+        _ => set_precision_exact(a),
+      })
+      .collect(),
+  );
   let machine_part = |part: &Expr| match part {
     Expr::BigFloat(digits, _) => match digits.parse::<f64>() {
       Ok(f) if f.is_finite() && (f != 0.0 || part_is_zero(digits)) => {
@@ -2898,23 +3061,31 @@ pub(crate) fn continue_past_machine_range(
     ))
   };
   crate::push_quiet();
-  let continued = n_eval_arbitrary(&exact, 38.0)
-    .ok()
-    .and_then(|value| machine_number(&value))
-    .or_else(|| {
-      // A function without an arbitrary-precision kernel (`Beta`,
-      // `LucasL`): by its exact value, where that is not itself too large.
-      const LARGEST_EXACT_ARGUMENT: f64 = 1.0e5;
-      let small = |e: &Expr| {
-        crate::functions::math_ast::try_eval_to_f64(e)
-          .is_some_and(|v| v.abs() <= LARGEST_EXACT_ARGUMENT)
-      };
-      if !args.iter().all(small) {
-        return None;
-      }
-      let value = crate::evaluator::evaluate_expr_to_expr(&exact).ok()?;
-      machine_number(&n_eval_arbitrary(&value, 38.0).ok()?)
-    });
+  // A call with an arbitrary-precision operand is evaluated first
+  // (`n_eval_arbitrary` leaves `Power[-7.8*^2605766, 1/2]` as it is).
+  let has_big = args.iter().any(|a| matches!(a, Expr::BigFloat(..)));
+  let continued = if has_big {
+    crate::evaluator::evaluate_expr_to_expr(&exact)
+  } else {
+    Ok(exact.clone())
+  }
+  .and_then(|e| n_eval_arbitrary(&e, 38.0))
+  .ok()
+  .and_then(|value| machine_number(&value))
+  .or_else(|| {
+    // A function without an arbitrary-precision kernel (`Beta`,
+    // `LucasL`): by its exact value, where that is not itself too large.
+    const LARGEST_EXACT_ARGUMENT: f64 = 1.0e5;
+    let small = |e: &Expr| {
+      crate::functions::math_ast::try_eval_to_f64(e)
+        .is_some_and(|v| v.abs() <= LARGEST_EXACT_ARGUMENT)
+    };
+    if !args.iter().all(small) {
+      return None;
+    }
+    let value = crate::evaluator::evaluate_expr_to_expr(&exact).ok()?;
+    machine_number(&n_eval_arbitrary(&value, 38.0).ok()?)
+  });
   crate::pop_quiet();
   continued
 }
@@ -3367,6 +3538,12 @@ pub fn n_eval_arbitrary(
       .collect();
     return Ok(Expr::List(results?.into()));
   }
+  if let Expr::Part { expr: inner, index } = expr {
+    return crate::evaluator::evaluate_expr_to_expr(&Expr::Part {
+      expr: Box::new(part_base(inner, |e| n_eval_arbitrary(e, precision))?),
+      index: index.clone(),
+    });
+  }
 
   // Floor of the precision tag is what bit/digit budgets are sized
   // from — astro-float can't operate on a fractional precision, but
@@ -3449,6 +3626,22 @@ fn n_eval_arbitrary_partial(
   {
     return Ok(Expr::Integer(0));
   }
+  // The numbers in the body of a pure function are converted where they are.
+  if let Expr::Function { body } | Expr::NamedFunction { body, .. } = expr {
+    let body = Box::new(n_held_numbers_with(body, &|number| {
+      n_eval_arbitrary(number, precision)
+    }));
+    return Ok(match expr {
+      Expr::NamedFunction {
+        params, bracketed, ..
+      } => Expr::NamedFunction {
+        params: params.clone(),
+        body,
+        bracketed: *bracketed,
+      },
+      _ => Expr::Function { body },
+    });
+  }
   // Lists are handled element-wise so nested lists (e.g. inside an
   // equation) pick up the precision tag too.
   if let Expr::List(items) = expr {
@@ -3485,6 +3678,35 @@ fn n_eval_arbitrary_partial(
   {
     return result;
   }
+  // The numbers of a product are one number: `-(x/Pi)` has as many digits
+  // as `x/Pi`.
+  if !crate::syntax::contains_inexact(expr)
+    && matches!(
+      expr,
+      Expr::FunctionCall { .. } | Expr::BinaryOp { .. } | Expr::UnaryOp { .. }
+    )
+  {
+    let (numbers, others): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+        .into_iter()
+        .partition(crate::functions::predicate_ast::is_numeric_q);
+    let quotient = matches!(
+      expr,
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        ..
+      }
+    );
+    if (numbers.len() > 1 || quotient && !numbers.is_empty())
+      && !others.is_empty()
+    {
+      let number = crate::functions::math_ast::times_ast(&numbers)?;
+      let number = n_eval_arbitrary(&number, precision)?;
+      let others = crate::functions::math_ast::times_ast(&others)?;
+      let others = n_eval_arbitrary_partial(&others, precision, bits, rm, cc)?;
+      return crate::functions::math_ast::times_ast(&[number, others]);
+    }
+  }
 
   match expr {
     Expr::FunctionCall { .. }
@@ -3494,6 +3716,11 @@ fn n_eval_arbitrary_partial(
         return Ok(value);
       }
       n_eval_arbitrary(&value, precision)
+    }
+    Expr::FunctionCall { name, .. } if is_n_held_head(name) => {
+      Ok(crate::syntax::map_children(expr, &|e| {
+        n_held_numbers_with(e, &|x| n_eval_arbitrary(x, precision))
+      }))
     }
     Expr::FunctionCall { name, args } => {
       // Honor NHoldAll / NHoldFirst / NHoldRest so e.g. `N[Out[0], 50]`
@@ -4230,6 +4457,12 @@ pub fn expr_to_bigfloat(
           let z = expr_to_bigfloat(&args[0], bits, rm, cc)?;
           Ok(gamma_bigfloat(&z, bits, rm, cc))
         }
+        // z! = Gamma[z + 1]
+        "Factorial" if args.len() == 1 => {
+          let z = expr_to_bigfloat(&args[0], bits, rm, cc)?;
+          let z = z.add(&BigFloat::from_i32(1, bits), bits, rm);
+          Ok(gamma_bigfloat(&z, bits, rm, cc))
+        }
         // Non-integer degrees of the orthogonal-polynomial family (integer
         // degrees expand to exact polynomials before N sees them).
         "LegendreP"
@@ -4795,8 +5028,12 @@ fn expr_to_complex_bigfloat(
         let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
         Ok(complex_exp_integral_ei(&a, &b, bits, rm, cc))
       }
-      "Gamma" if args.len() == 1 => {
-        let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
+      "Gamma" | "Factorial" if args.len() == 1 => {
+        let (mut a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
+        // z! = Gamma[z + 1]
+        if name == "Factorial" {
+          a = a.add(&astro_float::BigFloat::from_i32(1, bits), bits, rm);
+        }
         let g = super::complex_bigfloat::Cbf::new(a, b).gamma(bits, cc);
         if g.is_finite() {
           Ok((g.re, g.im))
@@ -5206,9 +5443,25 @@ fn rescale_symbolic_numeric_list(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let mut leaves = Vec::new();
-  if collect_numeric_leaves(&args[0], &mut leaves).is_none()
-    || leaves.is_empty()
-  {
+  if collect_numeric_leaves(&args[0], &mut leaves).is_none() {
+    // Symbols are rescaled over the symbolic range.
+    fn symbolic(e: &Expr) -> bool {
+      match e {
+        Expr::List(items) => items.iter().all(symbolic),
+        Expr::String(_) | Expr::Association(_) | Expr::Rule { .. } => false,
+        _ => true,
+      }
+    }
+    if !symbolic(&args[0]) {
+      return Ok(unevaluated("Rescale", args));
+    }
+    let end = |head: &str| {
+      crate::evaluator::evaluate_function_call_ast(head, &args[..1])
+    };
+    let range = Expr::List(vec![end("Min")?, end("Max")?].into());
+    return rescale_ast(&[args[0].clone(), range]);
+  }
+  if leaves.is_empty() {
     return Ok(unevaluated("Rescale", args));
   }
   let (mut min_e, mut min_v) = leaves[0];
@@ -5238,10 +5491,26 @@ fn rescale_symbolic_numeric_list(
           .collect::<Result<Vec<_>, _>>()?
           .into(),
       )),
-      leaf => crate::evaluator::evaluate_expr_to_expr(&times(vec![
-        plus(vec![leaf.clone(), neg(min_e.clone())]),
-        pow(span.clone(), Expr::Integer(-1)),
-      ])),
+      leaf => {
+        let share = |e: &Expr| {
+          times(vec![e.clone(), pow(span.clone(), Expr::Integer(-1))])
+        };
+        let least = crate::syntax::expr_to_string(min_e);
+        if crate::syntax::expr_to_string(leaf) == least {
+          return Ok(Expr::Integer(0));
+        }
+        let plain = crate::evaluator::evaluate_expr_to_expr(&times(vec![
+          plus(vec![leaf.clone(), neg(min_e.clone())]),
+          pow(span.clone(), Expr::Integer(-1)),
+        ]))?;
+        if is_number_literal(&plain) {
+          return Ok(plain);
+        }
+        crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+          neg(share(min_e)),
+          share(leaf),
+        ]))
+      }
     }
   }
   rebuild(&args[0], min_e, &span)
@@ -5282,6 +5551,68 @@ fn rescale_symbolic(
     inv_span,
   ]);
   crate::evaluator::evaluate_expr_to_expr(&plus(vec![constant, slope_term]))
+}
+
+/// `Rescale[x, {a, a}, {c, d}]`: `c` at `a` itself, and elsewhere what
+/// `(d - c)/0 x - (a d - a c)/0` comes to.
+fn rescale_over_point(
+  x: &Expr,
+  a: &Expr,
+  c: &Expr,
+  d: &Expr,
+) -> Result<Expr, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr as ev;
+  let inexact = [x, a, c, d]
+    .into_iter()
+    .any(super::numeric_utils::contains_inexact_real);
+  let shown = |e: Expr| {
+    let e = ev(&e)?;
+    if inexact { ev(&call1("N", e)) } else { Ok(e) }
+  };
+  let is_zero =
+    |e: &Expr| matches!(e, Expr::Integer(0)) || matches!(e, Expr::Real(0.0));
+  let offset = shown(minus2(x.clone(), a.clone()))?;
+  if is_zero(&offset) {
+    return shown(c.clone());
+  }
+  let span = minus2(d.clone(), c.clone());
+  let numerators = [shown(span.clone())?, shown(times2(a.clone(), span))?];
+  let zero = shown(Expr::Integer(0))?;
+  for numerator in &numerators {
+    let quotient = Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left: Box::new(numerator.clone()),
+      right: Box::new(zero.clone()),
+    };
+    let text = if is_zero(numerator) {
+      "Divide::indet: Indeterminate expression {} encountered."
+    } else {
+      "Divide::infy: Infinite expression {} encountered."
+    };
+    crate::emit_message(&crate::syntax::format_message_slots(
+      text,
+      &[&quotient],
+    ));
+  }
+  let indeterminate = || Ok(Expr::Identifier("Indeterminate".to_string()));
+  if numerators.iter().any(is_zero) {
+    return indeterminate();
+  }
+  if is_zero(x) {
+    crate::emit_message(
+      "Infinity::indet: Indeterminate expression 0 ComplexInfinity \
+       encountered.",
+    );
+    return indeterminate();
+  }
+  if expr_to_rational(x).is_none() && !matches!(x, Expr::Real(_)) {
+    crate::emit_message(
+      "Infinity::indet: Indeterminate expression ComplexInfinity + \
+       ComplexInfinity encountered.",
+    );
+    return indeterminate();
+  }
+  Ok(Expr::Identifier("ComplexInfinity".to_string()))
 }
 
 pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -5360,6 +5691,18 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Rescale", args));
   }
 
+  // Both ranges are a lower and an upper bound.
+  for (i, range) in args.iter().enumerate().skip(1) {
+    if !matches!(range, Expr::List(r) if r.len() == 2) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Rescale::rtwo: The argument {} at position {} is expected to be a \
+         list of a lower bound and an upper bound.",
+        &[range, &Expr::Integer(i as i128 + 1)],
+      ));
+      return Ok(unevaluated("Rescale", args));
+    }
+  }
+
   // Handle list first argument: Rescale[{x1, x2, ...}, range] maps over elements
   if let Expr::List(items) = &args[0] {
     let results: Result<Vec<Expr>, _> = items
@@ -5416,8 +5759,41 @@ pub fn rescale_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let xmin_n = try_eval_to_f64(&range[0]).unwrap();
   let xmax_n = try_eval_to_f64(&range[1]).unwrap();
-  if (xmax_n - xmin_n).abs() < f64::EPSILON {
-    return unevaluated();
+  // The span is compared relative to the bounds, so a tiny range such as
+  // `{0, 10^-20}` still rescales; an exact span is empty only when it is 0.
+  let span = crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+    range[1].clone(),
+    neg(range[0].clone()),
+  ]))?;
+  let empty_range = match &span {
+    Expr::Integer(n) => *n == 0,
+    Expr::BigInteger(_) => false,
+    Expr::FunctionCall { name, .. } if name == "Rational" => false,
+    _ => {
+      (xmax_n - xmin_n).abs() <= f64::EPSILON * xmin_n.abs().max(xmax_n.abs())
+    }
+  };
+  if empty_range {
+    if range.iter().chain([ymin, ymax]).all(is_numeric_literal) {
+      return rescale_over_point(&args[0], &range[0], ymin, ymax);
+    }
+    // A value sitting on an empty range maps to the lower end of the target,
+    // like the equal elements of `Rescale[{2, 2}]`; inexact input gives an
+    // inexact result.
+    if try_eval_to_f64(&args[0]) != Some(xmin_n) {
+      return unevaluated();
+    }
+    let inexact = [&args[0], &range[0], &range[1]]
+      .iter()
+      .any(|e| matches!(e, Expr::Real(_)));
+    return if inexact {
+      crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+        ymin.clone(),
+        Expr::Real(0.0),
+      ]))
+    } else {
+      Ok(ymin.clone())
+    };
   }
   // A value that is not a number literal (a symbol, a sum, a constant like
   // Pi) gets the line form, which distributes the offset the way
@@ -5967,6 +6343,16 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 pub fn normalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [Expr::List(items)] = args
+    && items.iter().any(|e| matches!(e, Expr::List(_)))
+  {
+    crate::emit_message(
+      "Normalize::nlnmt2: The first argument is not a number or a vector, or \
+       the second argument is not a norm function that always returns a \
+       non-negative real number for any numeric argument.",
+    );
+    return Ok(unevaluated("Normalize", args));
+  }
   if args.len() == 2 {
     // Normalize[v, f] — divides v by f[v]
     let norm_val =
@@ -6519,21 +6905,221 @@ fn try_complex_accuracy(expr: &Expr) -> Option<Expr> {
   Some(Expr::Real(combined))
 }
 
+/// How far `PowerExpand` goes.
+struct PowerExpansion {
+  /// Whether the logarithm of a number goes over its prime factors.
+  primes: bool,
+  /// `PowerExpand[expr, {x, …}]` expands only what contains one of these.
+  variables: Option<Vec<Expr>>,
+  /// `Assumptions -> a` keeps the phases, which `a` may then settle.
+  phases: bool,
+  /// That `a`, when it says something.
+  assumption: Option<Expr>,
+}
+
+/// The angle each factor of a product contributes.
+fn factor_angles(
+  factors: &[Expr],
+  power_parts: &dyn Fn(&Expr) -> Option<(Expr, Expr)>,
+) -> Vec<Expr> {
+  factors
+    .iter()
+    .filter(|f| !matches!(try_eval_to_f64(f), Some(v) if v > 0.0))
+    .map(|f| match power_parts(f) {
+      Some((base, exponent)) => power_angle(&base, &exponent),
+      None => call1("Arg", f.clone()),
+    })
+    .collect()
+}
+
+impl PowerExpansion {
+  /// The factors with those left alone taken together as one.
+  fn grouped(&self, factors: Vec<Expr>) -> Vec<Expr> {
+    if self.variables.is_none() {
+      return factors;
+    }
+    let (mut covered, rest): (Vec<Expr>, Vec<Expr>) =
+      factors.into_iter().partition(|f| self.covers(f));
+    if !covered.is_empty() && !rest.is_empty() {
+      covered.push(times(rest));
+    }
+    covered
+  }
+
+  fn covers(&self, base: &Expr) -> bool {
+    // The variable itself, or a power of it.
+    fn contains(e: &Expr, part: &Expr) -> bool {
+      let same = crate::evaluator::pattern_matching::expr_equal;
+      same(e, part)
+        || match e {
+          Expr::BinaryOp {
+            op: BinaryOperator::Power,
+            left,
+            ..
+          } => same(left, part),
+          Expr::FunctionCall { name, args } if name == "Power" => {
+            same(&args[0], part)
+          }
+          _ => false,
+        }
+    }
+    self
+      .variables
+      .as_ref()
+      .is_none_or(|variables| variables.iter().any(|v| contains(base, v)))
+  }
+}
+
+/// `Floor[1/2 - Σ angle/(2 Pi)]`: how often the angles, added up, pass the
+/// branch cut.
+fn branch_turns(angles: Vec<Expr>, scope: &PowerExpansion) -> Expr {
+  let refined = |e: Expr| match &scope.assumption {
+    Some(a) => crate::evaluator::evaluate_function_call_ast(
+      "Refine",
+      &[e.clone(), a.clone()],
+    )
+    .unwrap_or(e),
+    None => e,
+  };
+  let angles: Vec<Expr> = angles
+    .into_iter()
+    .map(&refined)
+    .filter(|angle| !matches!(angle, Expr::Integer(0)))
+    .collect();
+  // One angle by itself is on the principal branch.
+  if angles.is_empty()
+    || matches!(angles.as_slice(), [Expr::FunctionCall { name, .. }]
+      if name == "Arg")
+  {
+    return Expr::Integer(0);
+  }
+
+  let over_circle =
+    |angle: Expr| neg(div2(angle, times2(Expr::Integer(2), const_expr("Pi"))));
+  let mut terms =
+    vec![call("Rational", vec![Expr::Integer(1), Expr::Integer(2)])];
+  terms.extend(angles.into_iter().map(over_circle));
+  refined(call1("Floor", plus(terms)))
+}
+
+/// The angle of `base^exponent`, as `Log[base]` gives it.
+fn power_angle(base: &Expr, exponent: &Expr) -> Expr {
+  if matches!(exponent, Expr::Integer(_))
+    || expr_to_rational(exponent).is_some()
+  {
+    times2(exponent.clone(), call1("Arg", base.clone()))
+  } else {
+    call1("Im", times2(exponent.clone(), call1("Log", base.clone())))
+  }
+}
+
+/// `2 Pi I turns`.
+fn full_turns(turns: Expr) -> Expr {
+  times(vec![
+    Expr::Integer(2),
+    const_expr("Pi"),
+    id_expr("I"),
+    turns,
+  ])
+}
+
 /// PowerExpand[expr] - expand powers of products and powers
 /// Rules: (a^b)^c -> a^(b*c), (a*b)^c -> a^c * b^c
 pub fn power_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.is_empty() || args.len() > 2 {
-    return Err(InterpreterError::EvaluationError(
-      "PowerExpand expects 1 or 2 arguments".into(),
-    ));
-  }
-  // Second argument (Assumptions) is accepted but not used.
-  // The expanded factors are evaluated again so powers of a common base
-  // that the expansion exposed combine (`(n^2)^(1/n)/n` is n^(-1 + 2/n)).
-  crate::evaluator::evaluate_expr_to_expr(&power_expand_recursive(&args[0]))
+  power_expand_with(args, true)
 }
 
-fn power_expand_recursive(expr: &Expr) -> Expr {
+/// [`power_expand_ast`] with the logarithms of numbers left whole.
+pub fn power_expand_inner_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  power_expand_with(args, false)
+}
+
+fn power_expand_with(
+  args: &[Expr],
+  primes: bool,
+) -> Result<Expr, InterpreterError> {
+  if args.is_empty() || args.len() > 3 {
+    return Ok(unevaluated("PowerExpand", args));
+  }
+  let mut scope = PowerExpansion {
+    primes,
+    variables: None,
+    phases: false,
+    assumption: None,
+  };
+  for arg in &args[1..] {
+    match arg {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(o) if o == "Assumptions") => {
+        if !matches!(replacement.as_ref(), Expr::Identifier(a) if a == "Automatic")
+        {
+          scope.phases = true;
+          if !matches!(replacement.as_ref(), Expr::Identifier(t) if t == "True")
+          {
+            scope.assumption = Some(*replacement.clone());
+          }
+        }
+      }
+      Expr::Identifier(all) if all == "All" => {}
+      Expr::List(items) => scope.variables = Some(items.to_vec()),
+      single => scope.variables = Some(vec![single.clone()]),
+    }
+  }
+  // The expanded factors are evaluated again so powers of a common base
+  // that the expansion exposed combine (`(n^2)^(1/n)/n` is n^(-1 + 2/n)).
+  crate::evaluator::evaluate_expr_to_expr(&power_expand_recursive(
+    &args[0], &scope,
+  ))
+}
+
+/// `Log[q]` of a composite fraction as the sum of the logarithms of its
+/// prime factors.
+fn logarithm_over_primes(q: &Expr) -> Option<Expr> {
+  if !(matches!(q, Expr::Integer(_) | Expr::BigInteger(_))
+    || matches!(q, Expr::FunctionCall { name, .. } if name == "Rational"))
+  {
+    return None;
+  }
+  let factors = crate::evaluator::evaluate_function_call_ast(
+    "FactorInteger",
+    std::slice::from_ref(q),
+  )
+  .ok()?;
+  let Expr::List(factors) = &factors else {
+    return None;
+  };
+  let mut terms = Vec::new();
+  for factor in factors {
+    let Expr::List(pair) = factor else {
+      return None;
+    };
+    let [prime, exponent] = &pair[..] else {
+      return None;
+    };
+    if matches!(prime, Expr::Integer(0 | 1)) {
+      return None;
+    }
+    let log = match prime {
+      Expr::Integer(-1) => times2(id_expr("I"), const_expr("Pi")),
+      _ => call1("Log", prime.clone()),
+    };
+    terms.push(times2(exponent.clone(), log));
+  }
+  crate::evaluator::evaluate_expr_to_expr(&plus(terms)).ok()
+}
+
+/// `f[g[x]]` with `g` the function whose inverse `f` is.
+fn undone_function(name: &str, arg: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name: inner, args } = arg else {
+    return None;
+  };
+  (args.len() == 1 && name.strip_prefix("Arc") == Some(inner.as_str()))
+    .then(|| args[0].clone())
+}
+
+fn power_expand_recursive(expr: &Expr, scope: &PowerExpansion) -> Expr {
   // Helper to extract (base, exponent) from any Power representation
   let extract_power = |e: &Expr| -> Option<(Expr, Expr)> {
     match e {
@@ -6602,18 +7188,28 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
   match expr {
     _ if extract_power(expr).is_some() => {
       let (raw_base, raw_exp) = extract_power(expr).unwrap();
-      let base = power_expand_recursive(&raw_base);
-      let exp = power_expand_recursive(&raw_exp);
+      let base = power_expand_recursive(&raw_base, scope);
+      let exp = power_expand_recursive(&raw_exp, scope);
 
       // (a^b)^c -> a^(b*c)
-      if let Some((inner_base, inner_exp)) = extract_power(&base) {
+      if let Some((inner_base, inner_exp)) = extract_power(&base)
+        && scope.covers(&inner_base)
+      {
+        let phase = scope.phases.then(|| {
+          let turns =
+            branch_turns(vec![power_angle(&inner_base, &inner_exp)], scope);
+          pow2(const_expr("E"), times2(exp.clone(), full_turns(turns)))
+        });
         let new_exp = match times_ast(&[inner_exp.clone(), exp.clone()]) {
           Ok(r) => r,
           Err(_) => times2(inner_exp, exp),
         };
-        return match crate::evaluator::evaluate_expr_to_expr(&pow2(
-          inner_base, new_exp,
-        )) {
+        let power = pow2(inner_base, new_exp);
+        let power = match phase {
+          Some(phase) => times2(phase, power),
+          None => power,
+        };
+        return match crate::evaluator::evaluate_expr_to_expr(&power) {
           Ok(r) => r,
           Err(_) => expr.clone(),
         };
@@ -6621,12 +7217,22 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
 
       // (a*b*...)^c -> a^c * b^c * ...
       // Also applies (a^r)^c -> a^(r*c) for each factor
-      if let Some(factors) = extract_times(&base) {
-        let expanded: Vec<Expr> = factors
+      if let Some(factors) = extract_times(&base)
+        && let factors = scope.grouped(factors)
+        && factors.len() >= 2
+      {
+        let phase = scope.phases.then(|| {
+          let turns =
+            branch_turns(factor_angles(&factors, &extract_power), scope);
+          pow2(const_expr("E"), times2(exp.clone(), full_turns(turns)))
+        });
+        let mut expanded: Vec<Expr> = factors
           .iter()
           .map(|factor| {
             // If factor is itself a power, apply (a^r)^c -> a^(r*c)
-            if let Some((inner_base, inner_exp)) = extract_power(factor) {
+            if let Some((inner_base, inner_exp)) = extract_power(factor)
+              && scope.covers(&inner_base)
+            {
               let new_exp = match times_ast(&[inner_exp.clone(), exp.clone()]) {
                 Ok(r) => r,
                 Err(_) => times2(inner_exp, exp.clone()),
@@ -6643,6 +7249,7 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
             }
           })
           .collect();
+        expanded.extend(phase);
         return match times_ast(&expanded) {
           Ok(r) => r,
           Err(_) => times(expanded),
@@ -6696,8 +7303,20 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
     // Log[a*b*...] -> Log[a] + Log[b] + ...
     // Log[a^b] -> b*Log[a]
     Expr::FunctionCall { name, args } if name == "Log" && args.len() == 1 => {
+      // The logarithm of a power of a product or power keeps the exponent
+      // in front of the sum: `Log[Sqrt[-x]]` is `(I Pi + Log[x])/2`.
+      if !scope.phases
+        && scope.variables.is_none()
+        && let Some((base, exponent)) = extract_power(&args[0])
+        && (extract_times(&base).is_some() || extract_power(&base).is_some())
+      {
+        let logarithm = power_expand_recursive(&call1("Log", base), scope);
+        let exponent = power_expand_recursive(&exponent, scope);
+        return times_ast(&[exponent, logarithm])
+          .unwrap_or_else(|_| expr.clone());
+      }
       // First, recursively expand the argument
-      let expanded_arg = power_expand_recursive(&args[0]);
+      let expanded_arg = power_expand_recursive(&args[0], scope);
 
       // Log of a quotient: Log[a/b] -> Log[a] - Log[b]
       // Convert a/b to Times[a, Power[b, -1]] and fall through to product rule
@@ -6713,11 +7332,27 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
       };
 
       // Log of a product: Log[a*b*...] -> Log[a] + Log[b] + ...
-      if let Some(factors) = extract_times(&expanded_arg) {
-        let log_terms: Vec<Expr> = factors
+      if let Some(factors) = extract_times(&expanded_arg)
+        && let factors = scope.grouped(factors)
+        && factors.len() >= 2
+      {
+        let plain = PowerExpansion {
+          primes: scope.primes,
+          variables: scope.variables.clone(),
+          phases: false,
+          assumption: None,
+        };
+        let turns = scope.phases.then(|| {
+          full_turns(branch_turns(
+            factor_angles(&factors, &extract_power),
+            scope,
+          ))
+        });
+        let mut log_terms: Vec<Expr> = factors
           .iter()
-          .map(|f| power_expand_recursive(&call1("Log", f.clone())))
+          .map(|f| power_expand_recursive(&call1("Log", f.clone()), &plain))
           .collect();
+        log_terms.extend(turns);
         return match plus_ast(&log_terms) {
           Ok(r) => r,
           Err(_) => plus(log_terms),
@@ -6725,25 +7360,85 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
       }
 
       // Log of a power: Log[a^b] -> b*Log[a]
-      if let Some((base, exp)) = extract_power(&expanded_arg) {
+      if let Some((base, exp)) = extract_power(&expanded_arg)
+        && scope.covers(&base)
+      {
+        let turns = scope.phases.then(|| {
+          full_turns(branch_turns(vec![power_angle(&base, &exp)], scope))
+        });
         let log_expr = call1("Log", base);
         // Evaluate Log[base] to simplify cases like Log[E] -> 1
         let log_base = crate::evaluator::evaluate_expr_to_expr(&log_expr)
           .unwrap_or(log_expr);
-        let log_base = power_expand_recursive(&log_base);
+        let log_base = power_expand_recursive(&log_base, scope);
         return match times_ast(&[exp, log_base]) {
-          Ok(r) => r,
+          Ok(r) => match turns {
+            Some(turns) => plus2(turns, r),
+            None => r,
+          },
           Err(_) => call1("Log", expanded_arg),
         };
+      }
+
+      // The logarithm of a fraction goes over the primes in it.
+      if scope.primes
+        && !scope.phases
+        && scope.variables.is_none()
+        && let Some(log) = logarithm_over_primes(&expanded_arg)
+      {
+        return log;
       }
 
       // Evaluate Log to simplify cases like Log[E] -> 1, Log[1] -> 0
       let log_expr = call1("Log", expanded_arg.clone());
       crate::evaluator::evaluate_expr_to_expr(&log_expr).unwrap_or(log_expr)
     }
+    // `f^(-1)[f[x]]` is `x`, wherever the branch cuts lie.
+    Expr::FunctionCall { name, args }
+      if !scope.phases
+        && args.len() == 1
+        && let Some(inner) = undone_function(name, &args[0]) =>
+    {
+      power_expand_recursive(&inner, scope)
+    }
+    // ProductLog[x E^x] is x.
+    Expr::FunctionCall { name, args }
+      if !scope.phases
+        && name == "ProductLog"
+        && args.len() == 1
+        && let factors = collect_times_factors(&args[0])
+        && let Some(at) = factors.iter().position(|f| {
+          extract_power(f).is_some_and(|(base, _)| {
+            matches!(&base, Expr::Constant(e) | Expr::Identifier(e) if e == "E")
+          })
+        })
+        && let Some((_, exponent)) = extract_power(&factors[at])
+        && let rest = factors
+          .iter()
+          .enumerate()
+          .filter(|(i, _)| *i != at)
+          .map(|(_, f)| f.clone())
+          .collect::<Vec<Expr>>()
+        && let Ok(rest) = times_ast(&rest)
+        && crate::evaluator::pattern_matching::expr_equal(&rest, &exponent) =>
+    {
+      power_expand_recursive(&exponent, scope)
+    }
+    Expr::Comparison {
+      operands,
+      operators,
+    } => Expr::Comparison {
+      operands: operands
+        .iter()
+        .map(|e| power_expand_recursive(e, scope))
+        .collect(),
+      operators: operators.clone(),
+    },
     Expr::FunctionCall { name, args } => {
-      let new_args: Vec<Expr> =
-        args.iter().map(power_expand_recursive).collect();
+      let new_args: Vec<Expr> = args
+        .iter()
+        .map(|e| power_expand_recursive(e, scope))
+        .collect();
       Expr::FunctionCall {
         name: name.clone(),
         args: new_args.into(),
@@ -6751,16 +7446,19 @@ fn power_expand_recursive(expr: &Expr) -> Expr {
     }
     Expr::BinaryOp { op, left, right } => binop(
       *op,
-      power_expand_recursive(left),
-      power_expand_recursive(right),
+      power_expand_recursive(left, scope),
+      power_expand_recursive(right, scope),
     ),
     Expr::UnaryOp { op, operand } => Expr::UnaryOp {
       op: *op,
-      operand: Box::new(power_expand_recursive(operand)),
+      operand: Box::new(power_expand_recursive(operand, scope)),
     },
-    Expr::List(items) => {
-      Expr::List(items.iter().map(power_expand_recursive).collect())
-    }
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(|e| power_expand_recursive(e, scope))
+        .collect(),
+    ),
     _ => expr.clone(),
   }
 }
@@ -6774,70 +7472,84 @@ pub fn variables_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Variables expects exactly 1 argument".into(),
     ));
   }
-  // Variables only applies to polynomials. A relational or logical expression
-  // (equation, inequality, And/Or/...) is not a polynomial, so wolframscript
-  // returns {} rather than treating the whole expression as one variable.
-  let head = crate::evaluator::evaluate_function_call_ast(
-    "Head",
-    std::slice::from_ref(&args[0]),
-  )?;
-  if let Expr::Identifier(h) = &head
-    && matches!(
-      h.as_str(),
-      "Equal"
-        | "Unequal"
-        | "Less"
-        | "Greater"
-        | "LessEqual"
-        | "GreaterEqual"
-        | "Inequality"
-        | "And"
-        | "Or"
-        | "Not"
-        | "Nand"
-        | "Nor"
-        | "Xor"
-        | "Implies"
-        | "Equivalent"
-        | "SameQ"
-        | "UnsameQ"
-    )
-  {
-    return Ok(Expr::List(vec![].into()));
-  }
   let mut vars = Vec::new();
   collect_variables(&args[0], &mut vars);
+  // A string on its own, or in a list, counts as one.
+  fn strings(e: &Expr, vars: &mut Vec<Expr>) {
+    match e {
+      Expr::String(_) => vars.push(e.clone()),
+      Expr::List(items) => items.iter().for_each(|i| strings(i, vars)),
+      _ => {}
+    }
+  }
+  strings(&args[0], &mut vars);
+  // A quantity such as `Log[3]` or `EulerGamma` is a coefficient.
+  vars.retain(|v| !crate::functions::predicate_ast::is_numeric_q(v));
   // Deduplicate while preserving order
   let mut seen = std::collections::HashSet::new();
   vars.retain(|v| seen.insert(expr_to_string(v)));
   // For List input, sort in canonical order (alphabetical);
   // for non-List input, preserve first-appearance order (matching Wolfram).
   if matches!(&args[0], Expr::List(_)) {
-    vars.sort_by_key(expr_to_string);
+    vars.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
   }
   Ok(Expr::List(vars.into()))
 }
 
+/// The variables of a list of polynomials together with the constants, such
+/// as `Log[3]`, that they are polynomials in as well.
+pub(crate) fn polynomial_kernels(polynomials: &[Expr]) -> Vec<Expr> {
+  let mut kernels = Vec::new();
+  for polynomial in polynomials {
+    collect_variables(polynomial, &mut kernels);
+  }
+  let mut seen = std::collections::HashSet::new();
+  kernels.retain(|v| seen.insert(expr_to_string(v)));
+  kernels.sort_by_key(expr_to_string);
+  kernels
+}
+
 fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
+  // A rule, a relation or a logical expression is no part of a polynomial,
+  // and names no variable.
+  let head = crate::evaluator::pattern_matching::get_expr_head(expr);
+  if matches!(
+    head.as_str(),
+    "Rule"
+      | "RuleDelayed"
+      | "Equal"
+      | "Unequal"
+      | "Less"
+      | "Greater"
+      | "LessEqual"
+      | "GreaterEqual"
+      | "Inequality"
+      | "And"
+      | "Or"
+      | "Not"
+      | "Nand"
+      | "Nor"
+      | "Xor"
+      | "Implies"
+      | "Equivalent"
+      | "SameQ"
+      | "UnsameQ"
+      | "Exists"
+      | "ForAll"
+  ) {
+    return;
+  }
   match expr {
     Expr::Integer(_)
     | Expr::Real(_)
-    | Expr::String(_)
     | Expr::BigInteger(_)
     | Expr::BigFloat(_, _) => {}
+    Expr::String(_) => {}
     Expr::Identifier(s) => {
       // Skip built-in constants
       if !matches!(
         s.as_str(),
-        "True"
-          | "False"
-          | "Null"
-          | "Pi"
-          | "E"
-          | "I"
-          | "Infinity"
-          | "ComplexInfinity"
-          | "Indeterminate"
+        "Pi" | "E" | "I" | "Infinity" | "ComplexInfinity" | "Indeterminate"
       ) {
         vars.push(expr.clone());
       }
@@ -6877,6 +7589,9 @@ fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
             collect_variables(arg, vars);
           }
         }
+        // An interval or a quantity counts as a number.
+        "Interval" | "Quantity" => {}
+        "DirectedEdge" | "UndirectedEdge" => {}
         _ => {
           // Non-polynomial function (like Sin, Cos) — treat as variable
           vars.push(expr.clone());
@@ -6902,7 +7617,20 @@ fn collect_power_variables(
   vars: &mut Vec<Expr>,
 ) {
   if crate::functions::predicate_ast::is_numeric_q(exp) {
-    collect_variables(base, vars);
+    // Only a rational power is one of a polynomial in roots.
+    if expr_to_rational(exp).is_some()
+      || crate::functions::predicate_ast::is_numeric_q(base)
+    {
+      collect_variables(base, vars);
+    } else if try_eval_to_f64(exp).is_some_and(|v| v < 0.0) {
+      let up = crate::evaluator::evaluate_expr_to_expr(&pow2(
+        base.clone(),
+        neg(exp.clone()),
+      ));
+      vars.push(up.unwrap_or_else(|_| expr.clone()));
+    } else {
+      vars.push(expr.clone());
+    }
   } else if !crate::functions::predicate_ast::is_numeric_q(base) {
     vars.push(expr.clone());
   }
@@ -7035,6 +7763,18 @@ pub fn linear_recurrence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  // (An infinite initial value has no part in the elimination.)
+  let infinite = |e: &Expr| {
+    crate::functions::calculus_ast::is_infinity(e)
+      || crate::functions::calculus_ast::is_negative_infinity(e)
+      || matches!(e, Expr::Identifier(s) if s == "ComplexInfinity")
+  };
+  if total_n > init.len() && init.iter().any(infinite) {
+    crate::emit_message(
+      "RowReduce::inf: Input matrix contains an infinite entry.",
+    );
+    return Ok(unevaluated("LinearRecurrence", args));
+  }
   let mut seq = init.clone();
 
   // Extend sequence to total_n elements
@@ -7535,12 +8275,40 @@ pub(crate) fn dft_core(
   let two_pi_over_n = 2.0 * std::f64::consts::PI / nf;
   let mut result = Vec::with_capacity(n);
 
+  // With an integer `b` the twiddle factors are the n-th roots of unity:
+  // reduce `b r s` modulo n and take each root from the first quadrant's
+  // angles, so equal roots get bit-identical values and the large angles
+  // of long lists lose no precision.
+  let roots: Option<Vec<(f64, f64)>> =
+    (exp_sign.fract() == 0.0 && exp_sign.abs() < 1e15).then(|| {
+      (0..n)
+        .map(|k| {
+          // cos and sin of 2 pi k / n through the angle nearest to 0.
+          let (m, neg_sin) = if 2 * k > n { (n - k, true) } else { (k, false) };
+          let (mut sin_a, mut cos_a) = if 4 * m > n {
+            // pi - x keeps sin and negates cos.
+            let (s, c) = (two_pi_over_n * (n - 2 * m) as f64 / 2.0).sin_cos();
+            (s, -c)
+          } else {
+            (two_pi_over_n * m as f64).sin_cos()
+          };
+          if 4 * m == n {
+            (sin_a, cos_a) = (1.0, 0.0);
+          }
+          (if neg_sin { -sin_a } else { sin_a }, cos_a)
+        })
+        .collect()
+    });
+  let b_mod = (exp_sign as i128).rem_euclid(n as i128) as usize;
+
   for s in 0..n {
     let mut sum_re = 0.0;
     let mut sum_im = 0.0;
     for r in 0..n {
-      let angle = two_pi_over_n * exp_sign * (r as f64) * (s as f64);
-      let (sin_a, cos_a) = angle.sin_cos();
+      let (sin_a, cos_a) = match &roots {
+        Some(roots) => roots[(b_mod * ((r * s) % n)) % n],
+        None => (two_pi_over_n * exp_sign * (r as f64) * (s as f64)).sin_cos(),
+      };
       let (ur, ui) = data[r];
       // (ur + ui*i) * (cos_a + sin_a*i) = (ur*cos_a - ui*sin_a) + (ur*sin_a + ui*cos_a)*i
       sum_re += ur * cos_a - ui * sin_a;
@@ -7707,6 +8475,82 @@ fn fourier_impl(
     return fourier_impl(func_name, &dense_args, inverse);
   }
 
+  // Fourier[list, positions] picks elements of the transform.
+  if let [data, positions, options @ ..] = args
+    && matches!(
+      positions,
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::List(_)
+    )
+  {
+    let mut whole_args = vec![data.clone()];
+    whole_args.extend_from_slice(options);
+    let whole = fourier_impl(func_name, &whole_args, inverse)?;
+    if !matches!(whole, Expr::List(_)) {
+      return Ok(unevaluated(func_name, args));
+    }
+    let paths: Vec<Vec<Expr>> = match positions {
+      Expr::List(ps) if ps.iter().all(|p| matches!(p, Expr::List(_))) => ps
+        .iter()
+        .map(|p| match p {
+          Expr::List(path) => path.to_vec(),
+          other => vec![other.clone()],
+        })
+        .collect(),
+      Expr::List(path) => vec![path.to_vec()],
+      other => vec![vec![other.clone()]],
+    };
+    // A list of positions of a vector goes a level too deep.
+    if matches!(positions, Expr::List(ps)
+        if matches!(ps.first(), Some(Expr::List(_))))
+      && matches!(&whole, Expr::List(items)
+        if !matches!(items.first(), Some(Expr::List(_))))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{func_name}::partd1: Depth of object "),
+        data,
+        " is not sufficient for the given part specification.",
+      ));
+      return Ok(unevaluated(func_name, args));
+    }
+    let mut values = Vec::with_capacity(paths.len());
+    for path in &paths {
+      let mut current = whole.clone();
+      for step in path {
+        let next = match (&current, expr_to_i128(step)) {
+          (Expr::List(items), Some(n)) if n != 0 => {
+            let i = if n > 0 {
+              n - 1
+            } else {
+              items.len() as i128 + n
+            };
+            usize::try_from(i).ok().and_then(|i| items.get(i)).cloned()
+          }
+          _ => None,
+        };
+        let Some(next) = next else {
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(format!(
+              "{func_name}::psl1: Position specification "
+            )),
+            crate::syntax::MessagePiece::Expr(positions),
+            crate::syntax::MessagePiece::Text(" in ".to_string()),
+            crate::syntax::MessagePiece::Expr(&unevaluated(func_name, args)),
+            crate::syntax::MessagePiece::Text(
+              " is not applicable.".to_string(),
+            ),
+          ]));
+          return Ok(unevaluated(func_name, args));
+        };
+        current = next;
+      }
+      values.push(match try_extract_complex_float(&current) {
+        Some((re, im)) if fourier_round(im) == 0.0 => Expr::Real(re),
+        _ => current,
+      });
+    }
+    return Ok(Expr::List(values.into()));
+  }
+
   let items = match &args[0] {
     Expr::List(items) if !items.is_empty() => items,
     _ => {
@@ -7732,6 +8576,15 @@ crate::syntax::MessagePiece::Expr(rule),
 crate::syntax::MessagePiece::Text(" should be a length-2 list.".to_string()),
 ]));
     return Ok(unevaluated(func_name, args));
+  }
+
+  // Arbitrary-precision numbers are transformed at their precision.
+  if let Ok((param_a, param_b)) = parse_fourier_parameters(&args[1..])
+    && let Some(result) = super::fourier_bigfloat::fourier_bigfloat(
+      &args[0], param_a, param_b, inverse,
+    )
+  {
+    return Ok(result);
   }
 
   // Rectangular arrays of rank >= 2 are transformed along every axis.
@@ -8486,14 +9339,227 @@ fn nsum_slowly_decaying(f: &Expr, var: &str, min: i64) -> Option<f64> {
 /// `{f, {i, a, b, s}, …}` with a step `s` other than 1 rewritten to iterate
 /// a fresh variable `j` from 0 in unit steps, `i` being `a + s j` (an upper
 /// bound of Infinity stays infinite); `None` without such a step.
+/// What `NSum` and `NProduct` make of a range that takes no whole number of
+/// steps (`istep`), or no step at all.
+fn degenerate_iteration(head: &str, args: &[Expr]) -> Option<Expr> {
+  let Expr::List(items) = &args[1] else {
+    return None;
+  };
+  let one = Expr::Integer(1);
+  let (lo, hi, step) = match items.as_slice() {
+    [Expr::Identifier(_), lo, hi, step] => (lo, hi, step),
+    [Expr::Identifier(_), lo, hi] => (lo, hi, &one),
+    _ => return None,
+  };
+  let number = |e: &Expr| try_eval_to_f64(e).filter(|v| v.is_finite());
+  let (from, to, by) = (number(lo)?, number(hi)?, number(step)?);
+  let steps = (to - from) / by;
+  if by == 0.0 {
+    return None;
+  }
+  if (steps - steps.round()).abs() > 1e-9 * steps.abs().max(1.0) {
+    for _ in 0..4 {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{head}::istep: Cannot get from {{}} to {{}} in steps of {{}}."
+        ),
+        &[lo, hi, step],
+      ));
+    }
+    return Some(call(head, args.to_vec()));
+  }
+  (steps < -0.5).then(|| Expr::Integer(i128::from(head != "NSum")))
+}
+
+/// `{i, n}` runs from 1 to `n`.
+fn iteration_from_one(args: &[Expr]) -> Option<Vec<Expr>> {
+  let Expr::List(items) = &args[1] else {
+    return None;
+  };
+  let [var @ Expr::Identifier(_), end] = &items[..] else {
+    return None;
+  };
+  let mut written = args.to_vec();
+  written[1] =
+    Expr::List(vec![var.clone(), Expr::Integer(1), end.clone()].into());
+  Some(written)
+}
+
+/// `N` of an integral, sum or product over ranges that has no closed form
+/// asks the numeric function; what that leaves keeps its exact parts. One
+/// without limits stays as it is.
+fn n_of_open_iteration(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let numeric = match name {
+    "Integrate" => "NIntegrate",
+    "Sum" => "NSum",
+    "Product" => "NProduct",
+    _ => return None,
+  };
+  let (body, ranges) = args.split_first()?;
+  if name == "Integrate" && matches!(ranges, [Expr::Identifier(_)]) {
+    return Some(Ok(unevaluated(name, args)));
+  }
+  if ranges.is_empty()
+    || !ranges.iter().all(|r| {
+      matches!(r, Expr::List(items)
+        if items.len() >= 3 && matches!(&items[0], Expr::Identifier(_)))
+    })
+  {
+    return None;
+  }
+  // An inner integral is another range.
+  let mut call_args = args.to_vec();
+  if name == "Integrate"
+    && let Expr::FunctionCall {
+      name: inner,
+      args: more,
+    } = body
+    && inner == "Integrate"
+    && more.len() > 1
+    && more[1..]
+      .iter()
+      .all(|r| matches!(r, Expr::List(items) if items.len() == 3))
+  {
+    call_args[0] = more[0].clone();
+    call_args.extend(more[1..].iter().cloned());
+  }
+  Some(crate::evaluator::evaluate_expr_to_expr(&call(
+    numeric, call_args,
+  )))
+}
+
+/// Reports the first limit of a sum or product that is no number.
+fn report_symbolic_limit(head: &str, args: &[Expr]) -> bool {
+  let bad = args.iter().skip(1).find_map(|range| {
+    let Expr::List(items) = range else {
+      return None;
+    };
+    items.iter().skip(1).take(2).find(|limit| {
+      !matches!(limit, Expr::List(_))
+        && try_eval_to_f64(limit).is_none()
+        && infinity_direction(limit).is_none()
+        && !crate::functions::predicate_ast::is_complex_number(limit)
+    })
+  });
+  let Some(bad) = bad else {
+    return false;
+  };
+  let limit = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1("N", bad.clone()))
+  })
+  .unwrap_or_else(|_| bad.clone());
+  let (tag, kind) = if head == "NSum" {
+    ("nslim", "summation")
+  } else {
+    ("nplim", "product")
+  };
+  for _ in 0..4 {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!("{head}::{tag}: Limit of {kind} {{}} is not a number."),
+      &[&limit],
+    ));
+  }
+  true
+}
+
+/// The messages about a term that is no number: at the start of a sum, and
+/// at the end of the first 15 factors of a product.
+fn report_symbolic_terms(head: &str, args: &[Expr]) {
+  if report_symbolic_limit(head, args) {
+    return;
+  }
+  let [body, Expr::List(range)] = args else {
+    return;
+  };
+  let Some((var @ Expr::Identifier(name), lo)) =
+    range.first().zip(range.get(1))
+  else {
+    return;
+  };
+  // (A sum over other steps reports with its own points.)
+  if name == "NumericIterationStep$" {
+    return;
+  }
+  let Some(start) = try_eval_to_f64(lo) else {
+    return;
+  };
+  let step = range.get(3).map_or(Some(1.0), try_eval_to_f64);
+  let (Some(step), Some(hi)) = (step, range.get(2)) else {
+    return;
+  };
+  let point = if head == "NSum" {
+    // (The tail of an infinite sum is looked at first, unless all terms are
+    // the same.)
+    if is_infinite_upper(hi)
+      && crate::functions::polynomial_ast::contains_var(body, name)
+    {
+      step.mul_add(46661.0, start)
+    } else {
+      start
+    }
+  } else {
+    let last = if is_infinite_upper(hi) {
+      f64::INFINITY
+    } else {
+      match try_eval_to_f64(hi) {
+        Some(hi) => ((hi - start) / step).floor(),
+        None => return,
+      }
+    };
+    step.mul_add(last.min(14.0), start)
+  };
+  if point.fract() != 0.0 {
+    return;
+  }
+  let point = Expr::Integer(point as i128);
+  let term = substitute_variable(body, name, &point);
+  let symbolic = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1("N", term))
+  })
+  .is_ok_and(|v| {
+    !crate::functions::predicate_ast::is_numeric_q(&v)
+      && infinity_direction(&v).is_none()
+      && !matches!(&v, Expr::Identifier(s) if s == "Indeterminate")
+      && !matches!(&v, Expr::List(items)
+        if items.iter().all(crate::functions::predicate_ast::is_numeric_q))
+  });
+  if !symbolic {
+    return;
+  }
+  let text = if head == "NSum" {
+    "NSum::nsnum: Summand (or its derivative) {} is not numerical at point \
+     {} = {}."
+  } else {
+    "NProduct::npnum: Multiplicand {} is not numerical at point {} = {}."
+  };
+  let written = crate::evaluator::with_written_iterators;
+  let (body, var) = (written(body), written(var));
+  for _ in 0..4 {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      text,
+      &[&body, &var, &point],
+    ));
+  }
+}
+
 fn unit_step_iteration(args: &[Expr]) -> Option<Vec<Expr>> {
   let Expr::List(items) = &args[1] else {
     return None;
   };
-  let [Expr::Identifier(var), lo, hi, step] = items.as_slice() else {
+  let one = Expr::Integer(1);
+  let (Expr::Identifier(var), lo, hi, step) = (match items.as_slice() {
+    [var, lo, hi, step] => (var, lo, hi, step),
+    [var, lo, hi] => (var, lo, hi, &one),
+    _ => return None,
+  }) else {
     return None;
   };
-  if matches!(step, Expr::Integer(1)) {
+  if matches!(step, Expr::Integer(1))
+    && try_eval_to_f64(lo).is_none_or(|v| v.fract() == 0.0)
+  {
     return None;
   }
   let j = "NumericIterationStep$".to_string();
@@ -8730,11 +9796,75 @@ fn compiled_summand(
 const NSUM_MAX_TERMS: usize = 64_000;
 const NSUM_MAX_OUTER_TERMS: usize = 1_000;
 
+/// What `NSum` and `NProduct` say about a specification that is no list.
+fn not_an_iterator(name: &str, args: &[Expr]) -> Option<String> {
+  let specs = args.get(1..)?;
+  let (i, spec) = specs
+    .iter()
+    .take_while(|s| !crate::syntax::is_rule_expr(s))
+    .enumerate()
+    .find(|(_, s)| !matches!(s, Expr::List(_)))?;
+  if i == 0 {
+    return Some(crate::syntax::format_message_slots(
+      &format!(
+        "{name}::itfn: {{}} does not have the correct form for an iterator."
+      ),
+      &[spec],
+    ));
+  }
+  let bounded = matches!(&specs[0], Expr::List(items) if items.len() > 1
+    && items[1..].iter().all(crate::functions::predicate_ast::is_numeric_q));
+  (bounded && matches!(spec, Expr::Identifier(_) | Expr::FunctionCall { .. }))
+    .then(|| {
+      crate::syntax::format_message_slots(
+        &format!(
+          "{name}::nliter: Nonlist iterator {{}} at position {} does not \
+         evaluate to a real numeric value.",
+          i + 2
+        ),
+        &[spec],
+      )
+    })
+}
+
 pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(message) = not_an_iterator("NSum", args) {
+    crate::emit_message(&message);
+    return Ok(unevaluated("NSum", args));
+  }
+  // A call of a built-in function takes no values.
+  if let [_, Expr::List(spec), ..] = args
+    && let [var @ Expr::FunctionCall { name, .. }, _, _, ..] = &spec[..]
+    && crate::evaluator::pattern_matching::is_symbol_protected(name)
+    && !matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational")
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("NSum::write: Tag {name} in "),
+      var,
+      " is Protected.",
+    ));
+    return Ok(unevaluated("NSum", args));
+  }
+  let value = nsum_value(args)?;
+  // What cannot be found is given back as it was written.
+  if matches!(&value, Expr::FunctionCall { name, .. } if name == "NSum") {
+    report_symbolic_terms("NSum", args);
+    return Ok(unevaluated("NSum", args));
+  }
+  Ok(value)
+}
+
+fn nsum_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Machine underflow in the evaluated function is silent here.
   let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
     return Ok(unevaluated("NSum", args));
+  }
+  if let Some(from_one) = iteration_from_one(args) {
+    return nsum_ast(&from_one);
+  }
+  if let Some(result) = degenerate_iteration("NSum", args) {
+    return Ok(result);
   }
   if let Some(unit_step) = unit_step_iteration(args) {
     return nsum_ast(&unit_step);
@@ -8799,6 +9929,30 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       inner_options.push(a.clone());
     }
+  }
+  // Twice the number of terms is what the summation starts from.
+  if let Some(terms) = inner_options.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "NSumTerms") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  }) && let Some(shown) = match (terms, try_eval_to_f64(terms)) {
+    (_, Some(v)) if v < 0.0 => Some(Expr::Integer(2 * v.floor() as i128)),
+    (_, Some(_)) => None,
+    (Expr::Identifier(s), _) if s == "Automatic" || s == "Infinity" => None,
+    _ => Some(terms.clone()),
+  } {
+    for _ in 0..4 {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "NSum::par: Inappropriate parameter: NSumTerms -> ",
+        &shown,
+        ".",
+      ));
+    }
+    return Ok(unevaluated("NSum", args));
   }
   let Some(method) = nsum_method(&inner_options) else {
     return Ok(unevaluated("NSum", args));
@@ -9015,10 +10169,43 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// NProduct[f, {i, imin, imax}] - Numerical product
 pub fn nproduct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(message) = not_an_iterator("NProduct", args) {
+    crate::emit_message(&message);
+    return Ok(unevaluated("NProduct", args));
+  }
+  // A call of a built-in function takes no values.
+  if let [_, Expr::List(spec), ..] = args
+    && let [var @ Expr::FunctionCall { name, .. }, _, _, ..] = &spec[..]
+    && crate::evaluator::pattern_matching::is_symbol_protected(name)
+    && !matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational")
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("NProduct::write: Tag {name} in "),
+      var,
+      " is Protected.",
+    ));
+    return Ok(unevaluated("NProduct", args));
+  }
+  let value = nproduct_value(args)?;
+  // What cannot be found is given back as it was written.
+  if matches!(&value, Expr::FunctionCall { name, .. } if name == "NProduct") {
+    report_symbolic_terms("NProduct", args);
+    return Ok(unevaluated("NProduct", args));
+  }
+  Ok(value)
+}
+
+fn nproduct_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Machine underflow in the evaluated function is silent here.
   let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
     return Ok(unevaluated("NProduct", args));
+  }
+  if let Some(from_one) = iteration_from_one(args) {
+    return nproduct_ast(&from_one);
+  }
+  if let Some(result) = degenerate_iteration("NProduct", args) {
+    return Ok(result);
   }
   if let Some(unit_step) = unit_step_iteration(args) {
     return nproduct_ast(&unit_step);
@@ -10340,6 +11527,35 @@ pub fn fourier_sequence_transform_ast(
     return unevaluated_result();
   }
   let (a, b) = (a as i128, b as i128);
+  // Sqrt[Abs[b]/(2 Pi)^(1 - a)]
+  let scaled = |sum: Expr| {
+    if a == 1 && b.abs() == 1 {
+      return sum;
+    }
+    let scale = pow2(
+      times2(
+        Expr::Integer(b.abs()),
+        pow2(
+          times2(Expr::Integer(2), id_expr("Pi")),
+          Expr::Integer(a - 1),
+        ),
+      ),
+      make_rational(1, 2),
+    );
+    times2(scale, sum)
+  };
+  if let Some((place, value)) = symbolic_impulse(&args[0], var) {
+    let exponent = times(vec![
+      Expr::Integer(-b),
+      place,
+      id_expr("I"),
+      args[2].clone(),
+    ]);
+    return evaluate_expr_to_expr(&scaled(times2(
+      value,
+      pow2(id_expr("E"), exponent),
+    )));
+  }
 
   // Probe a window of integers: the support must lie well inside it.
   const RADIUS: i128 = 64;
@@ -10379,21 +11595,40 @@ pub fn fourier_sequence_transform_ast(
       &plus(terms),
     )?])?
   };
-  if a != 1 || b.abs() != 1 {
-    // Sqrt[Abs[b]/(2 Pi)^(1 - a)]
-    let scale = pow2(
-      times2(
-        Expr::Integer(b.abs()),
-        pow2(
-          times2(Expr::Integer(2), id_expr("Pi")),
-          Expr::Integer(a - 1),
-        ),
-      ),
-      make_rational(1, 2),
-    );
-    sum = times2(scale, sum);
-  }
+  sum = scaled(sum);
   evaluate_expr_to_expr(&sum)
+}
+
+/// The symbolic place of the only impulse of `f`, a product with
+/// `KroneckerDelta[c n - a]`, and the value of the other factors there.
+fn symbolic_impulse(f: &Expr, var: &str) -> Option<(Expr, Expr)> {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(f);
+  let (at, offset, slope) = factors.iter().enumerate().find_map(|(i, f)| {
+    let Expr::FunctionCall { name, args } = f else {
+      return None;
+    };
+    let [argument] = &args[..] else {
+      return None;
+    };
+    (name == "KroneckerDelta").then_some(())?;
+    let (slope, offset) =
+      crate::functions::symbolic_sums::linear(argument, var)?;
+    (matches!(slope, Expr::Integer(c) if c != 0)
+      && crate::evaluator::has_free_symbols(&offset)
+      && !crate::functions::predicate_ast::is_numeric_q(&offset))
+    .then_some((i, offset, slope))
+  })?;
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let place = eval(neg(div2(offset, slope)))?;
+  let rest: Vec<Expr> = factors
+    .iter()
+    .enumerate()
+    .filter(|(i, _)| *i != at)
+    .map(|(_, f)| crate::syntax::substitute_variable(f, var, &place))
+    .collect();
+  let value = eval(times(rest))?;
+  Some((place, value))
 }
 
 /// The defining expression of a window function at `x`, built symbolically
@@ -10471,7 +11706,20 @@ pub fn window_function_ast(
 
   if !is_real {
     return match window_expr(name, &args[0]) {
-      Some(e) => crate::evaluator::evaluate_expr_to_expr(&e),
+      Some(e) => {
+        let coefficients: Option<(&[i128], i128)> = match name {
+          "BlackmanWindow" => Some((&[21, 25, 4], 50)),
+          "ExactBlackmanWindow" => Some((&[3969, 4620, 715], 9304)),
+          _ => None,
+        };
+        let sum = crate::evaluator::evaluate_expr_to_expr(&e)?;
+        match coefficients {
+          Some((numerators, denominator)) => {
+            cosine_sum_over_denominator(numerators, denominator, &args[0])
+          }
+          None => Ok(sum),
+        }
+      }
       None => Ok(unevaluated(name, args)),
     };
   }
@@ -10552,10 +11800,14 @@ pub fn tukey_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let inexact = contains_real(x) || contains_real(&alpha);
 
+  // (The constant pieces are exact unless both arguments are not.)
+  let constant_inexact =
+    contains_real(x) && (args.len() == 1 || contains_real(&alpha));
+
   let ax = xf.abs();
   // Outside the window.
   if ax > 0.5 {
-    return Ok(if inexact {
+    return Ok(if constant_inexact {
       Expr::Real(0.0)
     } else {
       Expr::Integer(0)
@@ -10563,7 +11815,7 @@ pub fn tukey_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // Flat top.
   if ax <= (1.0 - af) / 2.0 {
-    return Ok(if inexact {
+    return Ok(if constant_inexact {
       Expr::Real(1.0)
     } else {
       Expr::Integer(1)
@@ -10610,6 +11862,10 @@ pub fn kaiser_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some(xf) = try_eval_to_f64(x) else {
     return Ok(unevaluated());
   };
+  // Without bound the parameter leaves nothing of the decay inside.
+  if is_infinite(&alpha) && xf.abs() != 0.5 {
+    return Ok(Expr::Integer(i128::from(xf.abs() < 0.5)));
+  }
   if try_eval_to_f64(&alpha).is_none() {
     return Ok(unevaluated());
   }
@@ -10635,6 +11891,12 @@ pub fn kaiser_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let numer = call("BesselI", vec![Expr::Integer(0), bessel_arg]);
   let denom = call("BesselI", vec![Expr::Integer(0), alpha]);
   crate::evaluator::evaluate_expr_to_expr(&div2(numer, denom))
+}
+
+/// Whether `e` is `Infinity` or `-Infinity`.
+fn is_infinite(e: &Expr) -> bool {
+  use crate::functions::calculus_ast::{is_infinity, is_negative_infinity};
+  is_infinity(e) || is_negative_infinity(e)
 }
 
 /// True if `e` contains an inexact (machine) number, so a window function
@@ -10713,10 +11975,18 @@ pub fn gaussian_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let x = &args[0];
   let sigma = args.get(1).cloned().unwrap_or_else(|| make_rational(3, 10));
+  if is_infinite(&sigma)
+    && let Some(xf) = try_eval_to_f64(x)
+  {
+    return Ok(Expr::Integer(i128::from(xf.abs() <= 0.5)));
+  }
   let (Some(xf), Some(sf)) = (try_eval_to_f64(x), try_eval_to_f64(&sigma))
   else {
     return Ok(unevaluated());
   };
+  if sf == 0.0 {
+    return Ok(unevaluated());
+  }
   let inexact = window_arg_inexact(x) || window_arg_inexact(&sigma);
   let ax = xf.abs();
   if ax > 0.5 {
@@ -10758,23 +12028,9 @@ pub fn bohman_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Integer(0)
     });
   }
-  if inexact {
-    let arg = 2.0 * std::f64::consts::PI * ax;
-    let v = (1.0 - 2.0 * ax) * arg.cos() + arg.sin() / std::f64::consts::PI;
-    return Ok(Expr::Real(v));
-  }
-  // Exact: (1 - 2 Abs[x]) Cos[2 Pi Abs[x]] + Sin[2 Pi Abs[x]] / Pi.
-  let abs_x = call1("Abs", x.clone());
-  let two_pi_absx = times(vec![Expr::Integer(2), id_expr("Pi"), abs_x.clone()]);
-  let one_minus_2ax = plus(vec![
-    Expr::Integer(1),
-    times(vec![Expr::Integer(-2), abs_x]),
-  ]);
-  let cos = call1("Cos", two_pi_absx.clone());
-  let sin = call1("Sin", two_pi_absx);
-  let term1 = times(vec![one_minus_2ax, cos]);
-  let term2 = div2(sin, id_expr("Pi"));
-  crate::evaluator::evaluate_expr_to_expr(&plus(vec![term1, term2]))
+  let exact =
+    crate::functions::window_expand::window_piecewise("BohmanWindow", args);
+  crate::evaluator::evaluate_expr_to_expr(&exact.unwrap_or_else(unevaluated))
 }
 
 /// BandpassFilter[data, {omega1, omega2}] or BandpassFilter[data, {omega1, omega2}, n]
@@ -10901,12 +12157,16 @@ pub fn bandpass_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Symbolic path: convolve symbolically
-  let result = convolve_edge_padded_symbolic(items, &kernel);
+  let result = convolve_edge_padded_symbolic(items, &kernel)?;
   Ok(Expr::List(result.into()))
 }
 
 /// Compute the bandpass FIR kernel of length n using windowed-sinc with exact Hamming window.
 fn bandpass_kernel(n: usize, omega1: f64, omega2: f64) -> Vec<f64> {
+  // No frequencies lie between the two.
+  if omega1 >= omega2 {
+    return vec![0.0; n];
+  }
   let mut kernel = Vec::with_capacity(n);
   for j in 0..n {
     let t = j as f64 - (n as f64 - 1.0) / 2.0;
@@ -10960,7 +12220,14 @@ pub fn convolve_edge_padded(data: &[f64], kernel: &[f64]) -> Vec<f64> {
 
 /// Symbolic convolution: for each output position, compute a symbolic sum of kernel[j] * data[idx].
 /// Uses edge-padding (repeat boundary values) like the numeric version.
-fn convolve_edge_padded_symbolic(data: &[Expr], kernel: &[f64]) -> Vec<Expr> {
+fn convolve_edge_padded_symbolic(
+  data: &[Expr],
+  kernel: &[f64],
+) -> Result<Vec<Expr>, InterpreterError> {
+  let data = data
+    .iter()
+    .map(|e| n_ast(std::slice::from_ref(e)))
+    .collect::<Result<Vec<_>, _>>()?;
   let n = kernel.len();
   let len = data.len();
   let left_pad = n / 2;
@@ -11001,7 +12268,7 @@ fn convolve_edge_padded_symbolic(data: &[Expr], kernel: &[f64]) -> Vec<Expr> {
       Err(_) => result.push(expr),
     }
   }
-  result
+  Ok(result)
 }
 
 /// LowpassFilter[data, omega_c] or LowpassFilter[data, omega_c, n]
@@ -11107,11 +12374,12 @@ pub fn lowpass_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let order = explicit_order.unwrap_or(items.len());
 
   let data: Vec<f64> = items.iter().filter_map(try_eval_to_f64).collect();
-  if data.len() != items.len() {
-    return Ok(unevaluated("LowpassFilter", args));
-  }
-
   let kernel = lowpass_kernel(order, wc);
+  if data.len() != items.len() {
+    return Ok(Expr::List(
+      convolve_edge_padded_symbolic(items, &kernel)?.into(),
+    ));
+  }
   let result = convolve_edge_padded(&data, &kernel);
 
   Ok(Expr::List(result.into_iter().map(Expr::Real).collect()))
@@ -11294,6 +12562,10 @@ pub fn bandstop_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let Some(o2) = try_eval_to_f64(&freqs[1]) else {
         return Ok(unevaluated("BandstopFilter", args));
       };
+      // An empty band stops nothing.
+      if o1 > o2 {
+        return n_ast(&args[..1]);
+      }
       (o1, o2)
     }
     _ => {
@@ -11665,6 +12937,24 @@ fn kth_of_ordered_roots(
         .then(a.1.partial_cmp(&b.1).unwrap_or(Ordering::Equal)),
     }
   });
+  // Of the roots with one real part, conjugates stand next to each other and
+  // those further from the real axis come first.
+  let mut start = roots.partition_point(|r| root_is_real(r.0, r.1));
+  while start < roots.len() {
+    let re = roots[start].0;
+    let run = roots[start..]
+      .iter()
+      .take_while(|r| (r.0 - re).abs() <= 1e-12 * (1.0 + r.0.hypot(r.1)))
+      .count();
+    let same = &mut roots[start..start + run];
+    if run > 2 && run % 2 == 0 {
+      same.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+      for pair in same.chunks_mut(2) {
+        pair.sort_by(|a, b| a.1.total_cmp(&b.1));
+      }
+    }
+    start += run;
+  }
   let (re, im) = roots[(k - 1) as usize];
   Some((re, im, root_is_real(re, im)))
 }
@@ -12869,7 +14159,33 @@ pub fn cosine_sum_window_ast(
       }
     })
     .collect();
-  crate::evaluator::evaluate_expr_to_expr(&plus(terms))
+  drop(terms);
+  cosine_sum_over_denominator(numerators, denom, &args[0])
+}
+
+/// The value of `Σ nₖ Cos[2 Pi k x]/d` with the denominator kept outside.
+fn cosine_sum_over_denominator(
+  numerators: &[i128],
+  denominator: i128,
+  x: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let terms = numerators
+    .iter()
+    .enumerate()
+    .map(|(k, &n)| {
+      times2(
+        Expr::Integer(n),
+        call1(
+          "Cos",
+          times(vec![Expr::Integer(2 * k as i128), id_expr("Pi"), x.clone()]),
+        ),
+      )
+    })
+    .collect();
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    plus(terms),
+    Expr::Integer(denominator),
+  ))
 }
 
 /// ListZTransform[{a0, a1, …}, z] — the finite Z transform
@@ -12888,6 +14204,17 @@ pub fn list_z_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   if items.is_empty() {
     return Ok(Expr::List(vec![].into()));
+  }
+  // A number may take the place of the variable, no other expression.
+  if !matches!(&args[1], Expr::Identifier(_))
+    && !crate::functions::predicate_ast::is_numeric_q(&args[1])
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ListZTransform::ivar: ",
+      &args[1],
+      " is not a valid variable.",
+    ));
+    return uneval();
   }
   let shift: i128 = match args.get(2) {
     None => 0,
@@ -13253,6 +14580,16 @@ fn bigfloat_complex_precision(z: &Expr) -> Option<f64> {
   let magnitude = x.hypot(y);
   if magnitude == 0.0 || !magnitude.is_finite() {
     return None;
+  }
+  // Two nonzero parts of one precision `p` have the errors `|x| 10^-p` and
+  // `|y| 10^-p`, so the ratio is exactly `10^p`. Going through the
+  // logarithms would round some values to `19.999999999999996`.
+  if let (Expr::BigFloat(_, p), Expr::BigFloat(_, q)) = (&re, &im)
+    && p == q
+    && x != 0.0
+    && y != 0.0
+  {
+    return Some(*p);
   }
   let accuracies: Vec<f64> = [part_accuracy(&re), part_accuracy(&im)]
     .into_iter()

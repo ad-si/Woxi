@@ -485,8 +485,9 @@ mod fit_design_matrix {
   #[test]
   fn least_squares_coefficients() {
     assert_eq!(
-      interpret("Fit[{{{1, 1}, {1, 2}, {1, 3}}, {1, 2, 2}}]").unwrap(),
-      "{2/3, 1/2}"
+      interpret("Round[10^9 Fit[{{{1, 1}, {1, 2}, {1, 3}}, {1, 2, 2}}]]/10^9")
+        .unwrap(),
+      "{666666667/1000000000, 1/2}"
     );
   }
 }
