@@ -70,10 +70,16 @@ fn exprs_equal_simple(a: &Expr, b: &Expr) -> bool {
 /// `J` and `I` vanish or have a pole by the sign of the order, `Y` and `K`
 /// always have one.
 fn half_order_at_zero(kind: char, order: &Expr, z: &Expr) -> Option<Expr> {
-  if !matches!(z, Expr::Integer(0)) || matches!(order, Expr::Integer(_)) {
-    return None;
-  }
-  if !crate::functions::math_ast::is_concrete_number(order) {
+  // (An irrational order such as `Pi` waits for a machine zero.)
+  let machine = matches!(z, Expr::Real(r) if *r == 0.0);
+  let usable = if machine {
+    crate::functions::predicate_ast::is_numeric_q(order)
+      && !crate::syntax::contains_inexact(order)
+  } else {
+    matches!(z, Expr::Integer(0))
+      && crate::functions::math_ast::is_concrete_number(order)
+  };
+  if !usable || matches!(order, Expr::Integer(_)) {
     return None;
   }
   let order = try_eval_to_f64(order)?;
@@ -81,7 +87,11 @@ fn half_order_at_zero(kind: char, order: &Expr, z: &Expr) -> Option<Expr> {
     return None;
   }
   Some(if matches!(kind, 'J' | 'I') && order > 0.0 {
-    Expr::Integer(0)
+    if machine {
+      Expr::Real(0.0)
+    } else {
+      Expr::Integer(0)
+    }
   } else {
     id_expr("ComplexInfinity")
   })
@@ -147,7 +157,7 @@ pub fn bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some((n_num, n_den)) = expr_to_rational(n_expr)
     && n_den == 2
     && (n_num.unsigned_abs() <= 51)
-    && try_eval_to_f64(z_expr).is_none()
+    && !crate::functions::predicate_ast::is_numeric_q(z_expr)
     && let Some(result) = half_int_bessel_j(n_num, z_expr)?
   {
     return Ok(result);
@@ -363,6 +373,14 @@ pub fn bessel_j_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "BesselJZero expects 2 or 3 arguments".into(),
     ));
   }
+  // Orders n and -n share their zeros.
+  if let Expr::Integer(n) = &args[0]
+    && *n < 0
+  {
+    let mut positive = args.to_vec();
+    positive[0] = Expr::Integer(-n);
+    return bessel_j_zero_ast(&positive);
+  }
 
   // Extract numeric values, accepting Integer / Real / BigFloat (so that
   // N[BesselJZero[n, k], precision] flows through after N propagates the
@@ -420,6 +438,14 @@ pub fn bessel_y_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "BesselYZero expects exactly 2 arguments".into(),
     ));
+  }
+  // Orders n and -n share their zeros.
+  if let Expr::Integer(n) = &args[0]
+    && *n < 0
+  {
+    let mut positive = args.to_vec();
+    positive[0] = Expr::Integer(-n);
+    return bessel_y_zero_ast(&positive);
   }
   // Same Integer/Real/BigFloat extraction as bessel_j_zero_ast so that
   // N[BesselYZero[n, k], precision] flows through to the numeric path.
@@ -754,7 +780,7 @@ pub fn bessel_i_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some((n_num, n_den)) = expr_to_rational(n_expr)
     && n_den == 2
     && (n_num.unsigned_abs() <= 51)
-    && try_eval_to_f64(z_expr).is_none()
+    && !crate::functions::predicate_ast::is_numeric_q(z_expr)
     && let Some(result) = half_int_bessel_i(n_num, z_expr)?
   {
     return Ok(result);
@@ -844,7 +870,7 @@ pub fn bessel_k_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some((n_num, n_den)) = expr_to_rational(n_expr)
     && n_den == 2
     && (n_num.unsigned_abs() <= 51)
-    && try_eval_to_f64(z_expr).is_none()
+    && !crate::functions::predicate_ast::is_numeric_q(z_expr)
     && let Some(result) = half_int_bessel_k(n_num, z_expr)?
   {
     return Ok(result);
@@ -1007,7 +1033,7 @@ pub fn bessel_y_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && n_den == 2
     && (n_num.unsigned_abs() <= 51)
     && (-n_num) % 2 != 0
-    && try_eval_to_f64(z_expr).is_none()
+    && !crate::functions::predicate_ast::is_numeric_q(z_expr)
   {
     let k = (n_num - 1).div_euclid(2);
     let sign: i128 = if k.rem_euclid(2) == 0 { -1 } else { 1 };
@@ -1251,7 +1277,11 @@ fn spherical_from_cylindrical(
   {
     return Ok(None);
   }
-  let value = crate::evaluator::evaluate_expr_to_expr(&times2(
+  // Sqrt[Pi/2]/Sqrt[z]: on the branch cut the sign differs from that of
+  // Sqrt[Pi/(2z)].
+  let on_cut = try_eval_to_f64(z).is_some_and(|z| z < 0.0);
+  let value = crate::evaluator::evaluate_expr_to_expr(&times(vec![
+    Expr::Integer(if on_cut { -1 } else { 1 }),
     call1(
       "Sqrt",
       div2(const_expr("Pi"), times2(Expr::Integer(2), z.clone())),
@@ -1260,7 +1290,7 @@ fn spherical_from_cylindrical(
       bessel,
       vec![plus2(n.clone(), make_rational(1, 2)), z.clone()],
     ),
-  ))?;
+  ]))?;
   Ok(
     try_extract_complex_float(&value)
       .filter(|(re, im)| re.is_finite() && im.is_finite())
@@ -1291,6 +1321,10 @@ pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else if n > 0 {
       return Ok(Expr::Integer(0));
     }
+  }
+
+  if let Some(value) = spherical_reflection("SphericalBesselJ", args) {
+    return value;
   }
 
   // For numeric evaluation, compute Sqrt[Pi/(2z)] * BesselJ[n + 1/2, z]
@@ -1379,7 +1413,10 @@ pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(result));
   }
 
-  if has_real && let (Some(n_val), Some(z_val)) = (n_f64, z_f64) {
+  if has_real
+    && let (Some(n_val), Some(z_val)) = (n_f64, z_f64)
+    && z_val > 0.0
+  {
     let bessel_result = crate::evaluator::evaluate_expr_to_expr(&call(
       "BesselJ",
       vec![Expr::Real(n_val + 0.5), Expr::Real(z_val)],
@@ -1417,6 +1454,37 @@ fn is_complex_argument(e: &Expr) -> bool {
 }
 
 /// Helper to build a Hankel-type function from two Bessel-type results
+/// A spherical Bessel function of an integer order at an argument with a
+/// minus sign: `j[n, -z] = (-1)^n j[n, z]`, `y[n, -z] = -(-1)^n y[n, z]` and
+/// `h1[n, -z] = (-1)^n h2[n, z]`. `None` for anything else.
+fn spherical_reflection(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let [Expr::Integer(n), z] = args else {
+    return None;
+  };
+  if contains_inexact_real(z) {
+    return None;
+  }
+  let positive = strip_negation(z)?;
+  let (reflected, odd) = match name {
+    "SphericalBesselJ" => (name, false),
+    "SphericalBesselY" => (name, true),
+    "SphericalHankelH1" => ("SphericalHankelH2", false),
+    "SphericalHankelH2" => ("SphericalHankelH1", false),
+    _ => return None,
+  };
+  let value = call(reflected, vec![args[0].clone(), positive]);
+  Some(crate::evaluator::evaluate_expr_to_expr(
+    &if (n % 2 != 0) == odd {
+      value
+    } else {
+      neg(value)
+    },
+  ))
+}
+
 fn build_hankel(
   name: &str,
   j_name: &str,
@@ -1449,6 +1517,9 @@ fn build_hankel(
       times(vec![Expr::Integer(-1), reflected])
     };
     return crate::evaluator::evaluate_expr_to_expr(&value);
+  }
+  if let Some(value) = spherical_reflection(name, args) {
+    return value;
   }
   // Only an inexact argument evaluates: `HankelH1[1, 2]` stays as it is.
   if !args.iter().any(contains_inexact_real) {
@@ -1511,6 +1582,15 @@ pub fn spherical_bessel_y_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let z_expr = &args[1];
   if matches!(z_expr, Expr::Integer(0)) {
     return Ok(id_expr("ComplexInfinity"));
+  }
+  if let Some(value) = spherical_reflection("SphericalBesselY", args) {
+    return value;
+  }
+  // (Orders this large leave every range.)
+  if args.iter().any(contains_inexact_real)
+    && try_eval_to_f64(n_expr).is_some_and(|n| n.abs() > 1e15)
+  {
+    return Ok(unevaluated("SphericalBesselY", args));
   }
 
   let has_real =
