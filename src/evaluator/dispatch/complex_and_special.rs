@@ -4505,6 +4505,61 @@ pub fn has_format_rules() -> bool {
 /// rules so subexpressions surface in their formatted shape. Used by
 /// `MakeBoxes[OutputForm[expr], …]` so the printed text matches what
 /// the OutputForm renderer would show after Format substitution.
+/// `expr` with each part shown in `target_form` by a user `Format[…]`
+/// definition replaced by what that definition makes of it. Unlike
+/// [`apply_format_recursively`], an expression is formatted before its
+/// parts, as the FrontEnd does: a rule sees the parts as they are, and what
+/// it makes of them is formatted in turn.
+pub fn apply_format_top_down(expr: &Expr, target_form: &str) -> Expr {
+  format_top_down(expr, target_form, 0)
+}
+
+fn format_top_down(expr: &Expr, target_form: &str, depth: usize) -> Expr {
+  // A rule whose result keeps matching it (`Format[f[x_]] := f[x + 1]`)
+  // would never finish.
+  const MAX_DEPTH: usize = 256;
+  if depth > MAX_DEPTH {
+    return expr.clone();
+  }
+  if let Some(Ok(formatted)) = lookup_format_rule(expr, Some(target_form))
+    && !crate::evaluator::pattern_matching::expr_equal(&formatted, expr)
+  {
+    return format_top_down(&formatted, target_form, depth + 1);
+  }
+  let part = |e: &Expr| format_top_down(e, target_form, depth + 1);
+  match expr {
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(part).collect(),
+    },
+    Expr::List(items) => Expr::List(items.iter().map(part).collect()),
+    Expr::BinaryOp { op, left, right } => binop(*op, part(left), part(right)),
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(part(operand)),
+    },
+    Expr::CurriedCall { func, args } => Expr::CurriedCall {
+      func: Box::new(part(func)),
+      args: args.iter().map(part).collect(),
+    },
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => Expr::Rule {
+      pattern: Box::new(part(pattern)),
+      replacement: Box::new(part(replacement)),
+    },
+    Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => Expr::RuleDelayed {
+      pattern: Box::new(part(pattern)),
+      replacement: Box::new(part(replacement)),
+    },
+    _ => expr.clone(),
+  }
+}
+
 pub fn apply_format_recursively(expr: &Expr, target_form: &str) -> Expr {
   let recursed = match expr {
     Expr::FunctionCall { name, args } => Expr::FunctionCall {
