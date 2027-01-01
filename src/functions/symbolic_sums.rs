@@ -38,6 +38,9 @@ pub(super) fn eval(e: &Expr) -> Option<Expr> {
 }
 
 pub(super) fn by(head: &str, e: Expr) -> Option<Expr> {
+  if head == "Factor" {
+    return crate::functions::polynomial_ast::factored(&e).ok();
+  }
   eval(&call1(head, e))
 }
 
@@ -62,7 +65,7 @@ fn is_infinite(e: &Expr) -> bool {
 }
 
 /// The base and exponent of a power, a quotient `1/b` included.
-pub(super) fn as_power(e: &Expr) -> Option<(Expr, Expr)> {
+pub(crate) fn as_power(e: &Expr) -> Option<(Expr, Expr)> {
   match e {
     Expr::BinaryOp {
       op: BinaryOperator::Power,
@@ -80,7 +83,7 @@ pub(super) fn as_power(e: &Expr) -> Option<(Expr, Expr)> {
 }
 
 /// `(a, b)` for `e == a var + b`.
-pub(super) fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
+pub(crate) fn linear(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
   let coefficients = polynomial(e, var)?;
   match coefficients.as_slice() {
     [b, a] => Some((a.clone(), b.clone())),
@@ -310,6 +313,38 @@ impl Range<'_> {
       }
       Some((1, s)) if s > 1 => {
         let top = eval(&minus2(self.above(), m.clone()))?;
+        // A constant that shares a factor with the base stands apart from
+        // the powers: `4/2^k` from 1 on adds up to `4*(1 - 2^(-n))`.
+        let factors =
+          crate::functions::polynomial_ast::collect_multiplicative_factors(c);
+        if let Some(start) = self.min_int().filter(|m| *m >= 0)
+          && let Some(number) = factors.iter().find_map(|f| match f {
+            Expr::Integer(k) if *k > 1 => Some(*k),
+            _ => None,
+          })
+          && crate::functions::gcd_i128(number, s) > 1
+          && !crate::functions::polynomial_ast::collect_additive_terms(n)
+            .iter()
+            .any(|t| matches!(t, Expr::Integer(_)))
+        {
+          if start < 2 {
+            let first = if start == 0 { s } else { 1 };
+            return scaled(times2(
+              plus2(int(first), neg(pow(int(s), neg(n.clone())))),
+              ratio(1, s - 1),
+            ));
+          }
+          if let Some(shift) =
+            u32::try_from(start - 1).ok().and_then(|k| s.checked_pow(k))
+          {
+            return eval(&times(vec![
+              eval(&times2(c.clone(), ratio(1, shift)))?,
+              ratio(1, s - 1),
+              pow(int(s), neg(n.clone())),
+              plus2(int(-shift), pow(int(s), n.clone())),
+            ]));
+          }
+        }
         return scaled(times(vec![
           plus2(int(-1), pow(int(s), top)),
           ratio(1, s - 1),
@@ -363,6 +398,29 @@ impl Range<'_> {
       let before = eval(&minus2(m.clone(), int(1)))?;
       let bracket = eval(&plus2(neg(raise(before)), raise(n.clone())))?;
       return eval(&times(vec![lead, bracket, below]));
+    }
+    // From a negative start, the powers alone go over the lowest of them and
+    // the others split off what comes before zero.
+    if let Some(first) = self.min_int().filter(|m| (-8..0).contains(m)) {
+      if is_int(c, 1) {
+        let top = eval(&plus2(self.above(), int(-first)))?;
+        return eval(&times(vec![
+          plus2(int(-1), raise(top)),
+          below,
+          raise(int(first)),
+        ]));
+      }
+      if expr_to_rational(c).is_none() {
+        let before = (first..0)
+          .map(|j| eval(&times2(c.clone(), raise(int(j)))))
+          .collect::<Option<Vec<_>>>()?;
+        let rest = eval(&times(vec![
+          c.clone(),
+          plus2(int(-1), raise(eval(&self.above())?)),
+          below,
+        ]))?;
+        return eval(&plus2(plus(before), rest));
+      }
     }
     let bracket =
       eval(&plus2(neg(raise(m.clone())), raise(eval(&self.above())?)))?;
@@ -1040,6 +1098,85 @@ pub fn finite_sum(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
     return None;
   }
   localized(f, var, |f, var| eval(&Range { var, min, max }.whole(f)?))
+    .or_else(|| quadratic_reciprocal_sum(f, var, min, max))
+}
+
+/// `Σ c/(a k^2 + b k + d)` and `Σ c k/(a k^2 + d)` over two real irrational
+/// places: the difference or sum of their digamma functions.
+fn quadratic_reciprocal_sum(
+  f: &Expr,
+  var: &str,
+  min: &Expr,
+  max: &Expr,
+) -> Option<Expr> {
+  let QuadraticPlaces { scale, at, sign } = QuadraticPlaces::of(f, var)?;
+  let (c, d) = scale;
+  let direction = if c == 1 { 1 } else { -1 };
+  let above = plus2(max.clone(), int(1));
+  let sum = plus(vec![
+    times2(int(-direction), at(min, 1)),
+    times2(int(-direction * sign), at(min, -1)),
+    times2(int(direction), at(&above, 1)),
+    times2(int(direction * sign), at(&above, -1)),
+  ]);
+  eval(&times2(ratio(direction * c, d), sum))
+}
+
+/// `f = scale (1/(k - r₊) + sign/(k - r₋))`, each fraction with the weight
+/// that `at` gives its digamma function.
+struct QuadraticPlaces {
+  scale: (i128, i128),
+  at: Box<dyn Fn(&Expr, i128) -> Expr>,
+  sign: i128,
+}
+
+impl QuadraticPlaces {
+  fn of(f: &Expr, var: &str) -> Option<Self> {
+    let whole = by("Together", f.clone())?;
+    let numerator = polynomial(&by("Numerator", whole.clone())?, var)?;
+    let coefficients = polynomial(&by("Denominator", whole)?, var)?;
+    let [d, b, a] = coefficients.as_slice() else {
+      return None;
+    };
+    let (a, b, d) = (as_int(a)?, as_int(b)?, as_int(d)?);
+    let discriminant = b
+      .checked_mul(b)?
+      .checked_sub(4_i128.checked_mul(a)?.checked_mul(d)?)?;
+    if discriminant <= 0 || a <= 0 {
+      return None;
+    }
+    let (outside, inside) =
+      crate::functions::math_ast::extract_square_factor_i128(discriminant);
+    if inside == 1 {
+      return None;
+    }
+    let root = move || call1("Sqrt", int(inside));
+    let (c, linear) = match numerator.as_slice() {
+      [c] => (as_int(c)?, false),
+      [zero, c] if is_int(zero, 0) && b == 0 => (as_int(c)?, true),
+      _ => return None,
+    };
+    // `r± = (-b ± √D)/(2a)`
+    let at = move |from: &Expr, side: i128| {
+      let place = plus(vec![
+        from.clone(),
+        ratio(b, 2 * a),
+        times2(ratio(-side * outside, 2 * a), root()),
+      ]);
+      let psi = call("PolyGamma", vec![int(0), place]);
+      if linear { psi } else { times2(root(), psi) }
+    };
+    let over = if linear {
+      2 * a
+    } else {
+      outside.checked_mul(inside)?
+    };
+    Some(Self {
+      scale: (c, over),
+      at: Box::new(at),
+      sign: if linear { 1 } else { -1 },
+    })
+  }
 }
 
 /// [`finite_sum`] term by term.
@@ -1076,6 +1213,13 @@ pub fn indefinite_sum(f: &Expr, var: &str) -> Option<Expr> {
         .or_else(|| range.sinusoidal_antidifference(f))
         .or_else(|| range.rational_antidifference(f))
         .or_else(|| range.factorial_antidifference(f))
+        .or_else(|| range.polygamma_antidifference(f))
+        .or_else(|| {
+          let QuadraticPlaces { scale, at, sign } =
+            QuadraticPlaces::of(f, var)?;
+          let sum = plus2(at(&k, 1), times2(int(sign), at(&k, -1)));
+          eval(&times2(ratio(scale.0, scale.1), sum))
+        })
     };
     let sum = whole(&f).or_else(|| {
       let expanded = by("Expand", f.clone())?;
@@ -1212,6 +1356,97 @@ impl Range<'_> {
     eval(&plus(psi))
   }
 
+  /// `Σ p(k) ψ^(m)(k)` for a polynomial `p`, by parts: with
+  /// `S(k) = p(1) + ... + p(k-1)` it is
+  /// `S(k) ψ^(m)(k) - (-1)^m m! Σ S(k+1)/k^(m+1)`. `HarmonicNumber[k]` goes
+  /// the same way.
+  fn polygamma_antidifference(&self, f: &Expr) -> Option<Expr> {
+    let var = self.var;
+    let k = || id_expr(var);
+    let is_index = |e: &Expr| matches!(e, Expr::Identifier(v) if v == var);
+    let mut order = None;
+    let mut weight = Vec::new();
+    for factor in collect_multiplicative_factors(f) {
+      match &factor {
+        Expr::FunctionCall { name, args }
+          if name == "PolyGamma" && order.is_none() =>
+        {
+          order = match &args[..] {
+            [Expr::Integer(m @ 0..=20), at] if is_index(at) => Some(*m),
+            _ => return None,
+          };
+        }
+        Expr::FunctionCall { name, args }
+          if name == "HarmonicNumber"
+            && order.is_none()
+            && args.len() == 1
+            && is_index(&args[0]) =>
+        {
+          order = Some(-1);
+        }
+        _ => weight.push(factor),
+      }
+    }
+    let order = order?;
+    let weight = eval(&times(weight))?;
+    if contains_inexact_real(&weight) {
+      return None;
+    }
+    if order < 0 {
+      // Σ H(k) = k H(k) - k
+      return is_constant_wrt(&weight, var).then(|| {
+        let value = times2(k(), call1("HarmonicNumber", k()));
+        eval(&plus2(
+          neg(times2(weight.clone(), k())),
+          times2(weight.clone(), value),
+        ))
+      })?;
+    }
+    let antidifference = self.polynomial_antidifference(&weight)?;
+    // S has S(1) = 0.
+    let start =
+      eval(&substitute_index_variable(&antidifference, var, &int(1)))?;
+    let shifted =
+      substitute_index_variable(&antidifference, var, &plus2(k(), int(1)));
+    let next = polynomial(&by("Expand", minus2(shifted, start.clone()))?, var)?;
+    let factorial: i128 = (1..=order).product();
+    let scale = if order % 2 == 0 {
+      -factorial
+    } else {
+      factorial
+    };
+    let psi = |m: i128| call("PolyGamma", vec![int(m), k()]);
+    let mut powers = Vec::new();
+    let mut terms = Vec::new();
+    for (i, c) in next.iter().enumerate() {
+      if is_int(c, 0) {
+        continue;
+      }
+      let exponent = i as i128 - order - 1;
+      if exponent >= 0 {
+        powers.push(times2(c.clone(), pow(k(), int(exponent))));
+      } else {
+        // Σ 1/k^r = (-1)^(r-1)/(r-1)! ψ^(r-1)(k)
+        let r = -exponent;
+        let denominator: i128 = (1..r).product();
+        let sign = if r % 2 == 1 { 1 } else { -1 };
+        terms.push(times(vec![
+          ratio(scale * sign, denominator),
+          c.clone(),
+          psi(r - 1),
+        ]));
+      }
+    }
+    if !powers.is_empty() {
+      let sum = self.polynomial_antidifference(&eval(&plus(powers))?)?;
+      terms.push(by("Factor", eval(&times2(int(scale), sum))?)?);
+    }
+    // The constant of S stands on its own.
+    terms.push(times2(neg(start), psi(order)));
+    terms.push(times2(antidifference, psi(order)));
+    eval(&plus(terms))
+  }
+
   fn factorial_antidifference(&self, f: &Expr) -> Option<Expr> {
     let (constants, antidifference) = self.factorial_parts(f)?;
     eval(&times2(constants, antidifference))
@@ -1262,6 +1497,40 @@ pub fn infinite_sum(f: &Expr, var: &str, min: &Expr) -> Option<Expr> {
       })
       .or_else(|| digamma_sum(f, var, as_int(min)?))
       .or_else(|| super::infinite_sums::infinite_sum(f, var, as_int(min)?))
+      .or_else(|| {
+        super::generating_sums::generating_sum(
+          f,
+          var,
+          as_int(min)?,
+          super::generating_sums::Waves::Exponential,
+        )
+      })
+  })
+}
+
+/// `Sum[f, {var, 0, Infinity}]` as the generating functions write it.
+pub(crate) fn power_series_sum(f: &Expr, var: &str) -> Option<Expr> {
+  if contains_inexact_real(f) {
+    return None;
+  }
+  localized(f, var, |f, var| {
+    super::generating_sums::generating_sum(
+      f,
+      var,
+      0,
+      super::generating_sums::Waves::Real,
+    )
+  })
+}
+
+/// `DirichletTransform[f, var, s]`
+pub(crate) fn dirichlet_transform(
+  f: &Expr,
+  var: &str,
+  s: &Expr,
+) -> Option<Expr> {
+  localized(f, var, |f, var| {
+    super::generating_sums::dirichlet_transform(f, var, s)
   })
 }
 
@@ -1310,7 +1579,10 @@ fn square_pole_sum(f: &Expr, var: &str, min: &Expr) -> Option<Expr> {
   } else {
     square.clone()
   };
-  let q = by("PowerExpand", crate::functions::math_ast::make_sqrt(size))?;
+  let q = by(
+    "PowerExpand$Inner",
+    crate::functions::math_ast::make_sqrt(size),
+  )?;
   // A pole at an integer.
   if negative && expr_to_rational(&q).is_some_and(|(_, d)| d == 1) {
     return None;
@@ -1381,7 +1653,7 @@ fn digamma_sum(f: &Expr, var: &str, min: i128) -> Option<Expr> {
 
 /// `PolyGamma[0, p/q]` for `p/q > 0`, by Gauss' digamma theorem where the
 /// sines and cosines are square roots.
-pub(super) fn digamma_at(p: i128, q: i128) -> Option<Expr> {
+pub(crate) fn digamma_at(p: i128, q: i128) -> Option<Expr> {
   if p <= 0 {
     return None;
   }
@@ -1485,12 +1757,58 @@ fn power_product(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
   if crate::functions::math_ast::expr_contains_head(&sum, "Sum") {
     return None;
   }
+  let sum = if try_eval_to_f64(min).is_some() {
+    sum
+  } else {
+    by("Together", by("Expand", sum)?)?
+  };
   eval(&pow(base, sum))
+}
+
+/// `Product[c (a k + b)^p, {k, m, n}]` from a symbolic `m`.
+fn monomial_product(
+  f: &Expr,
+  var: &str,
+  min: &Expr,
+  max: &Expr,
+) -> Option<Expr> {
+  if try_eval_to_f64(min).is_some() {
+    return None;
+  }
+  let count = eval(&minus2(plus2(int(1), max.clone()), min.clone()))?;
+  let mut scale = Vec::new();
+  let mut parts = Vec::new();
+  for factor in collect_multiplicative_factors(f) {
+    if is_constant_wrt(&factor, var) {
+      scale.push(factor);
+      continue;
+    }
+    let (base, e) = as_power(&factor).unwrap_or((factor.clone(), int(1)));
+    let e = int(as_int(&e)?);
+    let (a, b) = linear(&base, var)?;
+    let first = eval(&plus2(min.clone(), eval(&div2(b, a.clone()))?))?;
+    scale.push(pow(a, e.clone()));
+    parts.push(pow(call("Pochhammer", vec![first, count.clone()]), e));
+  }
+  if parts.is_empty() {
+    return None;
+  }
+  let scale = eval(&times(scale))?;
+  if is_int(&scale, -1) {
+    let exponent = eval(&minus2(count, int(1)))?;
+    parts.push(pow(scale, exponent));
+    return eval(&neg(eval(&times(parts))?));
+  }
+  parts.push(pow(scale, count));
+  eval(&times(parts))
 }
 
 /// A rational function with linear factors, as a quotient of `Gamma`s.
 fn gamma_product(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
   let infinite = crate::functions::calculus_ast::is_infinity(max);
+  if !infinite && as_int(min).is_none() {
+    return monomial_product(f, var, min, max);
+  }
   let mut min = as_int(min)?;
   let factored = by("Factor", by("Together", f.clone())?)?;
   let mut scale = Vec::new();
@@ -1516,7 +1834,10 @@ fn gamma_product(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
       return None;
     }
     let square = eval(&div2(b.clone(), a.clone()))?;
-    let q = by("PowerExpand", crate::functions::math_ast::make_sqrt(square))?;
+    let q = by(
+      "PowerExpand$Inner",
+      crate::functions::math_ast::make_sqrt(square),
+    )?;
     let q = eval(&times2(q, id_expr("I")))?;
     scale.push(pow(a.clone(), int(e)));
     roots.push((eval(&neg(q.clone()))?, e));
@@ -1552,10 +1873,13 @@ fn gamma_product(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
     } else if any_symbolic && is_int(&first, 1) {
       call1("Factorial", count.clone())
     } else {
-      div2(
-        call1("Gamma", plus2(first.clone(), count.clone())),
-        call1("Gamma", first),
-      )
+      // The index alone below the fraction line leaves a factorial.
+      let top = if *e < 0 && roots.len() == 1 && is_int(shift, 0) {
+        call1("Factorial", max.clone())
+      } else {
+        call1("Gamma", plus2(first.clone(), count.clone()))
+      };
+      div2(top, call1("Gamma", first))
     };
     eval(&pow(part, int(*e)))
   });

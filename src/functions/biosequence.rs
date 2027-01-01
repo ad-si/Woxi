@@ -322,6 +322,10 @@ fn construct(args: &[Expr]) -> Option<Expr> {
       (kind.to_string(), &args[0])
     }
     [Expr::String(kind), body] if known_type(kind) => (kind.clone(), body),
+    // (What `Rest` leaves of a canonical one.)
+    [Expr::String(_), Expr::List(extra)] if extra.is_empty() => {
+      return construct(&args[..1]);
+    }
     _ => return None,
   };
   let linear = kind.strip_prefix("Circular").unwrap_or(&kind);

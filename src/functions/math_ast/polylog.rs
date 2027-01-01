@@ -140,6 +140,11 @@ fn polylog_integer_s(
     return polylog_negative_s((-s) as usize, z_expr);
   }
 
+  if crate::functions::calculus_ast::is_infinity(z_expr)
+    || crate::functions::calculus_ast::is_negative_infinity(z_expr)
+  {
+    return Ok(neg(Expr::Identifier("Infinity".to_string())));
+  }
   // s >= 2: special values at z = 0, 1, -1, 1/2
   match z_expr {
     Expr::Integer(0) => return Ok(Expr::Integer(0)),

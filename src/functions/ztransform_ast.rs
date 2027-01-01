@@ -17,15 +17,59 @@ use crate::functions::calculus_ast::is_constant_wrt;
 use crate::functions::math_ast::{gcd_i128, rat_reduce};
 
 pub fn z_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A number is no index, and a string is one that nothing depends on.
+  match args {
+    [_, Expr::Identifier(unit), _] if unit == "I" => {
+      return Ok(unevaluated("ZTransform", args));
+    }
+    [f, Expr::String(_), point] => {
+      let index = id_expr("System`Private`n");
+      return z_transform_ast(&[f.clone(), index, point.clone()]);
+    }
+    _ => {}
+  }
+  // At anything but a symbol of its own, the transform is the one at a
+  // symbol with the point put in its place.
+  if let [f, n @ Expr::Identifier(index), point] = args
+    && (!matches!(point, Expr::Identifier(_))
+      || !is_constant_wrt(f, &expr_to_string(point)))
+    && !matches!(point, Expr::List(_) | Expr::String(_) | Expr::Rule { .. })
+    && !matches!(point, Expr::Identifier(z) if z == index)
+  {
+    let symbol = "System`Private`z";
+    let general = z_transform_ast(&[f.clone(), n.clone(), id_expr(symbol)])?;
+    return if is_z_transform(&general) {
+      Ok(unevaluated("ZTransform", args))
+    } else {
+      crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(&general, symbol, point),
+      )
+    };
+  }
   let known = known_z_transform(args)?;
   if !is_z_transform(&known) {
-    return Ok(known);
+    // (`Sin[Pi/2]` in it has a value.)
+    return if ["Sin", "Cos"]
+      .iter()
+      .any(|h| crate::functions::dsolve_tools::mentions_head(&known, h))
+    {
+      crate::evaluator::evaluate_expr_to_expr(&known)
+    } else {
+      Ok(known)
+    };
   }
   if let [f, Expr::Identifier(n), Expr::Identifier(z)] = args
     && n != z
     && let Some(result) = general_z_transform(f, n, z)
   {
-    return Ok(result);
+    return Ok(expand_numerator_cofactor(&result));
+  }
+  if let [f, Expr::Identifier(n), Expr::Identifier(z)] = args
+    && n != z
+    && !crate::syntax::contains_inexact(f)
+    && let Some(result) = crate::functions::ztransform_rules::transform(f, n, z)
+  {
+    return Ok(expand_numerator_cofactor(&result));
   }
   Ok(known)
 }
@@ -90,10 +134,10 @@ fn general_z_transform(f: &Expr, n: &str, z: &str) -> Option<Expr> {
   if let Expr::FunctionCall { name, args } = &rest
     && matches!(name.as_str(), "DiscreteDelta" | "KroneckerDelta")
     && let [argument] = &args[..]
-    && let Some((slope, offset)) = linear(argument, n)
-    && one(&slope)
-    && let Expr::Integer(offset) = offset
+    && let Some((Expr::Integer(slope @ (1 | -1)), Expr::Integer(offset))) =
+      linear(argument, n)
   {
+    let offset = slope * offset;
     // The only term is at `n = -offset`.
     return scaled(if offset > 0 {
       Expr::Integer(0)
@@ -121,6 +165,21 @@ fn general_z_transform(f: &Expr, n: &str, z: &str) -> Option<Expr> {
       neg1(div2(z_expr.clone(), minus2(base, z_expr)))
     };
     return scaled(evaluate(&value));
+  }
+  // `n^p` sums to a polylogarithm, or for a symbolic `p` to a Lerch
+  // transcendent.
+  if let Some((Expr::Identifier(index), p)) = as_power(&rest).as_ref()
+    && index == n
+    && is_constant_wrt(p, n)
+    && !matches!(p, Expr::Integer(_))
+  {
+    let ratio = evaluate(&div2(base, z_expr));
+    let order = evaluate(&neg1(p.clone()));
+    return scaled(if is_number(p) {
+      call("PolyLog", vec![order, ratio])
+    } else {
+      call("HurwitzLerchPhi", vec![ratio, order, Expr::Integer(0)])
+    });
   }
   if one(&base) {
     return if one(&constant) || one(&rest) {
@@ -163,6 +222,42 @@ fn general_z_transform(f: &Expr, n: &str, z: &str) -> Option<Expr> {
     &div2(z_expr, base),
   );
   scaled(evaluate(&call1("Simplify", shifted)))
+}
+
+/// `(a z (a + z) (a^2 + 10 a z + z^2))/(a - z)^5` with the sums of the
+/// numerator multiplied out.
+fn expand_numerator_cofactor(value: &Expr) -> Expr {
+  use crate::functions::integrate_kernels::evaluate;
+  let numerator = evaluate(&call1("Numerator", value.clone()));
+  let denominator = evaluate(&call1("Denominator", value.clone()));
+  let (sums, monomials): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(
+      &numerator,
+    )
+    .into_iter()
+    .partition(|f| {
+      crate::functions::polynomial_ast::collect_additive_terms(f).len() > 1
+        || matches!(as_power(f), Some((b, Expr::Integer(_)))
+          if crate::functions::polynomial_ast::collect_additive_terms(&b).len()
+            > 1)
+    });
+  if sums.len() < 2 {
+    // The powers of `z` that all terms share come out.
+    if monomials.is_empty()
+      && matches!(&sums[..], [sum] if as_power(sum).is_none())
+      && let factored = evaluate(&call1("Factor", value.clone()))
+      && !crate::evaluator::expr_equal(&factored, value)
+      && !matches!(numerator, Expr::Integer(_))
+      && matches!(as_power(&denominator), Some((_, Expr::Integer(_))))
+    {
+      return expand_numerator_cofactor(&factored);
+    }
+    return value.clone();
+  }
+  let product = evaluate(&call1("Expand", times(sums)));
+  let mut factors = monomials;
+  factors.push(product);
+  div2(times(factors), denominator)
 }
 
 /// The factors of a product, those of a denominator as inverse powers.
@@ -780,7 +875,48 @@ fn split_fraction(expr: &Expr) -> (i128, Expr, Expr) {
 pub fn inverse_z_transform_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  let mut result = inverse_z_transform_any(args)?;
+  // The power of `n` common to the terms of a polynomial comes out.
+  if let [_, _, Expr::Identifier(n)] = args {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&result);
+    let split: Vec<Expr> = factors
+      .iter()
+      .map(|f| {
+        let terms = crate::functions::polynomial_ast::collect_additive_terms(f);
+        let divisible = terms.len() > 1
+          && crate::functions::polynomial_ast::is_polynomial(f, n)
+          && terms
+            .iter()
+            .all(|t| crate::functions::polynomial_ast::contains_var(t, n));
+        if divisible {
+          crate::evaluator::evaluate_function_call_ast(
+            "Factor",
+            std::slice::from_ref(f),
+          )
+          .unwrap_or_else(|_| f.clone())
+        } else {
+          f.clone()
+        }
+      })
+      .collect();
+    if factors.len() > 1 {
+      result = crate::evaluator::evaluate_expr_to_expr(&times(split))?;
+    }
+  }
+  Ok(result)
+}
+
+fn inverse_z_transform_any(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let result = inverse_z_transform_closed_form(args)?;
+  if let [f, Expr::Identifier(z), Expr::Identifier(n)] = args
+    && matches!(&result, Expr::FunctionCall { name, .. }
+      if name == "InverseZTransform")
+    && !crate::syntax::contains_inexact(f)
+    && let Some(sequence) = crate::functions::ztransform_rules::inverse(f, z, n)
+  {
+    return Ok(sequence);
+  }
   // The closed forms cover exact inputs only; a rational function with
   // machine-number coefficients is inverted through its numeric poles.
   if let Expr::FunctionCall { name, .. } = &result
@@ -940,42 +1076,16 @@ fn inverse_z_transform_closed_form(
     && (matches!(&base, Expr::Identifier(e) if e == "E")
       || matches!(&base, Expr::Constant(e) if e == "E"))
   {
-    // exponent 1/z
-    let c: Option<i128> = match &exp {
-      _ if matches!(as_power(&exp), Some((b, Expr::Integer(-1)))
-        if matches!(&b, Expr::Identifier(v) if *v == z_var)) =>
-      {
-        Some(1)
-      }
-      Expr::BinaryOp {
-        op: BinaryOperator::Divide,
-        left,
-        right,
-      } if matches!(right.as_ref(), Expr::Identifier(v) if *v == z_var) => {
-        match left.as_ref() {
-          Expr::Integer(c) if *c >= 1 => Some(*c),
-          _ => None,
-        }
-      }
-      Expr::FunctionCall { name, args: targs }
-        if name == "Times" && targs.len() == 2 =>
-      {
-        match (&targs[0], as_power(&targs[1])) {
-          (Expr::Integer(c), Some((b, Expr::Integer(-1))))
-            if *c >= 1 && matches!(&b, Expr::Identifier(v) if *v == z_var) =>
-          {
-            Some(*c)
-          }
-          _ => None,
-        }
-      }
-      _ => None,
-    };
-    return Ok(match c {
-      Some(1) => pow2(factorial_n, Expr::Integer(-1)),
-      Some(c) => div2(pow2(Expr::Integer(c), n.clone()), factorial_n),
-      None => unevaluated(args),
-    });
+    // exponent c/z
+    let c =
+      crate::evaluator::evaluate_expr_to_expr(&times2(exp, args[1].clone()))?;
+    if !is_constant_wrt(&c, &z_var) {
+      return Ok(unevaluated(args));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      pow2(c, n),
+      factorial_n,
+    ));
   }
 
   // Constant with respect to z: c → c*DiscreteDelta[n]
@@ -1336,6 +1446,101 @@ fn times_factors(expr: &Expr) -> Vec<Expr> {
 /// the general piece sums the per-monomial terms (I*(-1)^n)/n,
 /// (2*(-1)^n)/n^2, (I*(-1)^n*(-6 + n^2*Pi^2))/n^3; a pure constant c
 /// gives c*DiscreteDelta[n].
+/// The Fourier coefficient of a polynomial with the given coefficients: by
+/// parts, `t^k` gives
+/// `(-1)^n Σ_j (-1)^j k!/(k - j)! Pi^(k-j-1) I^(j+1)/n^(j+1)` over the `j`
+/// with `k - j` odd, all put over `n^d` for the degree `d`.
+fn polynomial_fourier_coefficient(
+  coeffs: &[Frac],
+  n: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let degree = coeffs.iter().rposition(|c| c.0 != 0).unwrap_or(0);
+  // The mean value, for n == 0.
+  let mut mean = Vec::new();
+  for (k, c) in coeffs.iter().enumerate().step_by(2) {
+    mean.push(format!("({})/({}) Pi^{k}", c.0, c.1 * (k as i128 + 1)));
+  }
+  let form = |s: &str, n: &Expr| {
+    crate::functions::primitive_rules::form(s, &[("n$", n)])
+  };
+  let zero = form(&format!("Factor[{}]", mean.join(" + ")), n);
+  if matches!(n, Expr::Integer(0)) {
+    return Ok(Some(zero));
+  }
+  // terms[e] holds the (power of Pi, value, imaginary) of n^e.
+  let mut terms: Vec<Vec<(usize, Frac, bool)>> = vec![Vec::new(); degree];
+  for (k, c) in coeffs.iter().enumerate().skip(1) {
+    if c.0 == 0 {
+      continue;
+    }
+    let mut falling = 1i128;
+    for j in 0..k {
+      if (k - j) % 2 == 1 {
+        // (-1)^j I^(j+1): I, 1, -I, -1, …
+        let (sign, imaginary) =
+          [(1, true), (1, false), (-1, true), (-1, false)][j % 4];
+        let Some(value) = c.0.checked_mul(falling * sign) else {
+          return Ok(None);
+        };
+        terms[degree - j - 1].push((k - j - 1, frac(value, c.1), imaginary));
+      }
+      let Some(next) = falling.checked_mul((k - j) as i128) else {
+        return Ok(None);
+      };
+      falling = next;
+    }
+  }
+  let all = || terms.iter().flatten();
+  let imaginary = all().all(|t| t.2);
+  let mixed = !imaginary && all().any(|t| t.2);
+  let den =
+    all().fold(1i128, |d, t| crate::functions::math_ast::lcm_i128(d, t.1.1));
+  let num = all().fold(0i128, |g, t| {
+    crate::functions::math_ast::gcd_i128(g, t.1.0 * (den / t.1.1))
+  });
+  let mut sums = Vec::new();
+  for (e, group) in terms.iter().enumerate() {
+    let mut group = group.clone();
+    group.sort_unstable_by_key(|t| t.0);
+    let inner: Vec<String> = group
+      .iter()
+      .map(|(p, v, i)| {
+        let unit = if *i && mixed { "I " } else { "" };
+        format!("{unit}({}) Pi^{p}", v.0 * (den / v.1) / num)
+      })
+      .collect();
+    if inner.is_empty() {
+      continue;
+    }
+    sums.push(format!("n$^{e} ({})", inner.join(" + ")));
+  }
+  let unit = if imaginary { "I " } else { "" };
+  let value = format!(
+    "{unit}({num})/({den}) (-1)^n$ ({})/n$^{degree}",
+    sums.join(" + ")
+  );
+  if matches!(n, Expr::Integer(_)) {
+    let head = if mixed { "Expand" } else { "Factor" };
+    return Ok(Some(form(&format!("{head}[{value}]"), n)));
+  }
+  if !matches!(n, Expr::Identifier(_)) {
+    return Ok(None);
+  }
+  let at_zero = Expr::Comparison {
+    operands: vec![n.clone(), Expr::Integer(0)],
+    operators: vec![ComparisonOp::Equal],
+  };
+  ev(&call(
+    "Piecewise",
+    vec![
+      Expr::List(vec![Expr::List(vec![zero, at_zero].into())].into()),
+      form(&value, n),
+    ],
+  ))
+  .map(Some)
+}
+
 pub fn fourier_coefficient_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -1348,14 +1553,55 @@ pub fn fourier_coefficient_ast(
     _ => return Ok(unevaluated(args)),
   };
   let n_arg = args[2].clone();
-
-  // Polynomial in t with rational coefficients, degree <= 3
-  let Some(coeffs) = poly_coeffs(&args[0], &t_var) else {
-    return Ok(unevaluated(args));
-  };
-  if coeffs.len() > 4 {
-    return Ok(unevaluated(args));
+  if let Some(value) = with_constant_factor("FourierCoefficient", args, &t_var)?
+  {
+    return Ok(value);
   }
+  if let Some(value) = wave_fourier_coefficient(&args[0], &t_var, &n_arg)? {
+    return Ok(value);
+  }
+  if let Some(value) = with_constant_terms(args, &t_var)? {
+    return Ok(value);
+  }
+
+  // The mean over a period, whatever the function.
+  let mean = || -> Result<Expr, InterpreterError> {
+    let pi = || const_expr("Pi");
+    let range = Expr::List(vec![args[1].clone(), neg(pi()), pi()].into());
+    let integral = crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "Integrate",
+        vec![args[0].clone(), range],
+      ))
+    })?;
+    if crate::functions::dsolve_tools::mentions_head(&integral, "Integrate") {
+      return Ok(unevaluated(args));
+    }
+    crate::evaluator::evaluate_expr_to_expr(&div2(
+      integral,
+      times2(Expr::Integer(2), pi()),
+    ))
+  };
+  // Polynomial in t with rational coefficients: the pure powers up to t^3
+  // are written out below.
+  let coeffs = match poly_coeffs(&args[0], &t_var) {
+    Some(coeffs)
+      if coeffs.len() > 4
+        || coeffs.iter().skip(1).filter(|c| c.0 != 0).count() > 1
+        || coeffs.len() > 1
+          && coeffs[0].0 != 0
+          && coeffs.iter().skip(2).any(|c| c.0 != 0)
+        || coeffs.len() > 2 && matches!(n_arg, Expr::Integer(k) if k != 0) =>
+    {
+      return match polynomial_fourier_coefficient(&coeffs, &n_arg)? {
+        Some(value) => Ok(value),
+        None => Ok(unevaluated(args)),
+      };
+    }
+    Some(coeffs) if coeffs.len() <= 4 => coeffs,
+    _ if matches!(n_arg, Expr::Integer(0)) => return mean(),
+    _ => return Ok(unevaluated(args)),
+  };
   let coeff = |k: usize| *coeffs.get(k).unwrap_or(&(0, 1));
   let frac_expr = |f: Frac| -> Expr {
     let f = frac(f.0, f.1);
@@ -1475,6 +1721,328 @@ pub fn fourier_coefficient_ast(
   ))
 }
 
+/// The frequencies and coefficients of a trigonometric polynomial in `t`:
+/// `Cos[t]` is `{(-1, 1/2), (1, 1/2)}`. `None` for any other function.
+fn trigonometric_terms(e: &Expr, t_var: &str) -> Option<Vec<(i128, Expr)>> {
+  let ev = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let w = "$WoxiWave$";
+  // With t = -I Log[w] a wave E^(I k t) is the power w^k.
+  let powers = ev(crate::syntax::substitute_variable(
+    &ev(call1("TrigToExp", e.clone()))?,
+    t_var,
+    &times2(neg(id_expr("I")), call1("Log", id_expr(w))),
+  ))?;
+  let powers = ev(call1("Expand", powers))?;
+  let mut terms: Vec<(i128, Vec<Expr>)> = Vec::new();
+  for term in super::polynomial_ast::collect_additive_terms(&powers) {
+    let (waves, constants): (Vec<Expr>, Vec<Expr>) =
+      super::polynomial_ast::together::flatten_times_args(
+        std::slice::from_ref(&term),
+      )
+      .into_iter()
+      .partition(|f| super::polynomial_ast::contains_var(f, w));
+    let mut frequency = 0;
+    for wave in &waves {
+      if matches!(wave, Expr::Identifier(base) if base == w) {
+        frequency += 1;
+        continue;
+      }
+      match super::symbolic_sums::as_power(wave) {
+        Some((Expr::Identifier(ref base), Expr::Integer(k))) if base == w => {
+          frequency += k;
+        }
+        _ => return None,
+      }
+    }
+    let constant = times(constants);
+    match terms.iter_mut().find(|(k, _)| *k == frequency) {
+      Some((_, sum)) => sum.push(constant),
+      None => terms.push((frequency, vec![constant])),
+    }
+  }
+  let mut out = Vec::new();
+  for (k, sum) in terms {
+    let value = if sum.len() > 1 {
+      ev(call1("Together", plus(sum)))?
+    } else {
+      ev(plus(sum))?
+    };
+    if !matches!(value, Expr::Integer(0)) {
+      out.push((k, value));
+    }
+  }
+  Some(out)
+}
+
+/// `n` equal to one of `ks`, which are ascending: neighbors are a range.
+fn among_integers(n: &Expr, ks: &[i128]) -> Expr {
+  let mut runs: Vec<(i128, i128)> = Vec::new();
+  for k in ks {
+    match runs.last_mut() {
+      Some((_, last)) if *last + 1 == *k => *last = *k,
+      _ => runs.push((*k, *k)),
+    }
+  }
+  runs
+    .into_iter()
+    .map(|(low, high)| {
+      if low == high {
+        call("Equal", vec![n.clone(), Expr::Integer(low)])
+      } else {
+        call(
+          "Inequality",
+          vec![
+            Expr::Integer(low - 1),
+            id_expr("Less"),
+            n.clone(),
+            id_expr("Less"),
+            Expr::Integer(high + 1),
+          ],
+        )
+      }
+    })
+    .reduce(|a, b| binop(BinaryOperator::Or, a, b))
+    .unwrap_or_else(|| bool_expr(false))
+}
+
+/// The Fourier coefficient of a trigonometric polynomial.
+fn wave_fourier_coefficient(
+  f: &Expr,
+  t_var: &str,
+  n: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::dsolve_tools::mentions_head;
+  let trigonometric = mentions_head(f, "Cos") || mentions_head(f, "Sin");
+  if crate::functions::calculus_ast::is_constant_wrt(f, t_var) {
+    return Ok(None);
+  }
+  let Some(terms) = trigonometric_terms(f, t_var) else {
+    return Ok(None);
+  };
+  if let Expr::Integer(n) = n {
+    return Ok(Some(
+      terms
+        .into_iter()
+        .find(|(k, _)| k == n)
+        .map_or(Expr::Integer(0), |(_, value)| value),
+    ));
+  }
+  if !matches!(n, Expr::Identifier(_)) {
+    return Ok(None);
+  }
+  if !trigonometric {
+    let waves = terms
+      .into_iter()
+      .map(|(k, value)| {
+        let at = minus2(n.clone(), Expr::Integer(k));
+        times2(value, call1("DiscreteDelta", at))
+      })
+      .collect();
+    return crate::evaluator::evaluate_expr_to_expr(&plus(waves)).map(Some);
+  }
+  let mut groups: Vec<(Expr, Vec<i128>)> = Vec::new();
+  for (k, value) in terms {
+    match groups
+      .iter_mut()
+      .find(|(v, _)| crate::evaluator::expr_equal(v, &value))
+    {
+      Some((_, ks)) => ks.push(k),
+      None => groups.push((value, vec![k])),
+    }
+  }
+  groups.sort_by(|a, b| super::list_helpers_ast::canonical_cmp(&a.0, &b.0));
+  let inexact = groups
+    .iter()
+    .any(|(v, _)| crate::syntax::contains_inexact(v));
+  let pieces: Vec<Expr> = groups
+    .into_iter()
+    .map(|(value, mut ks)| {
+      ks.sort_unstable();
+      Expr::List(vec![value, among_integers(n, &ks)].into())
+    })
+    .collect();
+  Ok(Some(call(
+    "Piecewise",
+    vec![
+      Expr::List(pieces.into()),
+      if inexact {
+        Expr::Real(0.0)
+      } else {
+        Expr::Integer(0)
+      },
+    ],
+  )))
+}
+
+/// The coefficient of a sum with terms that are free of `t` and no rational
+/// numbers: they only belong to `n == 0`.
+fn with_constant_terms(
+  args: &[Expr],
+  t_var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let (constants, rest): (Vec<Expr>, Vec<Expr>) =
+    super::polynomial_ast::collect_additive_terms(&args[0])
+      .into_iter()
+      .partition(|t| crate::functions::calculus_ast::is_constant_wrt(t, t_var));
+  if rest.is_empty()
+    || constants
+      .iter()
+      .all(|c| crate::functions::math_ast::expr_to_rational(c).is_some())
+  {
+    return Ok(None);
+  }
+  let mut plain = args.to_vec();
+  plain[0] = crate::evaluator::evaluate_expr_to_expr(&plus(rest))?;
+  let value = fourier_coefficient_ast(&plain)?;
+  let Expr::FunctionCall { name, args: parts } = &value else {
+    return Ok(None);
+  };
+  if name != "Piecewise" {
+    return Ok(None);
+  }
+  let [Expr::List(pieces), otherwise] = &parts[..] else {
+    return Ok(None);
+  };
+  let [Expr::List(piece)] = &pieces[..] else {
+    return Ok(None);
+  };
+  let mut mean = constants;
+  mean.push(piece[0].clone());
+  let mean = crate::evaluator::evaluate_expr_to_expr(&plus(mean))?;
+  Ok(Some(call(
+    "Piecewise",
+    vec![
+      Expr::List(vec![Expr::List(vec![mean, piece[1].clone()].into())].into()),
+      otherwise.clone(),
+    ],
+  )))
+}
+
+/// The sine or cosine coefficient of a sum of sines and cosines of whole
+/// multiples of `t`.
+fn wave_half_range_coefficient(
+  sine: bool,
+  f: &Expr,
+  t_var: &str,
+  n: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let terms = super::polynomial_ast::collect_additive_terms(f);
+  let mut waves: Vec<(bool, i128, Expr)> = Vec::new();
+  for term in &terms {
+    let (waving, constants): (Vec<Expr>, Vec<Expr>) =
+      super::polynomial_ast::together::flatten_times_args(
+        std::slice::from_ref(term),
+      )
+      .into_iter()
+      .partition(|f| super::polynomial_ast::contains_var(f, t_var));
+    let (wave_is_sine, k) = match &waving[..] {
+      [] if !sine => (false, 0),
+      [Expr::FunctionCall { name, args: at }]
+        if matches!(name.as_str(), "Sin" | "Cos") && at.len() == 1 =>
+      {
+        match super::symbolic_sums::linear(&at[0], t_var) {
+          Some((Expr::Integer(k), Expr::Integer(0))) if k > 0 => {
+            (name == "Sin", k)
+          }
+          _ => return Ok(None),
+        }
+      }
+      _ => return Ok(None),
+    };
+    waves.push((wave_is_sine, k, times(constants)));
+  }
+  if waves.iter().all(|(_, k, _)| *k == 0)
+    || waves.len() > 1 && waves.iter().any(|(s, ..)| *s != sine)
+  {
+    return Ok(None);
+  }
+  let coefficient = |(wave_is_sine, k, constant): (bool, i128, Expr)| {
+    if wave_is_sine == sine {
+      let scale = Expr::Integer(if k == 0 { 2 } else { 1 });
+      let at = minus2(n.clone(), Expr::Integer(k));
+      return times(vec![scale, constant, call1("DiscreteDelta", at)]);
+    }
+    let template = match (sine, k % 2 == 0) {
+      (true, false) => "(2 (1 + (-1)^n$) n$)/((-k$^2 + n$^2) Pi)",
+      (true, true) => "(-2 (-1 + (-1)^n$) n$)/((-k$^2 + n$^2) Pi)",
+      (false, false) => "(-2 k$ (1 + (-1)^n$))/((-k$^2 + n$^2) Pi)",
+      (false, true) => "(2 k$ (-1 + (-1)^n$))/((-k$^2 + n$^2) Pi)",
+    };
+    times2(
+      constant,
+      super::primitive_rules::form(
+        template,
+        &[("n$", n), ("k$", &Expr::Integer(k))],
+      ),
+    )
+  };
+  if let Expr::Integer(m) = n
+    && waves.iter().any(|(s, k, _)| *s != sine && k == m)
+  {
+    return Ok(None);
+  }
+  if !matches!(n, Expr::Identifier(_) | Expr::Integer(_)) {
+    return Ok(None);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&plus(
+    waves.into_iter().map(coefficient).collect(),
+  ))
+  .map(Some)
+}
+
+/// The coefficient `head[c f, t, n]` of a function with a factor `c` that is
+/// no rational number but free of `t`: `c` times that of `f`.
+fn with_constant_factor(
+  head: &str,
+  args: &[Expr],
+  t_var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let (constants, rest): (Vec<Expr>, Vec<Expr>) =
+    super::polynomial_ast::together::flatten_times_args(std::slice::from_ref(
+      &args[0],
+    ))
+    .into_iter()
+    .partition(|f| {
+      crate::functions::math_ast::expr_to_rational(f).is_none()
+        && !crate::syntax::contains_inexact(f)
+        && crate::functions::calculus_ast::is_constant_wrt(f, t_var)
+    });
+  if constants.is_empty() {
+    return Ok(None);
+  }
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let mut plain = args.to_vec();
+  plain[0] = ev(&times(rest))?;
+  let value = crate::evaluator::evaluate_function_call_ast(head, &plain)?;
+  if crate::functions::dsolve_tools::mentions_head(&value, head) {
+    return Ok(None);
+  }
+  let scaled = |e: &Expr| {
+    let mut factors = constants.clone();
+    factors.push(e.clone());
+    ev(&times(factors))
+  };
+  if let Expr::FunctionCall { name, args: parts } = &value
+    && name == "Piecewise"
+    && let [Expr::List(pieces), otherwise] = &parts[..]
+  {
+    let pieces = pieces
+      .iter()
+      .map(|piece| match piece {
+        Expr::List(pair) if pair.len() == 2 => {
+          Ok(Expr::List(vec![scaled(&pair[0])?, pair[1].clone()].into()))
+        }
+        other => Ok(other.clone()),
+      })
+      .collect::<Result<Vec<_>, InterpreterError>>()?;
+    return Ok(Some(call(
+      "Piecewise",
+      vec![Expr::List(pieces.into()), scaled(otherwise)?],
+    )));
+  }
+  scaled(&value).map(Some)
+}
+
 // ─── FourierSinCoefficient / FourierCosCoefficient ───────────────────
 
 /// Half-range Fourier sine/cosine coefficients over (0, Pi) for single
@@ -1500,14 +2068,212 @@ pub fn fourier_sin_cos_coefficient_ast(
   if !matches!(&n_arg, Expr::Identifier(_) | Expr::Integer(_)) {
     return Ok(unevaluated(args));
   }
+  // On `(0, Pi)` an absolute value of `t` is `t` itself.
+  let mut args = args.to_vec();
+  if (sine || matches!(&n_arg, Expr::Integer(_)))
+    && ["Abs", "Sign"]
+      .iter()
+      .any(|h| crate::functions::dsolve_tools::mentions_head(&args[0], h))
+  {
+    let positive = call("Greater", vec![args[1].clone(), Expr::Integer(0)]);
+    let refined = crate::evaluator::evaluate_expr_to_expr(&call(
+      "Refine",
+      vec![args[0].clone(), positive],
+    ))?;
+    let given = std::mem::replace(&mut args[0], refined);
+    let value = half_range_of_smooth(&args, sine, head, &t_var, &n_arg)?;
+    if crate::functions::dsolve_tools::mentions_head(&value, head) {
+      args[0] = given;
+      return Ok(unevaluated(&args));
+    }
+    return Ok(value);
+  }
+  half_range_of_smooth(&args, sine, head, &t_var, &n_arg)
+}
 
-  // Single monomial c*t^k with rational c, k <= 3
+fn half_range_of_smooth(
+  args: &[Expr],
+  sine: bool,
+  head: &str,
+  t_var: &str,
+  n_arg: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let value = half_range_coefficient(args, sine, head, t_var, n_arg)?;
+  // A given coefficient is an integral over (0, Pi) whatever the function.
+  if let Expr::Integer(k) = n_arg
+    && crate::functions::dsolve_tools::mentions_head(&value, head)
+    && let Some(integral) = half_range_integral(sine, &args[0], &args[1], *k)?
+  {
+    return Ok(integral);
+  }
+  Ok(value)
+}
+
+/// `2/Pi` times the integral of `f Sin[k t]` or `f Cos[k t]` over `(0, Pi)`,
+/// where `t` is positive.
+fn half_range_integral(
+  sine: bool,
+  f: &Expr,
+  t: &Expr,
+  k: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  if sine && k == 0 {
+    return Ok(Some(Expr::Integer(0)));
+  }
+  let angle = times2(Expr::Integer(k), t.clone());
+  let wave = call1(if sine { "Sin" } else { "Cos" }, angle);
+  let range =
+    Expr::List(vec![t.clone(), Expr::Integer(0), const_expr("Pi")].into());
+  let integral = crate::quietly(|| {
+    ev(&call("Integrate", vec![times2(f.clone(), wave), range]))
+  })?;
+  if !crate::functions::calculus_ast::is_constant_wrt(
+    &integral,
+    &crate::syntax::expr_to_string(t),
+  ) || crate::functions::dsolve_tools::mentions_head(&integral, "Integrate")
+  {
+    return Ok(None);
+  }
+  let integral = match &integral {
+    Expr::FunctionCall { name, args }
+      if name == "ConditionalExpression" && args.len() == 2 =>
+    {
+      args[0].clone()
+    }
+    _ => integral,
+  };
+  let value = times(vec![div2(Expr::Integer(2), const_expr("Pi")), integral]);
+  let t_name = crate::syntax::expr_to_string(t);
+  let form = if poly_coeffs(f, &t_name).is_some() {
+    "Expand"
+  } else {
+    "Simplify"
+  };
+  ev(&call1(form, value)).map(Some)
+}
+
+/// `2/Pi` times the integral of `c t^k` with `Sin[n t]` or `Cos[n t]` over
+/// `(0, Pi)`. Integrating by parts leaves at `Pi` every other derivative of
+/// the power, with alternating signs, and at 0 the last one, if the wave does
+/// not vanish there.
+fn power_half_range_coefficient(
+  sine: bool,
+  k: i128,
+  c: Frac,
+  n: &Expr,
+) -> Option<Expr> {
+  let pi = || const_expr("Pi");
+  let alternating = || pow2(Expr::Integer(-1), n.clone());
+  // k!/(k - j)!, the factor of the j-th derivative.
+  let falling =
+    |j: i128| (0..j).try_fold(1i128, |product, i| product.checked_mul(k - i));
+  let first = i128::from(!sine);
+  let lead = falling(first)?;
+  let at_zero = (k - first) % 2 == 0;
+  // In terms of (n Pi)^(k - j), from the last derivative down.
+  let mut terms = Vec::new();
+  let mut constant = None;
+  let mut j = k - (k - first) % 2;
+  while j >= first {
+    let sign = if ((j - first) / 2) % 2 == 0 { 1 } else { -1 };
+    let factor = Expr::Integer(sign * falling(j)? / lead);
+    let degree = k - j;
+    if degree == 0 {
+      constant = Some(factor);
+    } else {
+      let mut factors = vec![factor];
+      if at_zero {
+        factors.push(alternating());
+      }
+      if degree > 1 || !at_zero {
+        let rest = if at_zero { degree } else { degree - 1 };
+        if rest > 0 {
+          factors.push(pow2(n.clone(), Expr::Integer(rest)));
+          factors.push(pow2(pi(), Expr::Integer(rest)));
+        }
+      }
+      terms.push(times(factors));
+    }
+    j -= 2;
+  }
+  if let Some(factor) = constant {
+    terms.insert(0, times2(factor, plus2(Expr::Integer(-1), alternating())));
+  }
+  let scale = frac(2 * if sine { -1 } else { 1 } * lead * c.0, c.1);
+  let mut above =
+    vec![crate::functions::math_ast::make_rational(scale.0, scale.1)];
+  let mut below = vec![];
+  if at_zero {
+    below.push(pow2(n.clone(), Expr::Integer(k + 1)));
+    below.push(pi());
+  } else {
+    above.push(alternating());
+    below.push(pow2(n.clone(), Expr::Integer(k)));
+  }
+  above.push(plus(terms));
+  let value = div2(times(above), times(below));
+  crate::evaluator::evaluate_expr_to_expr(&value).ok()
+}
+
+fn half_range_coefficient(
+  args: &[Expr],
+  sine: bool,
+  head: &str,
+  t_var: &str,
+  n_arg: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let unevaluated = |args: &[Expr]| unevaluated(head, args);
+  let (t_var, n_arg) = (t_var.to_string(), n_arg.clone());
+
+  if (sine
+    || !matches!(&n_arg, Expr::Identifier(_))
+    || !crate::functions::calculus_ast::is_constant_wrt(&args[0], &t_var))
+    && let Some(value) = with_constant_factor(head, args, &t_var)?
+  {
+    return Ok(value);
+  }
+  if let Some(value) =
+    wave_half_range_coefficient(sine, &args[0], &t_var, &n_arg)?
+  {
+    return Ok(value);
+  }
+  // Nothing has no waves, and a constant only the zeroth cosine.
+  if matches!(&args[0], Expr::Integer(0))
+    || !sine
+      && matches!(&n_arg, Expr::Identifier(_))
+      && !matches!(&args[0], Expr::Integer(1))
+      && crate::functions::calculus_ast::is_constant_wrt(&args[0], &t_var)
+  {
+    return Ok(Expr::Integer(0));
+  }
+  // Higher powers at a given cosine: the integral itself.
+  if !sine
+    && matches!(&n_arg, Expr::Integer(_))
+    && poly_coeffs(&args[0], &t_var).is_some_and(|c| c.len() > 4)
+  {
+    let wave = call1("Cos", times2(n_arg.clone(), args[1].clone()));
+    return crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Together",
+      times(vec![
+        div2(Expr::Integer(2), const_expr("Pi")),
+        call(
+          "Integrate",
+          vec![
+            times2(args[0].clone(), wave),
+            Expr::List(
+              vec![args[1].clone(), Expr::Integer(0), const_expr("Pi")].into(),
+            ),
+          ],
+        ),
+      ]),
+    ));
+  }
+
+  // Single monomial c*t^k with rational c
   let Some(coeffs) = poly_coeffs(&args[0], &t_var) else {
     return Ok(unevaluated(args));
   };
-  if coeffs.len() > 4 {
-    return Ok(unevaluated(args));
-  }
   let nonzero: Vec<(usize, Frac)> = coeffs
     .iter()
     .enumerate()
@@ -1518,6 +2284,14 @@ pub fn fourier_sin_cos_coefficient_ast(
     return Ok(unevaluated(args));
   }
   let (k, c) = nonzero[0];
+  if k > 3 {
+    return Ok(
+      match power_half_range_coefficient(sine, k as i128, c, &n_arg) {
+        Some(value) if matches!(&n_arg, Expr::Identifier(_)) => value,
+        _ => unevaluated(args),
+      },
+    );
+  }
 
   let pow = |b: Expr, e: i128| pow2(b, Expr::Integer(e));
   let pi = || const_expr("Pi");
