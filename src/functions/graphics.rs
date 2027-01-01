@@ -1413,13 +1413,15 @@ enum Primitive {
     /// InputForm of the `Dynamic`'s first argument.
     target: String,
   },
-  /// Opens a `<g>` carrying the hex-encoded hover label of a
-  /// `Tooltip[prim, label]`; the primitives up to the matching
-  /// [`Primitive::TooltipGroupEnd`] are the shape the label belongs to.
-  TooltipGroupStart {
-    hex: String,
+  /// Opens a `<g>` with the given `id` around the shapes of a pointer
+  /// target: a `Tooltip[prim, label]` (see [`TOOLTIP_HIT_ID_PREFIX`]) or a
+  /// `Mouseover[prim, over]` (see [`MOUSEOVER_HIT_ID_PREFIX`]). The
+  /// primitives up to the matching [`Primitive::HitGroupEnd`] are the
+  /// shape the pointer has to be over.
+  HitGroupStart {
+    id: String,
   },
-  TooltipGroupEnd,
+  HitGroupEnd,
   /// Opens a `<g>` clipped to the rectangle with corners `(x0, y0)` and
   /// `(x1, y1)` in data coordinates; the primitives up to the matching
   /// [`Primitive::ClipGroupEnd`] are cut off at its edges. An inset
@@ -1685,8 +1687,8 @@ impl Primitive {
       Self::ClickGroupStart { .. }
       | Self::LocatorHandleStart { .. }
       | Self::ClickGroupEnd
-      | Self::TooltipGroupStart { .. }
-      | Self::TooltipGroupEnd
+      | Self::HitGroupStart { .. }
+      | Self::HitGroupEnd
       | Self::ClipGroupStart { .. }
       | Self::ClipGroupEnd => None,
       Self::RasterPrim { .. }
@@ -5278,16 +5280,25 @@ fn collect_primitives(
           if label.trim().is_empty() {
             collect_primitives(&args[0], style, prims, errors);
           } else {
-            prims.push(Primitive::TooltipGroupStart {
-              hex: hex_encode(&label),
+            prims.push(Primitive::HitGroupStart {
+              id: format!("{TOOLTIP_HIT_ID_PREFIX}{}", hex_encode(&label)),
             });
             collect_primitives(&args[0], style, prims, errors);
-            prims.push(Primitive::TooltipGroupEnd);
+            prims.push(Primitive::HitGroupEnd);
           }
         }
         // `Mouseover[g, hover]` draws `g`; the hover appearance replaces it
         // only while the pointer is over it, so a static picture must not
-        // draw it as well.
+        // draw it as well. The shapes of `g` are grouped under an id naming
+        // the whole `Mouseover`, so a live widget can draw the picture
+        // again with `hover` in its place while the pointer is over them.
+        "Mouseover" if args.len() > 1 => {
+          prims.push(Primitive::HitGroupStart {
+            id: mouseover_hit_id(expr),
+          });
+          collect_primitives(&args[0], style, prims, errors);
+          prims.push(Primitive::HitGroupEnd);
+        }
         "Mouseover" if !args.is_empty() => {
           collect_primitives(&args[0], style, prims, errors);
         }
@@ -11588,20 +11599,22 @@ fn inset_primitives(
     let mut inner_args = args.to_vec();
     inner_args[0] = wargs[0].clone();
     let inner = inset_primitives(&inner_args, errors)?;
-    let label = if wrapper == "Tooltip" {
-      wargs.get(1).map_or_default(tooltip_label_text)
-    } else {
-      String::new()
+    let id = match wrapper.as_str() {
+      "Tooltip" => {
+        let label = wargs.get(1).map_or_default(tooltip_label_text);
+        (!label.trim().is_empty())
+          .then(|| format!("{TOOLTIP_HIT_ID_PREFIX}{}", hex_encode(&label)))
+      }
+      "Mouseover" if wargs.len() > 1 => Some(mouseover_hit_id(&args[0])),
+      _ => None,
     };
-    if label.trim().is_empty() {
+    let Some(id) = id else {
       return Some(inner);
-    }
+    };
     let mut prims = Vec::with_capacity(inner.len() + 2);
-    prims.push(Primitive::TooltipGroupStart {
-      hex: hex_encode(&label),
-    });
+    prims.push(Primitive::HitGroupStart { id });
     prims.extend(inner);
-    prims.push(Primitive::TooltipGroupEnd);
+    prims.push(Primitive::HitGroupEnd);
     return Some(prims);
   }
   // `Inset[Labeled[g, label], …]` keeps its caption: the picture is
@@ -15563,8 +15576,8 @@ fn primitive_bbox(prim: &Primitive) -> BBox {
     Primitive::ClickGroupStart { .. }
     | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
-    | Primitive::TooltipGroupStart { .. }
-    | Primitive::TooltipGroupEnd
+    | Primitive::HitGroupStart { .. }
+    | Primitive::HitGroupEnd
     | Primitive::ClipGroupStart { .. }
     | Primitive::ClipGroupEnd => {}
     Primitive::PointSingle { x, y, .. } => {
@@ -15920,8 +15933,8 @@ fn rotate_primitive(
     Primitive::ClickGroupStart { .. }
     | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
-    | Primitive::TooltipGroupStart { .. }
-    | Primitive::TooltipGroupEnd
+    | Primitive::HitGroupStart { .. }
+    | Primitive::HitGroupEnd
     | Primitive::ClipGroupEnd => prim.clone(),
     // A turned rectangle is clipped to the box around it.
     Primitive::ClipGroupStart { x0, y0, x1, y1 } => {
@@ -16292,8 +16305,8 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
     Primitive::ClickGroupStart { .. }
     | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
-    | Primitive::TooltipGroupStart { .. }
-    | Primitive::TooltipGroupEnd
+    | Primitive::HitGroupStart { .. }
+    | Primitive::HitGroupEnd
     | Primitive::ClipGroupEnd => prim.clone(),
     Primitive::ClipGroupStart { x0, y0, x1, y1 } => {
       let (ax, ay) = tp(*x0, *y0);
@@ -16597,8 +16610,8 @@ fn scale_primitive(
     Primitive::ClickGroupStart { .. }
     | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
-    | Primitive::TooltipGroupStart { .. }
-    | Primitive::TooltipGroupEnd
+    | Primitive::HitGroupStart { .. }
+    | Primitive::HitGroupEnd
     | Primitive::ClipGroupEnd => prim.clone(),
     Primitive::ClipGroupStart { x0, y0, x1, y1 } => {
       let (ax, ay) = sp(*x0, *y0);
@@ -21499,8 +21512,8 @@ fn render_primitive_smoothing_as_given(
     Primitive::ClickGroupStart { hex } => {
       out.push_str(&format!("<g id=\"{BUTTON_HIT_ID_PREFIX}{hex}\">\n"));
     }
-    Primitive::TooltipGroupStart { hex } => {
-      out.push_str(&format!("<g id=\"{TOOLTIP_HIT_ID_PREFIX}{hex}\">\n"));
+    Primitive::HitGroupStart { id } => {
+      out.push_str(&format!("<g id=\"{id}\">\n"));
     }
     Primitive::LocatorHandleStart { setter, target } => {
       // The map from graphics to SVG coordinates (`x = a + b gx`,
@@ -21530,7 +21543,7 @@ fn render_primitive_smoothing_as_given(
       ));
     }
     Primitive::ClickGroupEnd
-    | Primitive::TooltipGroupEnd
+    | Primitive::HitGroupEnd
     | Primitive::ClipGroupEnd => {
       out.push_str("</g>\n");
     }
@@ -23667,8 +23680,8 @@ fn primitives_to_box_elements(primitives: &[Primitive]) -> Vec<String> {
       Primitive::ClickGroupStart { .. }
       | Primitive::LocatorHandleStart { .. }
       | Primitive::ClickGroupEnd
-      | Primitive::TooltipGroupStart { .. }
-      | Primitive::TooltipGroupEnd
+      | Primitive::HitGroupStart { .. }
+      | Primitive::HitGroupEnd
       | Primitive::ClipGroupStart { .. }
       | Primitive::ClipGroupEnd => {}
       Primitive::PointSingle { x, y, style } => {
@@ -25937,13 +25950,13 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     match prim {
       Primitive::ClickGroupStart { .. }
-      | Primitive::TooltipGroupStart { .. }
+      | Primitive::HitGroupStart { .. }
       | Primitive::LocatorHandleStart { .. }
       | Primitive::ClipGroupStart { .. } => {
         open_groups.push((prim.clone(), prim_index));
       }
       Primitive::ClickGroupEnd
-      | Primitive::TooltipGroupEnd
+      | Primitive::HitGroupEnd
       | Primitive::ClipGroupEnd => {
         open_groups.pop();
       }
@@ -53685,6 +53698,54 @@ fn mark_tooltip_region(svg: &mut String, start: usize, tip: Option<&str>) {
     &format!("<g id=\"{TOOLTIP_HIT_ID_PREFIX}{}\">\n", hex_encode(tip)),
   );
   svg.push_str("</g>\n");
+}
+
+/// Prefix of the `id` on the group holding the shapes of a
+/// `Mouseover[g, over]` primitive; the rest of the id is the hex-encoded
+/// InputForm of the whole `Mouseover` (see [`mouseover_hit_id`]). A live
+/// widget (Woxi Studio) draws the picture again with that `Mouseover`
+/// showing `over` while the pointer is over the group.
+pub const MOUSEOVER_HIT_ID_PREFIX: &str = "woxi-mo-";
+
+/// The [`MOUSEOVER_HIT_ID_PREFIX`] id of the group around the shapes of
+/// `mouseover`, a `Mouseover[g, over]` expression.
+pub fn mouseover_hit_id(mouseover: &Expr) -> String {
+  format!(
+    "{MOUSEOVER_HIT_ID_PREFIX}{}",
+    hex_encode(&crate::syntax::expr_to_input_form(mouseover))
+  )
+}
+
+/// `expr` with the first `Mouseover[g, over]` whose [`mouseover_hit_id`]
+/// is `id` showing its hover appearance `over`, or `None` when no
+/// `Mouseover` in `expr` has that id.
+pub fn show_mouseover_hover(expr: &Expr, id: &str) -> Option<Expr> {
+  fn walk(expr: &Expr, id: &str, done: &mut bool) -> Expr {
+    if *done {
+      return expr.clone();
+    }
+    match expr {
+      Expr::FunctionCall { name, args }
+        if name == "Mouseover"
+          && args.len() > 1
+          && mouseover_hit_id(expr) == id =>
+      {
+        *done = true;
+        args[1].clone()
+      }
+      Expr::FunctionCall { name, args } => Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(|a| walk(a, id, done)).collect(),
+      },
+      Expr::List(items) => {
+        Expr::List(items.iter().map(|a| walk(a, id, done)).collect())
+      }
+      _ => expr.clone(),
+    }
+  }
+  let mut done = false;
+  let shown = walk(expr, id, &mut done);
+  done.then_some(shown)
 }
 
 /// Decode the label text of a [`TOOLTIP_HIT_ID_PREFIX`] id.
