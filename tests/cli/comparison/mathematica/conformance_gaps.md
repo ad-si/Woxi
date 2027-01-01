@@ -18028,3 +18028,29 @@ Found with seed 1145:
 - `Solve` of an inexact equation with an inequality solves for the first
   variable with conditions: `Solve[{x + 2 y == 0.5, x > 0}, {x, y}]`.
 - `ToExpression::sntx` for text with an unmatched `|>`, `]` or `}`.
+
+Found with seed 1146:
+
+- `MatrixPower[m, n]` with a symbolic `n` keeps the eigenvalues over their
+  denominator, `((3 - Sqrt[181])/3)^n`, and products of conjugate factors in the
+  entries off the diagonal.
+- `Integrate[E^(3 x) Cot[x], x]` and `Integrate[E^x Tan[x], x]` are in
+  `Hypergeometric2F1`.
+- `Limit[x^(a - b), x -> Infinity]` is given for `a - b > 0` and
+  `Limit[x^(3 - 2 a), x -> Infinity]` for `a > 3/2`: which of the two cases
+  wolframscript picks follows no rule found.
+- `Sum[1/(n^2 + 1), {n, 1, m}]` (complex places) and `Sum[1/(n^2 - a), {n, 1, m}]`
+  stay instead of giving `PolyGamma`.
+- `BezierFunction` differs in the last digit for some parameters.
+- `CellularAutomaton[{{1}, {}}, …]` takes `{1}` for a function.
+- `Derivative[-1][Log]` is `-#1 + Log[#1]*#1 &`, and the order of held factors in
+  `Derivative[-1, 1][#1^2 #2^3 &]`.
+- `NSolve[f'[t] == 1, t]` inverts the derivative.
+- `N` of an open integral to a given precision does not become `NIntegrate`.
+- The order of `x_ + y_.` puts the optional pattern first.
+- `ShortestCurveDistance` of an arc of a circle.
+- `HazardFunction[dist][x]` and `SurvivalFunction[dist][x]` with an invalid
+  parameter report once instead of twice.
+- `AssessmentFunction[…]` applied to several values gives a `Failure`.
+- `f[a_:(1 + 1)] := …` stores the default evaluated, `f[a_:2]`.
+- `a_:b ~~ c` parses as `(a_:b) ~~ c`.

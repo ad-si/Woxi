@@ -549,19 +549,8 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       {
         return r;
       }
-      // N[Integrate[expr, {var, a, b}]] — when symbolic Integrate
-      // didn't simplify (e.g. Abs[Sin[phi]]), fall back to NIntegrate.
-      // Matches wolframscript's behavior of computing the value
-      // numerically rather than returning the unevaluated form.
-      if name == "Integrate"
-        && args.len() == 2
-        && let Expr::List(spec) = &args[1]
-        && spec.len() == 3
-        && matches!(&spec[0], Expr::Identifier(_))
-        && let Ok(r) = crate::functions::calculus_ast::nintegrate_ast(args)
-        && crate::functions::math_ast::try_extract_complex_f64(&r).is_some()
-      {
-        return Ok(r);
+      if let Some(r) = n_of_open_iteration(name, args) {
+        return r;
       }
       // Special case for functions that stay symbolic when called
       // directly with a Real but have a numeric value triggered by N[].
@@ -9291,9 +9280,92 @@ fn iteration_from_one(args: &[Expr]) -> Option<Vec<Expr>> {
   Some(written)
 }
 
+/// `N` of an integral, sum or product over ranges that has no closed form
+/// asks the numeric function; what that leaves keeps its exact parts. One
+/// without limits stays as it is.
+fn n_of_open_iteration(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let numeric = match name {
+    "Integrate" => "NIntegrate",
+    "Sum" => "NSum",
+    "Product" => "NProduct",
+    _ => return None,
+  };
+  let (body, ranges) = args.split_first()?;
+  if name == "Integrate" && matches!(ranges, [Expr::Identifier(_)]) {
+    return Some(Ok(unevaluated(name, args)));
+  }
+  if ranges.is_empty()
+    || !ranges.iter().all(|r| {
+      matches!(r, Expr::List(items)
+        if items.len() >= 3 && matches!(&items[0], Expr::Identifier(_)))
+    })
+  {
+    return None;
+  }
+  // An inner integral is another range.
+  let mut call_args = args.to_vec();
+  if name == "Integrate"
+    && let Expr::FunctionCall {
+      name: inner,
+      args: more,
+    } = body
+    && inner == "Integrate"
+    && more.len() > 1
+    && more[1..]
+      .iter()
+      .all(|r| matches!(r, Expr::List(items) if items.len() == 3))
+  {
+    call_args[0] = more[0].clone();
+    call_args.extend(more[1..].iter().cloned());
+  }
+  Some(crate::evaluator::evaluate_expr_to_expr(&call(
+    numeric, call_args,
+  )))
+}
+
+/// Reports the first limit of a sum or product that is no number.
+fn report_symbolic_limit(head: &str, args: &[Expr]) -> bool {
+  let bad = args.iter().skip(1).find_map(|range| {
+    let Expr::List(items) = range else {
+      return None;
+    };
+    items.iter().skip(1).take(2).find(|limit| {
+      !matches!(limit, Expr::List(_))
+        && try_eval_to_f64(limit).is_none()
+        && infinity_direction(limit).is_none()
+        && !crate::functions::predicate_ast::is_complex_number(limit)
+    })
+  });
+  let Some(bad) = bad else {
+    return false;
+  };
+  let limit = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1("N", bad.clone()))
+  })
+  .unwrap_or_else(|_| bad.clone());
+  let (tag, kind) = if head == "NSum" {
+    ("nslim", "summation")
+  } else {
+    ("nplim", "product")
+  };
+  for _ in 0..4 {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!("{head}::{tag}: Limit of {kind} {{}} is not a number."),
+      &[&limit],
+    ));
+  }
+  true
+}
+
 /// The messages about a term that is no number: at the start of a sum, and
 /// at the end of the first 15 factors of a product.
 fn report_symbolic_terms(head: &str, args: &[Expr]) {
+  if report_symbolic_limit(head, args) {
+    return;
+  }
   let [body, Expr::List(range)] = args else {
     return;
   };
@@ -9314,7 +9386,15 @@ fn report_symbolic_terms(head: &str, args: &[Expr]) {
     return;
   };
   let point = if head == "NSum" {
-    start
+    // (The tail of an infinite sum is looked at first, unless all terms are
+    // the same.)
+    if is_infinite_upper(hi)
+      && crate::functions::polynomial_ast::contains_var(body, name)
+    {
+      step.mul_add(46661.0, start)
+    } else {
+      start
+    }
   } else {
     let last = if is_infinite_upper(hi) {
       f64::INFINITY

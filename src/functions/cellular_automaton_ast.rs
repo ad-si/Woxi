@@ -1104,6 +1104,15 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
       &[expr],
     )
   };
+  let kspec = || {
+    crate::syntax::format_message_slots(
+      "CellularAutomaton::kspec: Since position 1 of rule specification {} \
+       is not a function or rule list, position 2 (if present) must be of the \
+       form k, {k, 1} or {k, wts}, where k is a machine integer > 1 and wts \
+       is a nonempty array of non-negative machine integers.",
+      &[expr],
+    )
+  };
   let number = match expr {
     Expr::List(items) if items.len() == 2 || items.len() == 3 => &items[0],
     other => other,
@@ -1125,16 +1134,19 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
     && !matches!(colors, Expr::List(parts)
       if parts.get(1).is_none_or(nonnegative_weights))
   {
-    return Err(crate::syntax::format_message_slots(
-      "CellularAutomaton::kspec: Since position 1 of rule specification {} \
-       is not a function or rule list, position 2 (if present) must be of the \
-       form k, {k, 1} or {k, wts}, where k is a machine integer > 1 and wts \
-       is a nonempty array of non-negative machine integers.",
-      &[expr],
-    ));
+    return Err(kspec());
+  }
+  // (Weights of no rectangular shape belong to no neighborhood.)
+  if let Expr::List(items) = expr
+    && let [_, Expr::List(parts), ..] = items.as_ref()
+    && let [_, weights @ Expr::List(_)] = parts.as_ref()
+    && crate::functions::calculus_ast::is_ragged(weights)
+  {
+    return Err(kspec());
   }
   if let Expr::List(items) = expr
-    && let [Expr::Identifier(_), _, ..] = items.as_ref()
+    && let [Expr::Identifier(_) | Expr::List(_), colors, ..] = items.as_ref()
+    && !matches!(colors, Expr::List(c) if c.is_empty())
     && items.len() <= 3
   {
     return Err(crate::syntax::format_message_slots(

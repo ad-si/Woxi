@@ -6299,7 +6299,11 @@ fn evaluate_expr_to_expr_uncached(
     } => Ok(Expr::PatternOptional {
       name: name.clone(),
       head: head.clone(),
-      default: default.clone(),
+      // The default value is an argument like any other: `a_:(1 + 1)`.
+      default: match default {
+        Some(value) => Some(Box::new(evaluate_expr_to_expr(value)?)),
+        None => None,
+      },
     }),
     Expr::PatternTest {
       name,

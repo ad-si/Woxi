@@ -6573,12 +6573,20 @@ mod nintegrate {
       vec![
         "NIntegrate::inumr: The integrand Abs[-1 + g[x]] has evaluated to \
          non-numerical values for all sampling points in the region with \
-         boundaries {{-10, 10}}."
+         boundaries {{-10, 10}}.",
+        "NIntegrate::inumr: The integrand Abs[-1 + g[x]] has evaluated to \
+         non-numerical values for all sampling points in the region with \
+         boundaries {{-10, 10}}.",
+        "NIntegrate::inumr: The integrand Abs[-1 + g[x]] has evaluated to \
+         non-numerical values for all sampling points in the region with \
+         boundaries {{-10, 10}}.",
+        "General::stop: Further output of NIntegrate::inumr will be \
+         suppressed during this calculation."
       ]
     );
   }
 
-  // A multi-dimensional integrand with a free symbol is reported once for
+  // A multi-dimensional integrand with a free symbol is reported for
   // the whole region and left unevaluated: every inner integral used to
   // fail on its own and the failures were integrated as 0.
   #[test]
@@ -6593,7 +6601,15 @@ mod nintegrate {
       vec![
         "NIntegrate::inumr: The integrand x + X + Y has evaluated to \
          non-numerical values for all sampling points in the region with \
-         boundaries {{0, 1}, {0, 1}}."
+         boundaries {{0, 1}, {0, 1}}.",
+        "NIntegrate::inumr: The integrand x + X + Y has evaluated to \
+         non-numerical values for all sampling points in the region with \
+         boundaries {{0, 1}, {0, 1}}.",
+        "NIntegrate::inumr: The integrand x + X + Y has evaluated to \
+         non-numerical values for all sampling points in the region with \
+         boundaries {{0, 1}, {0, 1}}.",
+        "General::stop: Further output of NIntegrate::inumr will be \
+         suppressed during this calculation."
       ]
     );
     // Substituting numbers afterwards integrates it.
@@ -26158,9 +26174,9 @@ mod asymptotic_comparisons {
 
   #[test]
   fn undecided_forms_stay_unevaluated() {
-    // The multivariate form and parametric answers (which wolframscript
-    // reports as a ConditionalExpression) are out of scope, and so is any
-    // comparison whose underlying limit does not resolve.
+    // The multivariate form is out of scope, and so is any comparison whose
+    // underlying limit does not resolve. Parametric answers hold under a
+    // condition.
     assert_eq!(
       interpret(
         "AsymptoticLess[x + y, x^2 + y^2, {x, y} -> {Infinity, Infinity}]"
@@ -26170,7 +26186,7 @@ mod asymptotic_comparisons {
     );
     assert_eq!(
       interpret("AsymptoticLess[x^a, x^2, x -> Infinity]").unwrap(),
-      "AsymptoticLess[x^a, x^2, x -> Infinity]"
+      "ConditionalExpression[True, a < 2]"
     );
   }
 }

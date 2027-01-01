@@ -582,11 +582,11 @@ pub fn count_roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // The bounds are Gaussian rationals or infinite.
   if let Expr::List(items) = &args[1]
-    && items.len() == 3
-    && items[1..].iter().any(|bound| {
-      parse_bound(bound).is_none()
-        && !crate::functions::predicate_ast::is_numeric_q(bound)
-    })
+    && (items.len() != 3
+      || items[1..].iter().any(|bound| {
+        parse_bound(bound).is_none()
+          && !crate::functions::predicate_ast::is_numeric_q(bound)
+      }))
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "CountRoots::vbds: The second argument ",

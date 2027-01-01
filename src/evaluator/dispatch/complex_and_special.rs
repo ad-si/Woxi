@@ -14291,6 +14291,24 @@ fn compute_shortest_curve_distance(
   };
 
   let sub = |a: &Expr, b: &Expr| plus(vec![a.clone(), neg(b.clone())]);
+  // A region without a place or size has no curves.
+  let listed = |e: &Expr| matches!(e, Expr::List(_));
+  let sized =
+    |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e).is_some();
+  let stated = match name.as_str() {
+    "Circle" | "Sphere" | "Disk" | "Ball" => {
+      args.first().is_none_or(listed)
+        && args.get(1).is_none_or(|r| match r {
+          Expr::List(axes) => axes.iter().all(sized),
+          r => name == "Disk" || sized(r),
+        })
+    }
+    "Rectangle" | "Cuboid" | "Triangle" => args.iter().all(listed),
+    _ => true,
+  };
+  if !stated {
+    return unevaluated();
+  }
 
   match name.as_str() {
     "Circle" | "Sphere" => {
@@ -14341,7 +14359,8 @@ fn compute_shortest_curve_distance(
       };
       evaluate_expr_to_expr(&expr)
     }
-    _ if is_convex_region(name, args) => {
+    // (wolframscript measures straight through any sector.)
+    _ if is_convex_region(name, args) || name == "Disk" && args.len() == 3 => {
       for p in [s, t] {
         // Reject only points that provably lie outside; symbolic points
         // fall through to the distance formula.

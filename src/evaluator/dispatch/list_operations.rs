@@ -8917,6 +8917,15 @@ pub fn dispatch_list_operations(
         &args[0], &args[1], &args[2], &args[3],
       ));
     }
+    // Data alone make the function that looks points up in them.
+    "Nearest"
+      if crate::evaluator::function_application::is_nearest_function_head(
+        args,
+      ) =>
+    {
+      let recorded = unevaluated("Nearest", args);
+      return Some(Ok(call1("NearestFunction", call1("Hold", recorded))));
+    }
     "Nearest" if (2..=5).contains(&args.len()) => {
       return Some(nearest_ast(args));
     }

@@ -11455,6 +11455,12 @@ fn flat_ring_infix(
 /// print as `a /. b :> c[[1]]`.
 fn part_base_needs_parens(base: &Expr) -> bool {
   printed_infix_precedence(base).is_some()
+    || matches!(base, Expr::Comparison { .. } | Expr::ReplaceAll { .. })
+    || matches!(base, Expr::FunctionCall { name, args }
+      if args.len() == 2
+        && matches!(name.as_str(), "ReplaceAll" | "ReplaceRepeated"))
+    || matches!(base, Expr::FunctionCall { name, args }
+      if name == "Span" && args.len() > 1)
     || is_factorial_call(base)
     // `++`/`--` bind looser than `[[…]]`: `(++f)[[3]]`.
     || matches!(base, Expr::FunctionCall { name, args }
@@ -11648,6 +11654,8 @@ fn plus_term_needs_parens(e: &Expr) -> bool {
   is_bare_pattern(e)
     || is_prefix_plus_minus(e)
     || printed_infix_precedence(e).is_some_and(|p| p <= 30)
+      && !(matches!(e, Expr::FunctionCall { name, .. } if name == "StringJoin")
+        && prints_as_call(&expr_to_string(e)))
 }
 
 /// The prefix `±a` / `∓a`. wolframscript brackets it as the operand of any
@@ -21773,7 +21781,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
         let tb = expr_to_textbox(e);
         if is_plus_expr(e)
           || output_only_infix_operand(e, 310.0)
-          || matches!(e, Expr::Pattern { name, .. } if !name.is_empty())
+          || is_bare_pattern(e)
         {
           parenthesize(&tb)
         } else {
@@ -21799,7 +21807,7 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     } => {
       let render_term = |e: &Expr| {
         let tb = expr_to_textbox(e);
-        if matches!(e, Expr::Pattern { name, .. } if !name.is_empty()) {
+        if is_bare_pattern(e) {
           parenthesize(&tb)
         } else {
           tb
@@ -21818,8 +21826,18 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       right,
     } => {
       let r = expr_to_textbox(right);
-      let r = if is_plus_expr(right) { parenthesize(&r) } else { r };
-      TextBox::hconcat(&[expr_to_textbox(left), TextBox::atom(" - "), r])
+      let r = if is_plus_expr(right) || is_bare_pattern(right) {
+        parenthesize(&r)
+      } else {
+        r
+      };
+      let l = expr_to_textbox(left);
+      let l = if is_bare_pattern(left) {
+        parenthesize(&l)
+      } else {
+        l
+      };
+      TextBox::hconcat(&[l, TextBox::atom(" - "), r])
     }
 
     // Times[args...] - handle fractions and products

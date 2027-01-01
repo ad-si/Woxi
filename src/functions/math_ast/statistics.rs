@@ -4815,6 +4815,9 @@ pub fn kurtosis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(call) = moment_data_refusal("Kurtosis", args) {
     return Ok(call);
   }
+  if let Some(result) = multinomial_shape("Kurtosis", &args[0]) {
+    return result;
+  }
   if let Some(result) = standardized_moment_data("Kurtosis", &args[0]) {
     return result;
   }
@@ -4927,6 +4930,9 @@ pub fn skewness_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(call) = moment_data_refusal("Skewness", args) {
     return Ok(call);
+  }
+  if let Some(result) = multinomial_shape("Skewness", &args[0]) {
+    return result;
   }
   if let Some(result) = standardized_moment_data("Skewness", &args[0]) {
     return result;

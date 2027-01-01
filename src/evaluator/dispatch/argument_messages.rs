@@ -332,7 +332,7 @@ pub(super) fn is_band_end(end: &Expr, sizes: &[i128]) -> bool {
   }
 }
 
-pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
+pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
   let call = || unevaluated(name, args);
   let symbol = |e: &Expr| matches!(e, Expr::Identifier(_) | Expr::Constant(_));
   match (name, args) {
@@ -634,7 +634,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[periods],
       ))
     }
-    ("BSplineFunction", [_, options @ ..])
+    ("BSplineFunction" | "BezierFunction", [_, options @ ..])
       if let Some((option, _)) = options.iter().find_map(|o| match o {
         Expr::Rule {
           pattern,
@@ -654,9 +654,28 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       }) =>
     {
       Some(format_message_slots(
-        "BSplineFunction::invdeg: The value of the option {} should be a \
-         positive integer or a list of positive integers.",
+        &format!(
+          "{name}::invdeg: The value of the option {{}} should be a \
+           positive integer or a list of positive integers."
+        ),
         &[option],
+      ))
+    }
+    (
+      "AsymptoticLess"
+      | "AsymptoticLessEqual"
+      | "AsymptoticGreater"
+      | "AsymptoticGreaterEqual"
+      | "AsymptoticEqual"
+      | "AsymptoticEquivalent",
+      [_, _, _, Expr::Rule { pattern, .. }],
+    ) if !matches!(pattern.as_ref(), Expr::Identifier(o)
+      if matches!(o.as_str(), "Assumptions" | "Direction" | "Method"
+        | "PerformanceGoal" | "GenerateConditions")) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::optx: Unknown option {{}} in {{}}."),
+        &[pattern, &call()],
       ))
     }
     (
@@ -1236,6 +1255,25 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         &format!("{name}::optx: Unknown option {{}} in {{}}."),
         &[option, &call()],
+      ))
+    }
+    ("Nearest", [data @ Expr::List(items)])
+      if items.iter().all(|i| matches!(i, Expr::List(_)))
+        && crate::functions::calculus_ast::is_ragged(data)
+        || items
+          .iter()
+          .map(|i| {
+            matches!(i, Expr::List(c)
+              if c.iter().any(|c| matches!(c, Expr::List(_))))
+          })
+          .collect::<std::collections::HashSet<_>>()
+          .len()
+          > 1 =>
+    {
+      Some(format_message_slots(
+        "Nearest::near1: {} is neither a list of real points nor a valid \
+         list of rules.",
+        &[data],
       ))
     }
     ("Nearest", [data @ Expr::List(items)]) if items.is_empty() => {
@@ -1937,6 +1975,19 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "RSolve::deqn: Equation or list of equations expected instead of {} \
          in the first argument {}.",
         &[bad, equations],
+      ))
+    }
+    ("Reduce", [system, ..])
+      if crate::functions::polynomial_ast::solve::has_infinite_term(system) =>
+    {
+      let system = match system {
+        Expr::List(parts) if parts.len() == 1 => parts[0].clone(),
+        Expr::List(parts) => crate::helpers::call("And", parts.to_vec()),
+        other => other.clone(),
+      };
+      Some(format_message_slots(
+        "Reduce::infc: The system {} contains an infinite object {}.",
+        &[&system, &Expr::Identifier("Infinity".to_string())],
       ))
     }
     ("Reduce", [system, ..])
@@ -3806,7 +3857,7 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[bad],
       ))
     }
-    ("Nearest", [points, target, rest @ ..])
+    ("Nearest" | "NearestFunction", [points, target, rest @ ..])
       if rest.len() <= 1
         && !rest.iter().any(crate::syntax::is_rule_expr)
         && let Expr::List(points) = match points {
@@ -3817,8 +3868,10 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           points.iter().find(|p| no_numeric_distance(p, target)) =>
     {
       Some(format_message_slots(
-        "Nearest::neard: The default distance function does not give a real \
-         numeric distance when applied to the point pair {} and {}.",
+        &format!(
+          "{name}::neard: The default distance function does not give a \
+           real numeric distance when applied to the point pair {{}} and {{}}."
+        ),
         &[target, first],
       ))
     }

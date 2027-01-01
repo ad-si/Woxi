@@ -3161,6 +3161,13 @@ pub(crate) fn check_arg_count_with_message(
       return None; // arg count is valid
     }
     // The forms these evaluate to, looked at again.
+    if name == "MultinormalDistribution"
+      && matches!(args, [covariance]
+        if crate::functions::linear_algebra_ast::expr_to_matrix(covariance)
+          .is_some())
+    {
+      return None;
+    }
     if name == "BezierFunction" && n == 7 || name == "BSplineFunction" && n == 9
     {
       return None;

@@ -3116,8 +3116,15 @@ fn evaluate_function_call_ast_inner(
           || crate::evaluator::attributes::get_builtin_attributes(head)
             .contains(crate::evaluator::attributes::Attributes::NumericFunction)
       }
+      // A list of numbers next to lists is neither a vector nor a matrix.
+      Expr::List(items) => {
+        items.iter().any(|i| matches!(i, Expr::List(_)))
+          && items.iter().any(|i| !matches!(i, Expr::List(_)))
+      }
       _ => false,
-    };
+    } || matches!(subject, Expr::FunctionCall { name: head, args: inner }
+      if inner.len() == 1 && head.ends_with("By")
+        && crate::evaluator::functions::is_builtin_symbol(head));
     if undefined
       || crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject)
     {
@@ -4783,6 +4790,15 @@ fn evaluate_function_call_ast_inner(
   // at function-application time) fall through unchanged.
   // The control points are a rectangular array of numbers of dimensions
   // greater than 1.
+  // (A `SplineDegree` of a Bézier curve changes nothing.)
+  if name == "BezierFunction"
+    && let [points, option] = args
+    && let Some((Expr::Identifier(o), _, _)) =
+      crate::functions::expr_form::rule_parts(option)
+    && o == "SplineDegree"
+  {
+    return evaluate_function_call_ast(name, std::slice::from_ref(points));
+  }
   if name == "BezierFunction" && args.len() == 1 {
     let valid = match &args[0] {
       Expr::List(points) => {

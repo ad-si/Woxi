@@ -2030,10 +2030,7 @@ pub fn dispatch_linear_algebra_functions(
       return Some(crate::functions::linear_algebra_ast::fit_ast(args));
     }
     // Fit[data, funs, vars, prop]: a property of the fit.
-    "Fit"
-      if args.len() == 4
-        && matches!(&args[3], Expr::String(_) | Expr::List(_)) =>
-    {
+    "Fit" if args.len() == 4 && !super::arg_count::is_option_arg(&args[3]) => {
       return Some(
         crate::functions::linear_algebra_ast::fit_with_property_ast(args),
       );
@@ -4057,6 +4054,31 @@ pub fn dispatch_linear_algebra_functions(
         }
         return Some(Ok(bool_expr(false)));
       }
+    }
+    // The tolerance is a number, whatever the matrix.
+    "HermitianMatrixQ"
+    | "AntihermitianMatrixQ"
+    | "AntisymmetricMatrixQ"
+    | "NegativeSemidefiniteMatrixQ"
+    | "IndefiniteMatrixQ"
+    | "SymmetricMatrixQ"
+    | "PositiveSemidefiniteMatrixQ"
+      if let [_, option] = args
+        && let Some((Expr::Identifier(n), tolerance, _)) =
+          crate::functions::expr_form::rule_parts(option)
+        && n == "Tolerance"
+        && !matches!(tolerance, Expr::Identifier(a) if a == "Automatic")
+        && crate::functions::math_ast::try_eval_to_f64(tolerance)
+          .is_none_or(|t| t < 0.0) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{name}::tol: The value of the option {{}} is not a non-negative \
+           real number or Automatic."
+        ),
+        &[option],
+      ));
+      return Some(Ok(bool_expr(false)));
     }
     // Tolerance -> t only affects approximate entries; for a matrix of
     // exact entries the test is the plain one.

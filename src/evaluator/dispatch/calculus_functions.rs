@@ -631,6 +631,9 @@ pub fn dispatch_calculus_functions(
           | Expr::Integer(_)
           | Expr::BigInteger(_)
       ) && !is_derivative_order(&args[1])
+        && !matches!((&args[0], &args[1]),
+          (Expr::Integer(..0), Expr::NamedFunction { params, .. })
+            if params.len() == 1)
       {
         return Some(Ok(Expr::CurriedCall {
           func: Box::new(call1("Derivative", args[0].clone())),
@@ -642,6 +645,39 @@ pub fn dispatch_calculus_functions(
       // A negative order is that many indefinite integrals:
       // `Derivative[-1][Sin]` is `-Cos[#1] &`. One that does not come out
       // in closed form keeps the derivative unevaluated.
+      if let Expr::Integer(n) = &args[0]
+        && *n < 0
+        && let Expr::NamedFunction {
+          params,
+          body,
+          bracketed,
+        } = &args[1]
+        && let [parameter] = &params[..]
+      {
+        let mut integral = body.as_ref().clone();
+        for _ in 0..n.unsigned_abs() {
+          integral = match crate::evaluator::evaluate_function_call_ast(
+            "Integrate",
+            &[integral, id_expr(parameter)],
+          ) {
+            Ok(value) => value,
+            Err(e) => return Some(Err(e)),
+          };
+          if crate::evaluator::limit_reached()
+            || crate::functions::dsolve_tools::mentions_head(
+              &integral,
+              "Integrate",
+            )
+          {
+            return Some(Ok(curried_derivative(args)));
+          }
+        }
+        return Some(Ok(Expr::NamedFunction {
+          params: params.clone(),
+          body: Box::new(integral),
+          bracketed: *bracketed,
+        }));
+      }
       if let Expr::Integer(n) = &args[0]
         && *n < 0
         && matches!(&args[1], Expr::Identifier(_) | Expr::Function { .. })

@@ -1430,11 +1430,12 @@ pub fn apply_function_to_arg(
       }
       // A wolframscript NearestFunction[…, Hold[Nearest[spec…]]] (as stored
       // in a notebook) is the NearestFunction of its recorded construction.
-      if let Some(nearest) = recorded_nearest(name, args) {
-        return evaluate_expr_to_expr(&Expr::CurriedCall {
-          func: Box::new(nearest),
-          args: vec![arg.clone()],
-        });
+      if let Some(recorded) = recorded_nearest(name, args) {
+        return apply_nearest_function(
+          func,
+          &recorded,
+          std::slice::from_ref(arg),
+        );
       }
       // Nearest[data, opts…] is a NearestFunction; applying it forwards to the
       // direct form: Nearest[data, opts…][x] -> Nearest[data, x, opts…].
@@ -3195,7 +3196,21 @@ body,
     {
       let mut new_args = func_args.to_vec();
       new_args.extend(args.iter().cloned());
-      evaluate_function_call_ast(name, &new_args)
+      let messages = crate::epoch::side_effect_count();
+      let value = evaluate_function_call_ast(name, &new_args)?;
+      // What is refused stays the way it was written.
+      let is_distribution = matches!(&func_args[0],
+        Expr::FunctionCall { name, .. } if name.ends_with("Distribution"));
+      if (messages != crate::epoch::side_effect_count() || !is_distribution)
+        && matches!(&value, Expr::FunctionCall { name: head, args }
+          if head == name && args.len() == new_args.len())
+      {
+        return Ok(Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        });
+      }
+      Ok(value)
     }
     // Region operator forms: RegionMember[reg][pt] -> RegionMember[reg, pt]
     // (and the analogous RegionDistance / RegionNearest / SignedRegionDistance
@@ -3669,7 +3684,13 @@ body,
       // BezierFunction[{{p1}, {p2}, ...}, opts][t] — evaluate the Bezier
       // curve at t. Wolfram ignores a `SplineDegree` here: the curve has
       // the full degree n - 1 whatever is given.
-      if !bezier_parameter_is_numeric(args) {
+      let refused = crate::quietly(|| {
+        evaluate_function_call_ast("BezierFunction", func_args)
+      })?;
+      if !bezier_parameter_is_numeric(args)
+        || is_same_call(&refused, "BezierFunction", func_args)
+          && func_args.len() > 1
+      {
         return Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),
           args: args.to_vec(),
@@ -4089,11 +4110,8 @@ body,
         new_args.extend(func_args.iter().cloned());
         return apply_operator_form(func, args, "Nearest", &new_args);
       }
-      if let Some(nearest) = recorded_nearest(name, func_args) {
-        return evaluate_expr_to_expr(&Expr::CurriedCall {
-          func: Box::new(nearest),
-          args: args.to_vec(),
-        });
+      if let Some(recorded) = recorded_nearest(name, func_args) {
+        return apply_nearest_function(func, &recorded, args);
       }
       // Nearest[data] is a NearestFunction; applying it forwards to the direct
       // form: Nearest[data][x] -> Nearest[data, x], and
@@ -5663,6 +5681,36 @@ fn keep_nearest_function_applied(
   }
 }
 
+/// `NearestFunction[Hold[Nearest[data, opts…]]][x]` is
+/// `Nearest[data, x, opts…]`; what that cannot do stays.
+fn apply_nearest_function(
+  func: &Expr,
+  recorded: &[Expr],
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let mut new_args = vec![recorded[0].clone()];
+  new_args.extend(args.iter().cloned());
+  new_args.extend(recorded[1..].iter().cloned());
+  let stays = || Expr::CurriedCall {
+    func: Box::new(func.clone()),
+    args: args.to_vec(),
+  };
+  if let Some(message) =
+    crate::evaluator::dispatch::argument_messages::argument_message(
+      "NearestFunction",
+      &new_args,
+    )
+  {
+    crate::emit_message(&message);
+    return Ok(stays());
+  }
+  let result = evaluate_function_call_ast("Nearest", &new_args)?;
+  Ok(match &result {
+    Expr::FunctionCall { name, .. } if name == "Nearest" => stays(),
+    _ => result,
+  })
+}
+
 /// True for the arguments of a `NearestFunction`-style head
 /// `Nearest[data, opts…]`: the data followed only by options, so applying it
 /// to a target forwards to `Nearest[data, x, opts…]`.
@@ -5677,7 +5725,7 @@ pub(crate) fn is_nearest_function_head(args: &[Expr]) -> bool {
 
 /// The `Nearest[spec…]` a wolframscript `NearestFunction[…]` object records
 /// as its last argument, `Hold[Nearest[spec…]]`.
-fn recorded_nearest(name: &str, args: &[Expr]) -> Option<Expr> {
+fn recorded_nearest(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
   if name != "NearestFunction" {
     return None;
   }
@@ -5689,7 +5737,12 @@ fn recorded_nearest(name: &str, args: &[Expr]) -> Option<Expr> {
       && held.len() == 1
       && matches!(&held[0], Expr::FunctionCall { name, .. } if name == "Nearest") =>
     {
-      Some(held[0].clone())
+      match &held[0] {
+        Expr::FunctionCall { args, .. } if is_nearest_function_head(args) => {
+          Some(args.to_vec())
+        }
+        _ => None,
+      }
     }
     _ => None,
   }

@@ -13646,6 +13646,67 @@ pub fn negative_multinomial_mean_variance(
   Ok((Expr::List(means.into()), Expr::List(variances.into())))
 }
 
+/// The skewness or kurtosis of each component of a (negative) multinomial
+/// distribution: that of a binomial distribution with `p_i`, or of a negative
+/// binomial one with `r_i = 1 - Σ_{j≠i} p_j`.
+pub fn multinomial_shape(
+  which: &str,
+  distribution: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let Expr::FunctionCall { name, args } = distribution else {
+    return None;
+  };
+  let [n, Expr::List(probs)] = &args[..] else {
+    return None;
+  };
+  let negative = match name.as_str() {
+    "NegativeMultinomialDistribution" => true,
+    "MultinomialDistribution" => false,
+    _ => return None,
+  };
+  let root = |e: Expr| call1("Sqrt", e);
+  let component = |i: usize| {
+    let p = probs[i].clone();
+    if negative {
+      let mut others = vec![int(1)];
+      others.extend(
+        probs
+          .iter()
+          .enumerate()
+          .filter(|(j, _)| *j != i)
+          .map(|(_, q)| neg(q.clone())),
+      );
+      let r = plus(others);
+      if which == "Skewness" {
+        div2(
+          times2(r.clone(), plus2(r.clone(), p.clone())),
+          root(times(vec![n.clone(), p, pow2(r, int(3))])),
+        )
+      } else {
+        let sum = plus(vec![int(4), div2(p.clone(), r.clone()), div2(r, p)]);
+        plus2(int(3), div2(sum, n.clone()))
+      }
+    } else {
+      let q = minus2(int(1), p.clone());
+      if which == "Skewness" {
+        div2(
+          minus2(int(1), times2(int(2), p.clone())),
+          root(times(vec![n.clone(), q, p])),
+        )
+      } else {
+        plus2(
+          div2(times2(int(3), plus2(int(-2), n.clone())), n.clone()),
+          div2(int(1), times(vec![n.clone(), q, p])),
+        )
+      }
+    }
+  };
+  let parts = (0..probs.len())
+    .map(|i| eval(&component(i)))
+    .collect::<Result<Vec<_>, _>>();
+  Some(parts.map(|p| Expr::List(p.into())))
+}
+
 /// Covariance[NegativeMultinomialDistribution[n, {p1, …, pk}]] is the k×k
 /// matrix with diagonal n (p_i^2/q^2 + p_i/q) and off-diagonal n p_i p_j / q^2
 /// where q = 1 - p1 - … - pk.

@@ -542,7 +542,32 @@ fn solve_interpolating_function(head: &str, args: &[Expr]) -> Option<Expr> {
   }
 }
 
+/// `f[t][s] == c` solved for `t`: no inverse reaches into the head, and
+/// there are no solutions.
+fn unknown_within_head(args: &[Expr]) -> bool {
+  let [
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+    Expr::Identifier(var),
+  ] = args
+  else {
+    return false;
+  };
+  matches!(operators[..], [ComparisonOp::Equal])
+    && matches!(&operands[..], [Expr::CurriedCall { func, args }, value]
+      if matches!(func.as_ref(), Expr::FunctionCall { name, .. }
+          if !crate::evaluator::functions::is_builtin_symbol(name))
+        && contains_var(func, var)
+        && !args.iter().any(|a| contains_var(a, var))
+        && !contains_var(value, var))
+}
+
 pub fn nsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if unknown_within_head(args) {
+    return Ok(Expr::List(vec![].into()));
+  }
   if let Some(vars) = args.get(1) {
     let listed: Vec<&Expr> = match vars {
       Expr::List(items) => items.iter().collect(),
@@ -4394,7 +4419,41 @@ fn solve_enumerated_integers(args: &[Expr]) -> Option<Expr> {
     .map(|solutions| Expr::List(solutions.into()))
 }
 
+/// Whether a side of an equation or inequality in `system` has a term with
+/// both infinity and a symbol: `x Infinity == 0`.
+pub(crate) fn has_infinite_term(system: &Expr) -> bool {
+  fn infinite(e: &Expr) -> bool {
+    let factors = collect_multiplicative_factors(e);
+    factors.len() > 1
+      && factors
+        .iter()
+        .any(|f| matches!(f, Expr::Identifier(s) if s == "Infinity"))
+      && factors.iter().any(|f| {
+        !matches!(f, Expr::Identifier(s) if s == "Infinity")
+          && !crate::functions::predicate_ast::is_numeric_q(f)
+      })
+  }
+  match system {
+    Expr::List(parts) => parts.iter().any(has_infinite_term),
+    Expr::FunctionCall { name, args } if name == "And" || name == "Or" => {
+      args.iter().any(has_infinite_term)
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::And | BinaryOperator::Or,
+      left,
+      right,
+    } => has_infinite_term(left) || has_infinite_term(right),
+    Expr::Comparison { operands, .. } => operands
+      .iter()
+      .any(|side| collect_additive_terms(side).iter().any(infinite)),
+    _ => false,
+  }
+}
+
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if unknown_within_head(args) {
+    return Ok(Expr::List(vec![].into()));
+  }
   if let Some(result) = solve_conjugated(args) {
     return result;
   }
@@ -4420,7 +4479,7 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(vec![Expr::List(vec![].into())].into()));
   }
   if let [system, ..] = args
-    && equation_with_infinity(system)
+    && (equation_with_infinity(system) || has_infinite_term(system))
   {
     // (A list of equations is their conjunction.)
     let system = &match system {

@@ -6429,10 +6429,20 @@ pub fn power_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let power = power_mod_ast(&[args[0].clone(), p.clone(), args[2].clone()])?;
     if matches!(power, Expr::Integer(_)) {
       let root =
-        power_mod_ast(&[power, make_rational(1, *q), args[2].clone()])?;
+        power_mod_ast(&[power.clone(), make_rational(1, *q), args[2].clone()])?;
       if matches!(root, Expr::Integer(_)) {
         return Ok(root);
       }
+    }
+    // (A base without an inverse has been reported as such.)
+    if matches!(p, Expr::Integer(..0)) && !matches!(power, Expr::Integer(_)) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "PowerMod::root: The equation x^{q} = {{}} (mod {{}}) has no \
+           integer solutions."
+        ),
+        &[&args[0], &args[2]],
+      ));
     }
     return Ok(unevaluated("PowerMod", args));
   }

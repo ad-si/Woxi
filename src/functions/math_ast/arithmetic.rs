@@ -8933,7 +8933,8 @@ fn times_factor_subpriority(e: &Expr) -> i32 {
       }
       // Numeric-constant function calls (e.g. Log[2], Sqrt[3]) sort before variables
       // but after the imaginary unit I. Only applies to known math functions.
-      "Log" | "Sqrt" | "Sin" | "Cos" | "Tan" | "Exp" | "Abs"
+      // (`Sqrt[2, 3]` is no root.)
+      "Log" | "Sin" | "Cos" | "Tan" | "Exp" | "Abs"
         if args.iter().all(|a| {
           matches!(a, Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_))
         }) =>
@@ -9464,6 +9465,29 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       (Some(ca), None) => return times_factor_order(&ca, b),
       (None, Some(cb)) => return times_factor_order(a, &cb),
       _ => {}
+    }
+  }
+  // A sum with an infinite term follows the symbols: its greatest term ends
+  // in the call (`x*(a + b*Infinity)`).
+  {
+    let infinite_sum = |e: &Expr| {
+      plus_call_args(e).is_some_and(|terms| {
+        terms.iter().any(|t| {
+          crate::functions::polynomial_ast::collect_multiplicative_factors(t)
+            .iter()
+            .any(|f| infinity_call(f).is_some())
+        })
+      })
+    };
+    let symbol = |e: &Expr| {
+      matches!(extract_base_exponent_ref(e).0.as_ref(), Expr::Identifier(s)
+        if s != "I" && s != "Infinity" && s != "ComplexInfinity")
+    };
+    if symbol(a) && infinite_sum(b) {
+      return std::cmp::Ordering::Less;
+    }
+    if infinite_sum(a) && symbol(b) {
+      return std::cmp::Ordering::Greater;
     }
   }
   // Powers of exact numbers, one of them complex, order by their bases as

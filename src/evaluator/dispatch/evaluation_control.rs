@@ -199,6 +199,18 @@ pub fn dispatch_evaluation_control(
     "GammaDistribution" if args.len() == 2 => {
       return Some(Ok(unevaluated("GammaDistribution", args)));
     }
+    // Without means they are zero.
+    "MultinormalDistribution"
+      if let [covariance @ Expr::List(rows)] = args
+        && crate::functions::linear_algebra_ast::expr_to_matrix(covariance)
+          .is_some() =>
+    {
+      let means = vec![Expr::Integer(0); rows.len()];
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &[Expr::List(means.into()), covariance.clone()],
+      ));
+    }
     "MultinormalDistribution" if args.len() == 2 => {
       return Some(Ok(unevaluated("MultinormalDistribution", args)));
     }

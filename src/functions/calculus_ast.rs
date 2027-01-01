@@ -29793,7 +29793,8 @@ fn series_of(args: &[Expr]) -> Result<Expr, InterpreterError> {
               ..
             }
           );
-        let end = if at_infinity || order == 0 && !is_product {
+        // (With roots of the variable a term within that distance too.)
+        let end = if at_infinity || order == 0 && !is_product || den > 1 {
           let further = series_ast(&[
             args[0].clone(),
             Expr::List(
@@ -29819,7 +29820,12 @@ fn series_of(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
             _ => None,
           };
-          next.unwrap_or(order + if at_infinity { 3 * den } else { den })
+          let furthest = order + if at_infinity { 3 * den } else { den };
+          if den > 1 && !at_infinity {
+            next.unwrap_or(furthest).min(furthest)
+          } else {
+            next.unwrap_or(furthest)
+          }
         } else {
           order + den
         };
@@ -31985,11 +31991,13 @@ fn nintegrate_bad_limit(args: &[Expr], var: &str, bounds: &[Expr]) -> Expr {
           .is_none()
     })
     .unwrap_or(&bounds[0]);
-  crate::emit_message(&crate::syntax::format_message_with_expr(
-    &format!("NIntegrate::nlim: {var} = "),
-    bad,
-    " is not a valid limit of integration.",
-  ));
+  for _ in 0..4 {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("NIntegrate::nlim: {var} = "),
+      bad,
+      " is not a valid limit of integration.",
+    ));
+  }
   unevaluated_nintegrate(args)
 }
 
@@ -32865,16 +32873,18 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
           _ => None,
         })
         .collect();
-      crate::emit_message(&crate::syntax::format_message_pieces(&[
-        crate::syntax::MessagePiece::Text(
-          "NIntegrate::inumr: The integrand ".to_string(),
-        ),
-        crate::syntax::MessagePiece::Expr(&integrand0),
-        crate::syntax::MessagePiece::Text(format!(
-          " has evaluated to non-numerical values for all sampling points in the region with boundaries {{{}}}.",
-          bounds.join(", ")
-        )),
-      ]));
+      for _ in 0..4 {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "NIntegrate::inumr: The integrand ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&integrand0),
+          crate::syntax::MessagePiece::Text(format!(
+            " has evaluated to non-numerical values for all sampling points in the region with boundaries {{{}}}.",
+            bounds.join(", ")
+          )),
+        ]));
+      }
       return Ok(unevaluated("NIntegrate", args));
     }
     // A complex-valued integrand (`1/Sqrt[Cos[x y]]` where the cosine is
@@ -33438,7 +33448,8 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // holds an unknown function or symbol) is reported, as Wolfram does,
   // and the call left unevaluated.
   if !integrand_numeric_somewhere(integrand, &var_name, lo, hi) {
-    crate::emit_message(&crate::syntax::format_message_pieces(&[
+    for _ in 0..4 {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("NIntegrate::inumr: The integrand ".to_string()),
 crate::syntax::MessagePiece::Expr(integrand),
 crate::syntax::MessagePiece::Text(" has evaluated to non-numerical values for all sampling points in the region with boundaries {{".to_string()),
@@ -33447,6 +33458,7 @@ crate::syntax::MessagePiece::Text(", ".to_string()),
 crate::syntax::MessagePiece::Expr(evaluated_bounds.last().unwrap()),
 crate::syntax::MessagePiece::Text("}}.".to_string()),
 ]));
+    }
     return Ok(unevaluated_nintegrate(args));
   }
 
@@ -41786,6 +41798,39 @@ fn asymptotically_equivalent(
   })
 }
 
+/// A comparison whose ratio tends to 0 or infinity depending on a parameter
+/// answers under the condition of that limit.
+fn conditional_comparison(
+  name: &str,
+  f: &Expr,
+  g: &Expr,
+  rule: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let swapped = matches!(name, "AsymptoticGreater" | "AsymptoticGreaterEqual");
+  let (f, g) = if swapped { (g, f) } else { (f, g) };
+  if is_literal_zero(f) || is_literal_zero(g) {
+    return Ok(None);
+  }
+  let limit = conditional_limit_ast(&[ratio(f, g), rule.clone()])?;
+  let Expr::FunctionCall { name: head, args } = &limit else {
+    return Ok(None);
+  };
+  let (true, [value, condition]) = (head == "ConditionalExpression", &args[..])
+  else {
+    return Ok(None);
+  };
+  let vanishes = is_literal_zero(value);
+  if !vanishes && !is_infinite_value(value) {
+    return Ok(None);
+  }
+  let holds =
+    vanishes && !matches!(name, "AsymptoticEqual" | "AsymptoticEquivalent");
+  Ok(Some(call(
+    "ConditionalExpression",
+    vec![bool_expr(holds), condition.clone()],
+  )))
+}
+
 /// AsymptoticLess / AsymptoticLessEqual / AsymptoticGreater /
 /// AsymptoticGreaterEqual / AsymptoticEqual / AsymptoticEquivalent —
 /// `f ≺ g`, `f ⪯ g`, `f ≻ g`, `f ⪰ g`, `f ≍ g`, and `f ~ g` as the variable
@@ -41804,7 +41849,13 @@ pub fn asymptotic_comparison_ast(
 
   // A fourth argument is only allowed as options (`Assumptions -> …`); the
   // assumptions themselves are not used yet.
-  if args.len() == 4 && !matches!(&args[3], Expr::Rule { .. } | Expr::List(_)) {
+  // A symbol in the place of options changes nothing.
+  if args.len() == 4
+    && !matches!(
+      &args[3],
+      Expr::Rule { .. } | Expr::List(_) | Expr::Identifier(_)
+    )
+  {
     return Ok(original());
   }
 
@@ -41823,6 +41874,9 @@ pub fn asymptotic_comparison_ast(
   }
 
   let (f, g) = (&args[0], &args[1]);
+  if let Some(conditional) = conditional_comparison(name, f, g, rule)? {
+    return Ok(conditional);
+  }
   let verdict = match name {
     "AsymptoticLess" => little_o(f, g, rule)?,
     "AsymptoticGreater" => little_o(g, f, rule)?,

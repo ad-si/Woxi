@@ -1019,7 +1019,10 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
           return None;
         }
         let new_expr = call(other, real_args);
-        match crate::evaluator::evaluate_expr_to_expr(&new_expr) {
+        // (The call has reported what is wrong with it when evaluated.)
+        match crate::quietly(|| {
+          crate::evaluator::evaluate_expr_to_expr(&new_expr)
+        }) {
           Ok(Expr::Real(v)) => Some(v),
           Ok(Expr::Integer(n)) => Some(n as f64),
           Ok(Expr::BigInteger(ref n)) => {

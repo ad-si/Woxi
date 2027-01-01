@@ -1066,6 +1066,85 @@ pub fn finite_sum(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
     return None;
   }
   localized(f, var, |f, var| eval(&Range { var, min, max }.whole(f)?))
+    .or_else(|| quadratic_reciprocal_sum(f, var, min, max))
+}
+
+/// `Σ c/(a k^2 + b k + d)` and `Σ c k/(a k^2 + d)` over two real irrational
+/// places: the difference or sum of their digamma functions.
+fn quadratic_reciprocal_sum(
+  f: &Expr,
+  var: &str,
+  min: &Expr,
+  max: &Expr,
+) -> Option<Expr> {
+  let QuadraticPlaces { scale, at, sign } = QuadraticPlaces::of(f, var)?;
+  let (c, d) = scale;
+  let direction = if c == 1 { 1 } else { -1 };
+  let above = plus2(max.clone(), int(1));
+  let sum = plus(vec![
+    times2(int(-direction), at(min, 1)),
+    times2(int(-direction * sign), at(min, -1)),
+    times2(int(direction), at(&above, 1)),
+    times2(int(direction * sign), at(&above, -1)),
+  ]);
+  eval(&times2(ratio(direction * c, d), sum))
+}
+
+/// `f = scale (1/(k - r₊) + sign/(k - r₋))`, each fraction with the weight
+/// that `at` gives its digamma function.
+struct QuadraticPlaces {
+  scale: (i128, i128),
+  at: Box<dyn Fn(&Expr, i128) -> Expr>,
+  sign: i128,
+}
+
+impl QuadraticPlaces {
+  fn of(f: &Expr, var: &str) -> Option<Self> {
+    let whole = by("Together", f.clone())?;
+    let numerator = polynomial(&by("Numerator", whole.clone())?, var)?;
+    let coefficients = polynomial(&by("Denominator", whole)?, var)?;
+    let [d, b, a] = coefficients.as_slice() else {
+      return None;
+    };
+    let (a, b, d) = (as_int(a)?, as_int(b)?, as_int(d)?);
+    let discriminant = b
+      .checked_mul(b)?
+      .checked_sub(4_i128.checked_mul(a)?.checked_mul(d)?)?;
+    if discriminant <= 0 || a <= 0 {
+      return None;
+    }
+    let (outside, inside) =
+      crate::functions::math_ast::extract_square_factor_i128(discriminant);
+    if inside == 1 {
+      return None;
+    }
+    let root = move || call1("Sqrt", int(inside));
+    let (c, linear) = match numerator.as_slice() {
+      [c] => (as_int(c)?, false),
+      [zero, c] if is_int(zero, 0) && b == 0 => (as_int(c)?, true),
+      _ => return None,
+    };
+    // `r± = (-b ± √D)/(2a)`
+    let at = move |from: &Expr, side: i128| {
+      let place = plus(vec![
+        from.clone(),
+        ratio(b, 2 * a),
+        times2(ratio(-side * outside, 2 * a), root()),
+      ]);
+      let psi = call("PolyGamma", vec![int(0), place]);
+      if linear { psi } else { times2(root(), psi) }
+    };
+    let over = if linear {
+      2 * a
+    } else {
+      outside.checked_mul(inside)?
+    };
+    Some(Self {
+      scale: (c, over),
+      at: Box::new(at),
+      sign: if linear { 1 } else { -1 },
+    })
+  }
 }
 
 /// [`finite_sum`] term by term.
@@ -1103,6 +1182,12 @@ pub fn indefinite_sum(f: &Expr, var: &str) -> Option<Expr> {
         .or_else(|| range.rational_antidifference(f))
         .or_else(|| range.factorial_antidifference(f))
         .or_else(|| range.polygamma_antidifference(f))
+        .or_else(|| {
+          let QuadraticPlaces { scale, at, sign } =
+            QuadraticPlaces::of(f, var)?;
+          let sum = plus2(at(&k, 1), times2(int(sign), at(&k, -1)));
+          eval(&times2(ratio(scale.0, scale.1), sum))
+        })
     };
     let sum = whole(&f).or_else(|| {
       let expanded = by("Expand", f.clone())?;

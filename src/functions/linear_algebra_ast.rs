@@ -5146,7 +5146,13 @@ pub fn fit_with_property_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut values = Vec::with_capacity(names.len());
   for name in &names {
     let Expr::String(prop) = name else {
-      return Ok(unevaluated("Fit", args));
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Fit::noprop: ",
+        name,
+        " is not a valid property.",
+      ));
+      values.push(call1("Missing", Expr::String("NotApplicable".into())));
+      continue;
     };
     let valid = matches!(
       prop.as_str(),

@@ -779,6 +779,25 @@ fn sign_comparison(
 }
 
 fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // Nothing equals an undetermined value, and no finite numbers add up to an
+  // infinite one.
+  if let [
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+    variables,
+    ..,
+  ] = args
+    && matches!(operators[..], [ComparisonOp::Equal])
+    && operands.iter().any(|side| {
+      matches!(side, Expr::Identifier(s) if s == "Indeterminate"
+        || s == "Infinity"
+          && matches!(variables, Expr::List(v) if v.len() > 1))
+    })
+  {
+    return Ok(bool_expr(false));
+  }
   // Real variables are their own conjugates and real parts.
   if let [condition, variables, Expr::Identifier(domain)] = args
     && domain == "Reals"

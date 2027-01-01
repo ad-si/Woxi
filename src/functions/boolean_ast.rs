@@ -764,6 +764,22 @@ fn is_indeterminate(e: &Expr) -> bool {
 }
 
 pub fn infinity_equal_verdict(a: &Expr, b: &Expr) -> Option<Option<bool>> {
+  // `x Infinity` has no direction to compare.
+  let undirected = |e: &Expr| {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(e);
+    factors.len() > 1
+      && factors
+        .iter()
+        .any(|f| matches!(f, Expr::Identifier(s) if s == "Infinity"))
+      && factors.iter().any(|f| {
+        !crate::functions::predicate_ast::is_directed_infinity(f)
+          && !crate::functions::predicate_ast::is_numeric_q(f)
+      })
+  };
+  if undirected(a) || undirected(b) {
+    return Some(None);
+  }
   // None = not an infinity; Some(None) = ComplexInfinity (direction
   // unknown); Some(Some(d)) = explicit direction d.
   fn inf_direction(e: &Expr) -> Option<Option<String>> {

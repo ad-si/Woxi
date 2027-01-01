@@ -901,15 +901,41 @@ fn is_known_negative(expr: &Expr) -> Option<bool> {
 /// zero and the sign is indeterminate), or `None` when `expr` is not such an
 /// interval. `name` selects Positive / Negative / NonNegative / NonPositive.
 fn interval_sign(expr: &Expr, name: &str) -> Option<Expr> {
+  // Every one of the pieces has to answer alike; nothing is in none.
+  if let Expr::FunctionCall { name: head, args } = expr
+    && head == "Interval"
+    && args.len() != 1
+  {
+    if args.is_empty() {
+      return Some(bool_expr(false));
+    }
+    let answers = args
+      .iter()
+      .map(|piece| interval_sign(&call1("Interval", piece.clone()), name))
+      .collect::<Option<Vec<_>>>()?;
+    let first = &answers[0];
+    let alike = matches!(first, Expr::Identifier(_))
+      && answers
+        .iter()
+        .all(|a| crate::evaluator::expr_equal(a, first));
+    return Some(if alike {
+      first.clone()
+    } else {
+      call1(name, expr.clone())
+    });
+  }
   let (a, b) = match expr {
     Expr::FunctionCall {
       name: head,
       args: iargs,
     } if head == "Interval" && iargs.len() == 1 => match &iargs[0] {
       Expr::List(seg) if seg.len() == 2 => {
-        let a = super::math_ast::try_eval_to_f64(&seg[0])?;
-        let b = super::math_ast::try_eval_to_f64(&seg[1])?;
-        (a, b)
+        let end = |e: &Expr| match e {
+          Expr::Identifier(s) if s == "Infinity" => Some(f64::INFINITY),
+          other if is_negative_infinity(other) => Some(f64::NEG_INFINITY),
+          other => super::math_ast::try_eval_to_f64(other),
+        };
+        (end(&seg[0])?, end(&seg[1])?)
       }
       _ => return None,
     },
