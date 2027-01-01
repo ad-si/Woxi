@@ -162,9 +162,52 @@ fn product_exponent(
 }
 
 pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if args.first().is_some_and(super::expand::has_boundless_power) {
+    super::expand::report_boundless_power();
+  }
   if args.len() < 2 || args.len() > 3 {
     return Err(InterpreterError::EvaluationError(
       "Exponent expects 2 or 3 arguments".into(),
+    ));
+  }
+
+  // A number is no form: every term is its zeroth power.
+  if crate::functions::predicate_ast::is_numeric_q(&args[1]) {
+    return exponent_ast(&{
+      let mut zeroth = args.to_vec();
+      zeroth[0] = Expr::Integer(1);
+      zeroth[1] = Expr::Identifier("Exponent`x".to_string());
+      zeroth
+    });
+  }
+  // The exponents of a power `b^n` are those of `b` over `n`; a function of
+  // them is applied before that: `Exponent[5, x^3, h]` is `h[0]/3`.
+  if let Some((base, power)) =
+    crate::functions::symbolic_sums::as_power(&args[1])
+    && let Some((n, d)) = crate::functions::math_ast::expr_to_rational(&power)
+    && n != 0
+    && super::coefficient::collect_additive_terms(&base).len() == 1
+    && !crate::functions::predicate_ast::is_numeric_q(&base)
+  {
+    let mut of_base = args.to_vec();
+    of_base[1] = base;
+    // (A negative power turns the order.)
+    if n < 0 {
+      match args.get(2) {
+        None => of_base.push(id_expr("Min")),
+        Some(Expr::Identifier(h)) if h == "Max" => of_base[2] = id_expr("Min"),
+        Some(Expr::Identifier(h)) if h == "Min" => of_base[2] = id_expr("Max"),
+        _ => {}
+      }
+    }
+    let exponents = exponent_ast(&of_base)?;
+    if matches!(&exponents, Expr::FunctionCall { name, .. } if name == "Exponent")
+    {
+      return Ok(unevaluated("Exponent", args));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(&crate::helpers::times2(
+      exponents,
+      crate::functions::math_ast::make_rational(d, n),
     ));
   }
 
@@ -197,7 +240,14 @@ pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &[args[0].clone()],
     )?;
     let mut new_args = args.to_vec();
-    new_args[0] = normalized;
+    // (An invalid series stays, and is a constant.)
+    new_args[0] = if matches!(&normalized, Expr::FunctionCall { name, .. }
+      if name == "SeriesData")
+    {
+      Expr::Integer(1)
+    } else {
+      normalized
+    };
     return exponent_ast(&new_args);
   }
 
@@ -211,6 +261,13 @@ pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(exponent_of_form(args));
     }
   };
+
+  let opaque = functions_as_constants(&args[0], var);
+  if let Some(opaque) = opaque {
+    let mut args = args.to_vec();
+    args[0] = opaque;
+    return exponent_ast(&args);
+  }
 
   // Exponent[0, x] has no exponents: Max[] is -Infinity, Min[] Infinity.
   if matches!(&args[0], Expr::Integer(0)) {
@@ -271,6 +328,67 @@ pub fn exponent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(build_max_expr(exprs));
     }
     Ok(unevaluated("Exponent", args))
+  }
+}
+
+/// The expression with a constant in place of every other function of the
+/// variable, such as `Sin[x]`, or `None` if there is none. Only `Exponent`
+/// reads them as zeroth powers: for the solvers they are no polynomials.
+fn functions_as_constants(expr: &Expr, var: &str) -> Option<Expr> {
+  if is_constant_wrt(expr, var) {
+    return None;
+  }
+  let each = |items: &[Expr]| -> Option<Vec<Expr>> {
+    let replaced: Vec<Option<Expr>> = items
+      .iter()
+      .map(|i| functions_as_constants(i, var))
+      .collect();
+    replaced.iter().any(Option::is_some).then(|| {
+      replaced
+        .into_iter()
+        .zip(items)
+        .map(|(new, old)| new.unwrap_or_else(|| old.clone()))
+        .collect()
+    })
+  };
+  match expr {
+    Expr::Identifier(_) | Expr::List(_) => None,
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => functions_as_constants(operand, var).map(neg1),
+    Expr::BinaryOp { op, left, right }
+      if matches!(
+        op,
+        BinaryOperator::Plus
+          | BinaryOperator::Minus
+          | BinaryOperator::Times
+          | BinaryOperator::Divide
+          | BinaryOperator::Power
+      ) =>
+    {
+      let mut parts = each(&[(**left).clone(), (**right).clone()])?.into_iter();
+      Some(Expr::BinaryOp {
+        op: *op,
+        left: Box::new(parts.next()?),
+        right: Box::new(parts.next()?),
+      })
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Plus" | "Times" | "Power") =>
+    {
+      each(args).map(|parts| call(name, parts))
+    }
+    Expr::FunctionCall { .. }
+    | Expr::CurriedCall { .. }
+    | Expr::Comparison { .. } => {
+      // Distinct functions stay distinct, so that none cancel.
+      Some(Expr::Identifier(format!(
+        "Exponent`f{}",
+        expr_to_string(expr).replace(|c: char| !c.is_alphanumeric(), "$")
+      )))
+    }
+    _ => None,
   }
 }
 

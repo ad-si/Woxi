@@ -1377,11 +1377,11 @@ mod tomorrow {
     let today_parts = parse_date_object_ymd(&interpret("Today").unwrap());
     let tomorrow_parts = parse_date_object_ymd(&interpret("Tomorrow").unwrap());
 
-    let today_days =
-      today_parts[0] * 366 + today_parts[1] * 31 + today_parts[2];
-    let tomorrow_days =
-      tomorrow_parts[0] * 366 + tomorrow_parts[1] * 31 + tomorrow_parts[2];
-    assert!(tomorrow_days > today_days, "Tomorrow should be after Today");
+    // Lexicographic, so it also holds across the end of a year.
+    assert!(
+      tomorrow_parts > today_parts,
+      "Tomorrow should be after Today"
+    );
   }
 }
 
@@ -1418,12 +1418,9 @@ mod yesterday {
     let yesterday_parts =
       parse_date_object_ymd(&interpret("Yesterday").unwrap());
 
-    let today_days =
-      today_parts[0] * 366 + today_parts[1] * 31 + today_parts[2];
-    let yesterday_days =
-      yesterday_parts[0] * 366 + yesterday_parts[1] * 31 + yesterday_parts[2];
+    // Lexicographic, so it also holds across the end of a year.
     assert!(
-      yesterday_days < today_days,
+      yesterday_parts < today_parts,
       "Yesterday should be before Today"
     );
   }

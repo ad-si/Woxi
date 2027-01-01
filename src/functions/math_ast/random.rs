@@ -1272,6 +1272,26 @@ pub fn random_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let held = || unevaluated("Random", args);
 
+  // Random[distribution] is a variate of a statistical distribution, the
+  // legacy form of RandomVariate[distribution].
+  // Parameters that are not numeric leave it unevaluated.
+  fn numeric_params(e: &Expr) -> bool {
+    match e {
+      Expr::List(items) => items.iter().all(numeric_params),
+      other => try_eval_to_f64(other).is_some(),
+    }
+  }
+  if let [dist @ Expr::FunctionCall { name, args: params }] = args
+    && name.ends_with("Distribution")
+    && params.iter().all(numeric_params)
+  {
+    let value = random_variate_ast(std::slice::from_ref(dist))?;
+    if !matches!(&value, Expr::FunctionCall { name, .. } if name == "RandomVariate")
+    {
+      return Ok(value);
+    }
+  }
+
   // The first argument is the type, the second the range and the third
   // the precision of a real or complex number.
   let kind = match &args[0] {
@@ -2097,10 +2117,9 @@ fn reject_symbolic_variate_params(dist: &Expr) -> bool {
     ]));
     true
   };
-  for &pos in
-    crate::functions::math_ast::distributions::positive_param_positions_for(
-      name,
-      args.len(),
+  for pos in
+    crate::functions::math_ast::distribution_parameters::positive_param_positions(
+      name, args,
     )
   {
     if args
@@ -2372,7 +2391,10 @@ pub fn random_variate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let args = &*integral_dims(args);
   if let Some(dist) = args.first()
     && (reject_symbolic_variate_params(dist)
-      || crate::functions::math_ast::distributions::reject_bad_distribution_params(
+      // Numbers are drawn between two bounds in either order.
+      || !matches!(dist, Expr::FunctionCall { name, .. }
+        if name == "UniformDistribution")
+        && crate::functions::math_ast::distribution_parameters::reject_bad_distribution_params(
         dist,
       ))
   {
