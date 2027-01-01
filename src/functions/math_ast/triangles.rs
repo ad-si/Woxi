@@ -410,7 +410,7 @@ pub fn triangle_measurement_ast(
 
   let result = match prop.as_str() {
     "Area" => area,
-    "Perimeter" => over_numbers(plus(vec![side_a, side_b, side_c]))?,
+    "Perimeter" => over_numbers(&plus(vec![side_a, side_b, side_c]))?,
     // Term-wise halves so rational parts fold (1/2 + 1/2 + Sqrt[2]/2 →
     // 1 + 1/Sqrt[2], matching wolframscript's display).
     // (Without rational parts the halves are put together.)
@@ -421,7 +421,7 @@ pub fn triangle_measurement_ast(
         crate::functions::polynomial_ast::collect_additive_terms(&halves)
           .iter()
           .any(|t| matches!(t, Expr::Integer(_)));
-      if whole { halves } else { over_numbers(halves)? }
+      if whole { halves } else { over_numbers(&halves)? }
     }
     // r = Area / s
     "Inradius" => times(vec![
@@ -445,8 +445,8 @@ pub fn triangle_measurement_ast(
 
 /// A sum over the common denominator of its numeric fractions, with what
 /// stands under roots as it is.
-fn over_numbers(sum: Expr) -> Result<Expr, InterpreterError> {
-  let sum = crate::evaluator::evaluate_expr_to_expr(&sum)?;
+fn over_numbers(sum: &Expr) -> Result<Expr, InterpreterError> {
+  let sum = crate::evaluator::evaluate_expr_to_expr(sum)?;
   let terms = crate::functions::polynomial_ast::collect_additive_terms(&sum);
   let root_of_sum = terms.iter().any(|term| {
     crate::functions::polynomial_ast::collect_multiplicative_factors(term)

@@ -161,9 +161,8 @@ fn one_and_odd_sine(sum: &Expr) -> Option<Expr> {
     return None;
   }
   let ratio = eval(&div2(times(numbers), constant.clone()))?;
-  let sign = match ratio {
-    Expr::Integer(s @ (1 | -1)) => s,
-    _ => return None,
+  let Expr::Integer(sign @ (1 | -1)) = ratio else {
+    return None;
   };
   let mut n = None;
   let mut unit = Vec::new();

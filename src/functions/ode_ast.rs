@@ -21198,8 +21198,8 @@ fn evaluate_interpolating_function_values(
 
   // Exact numbers that are no fractions are written into the nested Newton
   // form of the piece.
-  if !(is_exact_number(&x_val_expr)
-    && data_points[start..end].iter().all(
+  if (!is_exact_number(&x_val_expr)
+    || !data_points[start..end].iter().all(
       |p| matches!(p, Expr::List(pair) if pair.iter().all(is_exact_number)),
     ))
     && !crate::syntax::contains_inexact(&x_val_expr)

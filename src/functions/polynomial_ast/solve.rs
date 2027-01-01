@@ -7374,6 +7374,7 @@ fn solution_count(result: &Expr) -> usize {
 /// A system of two or more equations (a list or a conjunction) with
 /// machine-number coefficients and no radicals, beside its rationalized
 /// form.
+#[allow(clippy::struct_excessive_bools)]
 struct InexactSystem {
   /// The equations as rationals.
   exact: Expr,

@@ -5262,7 +5262,7 @@ fn inverse_laplace_by_roots(expr: &Expr, s: &str, t: &str) -> Option<Expr> {
   let binomial = q[1..q.len() - 1]
     .iter()
     .all(|c| matches!(c, Expr::Integer(0)));
-  if (!numeric && !(binomial && q.len() <= 7))
+  if !(numeric || (binomial && q.len() <= 7))
     || p
       .iter()
       .chain(&q)

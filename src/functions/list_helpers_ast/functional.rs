@@ -2649,7 +2649,7 @@ fn repeat_elements<'a>(
     items,
     test,
     asking,
-    reported: Default::default(),
+    reported: std::cell::RefCell::default(),
   })
 }
 
