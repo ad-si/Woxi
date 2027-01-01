@@ -392,12 +392,25 @@ fn residual_is_small(target: &[Poly], x: &[Cx]) -> bool {
 /// More paths than this and the tracking takes too long.
 const MAX_PATHS: u64 = 1024;
 
+/// The isolated roots of a square system, as [`solve_square_system`] finds
+/// them.
+pub(crate) struct SquareSystemRoots {
+  /// Each root once, with negligible real and imaginary parts set to
+  /// exactly zero.
+  pub roots: Vec<Vec<Cx>>,
+  /// Whether several paths ended at what counts as one root. That is a
+  /// multiple root or roots too close together to tell apart (a line
+  /// nearly tangent to a circle), which continuation cannot decide.
+  pub merged: bool,
+}
+
 /// All isolated roots of the square system `target` (as many polynomials as
-/// unknowns), each counted once, with negligible real and imaginary parts
-/// set to exactly zero. `None` when the system is not square, too big, or
-/// some path could not be followed to its end, so that the result might be
+/// unknowns). `None` when the system is not square, too big, or some path
+/// could not be followed to its end, so that the result might be
 /// incomplete.
-pub(crate) fn solve_square_system(target: &[Poly]) -> Option<Vec<Vec<Cx>>> {
+pub(crate) fn solve_square_system(
+  target: &[Poly],
+) -> Option<SquareSystemRoots> {
   let n = target.len();
   if n == 0
     || target
@@ -462,6 +475,7 @@ pub(crate) fn solve_square_system(target: &[Poly]) -> Option<Vec<Vec<Cx>>> {
     patch: (0..=n).map(pseudo_random).collect(),
   };
   let mut found: Vec<Vec<Cx>> = Vec::new();
+  let mut merged = false;
   for index in 0..paths {
     // The start point: a tuple of roots of unity, `index` read in mixed
     // radix `degrees`, scaled onto the patch.
@@ -496,7 +510,9 @@ pub(crate) fn solve_square_system(target: &[Poly]) -> Option<Vec<Vec<Cx>>> {
         .zip(&root)
         .all(|(a, b)| a.sub(*b).abs() <= 1e-6 * scale)
     });
-    if !duplicate {
+    if duplicate {
+      merged = true;
+    } else {
       found.push(root);
     }
   }
@@ -547,7 +563,10 @@ pub(crate) fn solve_square_system(target: &[Poly]) -> Option<Vec<Vec<Cx>>> {
         .unwrap_or(std::cmp::Ordering::Equal)
     })
   });
-  Some(found)
+  Some(SquareSystemRoots {
+    roots: found,
+    merged,
+  })
 }
 
 #[cfg(test)]
@@ -564,13 +583,31 @@ mod tests {
   }
 
   #[test]
+  fn paths_ending_at_one_root_are_reported_merged() {
+    // (x - 0.3)^2 + 1e-17 == 0, y == x: a conjugate pair 6e-9 apart.
+    let system = [
+      poly(&[(&[2, 0], 1.0), (&[1, 0], -0.6), (&[0, 0], 0.09 + 1e-17)]),
+      poly(&[(&[1, 0], 1.0), (&[0, 1], -1.0)]),
+    ];
+    let solved = solve_square_system(&system).unwrap();
+    assert_eq!(solved.roots.len(), 1);
+    assert!(solved.merged);
+    // x^2 + y^2 == 1, x == y: two distinct roots.
+    let system = [
+      poly(&[(&[2, 0], 1.0), (&[0, 2], 1.0), (&[0, 0], -1.0)]),
+      poly(&[(&[1, 0], 1.0), (&[0, 1], -1.0)]),
+    ];
+    assert!(!solve_square_system(&system).unwrap().merged);
+  }
+
+  #[test]
   fn circle_and_line() {
     // x^2 + y^2 == 1, x == y
     let system = [
       poly(&[(&[2, 0], 1.0), (&[0, 2], 1.0), (&[0, 0], -1.0)]),
       poly(&[(&[1, 0], 1.0), (&[0, 1], -1.0)]),
     ];
-    let roots = solve_square_system(&system).unwrap();
+    let roots = solve_square_system(&system).unwrap().roots;
     assert_eq!(roots.len(), 2);
     let r = std::f64::consts::FRAC_1_SQRT_2;
     // Real roots, in ascending order.
@@ -586,7 +623,7 @@ mod tests {
       poly(&[(&[1, 1], 1.0), (&[0, 0], -1.0)]),
       poly(&[(&[2, 0], 1.0), (&[0, 0], 1.0)]),
     ];
-    let roots = solve_square_system(&system).unwrap();
+    let roots = solve_square_system(&system).unwrap().roots;
     assert_eq!(roots.len(), 2);
     // Exactly imaginary: the rounding in the real parts is dropped.
     assert_eq!(roots[0][0].re, 0.0);
@@ -614,7 +651,7 @@ mod tests {
         ],
       },
     ];
-    let roots = solve_square_system(&system).unwrap();
+    let roots = solve_square_system(&system).unwrap().roots;
     let values: Vec<(f64, f64)> =
       roots.iter().map(|r| (r[0].re, r[1].re)).collect();
     let s = std::f64::consts::SQRT_2;

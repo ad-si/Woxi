@@ -44,8 +44,15 @@ pub fn interpolating_polynomial_ast(
   //   {{{x1},f1,df1,...},{{x2},f2},...}  — values with derivatives (Hermite)
   //   {y1,y2,...}                        — y values at x = 1,2,3,...
   let mut nodes: Vec<(Expr, Vec<Expr>)> = Vec::new();
+  // Next to plain values a list holds the value and the derivatives at its
+  // place.
+  let is_list = |e: &Expr| matches!(e, Expr::List(_));
+  let mixed = data.iter().any(is_list) && !data.iter().all(is_list);
   for (idx, item) in data.iter().enumerate() {
     match item {
+      Expr::List(entry) if mixed && !entry.is_empty() => {
+        nodes.push((Expr::Integer(idx as i128 + 1), entry.to_vec()));
+      }
       Expr::List(entry)
         if entry.len() == 2 && !matches!(entry[0], Expr::List(_)) =>
       {
@@ -63,11 +70,22 @@ pub fn interpolating_polynomial_ast(
       Expr::List(_) => {
         return Ok(unevaluated("InterpolatingPolynomial", args));
       }
-      _ if idx == 0 || nodes.iter().all(|(_, d)| d.len() == 1) => {
+      _ if mixed || idx == 0 || nodes.iter().all(|(_, d)| d.len() == 1) => {
         nodes.push((Expr::Integer(idx as i128 + 1), vec![item.clone()]));
       }
       _ => return Ok(unevaluated("InterpolatingPolynomial", args)),
     }
+  }
+
+  if nodes.iter().enumerate().any(|(k, (x, _))| {
+    nodes[..k]
+      .iter()
+      .any(|(y, _)| crate::evaluator::expr_equal(x, y))
+  }) {
+    crate::emit_message(
+      "InterpolatingPolynomial::ipdup: The abscissas are not distinct.",
+    );
+    return Ok(unevaluated("InterpolatingPolynomial", args));
   }
 
   // Repeat every node once per supplied derivative order, so the Newton

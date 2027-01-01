@@ -323,6 +323,7 @@ fn dirichlet_ends(
 /// The problem in `args` (`NDEigensystem[op or {op, conds…}, u[x] or u,
 /// {x, xmin, xmax}, n, opts…]`), and whether `u` was given as `u[x]`.
 fn read_problem(
+  function: &str,
   args: &[Expr],
 ) -> Result<Option<(Problem, bool, String, usize)>, InterpreterError> {
   if args.len() < 4 {
@@ -408,6 +409,24 @@ fn read_problem(
   };
   if !crate::functions::math_ast::try_eval_to_f64(&b).is_some_and(|b| b == 0.0)
   {
+    return Ok(None);
+  }
+  // Values other than zero at the ends are refused.
+  if conditions.iter().any(|cond| {
+    matches!(cond, Expr::FunctionCall { name, args }
+      if name == "DirichletCondition"
+        && matches!(args.first(), Some(Expr::Comparison { operands, .. })
+          if matches!(&operands[..], [_, value]
+            if crate::functions::math_ast::try_eval_to_f64(value)
+              .is_some_and(|v| v != 0.0))))
+  }) {
+    for _ in 0..4 {
+      crate::emit_message(&format!(
+        "{function}::inhbcs: Equations with inhomogeneous (nonzero) boundary \
+         conditions can currently not be solved and need to be replaced with \
+         homogeneous boundary conditions for the equations to be solvable."
+      ));
+    }
     return Ok(None);
   }
   let (mut dirichlet_lo, mut dirichlet_hi) = (false, false);
@@ -535,7 +554,8 @@ pub fn nd_eigensystem_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = crate::functions::fem2d::nd_eigensystem_2d(args)? {
     return Ok(result);
   }
-  let Some((problem, applied, x, count)) = read_problem(args)? else {
+  let Some((problem, applied, x, count)) = read_problem("NDEigensystem", args)?
+  else {
     return Ok(crate::helpers::unevaluated("NDEigensystem", args));
   };
   let Some((lambdas, nodes, functions)) = solve(&problem, count)? else {
@@ -574,7 +594,8 @@ pub fn nd_eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = crate::functions::fem2d::nd_eigenvalues_2d(args)? {
     return Ok(result);
   }
-  let Some((problem, _, _, count)) = read_problem(args)? else {
+  let Some((problem, _, _, count)) = read_problem("NDEigenvalues", args)?
+  else {
     return Ok(crate::helpers::unevaluated("NDEigenvalues", args));
   };
   let Some((lambdas, _, _)) = solve(&problem, count)? else {
