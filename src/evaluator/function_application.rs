@@ -417,6 +417,29 @@ fn serialized_spec_rank(spec: &Expr) -> usize {
   }
 }
 
+/// Reports what is no attribute in the third argument of a `Function`.
+pub(crate) fn report_unknown_attributes(attrs: &Expr) -> bool {
+  let all = match attrs {
+    Expr::List(items) => &items[..],
+    one => std::slice::from_ref(one),
+  };
+  let unknown: Vec<&Expr> = all
+    .iter()
+    .filter(|a| {
+      !matches!(a, Expr::Identifier(n)
+        if crate::evaluator::attributes::Attributes::mask(n)
+          != crate::evaluator::attributes::Attributes::None)
+    })
+    .collect();
+  for a in &unknown {
+    crate::emit_message(&format!(
+      "Attributes::attnf: {} is not a known attribute.",
+      crate::syntax::expr_to_output(a)
+    ));
+  }
+  !unknown.is_empty()
+}
+
 /// Whether the attribute argument of `Function[params, body, attrs]` (a
 /// symbol or a list of symbols) contains `Listable`.
 fn function_attrs_listable(attrs: &Expr) -> bool {
@@ -560,6 +583,141 @@ fn compile_param_used_as_integer_count(name: &str, expr: &Expr) -> bool {
     Expr::NamedFunction { body, .. } => {
       compile_param_used_as_integer_count(name, body)
     }
+    _ => false,
+  }
+}
+
+/// The names of a compiled function's integer-typed arguments: declared
+/// `_Integer`, or undeclared and used as a repetition count.
+fn compile_integer_params(specs: &[&Expr], body: &Expr) -> Vec<String> {
+  specs
+    .iter()
+    .filter_map(|spec| {
+      let (name, real) = compile_arg_spec(spec, body)?;
+      (!real
+        && !compile_spec_declares(spec, "Complex")
+        && !compile_spec_declares(spec, "True")
+        && !compile_spec_declares(spec, "False"))
+      .then_some(name)
+    })
+    .collect()
+}
+
+/// Whether Compile's type inference gives `expr` an integer type (a
+/// machine integer, or a tensor of them) whatever the types of the real
+/// arguments, with `ints` the names known to be integer-typed. A compiled
+/// result of integer type stays exact even when some arguments are real:
+/// `Compile[{x}, If[x < 2, 1, 0]][1.]` is `1`, not `1.`. Conservative: an
+/// expression it cannot type is not integer.
+fn compiled_expr_is_integer(expr: &Expr, ints: &[String]) -> bool {
+  let int = |e: &Expr| compiled_expr_is_integer(e, ints);
+  // The variables a Table/Do/Sum iterator spec binds to integers, with the
+  // iterator's own bounds integer-typed.
+  let iterator_var = |it: &Expr| -> Option<String> {
+    let Expr::List(items) = it else { return None };
+    match items.as_slice() {
+      [Expr::Identifier(v), bounds @ ..]
+        if !bounds.is_empty()
+          && bounds.len() <= 3
+          && bounds.iter().all(int) =>
+      {
+        Some(v.clone())
+      }
+      _ => None,
+    }
+  };
+  match expr {
+    Expr::Integer(_) | Expr::BigInteger(_) => true,
+    Expr::Identifier(n) => ints.iter().any(|i| i == n),
+    Expr::List(items) => items.iter().all(int),
+    Expr::BinaryOp { op, left, right } => match op {
+      BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times => {
+        int(left) && int(right)
+      }
+      BinaryOperator::Power => {
+        int(left) && matches!(**right, Expr::Integer(k) if k >= 0)
+      }
+      _ => false,
+    },
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => int(operand),
+    Expr::CompoundExpr(items) => items.last().is_some_and(int),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Plus" | "Times" | "Subtract" | "Minus" | "Max" | "Min" | "Abs"
+      | "Mod" | "Quotient" => !args.is_empty() && args.iter().all(int),
+      "Power" => {
+        args.len() == 2
+          && int(&args[0])
+          && matches!(args[1], Expr::Integer(k) if k >= 0)
+      }
+      // `NestWhileList` is not compiled: it is evaluated outside the
+      // compiled code, whose results come back typed real (as in the
+      // machine evaluator).
+      "Length" => {
+        args.len() == 1
+          && !matches!(&args[0], Expr::FunctionCall { name, .. }
+            if name == "NestWhileList")
+      }
+      "Floor" | "Ceiling" | "Round" | "IntegerPart" | "Boole" => {
+        args.len() == 1
+      }
+      "If" => args.len() == 3 && int(&args[1]) && int(&args[2]),
+      "Which" => args.len() % 2 == 0 && args.iter().skip(1).step_by(2).all(int),
+      "Total" | "Reverse" | "First" | "Last" | "Rest" | "Most" => {
+        args.len() == 1 && int(&args[0])
+      }
+      "Table" | "Sum" | "Product" if args.len() >= 2 => {
+        let mut scope = ints.to_vec();
+        for it in &args[1..] {
+          match it {
+            Expr::List(items) if items.len() == 1 && int(&items[0]) => {}
+            _ => match iterator_var(it) {
+              Some(v) => scope.push(v),
+              None => {
+                // A variable over non-integer bounds is real; the body
+                // may still not depend on it.
+                if let Expr::List(items) = it
+                  && let Some(Expr::Identifier(v)) = items.first()
+                {
+                  scope.retain(|n| n != v);
+                } else {
+                  return false;
+                }
+              }
+            },
+          }
+        }
+        compiled_expr_is_integer(&args[0], &scope)
+      }
+      "Module" | "Block" | "With" if args.len() == 2 => {
+        let Expr::List(locals) = &args[0] else {
+          return false;
+        };
+        let mut scope = ints.to_vec();
+        for local in locals {
+          match local {
+            Expr::Identifier(v) => scope.retain(|n| n != v),
+            Expr::FunctionCall { name, args: set }
+              if name == "Set" && set.len() == 2 =>
+            {
+              let Expr::Identifier(v) = &set[0] else {
+                return false;
+              };
+              let init_int = compiled_expr_is_integer(&set[1], &scope);
+              scope.retain(|n| n != v);
+              if init_int {
+                scope.push(v.clone());
+              }
+            }
+            _ => return false,
+          }
+        }
+        compiled_expr_is_integer(&args[1], &scope)
+      }
+      _ => false,
+    },
     _ => false,
   }
 }
@@ -797,6 +955,17 @@ pub(crate) fn differentiate_function_body(
   let mut current = crate::syntax::substitute_slots(body, &dummy_exprs);
 
   for (i, &n_i) in orders.iter().enumerate() {
+    // A negative order integrates.
+    for _ in n_i..0 {
+      current = crate::evaluator::evaluate_function_call_ast(
+        "Integrate",
+        &[current, dummy_exprs[i].clone()],
+      )
+      .ok()?;
+      if crate::functions::dsolve_tools::mentions_head(&current, "Integrate") {
+        return None;
+      }
+    }
     if n_i <= 0 {
       continue;
     }
@@ -863,6 +1032,17 @@ fn differentiate_named_function_body(
   let mut current = body.clone();
 
   for (param, &n_i) in params.iter().zip(orders.iter()) {
+    // A negative order integrates.
+    for _ in n_i..0 {
+      current = crate::evaluator::evaluate_function_call_ast(
+        "Integrate",
+        &[current, Expr::Identifier(param.clone())],
+      )
+      .ok()?;
+      if crate::functions::dsolve_tools::mentions_head(&current, "Integrate") {
+        return None;
+      }
+    }
     if n_i <= 0 {
       continue;
     }
@@ -958,7 +1138,7 @@ pub fn apply_apply_ast(
         apply_function_to_arg(func, &items[0])
       } else {
         // Multiple args - substitute each slot
-        let substituted = crate::syntax::substitute_slots(body, &items);
+        let substituted = crate::syntax::apply_slots(func, body, &items);
         evaluate_expr_to_expr(&substituted)
       }
     }
@@ -1187,44 +1367,80 @@ pub fn apply_function_to_arg(
       // expression goes in the middle.
       if (name == "MapAt" || name == "SubsetMap") && args.len() == 2 {
         let new_args = vec![args[0].clone(), arg.clone(), args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(
+          func,
+          std::slice::from_ref(arg),
+          name,
+          &new_args,
+        );
       }
       // Insert[elem, pos] operator form: prepend the applied expression
       if name == "Insert" && args.len() == 2 {
         let new_args = vec![arg.clone(), args[0].clone(), args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(
+          func,
+          std::slice::from_ref(arg),
+          name,
+          &new_args,
+        );
       }
       // Nest[f, n][x] -> Nest[f, x, n]: the applied expression goes in the
       // middle (likewise NestList[f, n][x] -> NestList[f, x, n]).
       if (name == "Nest" || name == "NestList") && args.len() == 2 {
         let new_args = vec![args[0].clone(), arg.clone(), args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(
+          func,
+          std::slice::from_ref(arg),
+          name,
+          &new_args,
+        );
       }
       // StringReplacePart[snew, pos][s] -> StringReplacePart[s, snew, pos]
       if name == "StringReplacePart" && args.len() == 2 {
         let new_args = vec![arg.clone(), args[0].clone(), args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(
+          func,
+          std::slice::from_ref(arg),
+          name,
+          &new_args,
+        );
       }
       // Fold[f][list] -> Fold[f, list] (and likewise FoldList): the operator
       // form appends the applied list after the accumulating function.
       if (name == "Fold" || name == "FoldList") && args.len() == 1 {
         let new_args = vec![args[0].clone(), arg.clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(
+          func,
+          std::slice::from_ref(arg),
+          name,
+          &new_args,
+        );
       }
       // NearestTo[x][data] -> Nearest[data, x] (operator form of Nearest),
       // so `Map[NearestTo[x], lists]` finds the nearest in each list.
-      if name == "NearestTo" && (args.len() == 1 || args.len() == 2) {
+      if name == "NearestTo"
+        && (args.len() == 1 || args.len() == 2)
+        && !crate::evaluator::dispatch::argument_messages::is_invalid_nearest_to(
+          args,
+        )
+      {
         let mut new_args = vec![arg.clone()];
         new_args.extend(args.iter().cloned());
-        return evaluate_function_call_ast("Nearest", &new_args);
+        return apply_operator_form(
+          func,
+          std::slice::from_ref(arg),
+          "Nearest",
+          &new_args,
+        );
       }
       // A wolframscript NearestFunction[…, Hold[Nearest[spec…]]] (as stored
       // in a notebook) is the NearestFunction of its recorded construction.
-      if let Some(nearest) = recorded_nearest(name, args) {
-        return evaluate_expr_to_expr(&Expr::CurriedCall {
-          func: Box::new(nearest),
-          args: vec![arg.clone()],
-        });
+      if let Some(recorded) = recorded_nearest(name, args) {
+        return apply_nearest_function(
+          func,
+          &recorded,
+          std::slice::from_ref(arg),
+        );
       }
       // Nearest[data, opts…] is a NearestFunction; applying it forwards to the
       // direct form: Nearest[data, opts…][x] -> Nearest[data, x, opts…].
@@ -1276,7 +1492,7 @@ pub fn apply_function_to_arg(
       {
         // Operator form: prepend the argument instead of appending
         let new_args = vec![arg.clone(), args[0].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, std::slice::from_ref(arg), name, &new_args)
       } else {
         // A composite head h[…] applied to an argument is a curried call
         // h[…][arg] (e.g. `g[a] /@ {1, 2}` → {g[a][1], g[a][2]}), not the
@@ -1351,6 +1567,7 @@ fn parse_curry_form(func: &Expr) -> Option<(Expr, Vec<usize>, Vec<Expr>)> {
         let perm = match &cargs[1] {
           Expr::Integer(n) if *n >= 1 => (1..=*n as usize).collect(),
           Expr::List(items) if !items.is_empty() => {
+            // (None of `OperatorApplied` is empty: that is `f[]` already.)
             let mut p = Vec::with_capacity(items.len());
             for it in items {
               match it {
@@ -1392,8 +1609,24 @@ fn try_apply_curry(
   func: &Expr,
   new_args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  // The arity alone waits for the function: `CurryApplied[2][f]`.
+  if let Expr::FunctionCall { name, args } = func
+    && name == "CurryApplied"
+    && let [arity @ (Expr::Integer(_) | Expr::List(_))] = args.as_slice()
+    && let [target, rest @ ..] = new_args
+  {
+    let curried = evaluate_expr_to_expr(&call(
+      "CurryApplied",
+      vec![target.clone(), arity.clone()],
+    ));
+    return Some(match curried {
+      Ok(curried) if !rest.is_empty() => apply_curried_call(&curried, rest),
+      other => other,
+    });
+  }
   let (f, perm, acc) = parse_curry_form(func)?;
-  let n = perm.len();
+  // As many arguments as the highest slot, which may appear repeatedly.
+  let n = perm.iter().copied().max()?;
   let mut collected = acc;
   collected.extend_from_slice(new_args);
 
@@ -1411,7 +1644,7 @@ fn try_apply_curry(
   }
 
   // Arrange the first `n` collected arguments by the permutation.
-  let mut head_args = Vec::with_capacity(n);
+  let mut head_args = Vec::with_capacity(perm.len());
   for &src in &perm {
     if src < 1 || src > collected.len() {
       // Out-of-range slot: leave unevaluated.
@@ -1548,6 +1781,51 @@ fn linear_solve_operator_args(
 /// subject *first* once applied: `f[spec][expr]` is `f[expr, spec]`
 /// (`Select[EvenQ][list]` → `Select[list, EvenQ]`). Both application paths
 /// consult this one list so they cannot drift apart.
+/// Applies the operator form `func[args]`, which stands for the call
+/// `name[call_args]`. A call that stays as it is leaves the form as written.
+fn apply_operator_form(
+  func: &Expr,
+  args: &[Expr],
+  name: &str,
+  call_args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  // (`SubsetMap` leaves the ordinary call, and names it in its messages.)
+  if name == "SubsetMap" {
+    return evaluate_function_call_ast(name, call_args);
+  }
+  let _messages = crate::OperatorFormMessages::new(
+    call(name, call_args.to_vec()),
+    curried_call(func, args),
+  );
+  let result = evaluate_function_call_ast(name, call_args)?;
+  // (Exceptions are `Fold[f][{}]`, which leaves `Fold[f, {}]`, and `Between`.)
+  let leaves_call = name == "Between"
+    || name == "Fold"
+      && matches!(call_args.last(), Some(Expr::List(items)) if items.is_empty());
+  Ok(if !leaves_call && is_same_call(&result, name, call_args) {
+    curried_call(func, args)
+  } else {
+    result
+  })
+}
+
+/// Did the call `name[args]` stay as it is?
+fn is_same_call(result: &Expr, name: &str, args: &[Expr]) -> bool {
+  matches!(result, Expr::FunctionCall { name: head, args: kept }
+  if head == name
+    && kept.len() == args.len()
+    && kept.iter().zip(args).all(|(a, b)| {
+      crate::evaluator::pattern_matching::expr_equal(a, b)
+    }))
+}
+
+fn curried_call(func: &Expr, args: &[Expr]) -> Expr {
+  Expr::CurriedCall {
+    func: Box::new(func.clone()),
+    args: args.to_vec(),
+  }
+}
+
 fn is_subject_first_operator(name: &str) -> bool {
   matches!(
     name,
@@ -1647,7 +1925,11 @@ fn is_one_subject_operator(name: &str) -> bool {
     ))
     || matches!(
       name,
-      "Map"
+      "GreaterThan"
+        | "LessThan"
+        | "GreaterEqualThan"
+        | "LessEqualThan"
+        | "Map"
         | "Apply"
         | "MapIndexed"
         | "MapApply"
@@ -1754,13 +2036,22 @@ fn try_sub_value_curried_match(
   // Only the rules that can match are copied out: a pattern-free left-hand
   // side with a different atom where the call has one cannot, and a
   // thousand `Subscript[x, i, j][t] = …` definitions were each copied and
-  // matched on every call.
+  // matched on every call. Neither can a rule with more or fewer argument
+  // groups than the call, which every head `f[i][j]` of a memoized
+  // `f[i_][j_][x_] := f[i][j][x] = …` is looked up against.
+  let depth = curry_depth(&actual);
   let rules: Vec<(Expr, Expr)> = crate::evaluator::assignment::SUB_VALUES
     .with(|m| {
       m.borrow().get(&head).map(|rules| {
         rules
           .iter()
-          .filter(|(lhs, ..)| !literal_atoms_rule_out(&actual, lhs))
+          .filter(|(lhs, ..)| {
+            let same_depth = match (depth, curry_depth(lhs)) {
+              (Some(call), Some(rule)) => call == rule,
+              _ => true,
+            };
+            same_depth && !literal_atoms_rule_out(&actual, lhs)
+          })
           .map(|(lhs, body, _)| (lhs.clone(), body.clone()))
           .collect()
       })
@@ -1802,26 +2093,32 @@ fn try_sub_value_curried_match(
         }
         return Some(Ok(raw));
       }
-      // The rule body is a definition body, so a `Return` raised inside it
-      // (directly or through Block/Module/While/For) ends the call with its
-      // value instead of escaping to the caller.
+      // The rule body is a definition body: a `Return` in it ends the call
+      // with its value.
       return Some(
-        match crate::evaluator::pattern_matching::apply_bindings(
-          body, &bindings,
-        ) {
-          Err(InterpreterError::ReturnValue(val)) => Ok(*val),
-          Ok(ref ret) if crate::evaluator::is_literal_return(ret) => {
-            let Expr::FunctionCall { args, .. } = ret else {
-              unreachable!();
-            };
-            Ok(args[0].clone())
-          }
-          other => other,
-        },
+        crate::evaluator::pattern_matching::apply_bindings(body, &bindings)
+          .map(crate::evaluator::take_return),
       );
     }
   }
   None
+}
+
+/// How many argument groups a curried call `f[a…][b…]…` applies to its head
+/// symbol; `None` when the innermost head is not a plain call.
+fn curry_depth(e: &Expr) -> Option<usize> {
+  let mut depth = 1;
+  let mut cur = e;
+  loop {
+    match cur {
+      Expr::CurriedCall { func, .. } => {
+        depth += 1;
+        cur = func;
+      }
+      Expr::FunctionCall { .. } => return Some(depth),
+      _ => return None,
+    }
+  }
 }
 
 /// Whether two curried calls `f[a…][b…]…` of the same shape hold different
@@ -2223,7 +2520,7 @@ pub fn apply_curried_call(
     args: func_args,
   } = func
     && func_args.len() == 1
-    && args.len() == 1
+    && (args.len() == 1 || matches!(name.as_str(), "EqualTo" | "UnequalTo"))
   {
     use crate::syntax::ComparisonOp;
     let op = match name.as_str() {
@@ -2235,6 +2532,18 @@ pub fn apply_curried_call(
       "LessEqualThan" => Some(ComparisonOp::LessEqual),
       _ => None,
     };
+    if args.len() != 1 {
+      let mut operands = args.to_vec();
+      operands.push(func_args[0].clone());
+      return crate::evaluator::evaluate_function_call_ast(
+        if name == "EqualTo" {
+          "Equal"
+        } else {
+          "Unequal"
+        },
+        &operands,
+      );
+    }
     if let Some(op) = op {
       return crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
         operands: vec![args[0].clone(), func_args[0].clone()],
@@ -2265,6 +2574,34 @@ pub fn apply_curried_call(
       func: Box::new(func.clone()),
       args: args.to_vec(),
     });
+  }
+  // A call that is no operator form because its first argument is no subject
+  // takes what follows for options, or for too many arguments.
+  if let Expr::FunctionCall {
+    name,
+    args: func_args,
+  } = func
+    && let [_, second] = &func_args[..]
+    && args.len() == 1
+  {
+    if matches!(
+      name.as_str(),
+      "StringFreeQ"
+        | "StringContainsQ"
+        | "StringStartsQ"
+        | "StringEndsQ"
+        | "StringMatchQ"
+    ) && !crate::syntax::is_rule_expr(second)
+    {
+      crate::functions::string_ast::emit_operator_options(name, func_args);
+      return Ok(curried_call(func, args));
+    }
+    if matches!(name.as_str(), "Append" | "Prepend" | "Delete") {
+      crate::emit_message(&format!(
+        "{name}::argx: {name} called with 2 arguments; 1 argument is expected."
+      ));
+      return Ok(curried_call(func, args));
+    }
   }
   if let Some(result) = try_apply_curry(func, args) {
     return result;
@@ -2770,8 +3107,9 @@ body,
         crate::functions::boolean_ast::bdd_from_object(func).unwrap();
       if args.len() < n {
         crate::emit_message(&format!(
-          "BooleanFunction::argr: BooleanFunction[<{}>] called with {} \
+          "BooleanFunction::{}: BooleanFunction[<{}>] called with {} \
            argument{}; {n} arguments are expected.",
+          if args.len() == 1 { "argr" } else { "argrx" },
           n,
           args.len(),
           if args.len() == 1 { "" } else { "s" },
@@ -2842,6 +3180,27 @@ body,
       let Expr::Integer(n) = &func_args[1] else {
         unreachable!()
       };
+      if (args.len() as i128) < *n {
+        let (tag, noun) = if args.len() == 1 {
+          ("argr", "argument")
+        } else {
+          ("argrx", "arguments")
+        };
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "BooleanCountingFunction::{tag}: {{}} called with {} {noun}; {n} \
+             arguments are expected.",
+            args.len()
+          ),
+          &[func],
+        ));
+        return Ok(Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        });
+      }
+      // (Arguments past the variables are dropped.)
+      let args = &args[..*n as usize];
       let mut true_count = 0usize;
       let mut literal = true;
       for a in args {
@@ -2862,6 +3221,22 @@ body,
           )
       {
         return Ok(bool_expr(counts.contains(&true_count)));
+      }
+      // Of one variable it is the variable or its negation.
+      if let [variable] = args
+        && let Some(counts) =
+          crate::functions::boolean_ast::counting_spec_counts(&func_args[0], 1)
+      {
+        match counts[..] {
+          [1] => return Ok(variable.clone()),
+          [0] => {
+            return evaluate_function_call_ast(
+              "Not",
+              std::slice::from_ref(variable),
+            );
+          }
+          _ => {}
+        }
       }
       Ok(Expr::CurriedCall {
         func: Box::new(func.clone()),
@@ -2887,7 +3262,25 @@ body,
     {
       let mut new_args = func_args.to_vec();
       new_args.extend(args.iter().cloned());
-      evaluate_function_call_ast(name, &new_args)
+      let messages = crate::epoch::side_effect_count();
+      let value = evaluate_function_call_ast(name, &new_args)?;
+      // What is refused stays the way it was written.
+      let is_distribution = matches!(&func_args[0],
+        Expr::FunctionCall { name, args } if name.ends_with("Distribution")
+          && crate::evaluator::dispatch::arg_count::takes_arg_count(
+            name,
+            args.len(),
+          ));
+      if (messages != crate::epoch::side_effect_count() || !is_distribution)
+        && matches!(&value, Expr::FunctionCall { name: head, args }
+          if head == name && args.len() == new_args.len())
+      {
+        return Ok(Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        });
+      }
+      Ok(value)
     }
     // Region operator forms: RegionMember[reg][pt] -> RegionMember[reg, pt]
     // (and the analogous RegionDistance / RegionNearest / SignedRegionDistance
@@ -3361,13 +3754,22 @@ body,
       // BezierFunction[{{p1}, {p2}, ...}, opts][t] — evaluate the Bezier
       // curve at t. Wolfram ignores a `SplineDegree` here: the curve has
       // the full degree n - 1 whatever is given.
-      if !bezier_parameter_is_numeric(args) {
+      let refused = crate::quietly(|| {
+        evaluate_function_call_ast("BezierFunction", func_args)
+      })?;
+      if !bezier_parameter_is_numeric(args)
+        || is_same_call(&refused, "BezierFunction", func_args)
+          && func_args.len() > 1
+      {
         return Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),
           args: args.to_vec(),
         });
       }
-      Ok(evaluate_bezier_function(&func_args[..1], args))
+      Ok(
+        evaluate_bezier_function(&func_args[0], args)
+          .unwrap_or_else(|| curried_call(func, args)),
+      )
     }
     Expr::FunctionCall {
       name,
@@ -3385,8 +3787,10 @@ body,
       if let Expr::List(slot) = &func_args[3]
         && !slot.is_empty()
       {
-        let pts = vec![slot[0].clone()];
-        Ok(evaluate_bezier_function(&pts, args))
+        Ok(
+          evaluate_bezier_function(&slot[0], args)
+            .unwrap_or_else(|| curried_call(func, args)),
+        )
       } else {
         Err(InterpreterError::EvaluationError(
           "BezierFunction: invalid structured form".into(),
@@ -3556,7 +3960,10 @@ body,
         let real_arg = specs.iter().any(|spec| {
           matches!(compile_arg_spec(spec, body), Some((_, true)))
             && !compile_spec_declares(spec, "Complex")
-        });
+        }) && !compiled_expr_is_integer(
+          body,
+          &compile_integer_params(&specs, body),
+        );
         return Ok(if real_arg {
           coerce_to_real(&result)
         } else {
@@ -3587,11 +3994,18 @@ body,
       // back inexact: `Compile[{{x, _Real, 0}}, Clip[x, {-4, 4}]][-5.]` is
       // `-4.`, not the exact bound. An all-integer signature keeps its exact
       // result.
-      Ok(if any_real {
-        coerce_to_real(&result)
-      } else {
-        result
-      })
+      Ok(
+        if any_real
+          && !compiled_expr_is_integer(
+            body,
+            &compile_integer_params(&specs, body),
+          )
+        {
+          coerce_to_real(&result)
+        } else {
+          result
+        },
+      )
     }
     Expr::FunctionCall {
       name,
@@ -3739,12 +4153,12 @@ body,
       {
         let new_args =
           vec![func_args[0].clone(), args[0].clone(), func_args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(func, args, name, &new_args);
       }
       if name == "Insert" && func_args.len() == 2 && args.len() == 1 {
         let new_args =
           vec![args[0].clone(), func_args[0].clone(), func_args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(func, args, name, &new_args);
       }
       // TakeLargestBy[f, n][list] -> TakeLargestBy[list, f, n] (and likewise
       // TakeSmallestBy): the applied list becomes the first argument.
@@ -3754,20 +4168,23 @@ body,
       {
         let new_args =
           vec![args[0].clone(), func_args[0].clone(), func_args[1].clone()];
-        return evaluate_function_call_ast(name, &new_args);
+        return apply_operator_form(func, args, name, &new_args);
       }
       // NearestTo[x][data] -> Nearest[data, x];
       // NearestTo[x, n][data] -> Nearest[data, x, n].
-      if name == "NearestTo" && (func_args.len() == 1 || func_args.len() == 2) {
+      if name == "NearestTo"
+        && args.len() == 1
+        && (func_args.len() == 1 || func_args.len() == 2)
+        && !crate::evaluator::dispatch::argument_messages::is_invalid_nearest_to(
+          func_args,
+        )
+      {
         let mut new_args = args.to_vec();
         new_args.extend(func_args.iter().cloned());
-        return evaluate_function_call_ast("Nearest", &new_args);
+        return apply_operator_form(func, args, "Nearest", &new_args);
       }
-      if let Some(nearest) = recorded_nearest(name, func_args) {
-        return evaluate_expr_to_expr(&Expr::CurriedCall {
-          func: Box::new(nearest),
-          args: args.to_vec(),
-        });
+      if let Some(recorded) = recorded_nearest(name, func_args) {
+        return apply_nearest_function(func, &recorded, args);
       }
       // Nearest[data] is a NearestFunction; applying it forwards to the direct
       // form: Nearest[data][x] -> Nearest[data, x], and
@@ -3789,7 +4206,12 @@ body,
       if name == "AlphabeticOrder" && func_args.len() <= 1 && args.len() == 2 {
         let mut new_args = args.to_vec();
         new_args.extend(func_args.iter().cloned());
-        return evaluate_function_call_ast(name, &new_args);
+        let result = evaluate_function_call_ast(name, &new_args)?;
+        return Ok(if is_same_call(&result, name, &new_args) {
+          curried_call(func, args)
+        } else {
+          result
+        });
       }
       if is_subject_first_operator(name)
         && func_args.len() == 1
@@ -3798,7 +4220,7 @@ body,
       {
         // Operator form: prepend the argument instead of appending
         let new_args = vec![args[0].clone(), func_args[0].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, args, name, &new_args)
       } else if name == "StringReplacePart"
         && func_args.len() == 2
         && args.len() == 1
@@ -3806,7 +4228,7 @@ body,
         // StringReplacePart[snew, pos][s] -> StringReplacePart[s, snew, pos]
         let new_args =
           vec![args[0].clone(), func_args[0].clone(), func_args[1].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, args, name, &new_args)
       } else if (name == "Nest" || name == "NestList")
         && func_args.len() == 2
         && args.len() == 1
@@ -3814,7 +4236,7 @@ body,
         // Nest[f, n][x] -> Nest[f, x, n] (likewise NestList)
         let new_args =
           vec![func_args[0].clone(), args[0].clone(), func_args[1].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, args, name, &new_args)
       } else if (name == "Fold" || name == "FoldList")
         && func_args.len() == 1
         && (args.len() == 1 || args.len() == 2)
@@ -3823,7 +4245,7 @@ body,
         // Fold[f, x, list] (likewise FoldList)
         let mut new_args = vec![func_args[0].clone()];
         new_args.extend(args.iter().cloned());
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, args, name, &new_args)
       } else if name == "Composition" && !func_args.is_empty() {
         // Composition[f, g, h][x] applies functions right-to-left: f[g[h[x]]]
         Ok(compose_and_evaluate(func_args.iter().rev(), args)?)
@@ -3837,36 +4259,48 @@ body,
         // MapAt[f, pos][expr] -> MapAt[f, expr, pos] (likewise SubsetMap)
         let new_args =
           vec![func_args[0].clone(), args[0].clone(), func_args[1].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, args, name, &new_args)
       } else if name == "ReplaceAt" && func_args.len() == 2 && args.len() == 1 {
         // ReplaceAt[rules, pos][expr] -> ReplaceAt[expr, rules, pos]. Unlike
         // MapAt, ReplaceAt takes the subject as its FIRST argument.
         let new_args =
           vec![args[0].clone(), func_args[0].clone(), func_args[1].clone()];
-        evaluate_function_call_ast(name, &new_args)
+        apply_operator_form(func, args, name, &new_args)
+      } else if name == "Key" && func_args.len() == 1 && args.len() != 1 {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Key::argx: ",
+          func,
+          &format!(
+            " called with {} arguments; 1 argument is expected.",
+            args.len()
+          ),
+        ));
+        Ok(curried_call(func, args))
       } else if name == "Key" && func_args.len() == 1 && args.len() == 1 {
         // Key[k][assoc] — extract value for key k from association
         let key = &func_args[0];
         let key_str = expr_to_string(key);
-        match &args[0] {
-          Expr::Association(pairs) => {
-            for (k, v) in pairs {
-              if expr_to_string(k) == key_str {
-                return Ok(
-                  crate::functions::association_ast::assoc_entry_value(k, v),
-                );
-              }
+        if let Expr::Association(pairs) = &args[0] {
+          for (k, v) in pairs {
+            if expr_to_string(k) == key_str {
+              return Ok(
+                crate::functions::association_ast::assoc_entry_value(k, v),
+              );
             }
-            // Key not found: return Missing["KeyAbsent", k]
-            Ok(call("Missing", vec![str_expr("KeyAbsent"), key.clone()]))
           }
-          _ => {
-            // Not an association: return unevaluated
-            Ok(Expr::CurriedCall {
-              func: Box::new(func.clone()),
-              args: args.to_vec(),
-            })
-          }
+          // Key not found: return Missing["KeyAbsent", k]
+          Ok(call("Missing", vec![str_expr("KeyAbsent"), key.clone()]))
+        } else {
+          // Not an association: return unevaluated
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "Key::invak: The argument ",
+            &args[0],
+            " is not a valid Association.",
+          ));
+          Ok(Expr::CurriedCall {
+            func: Box::new(func.clone()),
+            args: args.to_vec(),
+          })
         }
       } else if name == "Derivative"
         && let Some(result) = try_sub_value_curried_match(func, args)
@@ -4237,6 +4671,13 @@ body,
           new_args[6] = Expr::List(summed.into());
           return Ok(call("BSplineFunction", new_args));
         }
+        // The zeroth derivative is the function itself.
+        if name == "Derivative"
+          && args.len() == 1
+          && matches!(func_args.as_slice(), [Expr::Integer(0)])
+        {
+          return Ok(args[0].clone());
+        }
         if name == "Derivative" && func_args.len() == 1 && args.len() == 1 {
           let arg0 = &args[0];
           let is_constant_arg = matches!(
@@ -4266,19 +4707,86 @@ body,
             });
           }
         }
-        // `Derivative[n][f][a]` is held flat as `Derivative[n, f, a]`; a
-        // further application (`Derivative[1][f][a][x]`, the derivative of
-        // a curried function) is a new call, not more arguments of `f'`.
-        if name == "Derivative" && func_args.len() >= 3 {
+        // A single order differentiates a single function.
+        if name == "Derivative"
+          && func_args.len() == 1
+          && args.len() > 1
+          && matches!(&func_args[0], Expr::Integer(_))
+        {
           return Ok(Expr::CurriedCall {
             func: Box::new(func.clone()),
             args: args.to_vec(),
           });
         }
+        // `Derivative[n][f][a]` is held flat as `Derivative[n, f, a]`; a
+        // further application (`Derivative[1][f][a][x]`, the derivative of
+        // a curried function) is a new call, not more arguments of `f'`.
+        // (With two orders, `Derivative[1/2, 1][f]`, it is that call.)
+        if name == "Derivative"
+          && (func_args.len() >= 3
+            || matches!(func_args.as_slice(), [_, second]
+              if crate::evaluator::dispatch::calculus_functions::is_derivative_order(second)))
+        {
+          return Ok(Expr::CurriedCall {
+            func: Box::new(func.clone()),
+            args: args.to_vec(),
+          });
+        }
+        // Away from 0 there is nothing of a `DiracDelta`.
+        if name == "Derivative"
+          && let [Expr::Integer(1..), Expr::Identifier(delta)] =
+            func_args.as_slice()
+          && delta == "DiracDelta"
+          && let [at] = args
+          && crate::functions::math_ast::try_eval_to_f64(at)
+            .is_some_and(|v| v.abs() > 1e-12)
+        {
+          return Ok(Expr::Integer(0));
+        }
         // Known operator-form functions: flatten curried call
         let mut new_args = func_args.clone();
         new_args.extend(args.iter().cloned());
-        evaluate_function_call_ast(name, &new_args)
+        if matches!(name.as_str(), "Derivative" | "Take" | "Drop" | "MapThread")
+        {
+          let result = evaluate_function_call_ast(name, &new_args)?;
+          // Only a call with one argument is held flat: `f'[x, y]` is
+          // `Derivative[1][f][x, y]`.
+          if let (
+            "Derivative",
+            [order, target],
+            [_, _, ..],
+            Expr::FunctionCall { name: head, args: kept },
+          ) = (name.as_str(), func_args.as_slice(), args, &result)
+            && head == "Derivative"
+            && kept.len() == new_args.len()
+          {
+            return Ok(Expr::CurriedCall {
+              func: Box::new(Expr::CurriedCall {
+                func: Box::new(call("Derivative", vec![order.clone()])),
+                args: vec![target.clone()],
+              }),
+              args: args.to_vec(),
+            });
+          }
+          Ok(result)
+        } else {
+          apply_operator_form(func, args, name, &new_args)
+        }
+      } else if matches!(
+        name.as_str(),
+        "ReplaceAll" | "ReplaceRepeated"
+      ) && args.len() == 1
+        && func_args.len() == 2
+      {
+        // A failed replacement is no operator.
+        crate::emit_message(&format!(
+          "{name}::argx: {name} called with 2 arguments; 1 argument is \
+           expected."
+        ));
+        Ok(Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        })
       } else if matches!(
         name.as_str(),
         "Replace" | "ReplaceAll" | "ReplaceRepeated"
@@ -4290,6 +4798,21 @@ body,
         let mut new_args = args.to_vec();
         new_args.extend(func_args.iter().cloned());
         evaluate_function_call_ast(name, &new_args)
+      } else if name == "Function"
+        && (func_args.len() == 2
+          && crate::evaluator::dispatch::structural::report_invalid_parameters(
+            func_args,
+          )
+          || func_args.len() == 3
+            // (A list is taken apart first.)
+            && !(function_attrs_listable(&func_args[2])
+              && args.iter().any(|a| matches!(a, Expr::List(_))))
+            && report_unknown_attributes(&func_args[2]))
+      {
+        Ok(Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        })
       } else if name == "Function" && func_args.len() >= 2 {
         // Function[{params...}, body, attrs?][args...] — substitute params
         // with args in body and evaluate. Hold attributes on the 3rd arg
@@ -4318,7 +4841,7 @@ body,
         }
         let body = &func_args[1];
         if params.is_empty() {
-          let substituted = crate::syntax::substitute_slots(body, args);
+          let substituted = crate::syntax::apply_slots(func, body, args);
           evaluate_expr_to_expr(&substituted)
         } else {
           let bindings: Vec<(&str, &Expr)> = params
@@ -4417,7 +4940,7 @@ body,
       if let Some(name) = func_str.strip_suffix('&') {
         // It's an anonymous function like "#^2&"
         let body = string_to_expr(name)?;
-        let substituted = crate::syntax::substitute_slots(&body, args);
+        let substituted = crate::syntax::apply_slots(func, &body, args);
         evaluate_expr_to_expr(&substituted)
       } else if args.len() == 1 {
         // Treat as a function name with single arg
@@ -4438,84 +4961,41 @@ fn bezier_parameter_is_numeric(args: &[Expr]) -> bool {
     || matches!(args, [Expr::FunctionCall { name, .. }] if name == "Rational")
 }
 
-fn evaluate_bezier_function(func_args: &[Expr], args: &[Expr]) -> Expr {
-  if args.len() != 1 {
-    return unevaluated("BezierFunction", func_args);
-  }
-
-  // Extract the parameter t as f64
-  let t = match &args[0] {
-    Expr::Real(f) => *f,
-    Expr::Integer(n) => *n as f64,
-    Expr::FunctionCall { name: rn, args: ra }
-      if rn == "Rational" && ra.len() == 2 =>
-    {
-      if let (Expr::Integer(n), Expr::Integer(d)) = (&ra[0], &ra[1]) {
-        *n as f64 / *d as f64
-      } else {
-        return unevaluated("BezierFunction", func_args);
-      }
-    }
-    _ => {
-      // Symbolic t: return unevaluated
-      return unevaluated("BezierFunction", func_args);
-    }
+/// The point of the Bezier curve of the control points `points` at `args`;
+/// `None` when these are no points of one dimension or no numbers.
+fn evaluate_bezier_function(points: &Expr, args: &[Expr]) -> Option<Expr> {
+  let number = crate::functions::math_ast::try_eval_to_f64;
+  let ([t], Expr::List(points)) = (args, points) else {
+    return None;
   };
-
-  // Extract control points from func_args[0] which should be a list of points
-  let Expr::List(points) = &func_args[0] else {
-    return unevaluated("BezierFunction", func_args);
-  };
-
-  if points.is_empty() {
-    return unevaluated("BezierFunction", func_args);
+  let t = number(t)?;
+  // (Plain numbers are points on a line.)
+  let plain = points.iter().all(|p| !matches!(p, Expr::List(_)));
+  let mut work: Vec<Vec<f64>> = points
+    .iter()
+    .map(|point| match point {
+      Expr::List(coordinates) => coordinates.iter().map(number).collect(),
+      one if plain => number(one).map(|x| vec![x]),
+      _ => None,
+    })
+    .collect::<Option<_>>()?;
+  let dimension = work.first()?.len();
+  if work.iter().any(|p| p.len() != dimension) {
+    return None;
   }
-
-  // Convert control points to Vec<Vec<f64>>
-  let mut ctrl_pts: Vec<Vec<f64>> = Vec::new();
-  for pt in points {
-    match pt {
-      Expr::List(coords) => {
-        let mut fcoords = Vec::new();
-        for c in coords {
-          match c {
-            Expr::Real(f) => fcoords.push(*f),
-            Expr::Integer(n) => fcoords.push(*n as f64),
-            Expr::FunctionCall { name: rn, args: ra }
-              if rn == "Rational" && ra.len() == 2 =>
-            {
-              if let (Expr::Integer(n), Expr::Integer(d)) = (&ra[0], &ra[1]) {
-                fcoords.push(*n as f64 / *d as f64);
-              } else {
-                return unevaluated("BezierFunction", func_args);
-              }
-            }
-            _ => {
-              return unevaluated("BezierFunction", func_args);
-            }
-          }
-        }
-        ctrl_pts.push(fcoords);
-      }
-      _ => {
-        return unevaluated("BezierFunction", func_args);
-      }
-    }
-  }
-
   // De Casteljau's algorithm
-  let n = ctrl_pts.len();
-  let dim = ctrl_pts[0].len();
-  let mut work = ctrl_pts;
+  let n = work.len();
   for r in 1..n {
     for i in 0..n - r {
-      for d in 0..dim {
+      for d in 0..dimension {
         work[i][d] = (1.0 - t) * work[i][d] + t * work[i + 1][d];
       }
     }
   }
-
-  Expr::List(work[0].iter().map(|&v| Expr::Real(v)).collect())
+  if plain {
+    return work[0].first().copied().map(Expr::Real);
+  }
+  Some(Expr::List(work[0].iter().map(|&v| Expr::Real(v)).collect()))
 }
 
 /// Knot span index `k` with `knots[k] <= u < knots[k+1]` (clamped at the
@@ -4707,6 +5187,25 @@ fn evaluate_bspline_function(func_args: &[Expr], args: &[Expr]) -> Expr {
   let Some(params) = params else {
     return unevaluated();
   };
+  // A curve that is not closed has no points outside its domain.
+  if let (Expr::List(domain), Expr::List(closed)) =
+    (&func_args[1], &func_args[3])
+    && domain.len() == dim
+    && params
+      .iter()
+      .zip(domain)
+      .zip(closed)
+      .any(|((u, range), closed)| {
+        matches!(closed, Expr::Identifier(c) if c == "False")
+          && matches!(range, Expr::List(ends) if ends.len() == 2
+          && [(0, -1.0), (1, 1.0)].iter().any(|(k, side)| {
+            crate::functions::math_ast::try_eval_to_f64(&ends[*k])
+              .is_some_and(|end| (u - end) * side > 0.0)
+          }))
+      })
+  {
+    return unevaluated();
+  }
 
   // Degrees, control net and knot vectors from the structured form.
   let degrees: Vec<usize> = match &func_args[2] {
@@ -4888,8 +5387,17 @@ fn apply_transformation_function(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
+    let function = call1("TransformationFunction", matrix.clone());
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "TransformationFunction::argx: ",
+      &function,
+      &format!(
+        " called with {} arguments; 1 argument is expected.",
+        args.len()
+      ),
+    ));
     return Ok(Expr::CurriedCall {
-      func: Box::new(call1("TransformationFunction", matrix.clone())),
+      func: Box::new(function),
       args: args.to_vec(),
     });
   }
@@ -4941,7 +5449,21 @@ fn apply_transformation_function(
       .iter()
       .map(|pt| apply_transformation_function(matrix, std::slice::from_ref(pt)))
       .collect();
-    return Ok(Expr::List(mapped?.into()));
+    let mapped = Expr::List(mapped?.into());
+    // Numeric points are machine numbers as soon as one coordinate is.
+    let entries = || match &mapped {
+      Expr::List(points) => points.iter().flat_map(|p| match p {
+        Expr::List(cells) => cells.to_vec(),
+        other => vec![other.clone()],
+      }),
+      _ => unreachable!(),
+    };
+    if entries().any(|e| matches!(e, Expr::Real(_)))
+      && entries().all(|e| crate::functions::predicate_ast::is_numeric_q(&e))
+    {
+      return evaluate_expr_to_expr(&call1("N", mapped));
+    }
+    return Ok(mapped);
   }
 
   if let Some(mapped) = apply_machine_transformation(rows, coords) {
@@ -4989,7 +5511,9 @@ fn apply_transformation_function(
         .collect(),
     ))?;
     // Only rescale when the homogeneous coordinate is not the constant 1.
-    if !matches!(&h, Expr::Integer(1)) {
+    if !matches!(&h, Expr::Integer(1))
+      && !matches!(&h, Expr::Real(v) if *v == 1.0)
+    {
       for comp in &mut result {
         *comp = evaluate_expr_to_expr(&div2(comp.clone(), h.clone()))?;
       }
@@ -5095,6 +5619,10 @@ fn transform_geometric_region(
     evaluate_expr_to_expr(&times(vec![norm, r.clone()]))
   };
   match name {
+    // One line becomes a list of them.
+    "Line" if prim.len() == 1 && is_point_list(&prim[0]) => {
+      rebuild(vec![Expr::List(vec![map(&prim[0])?].into())])
+    }
     "Point" | "Line" | "Polygon" | "Triangle" | "Simplex" | "Tetrahedron"
       if prim.len() == 1 && (is_point(&prim[0]) || is_point_list(&prim[0])) =>
     {
@@ -5226,6 +5754,36 @@ fn keep_nearest_function_applied(
   }
 }
 
+/// `NearestFunction[Hold[Nearest[data, opts…]]][x]` is
+/// `Nearest[data, x, opts…]`; what that cannot do stays.
+fn apply_nearest_function(
+  func: &Expr,
+  recorded: &[Expr],
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let mut new_args = vec![recorded[0].clone()];
+  new_args.extend(args.iter().cloned());
+  new_args.extend(recorded[1..].iter().cloned());
+  let stays = || Expr::CurriedCall {
+    func: Box::new(func.clone()),
+    args: args.to_vec(),
+  };
+  if let Some(message) =
+    crate::evaluator::dispatch::argument_messages::argument_message(
+      "NearestFunction",
+      &new_args,
+    )
+  {
+    crate::emit_message(&message);
+    return Ok(stays());
+  }
+  let result = evaluate_function_call_ast("Nearest", &new_args)?;
+  Ok(match &result {
+    Expr::FunctionCall { name, .. } if name == "Nearest" => stays(),
+    _ => result,
+  })
+}
+
 /// True for the arguments of a `NearestFunction`-style head
 /// `Nearest[data, opts…]`: the data followed only by options, so applying it
 /// to a target forwards to `Nearest[data, x, opts…]`.
@@ -5240,7 +5798,7 @@ pub(crate) fn is_nearest_function_head(args: &[Expr]) -> bool {
 
 /// The `Nearest[spec…]` a wolframscript `NearestFunction[…]` object records
 /// as its last argument, `Hold[Nearest[spec…]]`.
-fn recorded_nearest(name: &str, args: &[Expr]) -> Option<Expr> {
+fn recorded_nearest(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
   if name != "NearestFunction" {
     return None;
   }
@@ -5252,7 +5810,12 @@ fn recorded_nearest(name: &str, args: &[Expr]) -> Option<Expr> {
       && held.len() == 1
       && matches!(&held[0], Expr::FunctionCall { name, .. } if name == "Nearest") =>
     {
-      Some(held[0].clone())
+      match &held[0] {
+        Expr::FunctionCall { args, .. } if is_nearest_function_head(args) => {
+          Some(args.to_vec())
+        }
+        _ => None,
+      }
     }
     _ => None,
   }

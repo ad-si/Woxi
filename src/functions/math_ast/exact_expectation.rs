@@ -58,7 +58,7 @@ pub(super) fn exact_expectation(
   if name == "LogNormalDistribution" {
     let rule = rule_expr(id_expr(var), pow2(id_expr("E"), id_expr(var)));
     let of_log = evaluated(&call1(
-      "PowerExpand",
+      "PowerExpand$Inner",
       call("ReplaceAll", vec![expr.clone(), rule]),
     ))?;
     return exact_expectation(&of_log, var, "NormalDistribution", params);
@@ -314,6 +314,24 @@ pub(super) fn continuous_support(
 
 /// The density where it does not vanish.
 pub(super) fn density(var: &str, dist: Expr) -> Option<Expr> {
+  // Both sides of a Laplace distribution at once.
+  if let Expr::FunctionCall { name, args } = &dist
+    && name == "LaplaceDistribution"
+    && let [m, b] = &args[..]
+  {
+    let distance = call1("Abs", minus2(id_expr(var), m.clone()));
+    return evaluated(&div2(
+      pow2(
+        id_expr("E"),
+        times(vec![
+          Expr::Integer(-1),
+          distance,
+          pow2(b.clone(), Expr::Integer(-1)),
+        ]),
+      ),
+      times2(Expr::Integer(2), b.clone()),
+    ));
+  }
   let density = evaluated(&call("PDF", vec![dist, id_expr(var)]))?;
   if mentions(&density, "PDF") {
     return None;
@@ -474,7 +492,7 @@ fn over_density(
     | "WeibullDistribution"
       if !is_numeric(params) =>
     {
-      evaluated(&call1("PowerExpand", found))
+      evaluated(&call1("PowerExpand$Inner", found))
         .and_then(|e| evaluated(&call1("Cancel", e)))
     }
     _ => Some(found),

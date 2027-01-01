@@ -61,7 +61,7 @@ fn parabolic_cylinder_basis(
 ) -> (Expr, Expr) {
   let square = eval(&neg(c2.clone()));
   let scale = ev(
-    "PowerExpand",
+    "PowerExpand$Inner",
     vec![pow2(
       times2(Expr::Integer(4), square.clone()),
       make_rational(1, 4),
@@ -211,7 +211,7 @@ fn degree_of(product: &Expr, x: &str) -> Option<Expr> {
 /// The square root of a perfect square.
 fn square_root(e: &Expr) -> Option<Expr> {
   let root = ev(
-    "PowerExpand",
+    "PowerExpand$Inner",
     vec![call1("Sqrt", ev("Factor", vec![e.clone()]))],
   );
   fn radical(e: &Expr) -> bool {
@@ -274,7 +274,7 @@ fn bessel_basis(p: &Expr, q: &Expr, x: &str) -> Option<(Expr, Expr)> {
   );
   let order = eval(&div2(
     square_root(&square).unwrap_or_else(|| {
-      ev("PowerExpand", vec![call1("Sqrt", simplify(square))])
+      ev("PowerExpand$Inner", vec![call1("Sqrt", simplify(square))])
     }),
     k.clone(),
   ));
@@ -288,7 +288,7 @@ fn bessel_basis(p: &Expr, q: &Expr, x: &str) -> Option<(Expr, Expr)> {
   };
   let size = if negative { eval(&neg(b)) } else { b };
   let root = ev(
-    "PowerExpand",
+    "PowerExpand$Inner",
     vec![div2(
       times2(Expr::Integer(2), call1("Sqrt", size)),
       k.clone(),

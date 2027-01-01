@@ -35,21 +35,23 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
     return Some(format!(
       "PetersenGraph::inv: The argument {} in {} is not a valid 0 or 2 \
        arguments.",
-      expr_to_string(&args[0]),
+      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
       call_str()
     ));
   }
   // Anything but a symbol (left for later) or a positive machine integer.
   for &i in positive_at {
     let a = &args[i];
-    let ok = matches!(a, Expr::Identifier(_))
+    let ok = matches!(a, Expr::Identifier(s) if s != "Infinity")
       || matches!(a, Expr::Integer(n) if i64::try_from(*n).is_ok_and(|n| n >= 1));
     if !ok {
-      return Some(format!(
-        "{name}::intpm: Positive machine-sized integer expected at position \
-         {} in {}.",
-        i + 1,
-        call_str()
+      return Some(crate::syntax::format_message_slots(
+        &format!(
+          "{name}::intpm: Positive machine-sized integer expected at position \
+           {} in {{}}.",
+          i + 1
+        ),
+        &[&unevaluated(name, args)],
       ));
     }
   }
@@ -91,7 +93,7 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
       Expr::List(items) => items.iter().all(machine),
       e => machine(e),
     };
-    if !jumps_ok {
+    if !jumps_ok && !matches!(&args[1], Expr::Identifier(_)) {
       return Some(format!(
         "CirculantGraph::inv: The argument {} in {} is not a valid parameter.",
         expr_to_string(&args[1]),
@@ -140,6 +142,7 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
     Expr::Integer(n) => i64::try_from(*n).ok(),
     _ => None,
   };
+  let not_symbol = |s: &str| matches!(s, "I" | "Infinity" | "ComplexInfinity");
   let numeric = |e: &Expr| {
     matches!(
       e,
@@ -147,16 +150,18 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         | Expr::BigInteger(_)
         | Expr::Real(_)
         | Expr::BigFloat(..)
-    )
+        | Expr::String(_)
+    ) || matches!(e, Expr::Identifier(s) if not_symbol(s))
+      || crate::functions::predicate_ast::is_complex_number(e)
   };
   match rule {
     Rule::Positive | Rule::NonNegative => {
       let min = i64::from(matches!(rule, Rule::Positive));
       // Anything but a bare symbol (that may yet be a number) is checked:
       // `CycleGraph[1/2]`, `CycleGraph[{1}]`, `CycleGraph[f[x]]`.
-      if matches!(size, Expr::Identifier(_) | Expr::Pattern { .. })
-        || machine(size).is_some_and(|n| n >= min)
-      {
+      let symbolic = matches!(size, Expr::Pattern { .. })
+        || matches!(size, Expr::Identifier(s) if !not_symbol(s));
+      if symbolic || machine(size).is_some_and(|n| n >= min) {
         return None;
       }
       let (tag, what) = if min == 1 {
@@ -177,12 +182,24 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
     Rule::PositiveOrList => {
       let valid = |e: &Expr| machine(e).is_some_and(|n| n >= 1);
       let bad = match size {
-        Expr::List(items) => items.iter().any(|e| numeric(e) && !valid(e)),
+        // (A constant such as `Pi` is a symbol here.)
+        Expr::List(items) => items.iter().any(|e| {
+          let symbol = matches!(e, Expr::Identifier(_) | Expr::Constant(_));
+          (numeric(e)
+            || !symbol && crate::functions::predicate_ast::is_numeric_q(e))
+            && !valid(e)
+        }),
         // CompleteGraph[0] is the graph without vertices.
         Expr::Integer(0) if name == "CompleteGraph" => false,
         // (A call is no size either: `CompleteGraph[f[x]]`.)
         e @ Expr::FunctionCall { .. } if name == "CompleteGraph" => !valid(e),
-        e => numeric(e) && !valid(e),
+        Expr::Function { .. } => name == "CompleteGraph",
+        e => {
+          let number = name == "CompleteGraph"
+            && !matches!(e, Expr::Identifier(_) | Expr::Constant(_))
+            && crate::functions::predicate_ast::is_numeric_q(e);
+          (numeric(e) || number) && !valid(e)
+        }
       };
       bad.then(|| {
         crate::syntax::format_message_pieces(&[
@@ -575,6 +592,51 @@ fn in_normal_form(name: &str, result: Expr) -> Result<Expr, InterpreterError> {
   crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&result))
 }
 
+/// The arguments with the delayed values of an association that is reduced to
+/// its values evaluated: `Max[<|a -> 1, b :> 1 + 2|>]` is `3`.
+fn with_delayed_values(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
+  let at = usize::from(name == "Apply");
+  let Some(Expr::Association(items)) = args.get(at) else {
+    return None;
+  };
+  if !matches!(
+    name,
+    "Max"
+      | "Min"
+      | "MinMax"
+      | "Total"
+      | "Mean"
+      | "Median"
+      | "Variance"
+      | "StandardDeviation"
+      | "Quantile"
+      | "Quartiles"
+      | "Tally"
+      | "Counts"
+      | "First"
+      | "Last"
+      | "Apply"
+  ) || !items
+    .iter()
+    .any(|(_, v)| matches!(v, Expr::RuleDelayed { .. }))
+  {
+    return None;
+  }
+  let mut out = args.to_vec();
+  out[at] = Expr::Association(
+    items
+      .iter()
+      .map(|(k, v)| {
+        (
+          k.clone(),
+          crate::functions::association_ast::assoc_entry_value(k, v),
+        )
+      })
+      .collect(),
+  );
+  Some(out)
+}
+
 pub(crate) fn evaluate_function_call_ast(
   name: &str,
   args: &[Expr],
@@ -618,7 +680,17 @@ pub(crate) fn evaluate_function_call_ast(
 
   let result = stacker::maybe_grow(2 * 1024 * 1024, 4 * 1024 * 1024, || {
     evaluate_function_call_ast_inner(name, args)
-  })?;
+  });
+  // Parameters of the wrong shape leave a question about a distribution
+  // open.
+  let result = match result {
+    Err(InterpreterError::EvaluationError(ref message))
+      if message.contains("Distribution expects") =>
+    {
+      return Ok(unevaluated(name, args));
+    }
+    other => other?,
+  };
   let result = in_normal_form(name, result)?;
   Ok(
     crate::functions::math_ast::numerical::continue_past_machine_range(
@@ -1096,8 +1168,18 @@ fn collect_option_bindings(
   // a name wins, as `OptionValue` takes the first matching option:
   // `f[a -> 1, a -> 2]` sees `a` as 1.
   let mut explicit_keys: Vec<String> = Vec::new();
+  let known: Vec<String> = bindings.iter().map(|(k, _)| k.clone()).collect();
+  // (Reported whenever `OptionValue` looks something up.)
+  let mut unknown = vec![match inline_opts.map(Vec::as_slice) {
+    Some([Expr::Identifier(source)]) => Expr::Identifier(source.clone()),
+    Some(rules) => Expr::List(rules.to_vec().into()),
+    None => Expr::Identifier(func_name.to_string()),
+  }];
   for rule in &explicit_rules {
     if let Some((key, val)) = extract_rule_pair(rule) {
+      if !known.contains(&key) {
+        unknown.push(Expr::Identifier(key.clone()));
+      }
       if explicit_keys.contains(&key) {
         continue;
       }
@@ -1108,6 +1190,12 @@ fn collect_option_bindings(
         bindings.push((key, val));
       }
     }
+  }
+  if unknown.len() > 1 {
+    bindings.push((
+      super::predicate_functions::UNKNOWN_OPTIONS.to_string(),
+      Expr::List(unknown.into()),
+    ));
   }
 
   Some(bindings)
@@ -1242,15 +1330,18 @@ pub(crate) fn register_standard_context_symbols(ctx: &str) {
     crate::prepend_to_context_path(ctx);
   }
   if ctx == "BarCharts`" {
-    // Its exports that are not System symbols. Its own `BarChart` shadows
-    // the System one while the package is on `$ContextPath`; dispatch
-    // redirects the bare name (see `evaluate_function_call_ast_inner`).
+    // Its exports that are not System symbols, plus its own `BarSpacing`
+    // (a loaded notebook reads it back as `BarCharts`BarSpacing`). Its own
+    // `BarChart` shadows the System one while the package is on
+    // `$ContextPath`; dispatch redirects the bare name (see
+    // `evaluate_function_call_ast_inner`).
     for name in [
       "BarEdgeStyle",
       "BarEdges",
       "BarGroupSpacing",
       "BarLabels",
       "BarOrientation",
+      "BarSpacing",
       "BarStyle",
       "BarValues",
       "GeneralizedBarChart",
@@ -1372,6 +1463,15 @@ pub(crate) fn register_standard_context_symbols(ctx: &str) {
     for name in crate::functions::vector_field_plots::EXPORTS {
       crate::evaluator::contexts::create_symbol(&format!("{ctx}{name}"));
     }
+    crate::prepend_to_context_path(ctx);
+  }
+  if ctx == "WorldPlot`" {
+    // A bare `WorldPlot` read after the package is loaded is the package's,
+    // and `World` holds the names of every country.
+    for name in crate::functions::world_plot_package::EXPORTS {
+      crate::evaluator::contexts::create_symbol(&format!("{ctx}{name}"));
+    }
+    crate::functions::world_plot_package::on_load();
     crate::prepend_to_context_path(ctx);
   }
   if ctx == "HypothesisTesting`" {
@@ -1773,6 +1873,9 @@ fn evaluate_function_call_ast_inner(
   name: &str,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  if let Some(values) = with_delayed_values(name, args) {
+    return evaluate_function_call_ast_inner(name, &values);
+  }
   // Throw[value] / Throw[value, tag] reached with evaluated arguments (as
   // `Throw /@ {a, b}` applies it) throws just like the written call.
   if name == "Throw" && (1..=2).contains(&args.len()) {
@@ -1839,6 +1942,13 @@ fn evaluate_function_call_ast_inner(
       crate::functions::calculus_ast::function_of_series(name, sd)
   {
     return Ok(series);
+  }
+
+  // The complex coefficient of a product is one of its parts.
+  if let Some(result) =
+    crate::functions::expr_form::complex_factor_call(name, args)
+  {
+    return result;
   }
 
   // Matrix and list functions see the matrix a structured array stands for.
@@ -2428,7 +2538,9 @@ fn evaluate_function_call_ast_inner(
   {
     let mut new_args = args.to_vec();
     new_args[0] = canonical;
-    let result = evaluate_function_call_ast(name, &new_args)?;
+    let result = crate::functions::graph::with_graph_as_given(args, || {
+      evaluate_function_call_ast(name, &new_args)
+    })?;
     // A result still headed by the same function name means it fell
     // through to its own "can't handle this" case rather than computing an
     // answer (e.g. `VertexInDegree[g, v]` for a `v` not in `g`). Echo back
@@ -2583,12 +2695,16 @@ fn evaluate_function_call_ast_inner(
       return evaluate_blank_sequence_ast(name, args);
     }
     "Slot" if args.len() == 1 => {
-      if let Expr::Integer(n) = &args[0] {
+      if let Expr::Integer(n) = &args[0]
+        && *n >= 0
+      {
         return Ok(Expr::Slot(*n as usize));
       }
     }
     "SlotSequence" if args.len() == 1 => {
-      if let Expr::Integer(n) = &args[0] {
+      if let Expr::Integer(n) = &args[0]
+        && *n >= 0
+      {
         return Ok(Expr::SlotSequence(*n as usize));
       }
     }
@@ -2820,6 +2936,14 @@ fn evaluate_function_call_ast_inner(
   {
     return Ok(Expr::Identifier("Indeterminate".to_string()));
   }
+  // So is one of Undefined undefined.
+  if args.iter().any(crate::functions::math_ast::is_undefined)
+    && (matches!(name, "Boole" | "HeavisideTheta" | "GCD")
+      || crate::evaluator::attributes::get_builtin_attributes(name)
+        .contains(crate::evaluator::attributes::Attributes::NumericFunction))
+  {
+    return Ok(id_expr("Undefined"));
+  }
 
   if !args.is_empty()
     && let Some(result) = call_with_graphs(name, args)
@@ -2899,7 +3023,20 @@ fn evaluate_function_call_ast_inner(
   // The symbol of a definition query is checked before its count.
   if let Some(result) = arg_count::check_symbol_argument(name, args) {
     return result;
-  } // Check argument count for known built-in functions
+  }
+  if name == "Quantile"
+    && let [distribution @ Expr::FunctionCall { .. }] = args
+  {
+    let form =
+      crate::functions::math_ast::distributions::distribution_operator_ast(
+        name,
+        distribution,
+      )?;
+    if !matches!(&form, Expr::FunctionCall { name, .. } if name == "Quantile") {
+      return Ok(form);
+    }
+  }
+  // Check argument count for known built-in functions
   if let Some(result) = arg_count::check_arg_count(name, args) {
     return result;
   }
@@ -2972,7 +3109,27 @@ fn evaluate_function_call_ast_inner(
     [subject, order],
   ) = (name, args)
   {
-    if crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject) {
+    // A sum of symbols or an undefined call is no data either.
+    let undefined = match subject {
+      Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => true,
+      Expr::FunctionCall { name: head, .. } => {
+        matches!(head.as_str(), "Plus" | "Times" | "Power")
+          || !crate::evaluator::functions::is_builtin_symbol(head)
+          || crate::evaluator::attributes::get_builtin_attributes(head)
+            .contains(crate::evaluator::attributes::Attributes::NumericFunction)
+      }
+      // A list of numbers next to lists is neither a vector nor a matrix.
+      Expr::List(items) => {
+        items.iter().any(|i| matches!(i, Expr::List(_)))
+          && items.iter().any(|i| !matches!(i, Expr::List(_)))
+      }
+      _ => false,
+    } || matches!(subject, Expr::FunctionCall { name: head, args: inner }
+      if inner.len() == 1 && head.ends_with("By")
+        && crate::evaluator::functions::is_builtin_symbol(head));
+    if undefined
+      || crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject)
+    {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         &format!("{name}::arg1: The first argument "),
         subject,
@@ -2993,9 +3150,50 @@ fn evaluate_function_call_ast_inner(
       return Ok(unevaluated(name, args));
     }
   }
-  if let Some(message) = argument_shape_message(name, args) {
+  if let Some(message) = argument_shape_message(name, args)
+    .or_else(|| argument_messages::argument_message(name, args))
+    .map(|message| {
+      // (`SolveValues` asks `Solve`, and reports under its own name.)
+      let head = crate::functions::polynomial_ast::solve::solver_head();
+      // (The message may start with a line of exponents.)
+      if name == "Solve" && head != "Solve" {
+        let shift = " ".repeat(head.len() - "Solve".len());
+        let lines: Vec<String> = message
+          .lines()
+          .map(|line| match line.strip_prefix("Solve::") {
+            Some(rest) => format!("{head}::{rest}"),
+            None if line.starts_with(' ') => format!("{shift}{line}"),
+            None => line.to_string(),
+          })
+          .collect();
+        lines.join("\n")
+      } else {
+        message
+      }
+    })
+  {
     crate::emit_message(&message);
     return Ok(unevaluated(name, args));
+  }
+  // A repetition with an invalid count is reported and matches nothing.
+  if matches!(
+    name,
+    "MatchQ"
+      | "FreeQ"
+      | "MemberQ"
+      | "Count"
+      | "Cases"
+      | "DeleteCases"
+      | "Position"
+      | "FirstCase"
+      | "FirstPosition"
+      | "Replace"
+  ) && let Some(pattern) = args.get(1)
+  {
+    crate::evaluator::pattern_matching::report_invalid_repetition(pattern);
+  }
+  if let Some(value) = degenerate_region_measure(name, args) {
+    return Ok(value);
   }
   if let Some(region) = non_region_argument(name, args) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -3033,7 +3231,7 @@ fn evaluate_function_call_ast_inner(
   let level_position = match name {
     "Map" | "Apply" | "Scan" | "MapIndexed" | "Cases" | "ParallelCases"
     | "Count" | "Position" | "Replace" | "FreeQ" | "MemberQ"
-    | "DeleteCases" => Some(2),
+    | "DeleteCases" | "TreeCases" | "TreeCount" | "TreePosition" => Some(2),
     "Level" | "Total" => Some(1),
     "FirstCase" | "FirstPosition" => Some(3),
     _ => None,
@@ -3092,6 +3290,17 @@ fn evaluate_function_call_ast_inner(
       ));
       return evaluate_function_call_ast("Cases", args);
     }
+    // (What is no tree has no levels to ask for.)
+    if matches!(name, "TreeCases" | "TreeCount" | "TreePosition")
+      && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Tree")
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::tree: Tree expected at position 1 in "),
+        &unevaluated(name, args),
+        ".",
+      ));
+      return Ok(unevaluated(name, args));
+    }
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(format!(
         "{name}::level: Level specification "
@@ -3108,10 +3317,139 @@ fn evaluate_function_call_ast_inner(
     && let Some((rewritten, renamed)) =
       crate::evaluator::rename_compound_iterators(args)
   {
+    // The message shows the iterator as it was written.
+    if name == "Table" {
+      use crate::functions::list_helpers_ast as lh;
+      let iterators =
+        crate::quietly(|| lh::table_evaluate_iterators(&args[1..]));
+      if let Some((message, 0)) = lh::table_iterator_failure(name, &iterators)
+        && message.contains("::iterb: ")
+      {
+        crate::emit_message(&message);
+        return Ok(crate::helpers::unevaluated(name, args));
+      }
+    }
     return crate::evaluator::evaluate_with_compound_iterators(
       &renamed,
       || evaluate_function_call_ast(name, &rewritten),
     );
+  }
+
+  // Functions of a number out of range.
+  if let [
+    Expr::FunctionCall {
+      name: range,
+      args: none,
+    },
+  ] = args
+    && none.is_empty()
+    && matches!(range.as_str(), "Overflow" | "Underflow")
+  {
+    let large = range == "Overflow";
+    let value = match name {
+      "Abs" | "Re" | "Log" => Some(args[0].clone()),
+      "Conjugate" | "Exp" | "Sqrt" | "Floor" | "Round" | "Gamma" if large => {
+        Some(args[0].clone())
+      }
+      "Sin" if !large => Some(args[0].clone()),
+      "Cos" | "Exp" if !large => {
+        Some(call("Plus", vec![Expr::Integer(1), args[0].clone()]))
+      }
+      "Arg" | "Im" if large => Some(Expr::Integer(0)),
+      "Sign" if large => Some(Expr::Integer(1)),
+      "Sin" | "Cos" | "ArcTan" | "Tanh" => Some(id_expr("Indeterminate")),
+      _ => None,
+    };
+    if let Some(value) = value {
+      return Ok(value);
+    }
+  }
+
+  if let Some(over_base) = with_domain_of_one_sign(name, args) {
+    return evaluate_function_call_ast(name, &over_base);
+  }
+
+  // A function curried for no arguments is called at once.
+  if let ("Curry" | "CurryApplied", [f, arity]) = (name, args)
+    && (matches!(arity, Expr::Integer(0))
+      || matches!(arity, Expr::List(items) if items.is_empty()))
+  {
+    return evaluate_expr_to_expr(&match f {
+      Expr::Identifier(head) => call(head, Vec::new()),
+      head => Expr::CurriedCall {
+        func: Box::new(head.clone()),
+        args: Vec::new(),
+      },
+    });
+  }
+
+  // The properties of a distribution with an invalid parameter stay
+  // unevaluated under its message.
+  if matches!(
+    name,
+    "PDF"
+      | "CDF"
+      | "SurvivalFunction"
+      | "HazardFunction"
+      | "InverseCDF"
+      | "InverseSurvivalFunction"
+      | "Quantile"
+      | "Quartiles"
+      | "InterquartileRange"
+      | "QuartileSkewness"
+      | "QuartileDeviation"
+      | "Mean"
+      | "Median"
+      | "Variance"
+      | "Covariance"
+      | "StandardDeviation"
+      | "Skewness"
+      | "Kurtosis"
+      | "Moment"
+      | "CentralMoment"
+      | "FactorialMoment"
+      | "Cumulant"
+      | "CharacteristicFunction"
+      | "MomentGeneratingFunction"
+      | "CentralMomentGeneratingFunction"
+      | "CumulantGeneratingFunction"
+      | "FactorialMomentGeneratingFunction"
+      | "DistributionDomain"
+      | "Likelihood"
+      | "LogLikelihood"
+  ) && let Some(dist @ Expr::FunctionCall { .. }) = args.first()
+  {
+    let quiet = matches!(
+      name,
+      "CentralMomentGeneratingFunction" | "FactorialMomentGeneratingFunction"
+    );
+    let reject =
+      crate::functions::math_ast::distribution_parameters::reject_bad_distribution_params;
+    let rejected = if quiet {
+      crate::quietly(|| reject(dist))
+    } else {
+      reject(dist)
+    };
+    if rejected {
+      return Ok(crate::helpers::unevaluated(name, args));
+    }
+    // `UniformDistribution[{1, 2, 3}]` has no range.
+    if let Expr::FunctionCall {
+      name: family,
+      args: parameters,
+    } = dist
+      && family == "UniformDistribution"
+      && let [Expr::List(range)] = &parameters[..]
+      && range.len() != 2
+      && !range.iter().all(|r| matches!(r, Expr::List(_)))
+    {
+      return Ok(crate::helpers::unevaluated(name, args));
+    }
+    if let Some(value) =
+      crate::functions::math_ast::distribution_forms::tabulated(name, args)
+    {
+      return Ok(value);
+    }
   }
 
   // Several statistics functions operate on an association's values: replace
@@ -3301,7 +3639,17 @@ fn evaluate_function_call_ast_inner(
   {
     return result;
   }
+  if let [arg] = args
+    && matches!(name, "Sin" | "Cos" | "Tan" | "Cot" | "Csc" | "Haversine")
+    && let Some(radians) = crate::functions::quantity_ast::angle_in_radians(arg)
+  {
+    return evaluate_function_call_ast(name, &[radians?]);
+  }
   if let Some(result) = math_functions::dispatch_math_functions(name, args) {
+    let result =
+      crate::functions::math_ast::complex_sign::canonical_complex_argument(
+        name, result,
+      );
     return result;
   }
   if let Some(result) =
@@ -3478,13 +3826,46 @@ fn evaluate_function_call_ast_inner(
     "BondQ" if args.len() == 2 => {
       return crate::functions::molecule_ast::bond_q_ast(args);
     }
+    // A string stands for the molecule it names or describes.
+    "AtomList" | "BondList" | "AtomCount" | "BondCount" | "MoleculeValue"
+      if matches!(args.first(), Some(Expr::String(_))) =>
+    {
+      let mut call_args = args.to_vec();
+      call_args[0] = crate::quietly(|| {
+        crate::functions::molecule_ast::molecule_ast(&args[..1])
+      })?;
+      if crate::functions::molecule_ast::is_uninterpreted(&call_args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{name}::mol: Argument "),
+          &args[0],
+          " is not a valid molecule.",
+        ));
+        if name == "MoleculeValue" && args.len() == 1 {
+          crate::emit_message(
+            "MoleculeValue::argtu: MoleculeValue called with 1 argument; 2 \
+             or 3 arguments are expected.",
+          );
+        } else if name == "MoleculeValue" {
+          crate::functions::molecule_ast::report_no_property(args);
+        }
+        return Ok(unevaluated(name, args));
+      }
+      let value = evaluate_function_call_ast(name, &call_args)?;
+      return Ok(match value {
+        Expr::FunctionCall { name: ref head, .. } if head == name => {
+          unevaluated(name, args)
+        }
+        value => value,
+      });
+    }
     // A subject that is neither a molecule nor a name or SMILES string
     // of one is mol.
     "AtomList" | "BondList" | "AtomCount" | "BondCount" | "MoleculeValue"
       if args.first().is_some_and(|m| {
         !matches!(m, Expr::String(_))
           && !matches!(m, Expr::FunctionCall { name, .. }
-            if matches!(name.as_str(), "Molecule" | "Entity"))
+            if name == "Entity" || name == "Molecule"
+              && !crate::functions::molecule_ast::is_uninterpreted(m))
           && !matches!(m, Expr::List(items) if name == "MoleculeValue"
             && items.iter().all(|i| matches!(i, Expr::FunctionCall { name, .. }
               if matches!(name.as_str(), "Molecule" | "Entity"))))
@@ -3633,12 +4014,10 @@ fn evaluate_function_call_ast_inner(
     if let Some(Expr::Function { body }) = &parsed {
       let substituted = crate::syntax::substitute_slots(body, args);
       // Tail-call: return body for the trampoline to evaluate.
-      // Catch Return[] at the function call boundary via local trampoline.
       let mut body = substituted;
       loop {
         match evaluate_expr_to_expr_inner(&body) {
           Err(InterpreterError::TailCall(next)) => body = *next,
-          Err(InterpreterError::ReturnValue(val)) => return Ok(*val),
           result => return result,
         }
       }
@@ -4163,12 +4542,57 @@ fn evaluate_function_call_ast_inner(
   }
 
   // Blend[{c1, c2, ...}] and Blend[{c1, c2, ...}, t]
+  // A color space as third argument is the one to blend in.
+  if name == "Blend"
+    && let [Expr::List(colors), at, Expr::Identifier(space)] = args
+    && matches!(
+      space.as_str(),
+      "RGBColor" | "Hue" | "CMYKColor" | "GrayLevel"
+    )
+  {
+    let target = match space.as_str() {
+      "RGBColor" => "RGB",
+      "Hue" => "HSB",
+      "CMYKColor" => "CMYK",
+      _ => "Grayscale",
+    };
+    let convert = |e: &Expr| {
+      crate::evaluator::evaluate_expr_to_expr(&call(
+        "ColorConvert",
+        vec![e.clone(), str_expr(target)],
+      ))
+    };
+    let converted = colors
+      .iter()
+      .map(|c| match c {
+        Expr::List(pair) if pair.len() == 2 => {
+          Ok(Expr::List(vec![pair[0].clone(), convert(&pair[1])?].into()))
+        }
+        color => convert(color),
+      })
+      .collect::<Result<Vec<_>, InterpreterError>>()?;
+    return crate::evaluator::evaluate_expr_to_expr(&call(
+      "Blend",
+      vec![Expr::List(converted.into()), at.clone()],
+    ));
+  }
   if name == "Blend"
     && !args.is_empty()
     && args.len() <= 2
     && let Some(result) = evaluate_blend(args)
   {
     return Ok(result);
+  }
+  if name == "Blend"
+    && let [colors, _] = args
+    && !matches!(colors, Expr::List(_) | Expr::String(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Blend::arg: {} is not a valid list of colors or images, or pairs of a \
+       real number and a color or an image.",
+      &[colors],
+    ));
+    return Ok(unevaluated(name, args));
   }
 
   // PlotRange[g] — the range a graphic is drawn over (before padding).
@@ -4314,7 +4738,7 @@ fn evaluate_function_call_ast_inner(
     if let Some(seconds) = interval {
       crate::request_timed_refresh(seconds.max(0.0));
     }
-    return Ok(args[0].clone());
+    return evaluate_expr_to_expr(&args[0]);
   }
 
   // DiffusionPDETerm[{u[x…], {x…}}, c] is the inactive operator
@@ -4424,11 +4848,21 @@ fn evaluate_function_call_ast_inner(
   // at function-application time) fall through unchanged.
   // The control points are a rectangular array of numbers of dimensions
   // greater than 1.
+  // (A `SplineDegree` of a Bézier curve changes nothing.)
+  if name == "BezierFunction"
+    && let [points, option] = args
+    && let Some((Expr::Identifier(o), _, _)) =
+      crate::functions::expr_form::rule_parts(option)
+    && o == "SplineDegree"
+  {
+    return evaluate_function_call_ast(name, std::slice::from_ref(points));
+  }
   if name == "BezierFunction" && args.len() == 1 {
     let valid = match &args[0] {
       Expr::List(points) => {
         !points.is_empty()
           && crate::functions::math_ast::array_dimensions(&args[0]).is_some()
+          && has_real_leaves(&args[0])
       }
       _ => false,
     };
@@ -4487,6 +4921,20 @@ fn evaluate_function_call_ast_inner(
   // {0,...}, MachinePrecision, Unevaluated].
   // Already-structured (9-arg) calls and `BSplineFunction[pts][t]` (handled at
   // function-application time) fall through unchanged.
+  if name == "BSplineFunction"
+    && let Some(points @ Expr::List(_)) = args.first()
+    && !super::arg_count::is_option_arg(points)
+    && (crate::functions::math_ast::array_dimensions(points).is_none()
+      || !has_real_leaves(points))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "BSplineFunction::invcpts: ",
+      points,
+      " should be a rectangular array of machine-sized real numbers of any \
+       depth whose dimensions are greater than 1.",
+    ));
+    return Ok(unevaluated(name, args));
+  }
   if name == "BSplineFunction"
     && let Some(Expr::List(top)) = args.first()
     && !top.is_empty()
@@ -4658,13 +5106,18 @@ fn evaluate_function_call_ast_inner(
         let invalid = match &args[0] {
           Expr::Integer(v) => *v < 0,
           Expr::BigInteger(v) => v.sign() == Sign::Minus,
-          Expr::Real(_) | Expr::BigFloat(..) => true,
+          Expr::Real(_) | Expr::BigFloat(..) | Expr::String(_) => true,
+          Expr::FunctionCall { name: rational, .. }
+            if rational == "Rational" =>
+          {
+            true
+          }
           Expr::FunctionCall { name: dn, args: da }
             if dn == "DirectedInfinity" =>
           {
             !(da.len() == 1 && matches!(&da[0], Expr::Integer(1)))
           }
-          _ => false,
+          other => crate::functions::predicate_ast::is_complex_number(other),
         };
         if invalid {
           crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -4755,8 +5208,29 @@ fn evaluate_function_call_ast_inner(
       if let Expr::FunctionCall { name: gname, .. } = &args[1]
         && gname.ends_with("Group")
         && let Ok(Expr::List(ref elements)) =
-          evaluate_function_call_ast("GroupElements", &[args[1].clone()])
+          crate::with_messages_dropped(&["GroupElements::grp"], || {
+            evaluate_function_call_ast("GroupElements", &[args[1].clone()])
+          })
       {
+        let largest = elements
+          .iter()
+          .filter_map(crate::evaluator::dispatch::valid_cycles)
+          .flatten()
+          .flatten()
+          .max()
+          .unwrap_or(0);
+        if largest as u128 > list.len() as u128 {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!(
+              "Permute::lowlen: Required length {} is smaller than maximum \
+               {largest} of support of ",
+              list.len(),
+            ),
+            &args[1],
+            ".",
+          ));
+          return Ok(unevaluated(name, args));
+        }
         let n = Expr::Integer(list.len() as i128);
         let mut out = Vec::with_capacity(elements.len());
         for g in elements {
@@ -4816,6 +5290,16 @@ fn evaluate_function_call_ast_inner(
         }
         return rebuild(result);
       }
+    }
+    if head_and_items.is_some()
+      && matches!(&args[1], Expr::FunctionCall { name, args }
+        if name == "Cycles" && args.len() != 1)
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Permute::perm: ",
+        &args[1],
+        " is not a valid permutation.",
+      ));
     }
     if is_plain_atom(&args[0]) || matches!(&args[0], Expr::Association(_)) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -4963,7 +5447,18 @@ fn evaluate_function_call_ast_inner(
     // returned as it is; with a head it goes through its permutation list.
     if matches!(&args[0], Expr::FunctionCall { name: h, .. } if h == "Cycles") {
       if args.len() == 1 {
-        return Ok(args[0].clone());
+        // (A call that repeats a point has been reported and is none.)
+        let repeats = matches!(&args[0], Expr::FunctionCall { args: c, .. }
+        if matches!(c.as_slice(), [Expr::List(cycles)] if {
+          let mut seen = std::collections::HashSet::new();
+          cycles.iter().any(|cycle| matches!(cycle, Expr::List(points)
+            if points.iter().any(|p| !seen.insert(expr_to_string(p)))))
+        }));
+        return Ok(if repeats {
+          unevaluated(name, args)
+        } else {
+          args[0].clone()
+        });
       }
       let list =
         evaluate_expr_to_expr(&call1("PermutationList", args[0].clone()))?;
@@ -5080,6 +5575,14 @@ fn evaluate_function_call_ast_inner(
           .unwrap_or_else(|_| args[0].clone())
         })
         .collect();
+      // (One that is no permutation keeps the whole call.)
+      let stuck = |e: &Expr| {
+        matches!(e, Expr::FunctionCall { name: h, .. }
+          if h == "PermutationReplace")
+      };
+      if !stuck(&args[0]) && results.iter().any(stuck) {
+        return Ok(unevaluated(name, args));
+      }
       return Ok(Expr::List(results.into()));
     }
     // Build the image map: point -> image. Points absent from the map are fixed.
@@ -5114,9 +5617,12 @@ fn evaluate_function_call_ast_inner(
               }
               if indices.len() >= 2 {
                 for i in 0..indices.len() - 1 {
-                  images.insert(indices[i], indices[i + 1]);
+                  valid_perm &=
+                    images.insert(indices[i], indices[i + 1]).is_none();
                 }
-                images.insert(indices[indices.len() - 1], indices[0]);
+                valid_perm &= images
+                  .insert(indices[indices.len() - 1], indices[0])
+                  .is_none();
               }
             } else {
               valid_perm = false;
@@ -5126,6 +5632,26 @@ fn evaluate_function_call_ast_inner(
         }
       }
       Expr::List(perm) => {
+        let mut points: Vec<i128> = perm
+          .iter()
+          .filter_map(|p| match p {
+            Expr::Integer(n) => Some(*n),
+            _ => None,
+          })
+          .collect();
+        points.sort_unstable();
+        if perm.iter().any(
+          |p| matches!(p, Expr::FunctionCall { name, .. } if name == "Cycles"),
+        ) {
+          return Ok(unevaluated(name, args));
+        }
+        if !perm.is_empty() && !points.into_iter().eq(1..=perm.len() as i128) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "PermutationReplace::permlist: Invalid permutation list {}.",
+            &[&args[1]],
+          ));
+          return Ok(unevaluated(name, args));
+        }
         valid_perm = true;
         for (i, p) in perm.iter().enumerate() {
           if let Expr::Integer(val) = p {
@@ -6022,7 +6548,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // TransferFunctionModel n(z)/d(z): the recurrence of its coefficients in
   // powers of z^-1, {{a0, …, an}, {b0, …, bn}} from the highest power down.
   if name == "RecurrenceFilter"
-    && args.len() == 2
+    && matches!(args.len(), 2 | 3)
     && let Expr::FunctionCall {
       name: model,
       args: margs,
@@ -6053,19 +6579,20 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       let a: Vec<Expr> = d_coeffs.into_iter().rev().collect();
       let mut b: Vec<Expr> = vec![Expr::Integer(0); order - n_coeffs.len()];
       b.extend(n_coeffs.into_iter().rev());
+      let mut filter = args.to_vec();
+      filter[0] =
+        Expr::List(vec![Expr::List(a.into()), Expr::List(b.into())].into());
       return crate::evaluator::evaluate_function_call_ast(
         "RecurrenceFilter",
-        &[
-          Expr::List(vec![Expr::List(a.into()), Expr::List(b.into())].into()),
-          args[1].clone(),
-        ],
+        &filter,
       );
     }
   }
 
-  // RecurrenceFilter[{{a0, a1, ...}, {b0, b1, ...}}, data] → IIR filter
+  // RecurrenceFilter[{{a0, a1, ...}, {b0, b1, ...}}, data] → IIR filter; a
+  // third argument lists the outputs before the first one, latest first.
   if name == "RecurrenceFilter"
-    && args.len() == 2
+    && (args.len() == 2 || args.len() == 3 && matches!(args[1], Expr::List(_)))
     && let Expr::List(coeffs) = &args[0]
     && coeffs.len() == 2
     && let (Expr::List(a_coeffs), Expr::List(b_coeffs)) =
@@ -6169,6 +6696,18 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let Expr::List(data) = &args[1] else {
       return Ok(unevaluated("RecurrenceFilter", args));
     };
+    let earlier: &[Expr] = match args.get(2) {
+      None => &[],
+      Some(Expr::List(values)) => values,
+      Some(other) => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "RecurrenceFilter::init: Expecting a real number instead of ",
+          other,
+          ".",
+        ));
+        return Ok(unevaluated("RecurrenceFilter", args));
+      }
+    };
     // y[n] = (sum_j b[j]*x[n-j] - sum_i(i>0) a[i]*y[n-i]) / a[0]
     let n = data.len();
     let mut output: Vec<Expr> = Vec::with_capacity(n);
@@ -6181,9 +6720,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         }
       }
       for (k, ak) in a_coeffs.iter().enumerate().skip(1) {
-        if i >= k {
-          let term = times2(ak.clone(), output[i - k].clone());
-          sum = minus2(sum, term);
+        let before = if i >= k {
+          Some(&output[i - k])
+        } else {
+          earlier.get(k - i - 1)
+        };
+        if let Some(value) = before {
+          sum = minus2(sum, times2(ak.clone(), value.clone()));
         }
       }
       let result = div2(sum, a_coeffs[0].clone());
@@ -6636,6 +7179,17 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // k-jump ring 1..n, the plain cycle n+1..2n, with spokes i—(n+i), and
   // lists the edges in ascending order. Defaults are (n=5, k=2).
   if name == "PetersenGraph"
+    && let [n @ Expr::Integer(size), Expr::Integer(_), ..] = args
+    && *size <= 2
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "PetersenGraph::inv: The argument {} in {} is not a valid greater than \
+       2 argument.",
+      &[n, &unevaluated(name, args)],
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  if name == "PetersenGraph"
     && (args.is_empty()
       || matches!(&args[0], Expr::Integer(_))
         && (args.len() == 1
@@ -6645,8 +7199,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let (n, k, opts_start) = match args.first() {
       None => (5usize, 2usize, 0),
       Some(Expr::Integer(n)) if *n > 0 => match args.get(1) {
-        Some(Expr::Integer(k)) if *k > 0 && (*k as usize) < *n as usize => {
-          (*n as usize, *k as usize, 2)
+        // Jumps around the ring count modulo its length.
+        Some(Expr::Integer(k)) if *k > 0 && *k % *n != 0 => {
+          (*n as usize, (*k % *n) as usize, 2)
         }
         _ => (*n as usize, 2, 1),
       },
@@ -6962,7 +7517,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           if !rows.is_empty()
             && rows.iter().all(|r| matches!(r, Expr::List(_))) =>
         {
-          crate::functions::graph::adjacency_matrix_to_graph(None, rows)
+          crate::functions::graph::adjacency_matrix_to_graph(None, rows, false)
         }
         _ => None,
       };
@@ -6991,6 +7546,18 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       // print as the `-Graphics-` placeholder rather than the
       // `Graph[<n>, <m>]` data-structure summary.
       let evaluated = crate::evaluator::evaluate_expr_to_expr(&graph_expr)?;
+      // A graph without vertices (`GraphPlot[{}]`, as an edge list built
+      // by `Table`/`DeleteCases` can come out empty) is still drawn: an
+      // empty picture, not the `Graph` data structure.
+      if matches!(&evaluated, Expr::FunctionCall { name: en, args: eargs }
+        if en == "Graph"
+          && matches!(eargs.first(), Some(Expr::List(vs)) if vs.is_empty()))
+      {
+        return crate::evaluator::evaluate_expr_to_expr(&call(
+          "Graphics",
+          vec![Expr::List(Vec::new().into())],
+        ));
+      }
       // A second argument that is neither a position nor a vertex of the
       // graph is rejected. Numbers still pass: wolframscript hands them to
       // its legacy layout, which ignores them.
@@ -7360,6 +7927,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
       // Get children based on expression type
       let children: Option<&[Expr]> = match expr {
+        // Exact fractions and complex numbers are atoms.
+        Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Rational" | "Complex") =>
+        {
+          None
+        }
         Expr::FunctionCall { args, .. } => Some(args),
         Expr::List(items) => Some(items),
         Expr::BinaryOp { .. } => None, // handled separately
@@ -7404,7 +7977,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   }
 
   // PlanarGraph[...] is treated as Graph[...] with GraphLayout -> "TutteEmbedding"
-  if name == "PlanarGraph" {
+  if name == "PlanarGraph"
+    && let [_, options @ ..] = args
+    && options
+      .iter()
+      .all(|o| crate::syntax::is_rule_expr(o) || matches!(o, Expr::List(_)))
+  {
     let mut graph = evaluate_function_call_ast("Graph", args)?;
     // Append {GraphLayout -> "TutteEmbedding"} option to the Graph args
     if let Expr::FunctionCall {
@@ -7441,6 +8019,32 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       "Graph",
       vec![Expr::List(vec![].into()), Expr::List(vec![].into())],
     ));
+  }
+  // Three lists are none of the forms of a graph.
+  if name == "Graph"
+    && let [Expr::List(_), Expr::List(_), rest @ ..] = args
+    && let Some(option) = rest.iter().find(|a| !is_graph_option(a))
+  {
+    // (The call is no graph and shows its arguments.)
+    crate::emit_message(&format!(
+      "Graph::nonopt: Options expected (instead of {}) beyond position 2 in \
+       {name}[{}]. An option must be a rule or a list of rules.",
+      expr_to_string(option),
+      args
+        .iter()
+        .map(expr_to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  // After the vertices come edges and nothing else.
+  if name == "Graph"
+    && let [Expr::List(_), Expr::List(edges), ..] = args
+    && crate::syntax::has_other_than_graph_edges(edges)
+    && !edges.iter().all(|e| matches!(e, Expr::List(_)))
+  {
+    return Ok(unevaluated(name, args));
   }
   if name == "Graph" {
     // Normalize TwoWayRule[a, b] (produced by the `<->` operator) to
@@ -7658,14 +8262,21 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     } else {
       1
     };
+    if args[options_start.min(args.len())..]
+      .iter()
+      .any(|a| !is_graph_option(a))
+      && matches!(args.first(), Some(Expr::List(_)))
+    {
+      return Ok(unevaluated(name, args));
+    }
     let trailing_options: Vec<Expr> = args[options_start..]
       .iter()
       .filter(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
       .cloned()
       .collect();
 
-    if !args.is_empty()
-      && let Expr::List(edges) = &args[0]
+    if options_start == 1
+      && let Some(Expr::List(edges)) = args.first()
     {
       // Graph[{item1, item2, ...}, opts...] where each item is either
       // a Rule (a -> b, becomes DirectedEdge), a DirectedEdge, or an
@@ -7786,8 +8397,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           };
           crate::syntax::expr_to_string(crate::functions::graph::bare_vertex(v))
         };
-        let mut known: std::collections::HashSet<String> =
-          vertices.iter().map(vertex_name).collect();
+        let mut known = std::collections::HashSet::new();
+        let given: Vec<Expr> = vertices
+          .iter()
+          .filter(|v| known.insert(vertex_name(v)))
+          .cloned()
+          .collect();
+        let repeated = given.len() < vertices.len();
         let mut extra: Vec<Expr> = Vec::new();
         for e in edges.iter().filter(|e| is_graph_edge(e)) {
           if let Some((u, v)) = edge_vertices(e) {
@@ -7798,8 +8414,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
             }
           }
         }
-        if !extra.is_empty() {
-          let mut all = vertices.to_vec();
+        if repeated || !extra.is_empty() {
+          let mut all = given;
           all.extend(extra);
           new_args[0] = Expr::List(all.into());
         }
@@ -7842,6 +8458,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
   if let Some(result) =
     crate::functions::vector_field_plots::vector_field_plots_ast(name, args)
+  {
+    return result;
+  }
+
+  if let Some(result) =
+    crate::functions::world_plot_package::world_plot_ast(name, args)
   {
     return result;
   }
@@ -8155,6 +8777,22 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return Ok(result);
   }
 
+  if name == "DirectedGraph"
+    && let [graph, way] = args
+    && matches!(graph, Expr::FunctionCall { name, .. } if name == "Graph")
+    && !matches!(way, Expr::String(s) if matches!(
+      s.as_str(),
+      "Acyclic" | "Random"
+    ))
+    && !matches!(way, Expr::Identifier(_))
+  {
+    crate::emit_message(
+      "DirectedGraph::inv: The argument 2 in DirectedGraph is not a valid \
+       argument.",
+    );
+    return Ok(unevaluated(name, args));
+  }
+
   // FindHamiltonianPath[graph] / [graph, s, t] → one Hamiltonian path
   if name == "FindHamiltonianPath" && (args.len() == 1 || args.len() == 3) {
     return crate::functions::graph::find_hamiltonian_path_ast(args);
@@ -8193,6 +8831,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   if name == "VertexComponent" && args.len() == 2 {
     return crate::functions::graph::vertex_component_ast(args);
   }
+  if name == "VertexComponent" && args.len() == 3 {
+    return crate::functions::graph::vertex_reach_component_ast(
+      name, args, false,
+    );
+  }
 
   // WeightedAdjacencyGraph[wmat] → weighted graph (Infinity = no edge)
   if name == "WeightedAdjacencyGraph" && !args.is_empty() {
@@ -8229,6 +8872,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       && gargs.len() >= 2
       && let Expr::List(vertices) = &gargs[0]
       && let Expr::List(edges) = &gargs[1]
+      // A number is no edge.
+      && !edges.iter().any(crate::functions::predicate_ast::is_numeric_q)
     {
       // A `Graph` pasted from a cached `NetworkGraphics` box (e.g. a
       // Demonstration embedding `GraphData[…]`'s output literally) stores
@@ -8241,6 +8886,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       return Ok(Expr::List(edges));
     }
     // Return unevaluated for non-graph input
+    if matches!(&args[0], Expr::FunctionCall { name: g, .. } if g == "Graph") {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "EdgeList::graph: A graph object is expected at position 1 in ",
+        &unevaluated(name, args),
+        ".",
+      ));
+    }
     return Ok(unevaluated(name, args));
   }
 
@@ -8298,6 +8950,30 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       "Cases",
       vec![vertex_list, args[1].clone()],
     ));
+  }
+
+  // Options after the changes to a graph belong to the graph.
+  if matches!(name, "VertexDelete" | "VertexAdd" | "EdgeAdd")
+    && args.len() > 2
+    && args[2..].iter().all(|o| match o {
+      Expr::List(items) => items.iter().all(crate::syntax::is_rule_expr),
+      one => crate::syntax::is_rule_expr(one),
+    })
+    && let changed = evaluate_function_call_ast(name, &args[..2])?
+    && let Expr::FunctionCall {
+      name: ref head,
+      args: ref parts,
+    } = changed
+    && head == "Graph"
+  {
+    let mut parts = parts.to_vec();
+    for option in &args[2..] {
+      match option {
+        Expr::List(items) => parts.extend(items.iter().cloned()),
+        one => parts.push(one.clone()),
+      }
+    }
+    return Ok(call("Graph", parts));
   }
 
   // VertexDelete[Graph[vertices, edges], v | {v1, v2, ...}] →
@@ -8396,17 +9072,82 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     } = &args[0]
       && gname == "Graph"
     {
-      let to_contract: Vec<Expr> = match &args[1] {
-        Expr::List(vs) => vs.iter().cloned().collect(),
-        other => vec![other.clone()],
+      let Expr::List(vertices) = &args[1] else {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          crate::syntax::MessagePiece::Text(
+            "VertexContract::inv: The argument ".to_string(),
+          ),
+          crate::syntax::MessagePiece::Expr(&args[1]),
+          crate::syntax::MessagePiece::Text(" in ".to_string()),
+          crate::syntax::MessagePiece::Expr(&unevaluated(name, args)),
+          crate::syntax::MessagePiece::Text(
+            " is not a valid set of vertices.".to_string(),
+          ),
+        ]));
+        return Ok(unevaluated(name, args));
       };
-      return Ok(
-        crate::functions::graph::contract_vertices_in_graph(
-          gargs,
-          &to_contract,
-        )
-        .unwrap_or_else(|| args[0].clone()),
-      );
+      // Vertices that the graph does not have are left out. A list of lists
+      // contracts one set after another.
+      let known = |set: &[Expr], graph: &[Expr]| -> Vec<Expr> {
+        let Some(Expr::List(present)) = graph.first() else {
+          return Vec::new();
+        };
+        set
+          .iter()
+          .filter(|v| {
+            present
+              .iter()
+              .any(|p| crate::evaluator::pattern_matching::expr_equal(p, v))
+          })
+          .cloned()
+          .collect()
+      };
+      let sets: Vec<Vec<Expr>> = if vertices
+        .iter()
+        .any(|v| matches!(v, Expr::List(_)))
+        && known(vertices, gargs).is_empty()
+        || vertices.iter().any(|v| {
+          matches!(v, Expr::List(_))
+            && known(std::slice::from_ref(v), gargs).is_empty()
+        }) {
+        vertices
+          .iter()
+          .map(|v| match v {
+            Expr::List(set) => set.to_vec(),
+            other => vec![other.clone()],
+          })
+          .collect()
+      } else {
+        vec![vertices.to_vec()]
+      };
+      // (Sets that share a vertex are one.)
+      let mut merged: Vec<Vec<Expr>> = Vec::new();
+      for set in sets {
+        let set = known(&set, gargs);
+        let shares = |other: &Vec<Expr>| {
+          other.iter().any(|v| {
+            set
+              .iter()
+              .any(|w| crate::evaluator::pattern_matching::expr_equal(v, w))
+          })
+        };
+        match merged.iter().position(shares) {
+          Some(k) => merged[k].extend(set),
+          None => merged.push(set),
+        }
+      }
+      let mut graph = args[0].clone();
+      for set in merged {
+        let Expr::FunctionCall { args: parts, .. } = &graph else {
+          break;
+        };
+        if let Some(contracted) =
+          crate::functions::graph::contract_vertices_in_graph(parts, &set)
+        {
+          graph = contracted;
+        }
+      }
+      return Ok(graph);
     }
     return Ok(unevaluated(name, args));
   }
@@ -8497,6 +9238,19 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       && let Some(result) = crate::functions::graph::graph_reciprocity(edges)
     {
       return Ok(result);
+    }
+    if let Expr::FunctionCall {
+      name: gname,
+      args: gargs,
+    } = &args[0]
+      && gname == "Graph"
+      && let Some(Expr::List(edges)) = gargs.get(1)
+      && !edges.is_empty()
+    {
+      crate::emit_message(
+        "GraphReciprocity::supp: Mixed graphs and multigraphs are not \
+         supported.",
+      );
     }
     return Ok(unevaluated(name, args));
   }
@@ -8745,11 +9499,15 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     && let Expr::List(edges) = &gargs[1]
   {
     let start: i128 = if args.len() == 2 {
-      match &args[1] {
-        Expr::Integer(n) => *n,
-        _ => {
-          return Ok(unevaluated(name, args));
-        }
+      if let Expr::Integer(n) = &args[1] {
+        *n
+      } else {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "IndexGraph::int: Integer expected at position 2 in ",
+          &unevaluated(name, args),
+          ".",
+        ));
+        return Ok(unevaluated(name, args));
       }
     } else {
       1
@@ -9007,8 +9765,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           [Expr::List(edges)] => edges.iter().all(is_valid_edge),
           // Graph[vertices, edges, ...] — vertices and edges lists,
           // every edge must be a valid edge expression
-          [Expr::List(_vertices), Expr::List(edges), ..] => {
+          [Expr::List(_vertices), Expr::List(edges), options @ ..] => {
             edges.iter().all(is_valid_edge)
+              && options.iter().all(is_graph_option)
           }
           _ => false,
         }
@@ -9229,7 +9988,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     {
       let n = vertices.len();
       if n == 0 || edges.is_empty() {
-        return Ok(bool_expr(true));
+        return Ok(bool_expr(n > 0));
       }
 
       let is_directed = edges.iter().any(|e| {
@@ -9358,7 +10117,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return crate::functions::graph::neighborhood_graph_ast(args);
   }
 
-  if name == "Subgraph" && args.len() == 2 {
+  if name == "Subgraph"
+    && args.len() >= 2
+    && args[2..]
+      .iter()
+      .all(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+  {
     return crate::functions::graph::subgraph_ast(args);
   }
 
@@ -9386,6 +10150,60 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     && (args.len() == 1 || args.len() == 3)
   {
     return crate::functions::graph::connectivity_ast(name, args);
+  }
+
+  // The second argument of a centrality is the kind of edges that count, or
+  // a number.
+  if matches!(
+    name,
+    "DegreeCentrality" | "EigenvectorCentrality" | "PageRankCentrality"
+  ) && let [graph @ Expr::FunctionCall { name: head, .. }, kind] = args
+    && head == "Graph"
+    && !super::arg_count::is_option_arg(kind)
+    && match name {
+      "PageRankCentrality" => {
+        !crate::functions::predicate_ast::is_numeric_q(kind)
+      }
+      _ => !matches!(kind, Expr::String(s) if s == "In" || s == "Out"),
+    }
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{name}::inv: The argument {{}} in {{}} is not a valid {}.",
+        if name == "PageRankCentrality" {
+          "Parameter"
+        } else {
+          "parameter"
+        }
+      ),
+      &[kind, &call(name, vec![graph.clone(), kind.clone()])],
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  if name == "HITSCentrality"
+    && let [graph @ Expr::FunctionCall { name: head, .. }, extra] = args
+    && head == "Graph"
+    && !super::arg_count::is_option_arg(extra)
+  {
+    let call = call(name, vec![graph.clone(), extra.clone()]);
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "HITSCentrality::nonopt: Options expected (instead of {}) beyond \
+       position 1 in {}. An option must be a rule or a list of rules.",
+      &[extra, &call],
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  // The centrality of outgoing edges is that of the reversed graph.
+  if name == "EigenvectorCentrality"
+    && let [graph, Expr::String(kind)] = args
+    && (kind == "In" || kind == "Out")
+  {
+    let graph = if kind == "In" {
+      graph.clone()
+    } else {
+      evaluate_function_call_ast("ReverseGraph", std::slice::from_ref(graph))?
+    };
+    return evaluate_function_call_ast(name, &[graph]);
   }
 
   // DegreeCentrality[graph] — degree centrality of each vertex
@@ -9541,6 +10359,14 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     ));
   }
 
+  if let ("GraphPower", [Expr::FunctionCall { name: graph, .. }]) = (name, args)
+    && graph == "Graph"
+  {
+    return evaluate_function_call_ast(
+      name,
+      &[args[0].clone(), Expr::Integer(1)],
+    );
+  }
   // GraphPower[graph, k] — connect every pair of distinct vertices whose
   // graph distance is at most k. Edges are listed in vertex-index order.
   if name == "GraphPower"
@@ -9649,16 +10475,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       // supported only on the dominant strongly-connected component. Vertices
       // outside it — and every vertex of an acyclic graph — get 0.
       let mut in_adj = vec![vec![0.0_f64; n]; n];
-      let mut has_self = vec![false; n];
       for e in edges {
         if let Some((u, v, _)) = crate::functions::graph::edge_endpoints(e)
           && let (Some(&i), Some(&j)) =
             (idx.get(&expr_to_string(&u)), idx.get(&expr_to_string(&v)))
         {
           in_adj[j][i] += 1.0; // edge i -> j is an in-edge to j
-          if i == j {
-            has_self[i] = true;
-          }
         }
       }
       // Strongly-connected components come from ConnectedComponents.
@@ -9682,8 +10504,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       let mut best_lambda = 0.0_f64;
       let mut best: Vec<(Vec<usize>, Vec<f64>)> = Vec::new();
       for scc in &sccs {
-        let cyclic = scc.len() > 1 || (scc.len() == 1 && has_self[scc[0]]);
-        if !cyclic {
+        if scc.len() < 2 {
           continue;
         }
         let sub: Vec<Vec<f64>> = scc
@@ -9971,6 +10792,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   {
     let k = &args[1];
     let n = vertices.len();
+    // A vertex next to itself has no color.
+    if edges.iter().any(|edge| {
+      matches!(edge, Expr::FunctionCall { args, .. }
+        if args.len() >= 2 && expr_equal(&args[0], &args[1]))
+    }) {
+      return Ok(Expr::Integer(0));
+    }
 
     // Build edge set as pairs of vertex indices
     let vertex_index: std::collections::HashMap<String, usize> = vertices
@@ -10005,42 +10833,51 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return Ok(poly);
   }
 
-  // ButterflyGraph[n] — butterfly network graph with (n+1)*2^n vertices
-  // Vertices are labeled 1..(n+1)*2^n, mapping from (level, index) where
-  // level ∈ {0,...,n} and index ∈ {0,...,2^n-1}.
-  // Vertex number = level * 2^n + index + 1
-  // Edges: (level, index) -- (level+1, index) and (level, index) -- (level+1, index XOR 2^level)
+  // ButterflyGraph[n, b] — the butterfly graph of order n and base b: the
+  // vertex of level l and row r, which has n digits in base b, is
+  // `(n + 1) r + l + 1`. It is joined to the vertices of the next level in the
+  // rows that differ from r in digit l at most.
   if name == "ButterflyGraph"
-    && args.len() == 1
-    && let Expr::Integer(n) = &args[0]
+    && let [Expr::Integer(_), base] = args
+    && !super::arg_count::is_option_arg(base)
+    && crate::functions::predicate_ast::is_numeric_q(base)
+    && !matches!(base, Expr::Integer(1..))
   {
-    let n = *n as usize;
-    let width = 1usize << n; // 2^n
-    let total = (n + 1) * width;
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ButterflyGraph::intpm: Positive machine-sized integer expected at \
+       position 2 in ",
+      &unevaluated(name, args),
+      ".",
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  if name == "ButterflyGraph"
+    && let Some((order, base)) = match args {
+      [Expr::Integer(n)] => Some((*n, 2)),
+      [Expr::Integer(n), Expr::Integer(b @ 1..)] => Some((*n, *b)),
+      _ => None,
+    }
+  {
+    let rows = u32::try_from(order).ok().and_then(|n| base.checked_pow(n));
+    let Some(rows) = rows.filter(|r| r * (order + 1) <= 1 << 22) else {
+      return Ok(unevaluated(name, args));
+    };
+    let vertex = |level: i128, row: i128| (order + 1) * row + level + 1;
     let vertices: Vec<Expr> =
-      (1..=total).map(|i| Expr::Integer(i as i128)).collect();
+      (1..=(order + 1) * rows).map(Expr::Integer).collect();
     let mut edges = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for level in 0..n {
-      for idx in 0..width {
-        let v1 = level * width + idx + 1; // current vertex
-        // Straight edge: (level, idx) -- (level+1, idx)
-        let v2 = (level + 1) * width + idx + 1;
-        let (a, b) = if v1 < v2 { (v1, v2) } else { (v2, v1) };
-        if seen.insert((a, b)) {
+    for row in 0..rows {
+      let mut weight = rows;
+      for level in 0..order {
+        weight /= base;
+        let without = row - (row / weight % base) * weight;
+        for digit in 0..base {
           edges.push(call(
             "UndirectedEdge",
-            vec![Expr::Integer(a as i128), Expr::Integer(b as i128)],
-          ));
-        }
-        // Cross edge: (level, idx) -- (level+1, idx XOR 2^level)
-        let cross_idx = idx ^ (1 << level);
-        let v3 = (level + 1) * width + cross_idx + 1;
-        let (a, b) = if v1 < v3 { (v1, v3) } else { (v3, v1) };
-        if seen.insert((a, b)) {
-          edges.push(call(
-            "UndirectedEdge",
-            vec![Expr::Integer(a as i128), Expr::Integer(b as i128)],
+            vec![
+              Expr::Integer(vertex(level, row)),
+              Expr::Integer(vertex(level + 1, without + digit * weight)),
+            ],
           ));
         }
       }
@@ -10076,18 +10913,22 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     for r in 0..m {
       for c in 0..n {
         let from = r * n + c + 1; // 1-indexed
-        for &(dr, dc) in &knight_moves {
-          let nr = r as i32 + dr;
-          let nc = c as i32 + dc;
-          if nr >= 0 && nr < m as i32 && nc >= 0 && nc < n as i32 {
-            let to = nr as usize * n + nc as usize + 1;
-            if from < to {
-              let edge =
-                vec![Expr::Integer(from as i128), Expr::Integer(to as i128)];
-              edges.push(call("UndirectedEdge", edge));
-            }
-          }
-        }
+        let mut reached: Vec<usize> = knight_moves
+          .iter()
+          .map(|&(dr, dc)| (r as i32 + dr, c as i32 + dc))
+          .filter(|&(nr, nc)| {
+            nr >= 0 && nr < m as i32 && nc >= 0 && nc < n as i32
+          })
+          .map(|(nr, nc)| nr as usize * n + nc as usize + 1)
+          .filter(|&to| from < to)
+          .collect();
+        reached.sort_unstable();
+        edges.extend(reached.into_iter().map(|to| {
+          call(
+            "UndirectedEdge",
+            vec![Expr::Integer(from as i128), Expr::Integer(to as i128)],
+          )
+        }));
       }
     }
     return Ok(graph_with_layout(
@@ -10147,12 +10988,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           }
         }
       }
-      return Ok(Expr::List(
-        matrix
-          .into_iter()
-          .map(|v| Expr::List(v.into_iter().map(Expr::Integer).collect()))
-          .collect(),
-      ));
+      return Ok(sparse_graph_matrix(&integer_rows(matrix), n, false));
     }
     return Ok(unevaluated(name, args));
   }
@@ -10165,8 +11001,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // except self-loops which contribute once. When EdgeWeight is absent (or has
   // fewer entries than edges) the missing weights default to 1, matching
   // wolframscript. Weights may be numbers or symbolic expressions; parallel
-  // edges have their weights summed. wolframscript returns a SparseArray here;
-  // Woxi mirrors AdjacencyMatrix and returns the dense (Normal) list of lists.
+  // edges have their weights summed.
   if name == "WeightedAdjacencyMatrix" && args.len() == 1 {
     if let Expr::FunctionCall {
       name: gname,
@@ -10227,7 +11062,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
       // Collapse each cell's weight list into a single Expr: 0 when empty,
       // the lone weight when one edge, or a summed Plus[...] otherwise.
-      let mut matrix: Vec<Expr> = Vec::with_capacity(n);
+      let mut matrix: Vec<Vec<Expr>> = Vec::with_capacity(n);
       for row in cells {
         let mut out_row: Vec<Expr> = Vec::with_capacity(n);
         for ws in row {
@@ -10238,9 +11073,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           };
           out_row.push(entry);
         }
-        matrix.push(Expr::List(out_row.into()));
+        matrix.push(out_row);
       }
-      return Ok(Expr::List(matrix.into()));
+      return Ok(sparse_graph_matrix(&matrix, n, false));
     }
     return Ok(unevaluated(name, args));
   }
@@ -10309,12 +11144,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           }
         }
       }
-      return Ok(Expr::List(
-        matrix
-          .into_iter()
-          .map(|row| Expr::List(row.into_iter().map(Expr::Integer).collect()))
-          .collect(),
-      ));
+      return Ok(sparse_graph_matrix(&integer_rows(matrix), e, false));
     }
     return Ok(unevaluated(name, args));
   }
@@ -10325,9 +11155,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // adjacency matrix. For undirected edges {u,v} both endpoints contribute to
   // the degree and the adjacency entries A[u][v] and A[v][u]; for directed
   // edges u->v only the source's out-degree and A[u][v] are incremented while
-  // the target still gains an in-degree count on the diagonal. wolframscript
-  // returns a SparseArray here; Woxi mirrors AdjacencyMatrix and returns the
-  // dense (Normal) list of lists.
+  // the target still gains an in-degree count on the diagonal.
   if name == "KirchhoffMatrix" && args.len() == 1 {
     if let Expr::FunctionCall {
       name: gname,
@@ -10409,12 +11237,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           }
         }
       }
-      return Ok(Expr::List(
-        matrix
-          .into_iter()
-          .map(|row| Expr::List(row.into_iter().map(Expr::Integer).collect()))
-          .collect(),
-      ));
+      return Ok(sparse_graph_matrix(&integer_rows(matrix), n, true));
     }
     return Ok(unevaluated(name, args));
   }
@@ -10466,6 +11289,34 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // ConnectedComponents[Graph[{vertices}, {edges}]]
   // For undirected graphs: finds connected components (union-find)
   // For directed graphs: finds strongly connected components (Tarjan's)
+  // With a second argument, those of vertices that match it or, for a list,
+  // one of its elements.
+  if matches!(name, "ConnectedComponents" | "WeaklyConnectedComponents")
+    && let [graph, chosen] = args
+  {
+    let all = evaluate_function_call_ast(name, std::slice::from_ref(graph))?;
+    let Expr::List(components) = &all else {
+      return Ok(unevaluated(name, args));
+    };
+    let patterns = match chosen {
+      Expr::List(items) => &items[..],
+      one => std::slice::from_ref(one),
+    };
+    return Ok(Expr::List(
+      components
+        .iter()
+        .filter(|component| match component {
+          Expr::List(vertices) => vertices.iter().any(|v| {
+            patterns.iter().any(|p| {
+              crate::evaluator::pattern_matching::match_pattern(v, p).is_some()
+            })
+          }),
+          _ => false,
+        })
+        .cloned()
+        .collect(),
+    ));
+  }
   if name == "ConnectedComponents" && args.len() == 1 {
     if let Expr::FunctionCall {
       name: gname,
@@ -10583,6 +11434,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
     {
       let n = vertices.len();
+      if edges.is_empty() {
+        return Ok(gargs[0].clone());
+      }
       let (pg_digraph, _) =
         crate::functions::graph::build_digraph(vertices, edges);
       // TopologicalSort is only defined for a DAG. An undirected edge
@@ -10795,18 +11649,35 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   if name == "PathGraph"
     && args.len() == 1
     && let Expr::List(verts) = &args[0]
-    && verts.len() >= 2
   {
-    let mut edges = Vec::new();
-    for i in 0..verts.len() - 1 {
-      edges.push(call(
-        "UndirectedEdge",
-        vec![verts[i].clone(), verts[i + 1].clone()],
+    // Each vertex is passed once; only a cycle ends where it began.
+    let distinct = crate::functions::list_helpers_ast::delete_duplicates_ast(
+      &args[0], None,
+    )?;
+    let Expr::List(ref names) = distinct else {
+      return Ok(unevaluated(name, args));
+    };
+    let closed = names.len() + 1 == verts.len()
+      && names.len() >= 3
+      && crate::evaluator::pattern_matching::expr_equal(
+        &verts[0],
+        &verts[verts.len() - 1],
+      );
+    if names.len() != verts.len() && !closed {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "PathGraph::inv: The argument {} in {} is not a valid specification \
+         for a path.",
+        &[&args[0], &unevaluated(name, args)],
       ));
+      return Ok(unevaluated(name, args));
+    }
+    let mut edges = Vec::new();
+    for pair in verts.windows(2) {
+      edges.push(call("UndirectedEdge", pair.to_vec()));
     }
     return Ok(call(
       "Graph",
-      vec![Expr::List(verts.clone()), Expr::List(edges.into())],
+      vec![distinct.clone(), Expr::List(edges.into())],
     ));
   }
 
@@ -11401,6 +12272,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     && args.len() == 2
     && let Expr::List(xy) = &args[1]
     && xy.len() == 2
+    && matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Graph")
   {
     let func =
       evaluate_function_call_ast("TuttePolynomial", &[args[0].clone()])?;
@@ -11740,15 +12612,44 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       return Ok(unevaluated(name, args));
     }
   }
+  // Without a condition the function has to be continuous everywhere.
+  if name == "FunctionContinuous"
+    && let [Expr::List(pair), rest @ ..] = args
+    && let [function, Expr::Identifier(condition)] = pair.as_slice()
+    && condition == "True"
+    && !rest.is_empty()
+  {
+    let mut plain = args.to_vec();
+    plain[0] = function.clone();
+    let verdict = evaluate_function_call_ast(name, &plain)?;
+    return Ok(if matches!(verdict, Expr::Identifier(_)) {
+      verdict
+    } else {
+      unevaluated(name, args)
+    });
+  }
   if name == "FunctionContinuous" && (args.len() == 2 || args.len() == 3) {
+    if matches!(&args[0], Expr::Identifier(s) if s == "Indeterminate") {
+      return Ok(unevaluated(name, args));
+    }
     // Helper: check if an expression is continuous over all reals w.r.t. given variables
     fn is_continuous_on_reals(expr: &Expr, vars: &[String]) -> Option<bool> {
+      if matches!(expr, Expr::FunctionCall { .. })
+        && !expr_mentions_vars(expr, vars)
+        && !crate::functions::calculus_ast::is_nonfinite_result(expr)
+      {
+        return Some(true);
+      }
       match expr {
         Expr::Integer(_)
         | Expr::Real(_)
         | Expr::BigInteger(_)
         | Expr::BigFloat(_, _)
         | Expr::Constant(_) => Some(true),
+        // An infinite value is nowhere continuous.
+        Expr::Identifier(s) if s == "Infinity" || s == "ComplexInfinity" => {
+          Some(false)
+        }
         // Continuous either way: as the identity when `s` is one of the
         // variables, and as a constant when it is not.
         Expr::Identifier(_) => Some(true),
@@ -11763,12 +12664,50 @@ crate::syntax::MessagePiece::Text(".".to_string()),
                 None
               }
             }
-            "Abs" | "RealAbs" => {
+            "Abs" | "RealAbs" | "Re" | "Im" | "Conjugate" | "Ramp"
+            | "UnitTriangle" | "TriangleWave" | "HeavisideLambda"
+            | "LogisticSigmoid" | "AiryAi" | "AiryBi" | "FresnelS"
+            | "FresnelC" | "SinIntegral" | "Fibonacci" | "Haversine"
+            | "Gudermannian" => {
               if args.len() == 1 {
                 is_continuous_on_reals(&args[0], vars)
               } else {
                 None
               }
+            }
+            "Clip" if !args.is_empty() => {
+              if args[1..].iter().any(|a| expr_mentions_vars(a, vars)) {
+                None
+              } else {
+                is_continuous_on_reals(&args[0], vars)
+              }
+            }
+            "Max" | "Min" => {
+              let parts: Vec<Option<bool>> = args
+                .iter()
+                .map(|a| is_continuous_on_reals(a, vars))
+                .collect();
+              if parts.contains(&Some(false)) {
+                Some(false)
+              } else {
+                parts.iter().all(|p| *p == Some(true)).then_some(true)
+              }
+            }
+            "Surd" if matches!(args.get(1), Some(Expr::Integer(n)) if *n > 0 && n % 2 == 1) => {
+              is_continuous_on_reals(&args[0], vars)
+            }
+            // Steps, jumps and poles along the variable itself.
+            "IntegerPart" | "FractionalPart" | "Mod" | "Quotient"
+            | "UnitStep" | "HeavisideTheta" | "HeavisidePi" | "UnitBox"
+            | "PrimePi" | "SawtoothWave" | "SquareWave" | "KroneckerDelta"
+            | "DiracDelta" | "Zeta" | "ArcSin" | "ArcCot" | "Arg"
+              if matches!(args.first(), Some(Expr::Identifier(s)) if vars.contains(s))
+                && args[1..].iter().all(|a| {
+                  !expr_mentions_vars(a, vars)
+                    || matches!(a, Expr::Identifier(_))
+                }) =>
+            {
+              Some(false)
             }
             // Functions not continuous on all reals
             "Tan" | "Cot" | "Sec" | "Csc" | "Log" | "Sqrt" | "Floor"
@@ -12072,14 +13011,43 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 
       let result = if is_positive_domain {
         is_continuous_on_positive(func_expr, &var_names)
-      } else if condition.is_none() {
-        is_continuous_on_reals(func_expr, &var_names)
+      } else if let Some(range) = condition {
+        match &var_names[..] {
+          [_]
+            if is_continuous_on_reals(func_expr, &var_names) == Some(true) =>
+          {
+            Some(true)
+          }
+          [var] => continuous_within(func_expr, var, range)?,
+          _ => None,
+        }
       } else {
-        None
+        is_continuous_on_reals(func_expr, &var_names)
       };
 
       if let Some(b) = result {
-        return Ok(bool_expr(b));
+        let verdict = bool_expr(b);
+        if args.len() > 2 {
+          return Ok(verdict);
+        }
+        let mut conditions = Vec::new();
+        return Ok(
+          match parameter_conditions(func_expr, &var_names, &mut conditions) {
+            None => verdict,
+            Some(parameters) => {
+              conditions
+                .insert(0, call("Element", vec![parameters, id_expr("Reals")]));
+              let condition = if conditions.len() == 1 {
+                conditions.remove(0)
+              } else {
+                call("And", conditions)
+              };
+              let condition =
+                crate::evaluator::evaluate_expr_to_expr(&condition)?;
+              call("ConditionalExpression", vec![verdict, condition])
+            }
+          },
+        );
       }
     }
   }
@@ -12857,315 +13825,20 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
   }
 
+  // `OperatorApplied[f, 0]` waits for no arguments.
+  if name == "OperatorApplied"
+    && let [f, arity] = args
+    && (matches!(arity, Expr::Integer(0))
+      || matches!(arity, Expr::List(slots) if slots.is_empty()))
+  {
+    return crate::evaluator::function_application::apply_curried_call(f, &[]);
+  }
+
   // PiecewiseExpand — expand certain functions into Piecewise form
   if name == "PiecewiseExpand" && (1..=3).contains(&args.len()) {
-    // The optional second/third arguments are assumptions and a domain. Any
-    // of them (other than Complexes) puts the expansion over the reals, which
-    // is what unlocks Abs and Sign; the assumption then refines the result.
-    let over_reals = args.len() > 1
-      && !args[1..]
-        .iter()
-        .any(|a| matches!(a, Expr::Identifier(d) if d == "Complexes"));
-    let refined = |expanded: Expr| -> Result<Expr, InterpreterError> {
-      match args.get(1) {
-        Some(assumption)
-          if !matches!(assumption, Expr::Identifier(d)
-            if d == "Reals" || d == "Complexes" || d == "True") =>
-        {
-          // (An assumption that is no condition is ignored without a word.)
-          crate::quietly(|| {
-            evaluate_expr_to_expr(&call(
-              "Refine",
-              vec![expanded, assumption.clone()],
-            ))
-          })
-        }
-        _ => Ok(expanded),
-      }
-    };
-
-    // Rounding functions and waves of a linear argument over a bounded
-    // interval take finitely many values; UnitBox and UnitTriangle expand
-    // with or without one.
-    if let Some(assum) = args.get(1)
-      && let Some(pw) =
-        crate::functions::piecewise_rounding::expand_rounding(&args[0], assum)?
-    {
-      return Ok(pw);
-    }
-    if args.len() == 1
-      && let Some(pw) =
-        crate::functions::piecewise_rounding::expand_unit_shape_plain(&args[0])?
-    {
-      return Ok(pw);
-    }
-    // A Piecewise itself takes its canonical form: disjoint conditions, the
-    // greatest value (or 0) as the default.
-    if args.len() == 1
-      && let Expr::FunctionCall {
-        name: pw,
-        args: pargs,
-      } = &args[0]
-      && pw == "Piecewise"
-      && (1..=2).contains(&pargs.len())
-      && let Expr::List(pieces) = &pargs[0]
-      && let Some(pairs) = pieces
-        .iter()
-        .map(|p| match p {
-          Expr::List(pv) if pv.len() == 2 => {
-            Some((pv[0].clone(), pv[1].clone()))
-          }
-          _ => None,
-        })
-        .collect::<Option<Vec<_>>>()
-      && let Some(canonical) =
-        crate::functions::calculus_ast::canonical_piecewise(
-          &pairs,
-          pargs.get(1).unwrap_or(&Expr::Integer(0)),
-        )?
-    {
-      return Ok(canonical);
-    }
-
-    // A Piecewise nested inside another collapses into a single one.
-    if let Some(flat) = flatten_nested_piecewise(&args[0])? {
-      return refined(flat);
-    }
-
-    if let Expr::FunctionCall {
-      name: fname,
-      args: fargs,
-    } = &args[0]
-    {
-      match fname.as_str() {
-        // Abs and Sign only split over the reals.
-        "Abs" if over_reals && fargs.len() == 1 => {
-          let x = fargs[0].clone();
-          let negative = Expr::Comparison {
-            operands: vec![x.clone(), Expr::Integer(0)],
-            operators: vec![ComparisonOp::Less],
-          };
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![Expr::List(vec![neg1(x.clone()), negative].into())].into(),
-              ),
-              x,
-            ],
-          );
-          return refined(evaluate_expr_to_expr(&pw)?);
-        }
-        "Sign" if over_reals && fargs.len() == 1 => {
-          let x = fargs[0].clone();
-          let cmp = |op: ComparisonOp| Expr::Comparison {
-            operands: vec![x.clone(), Expr::Integer(0)],
-            operators: vec![op],
-          };
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![
-                  Expr::List(
-                    vec![Expr::Integer(-1), cmp(ComparisonOp::Less)].into(),
-                  ),
-                  Expr::List(
-                    vec![Expr::Integer(1), cmp(ComparisonOp::Greater)].into(),
-                  ),
-                ]
-                .into(),
-              ),
-              Expr::Integer(0),
-            ],
-          );
-          return refined(evaluate_expr_to_expr(&pw)?);
-        }
-        "Min" if fargs.len() >= 2 => {
-          let n = fargs.len();
-          let mut cases = Vec::new();
-          for i in 0..n - 1 {
-            let mut conds = Vec::new();
-            for j in 0..n {
-              if i != j {
-                conds.push(Expr::Comparison {
-                  operands: vec![
-                    minus2(fargs[i].clone(), fargs[j].clone()),
-                    Expr::Integer(0),
-                  ],
-                  operators: vec![ComparisonOp::LessEqual],
-                });
-              }
-            }
-            let cond = if conds.len() == 1 {
-              conds.pop().unwrap()
-            } else {
-              call("And", conds)
-            };
-            cases.push((fargs[i].clone(), cond));
-          }
-          let default = fargs[n - 1].clone();
-          let pw_cases = Expr::List(
-            cases
-              .into_iter()
-              .map(|(val, cond)| Expr::List(vec![val, cond].into()))
-              .collect(),
-          );
-          let pw = call("Piecewise", vec![pw_cases, default]);
-          return evaluate_expr_to_expr(&pw);
-        }
-        "Max" if fargs.len() >= 2 => {
-          let n = fargs.len();
-          let mut cases = Vec::new();
-          for i in 0..n - 1 {
-            let mut conds = Vec::new();
-            for j in 0..n {
-              if i != j {
-                conds.push(Expr::Comparison {
-                  operands: vec![
-                    minus2(fargs[i].clone(), fargs[j].clone()),
-                    Expr::Integer(0),
-                  ],
-                  operators: vec![ComparisonOp::GreaterEqual],
-                });
-              }
-            }
-            let cond = if conds.len() == 1 {
-              conds.pop().unwrap()
-            } else {
-              call("And", conds)
-            };
-            cases.push((fargs[i].clone(), cond));
-          }
-          let default = fargs[n - 1].clone();
-          let pw_cases = Expr::List(
-            cases
-              .into_iter()
-              .map(|(val, cond)| Expr::List(vec![val, cond].into()))
-              .collect(),
-          );
-          let pw = call("Piecewise", vec![pw_cases, default]);
-          return evaluate_expr_to_expr(&pw);
-        }
-        // KroneckerDelta[x, y] is 1 exactly when x - y == 0.
-        "KroneckerDelta" if fargs.len() == 2 => {
-          let cond = Expr::Comparison {
-            operands: vec![
-              minus2(fargs[0].clone(), fargs[1].clone()),
-              Expr::Integer(0),
-            ],
-            operators: vec![ComparisonOp::Equal],
-          };
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![Expr::List(vec![Expr::Integer(1), cond].into())].into(),
-              ),
-              Expr::Integer(0),
-            ],
-          );
-          return evaluate_expr_to_expr(&pw);
-        }
-        "UnitStep" if fargs.len() == 1 => {
-          let cond = Expr::Comparison {
-            operands: vec![fargs[0].clone(), Expr::Integer(0)],
-            operators: vec![ComparisonOp::GreaterEqual],
-          };
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![Expr::List(vec![Expr::Integer(1), cond].into())].into(),
-              ),
-              Expr::Integer(0),
-            ],
-          );
-          return evaluate_expr_to_expr(&pw);
-        }
-        // Ramp[x] = x for x >= 0, else 0.
-        "Ramp" if fargs.len() == 1 => {
-          let cond = Expr::Comparison {
-            operands: vec![fargs[0].clone(), Expr::Integer(0)],
-            operators: vec![ComparisonOp::GreaterEqual],
-          };
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![Expr::List(vec![fargs[0].clone(), cond].into())].into(),
-              ),
-              Expr::Integer(0),
-            ],
-          );
-          return evaluate_expr_to_expr(&pw);
-        }
-        // Boole[cond] = 1 when cond is True, else 0.
-        "Boole" if fargs.len() == 1 => {
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![Expr::List(
-                  vec![Expr::Integer(1), fargs[0].clone()].into(),
-                )]
-                .into(),
-              ),
-              Expr::Integer(0),
-            ],
-          );
-          return evaluate_expr_to_expr(&pw);
-        }
-        "Clip" if !fargs.is_empty() => {
-          let x = fargs[0].clone();
-          let (lo, hi) = if fargs.len() >= 2 {
-            if let Expr::List(bounds) = &fargs[1] {
-              if bounds.len() == 2 {
-                (bounds[0].clone(), bounds[1].clone())
-              } else {
-                (Expr::Integer(-1), Expr::Integer(1))
-              }
-            } else {
-              (Expr::Integer(-1), Expr::Integer(1))
-            }
-          } else {
-            (Expr::Integer(-1), Expr::Integer(1))
-          };
-          let cond_lo = Expr::Comparison {
-            operands: vec![x.clone(), lo.clone()],
-            operators: vec![ComparisonOp::Less],
-          };
-          let cond_hi = Expr::Comparison {
-            operands: vec![x.clone(), hi.clone()],
-            operators: vec![ComparisonOp::Greater],
-          };
-          let pw = call(
-            "Piecewise",
-            vec![
-              Expr::List(
-                vec![
-                  Expr::List(vec![lo, cond_lo].into()),
-                  Expr::List(vec![hi, cond_hi].into()),
-                ]
-                .into(),
-              ),
-              x,
-            ],
-          );
-          return evaluate_expr_to_expr(&pw);
-        }
-        _ => {}
-      }
-    }
-    // Arithmetic over interval Piecewise parts folds into one Piecewise.
-    if let Some(folded) =
-      crate::functions::piecewise_combine::fold_piecewise(&args[0])?
-    {
-      return refined(folded);
-    }
-    // For functions that can't be expanded into Piecewise form,
-    // return the argument unchanged (not wrapped in PiecewiseExpand).
-    return refined(args[0].clone());
+    return piecewise_expand(args).map(|e| {
+      crate::functions::calculus_ast::normalize_piecewise_conditions(&e)
+    });
   }
 
   // AdjacencyGraph[matrix, opts...] or AdjacencyGraph[vertices, matrix, opts...] — create graph from adjacency matrix
@@ -13341,20 +14014,16 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let x_arg = args.last().unwrap();
     let i = if args.len() == 3 {
       match crate::functions::math_ast::expr_to_i128(&args[1]) {
-        Some(i) if i >= 0 => i,
-        Some(i) => {
-          crate::emit_message(&format!(
-            "BSplineBasis::invidx: Index {i} should be a non-negative machine-sized integer."
-          ));
-          return Ok(unevaluated("BSplineBasis", args));
-        }
+        Some(i) => i,
         None => return Ok(unevaluated("BSplineBasis", args)),
       }
     } else {
       0
     };
-    // A symbolic coordinate stays unevaluated.
-    if crate::functions::math_ast::try_eval_to_f64(x_arg).is_none() {
+    // A symbolic coordinate stays unevaluated, like an exact irrational one.
+    if !crate::functions::math_ast::is_number_literal(x_arg)
+      || crate::functions::math_ast::try_eval_to_f64(x_arg).is_none()
+    {
       return Ok(unevaluated("BSplineBasis", args));
     }
     // arg = (d + 1) * (x - 1/2) - i
@@ -14066,6 +14735,29 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     if args.len() == 1 {
       return Ok(args[0].clone());
     }
+    if let Some(bad) = args.iter().find(|a| {
+      let points = |c: &Expr| match c {
+        Expr::List(points) => points.to_vec(),
+        _ => Vec::new(),
+      };
+      let repeats = |cycles: &[Expr]| {
+        let mut seen = std::collections::HashSet::new();
+        !cycles
+          .iter()
+          .flat_map(points)
+          .all(|p| seen.insert(expr_to_string(&p)))
+      };
+      matches!(a, Expr::FunctionCall { name, args }
+        if name == "Cycles"
+          && matches!(&args[..], [Expr::List(cycles)] if repeats(cycles)))
+    }) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "PermutationProduct::perm: ",
+        bad,
+        " is not a valid permutation.",
+      ));
+      return Ok(unevaluated(name, args));
+    }
     // Permutation-list arguments compose to a permutation list; Cycles
     // arguments compose to a Cycles object.
     if let Some(result) = compose_permutation_lists(args) {
@@ -14073,6 +14765,18 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     }
     if let Some(result) = compose_cycles_args(args) {
       return Ok(result);
+    }
+    if let Some(bad) = args.iter().find(|a| {
+      matches!(a, Expr::List(items)
+        if items.iter().all(|i| matches!(i, Expr::Integer(_))))
+        && compose_permutation_lists(std::slice::from_ref(a)).is_none()
+    }) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "PermutationProduct::perm: ",
+        bad,
+        " is not a valid permutation.",
+      ));
+      return Ok(unevaluated(name, args));
     }
     if let Some(result) = simplify_symbolic_permutation_product(args) {
       return Ok(result);
@@ -14258,7 +14962,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       }
     }
     if let Some(result) = morphological_op(name, &args[0], &args[1]) {
-      return result;
+      return result.map(|r| with_exact_values_of(&args[0], r));
     }
     // First arg isn't a list or image — match wolframscript's arg1 warning.
     if !matches!(&args[0], Expr::List(_) | Expr::Image { .. }) {
@@ -14420,6 +15124,54 @@ crate::syntax::MessagePiece::Text(".".to_string()),
   // evaluated, so it stays inert inside Sound), which avoids re-dispatching
   // into an endless loop. Trailing options (`SampleRate -> r`, `PlayRange`, …)
   // ride along inside the wrapped call so the synthesis honors them.
+  if let ("Play", [_, range, ..]) = (name, args)
+    && !crate::syntax::is_rule_expr(range)
+  {
+    let range = match range {
+      Expr::List(items) if items.len() > 1 => {
+        let mut items = items.to_vec();
+        for item in &mut items[1..] {
+          *item = crate::evaluator::evaluate_expr_to_expr(item)?;
+        }
+        Expr::List(items.into())
+      }
+      other => other.clone(),
+    };
+    let bad_limit = match &range {
+      Expr::List(items) if items.len() == 3 => items[1..]
+        .iter()
+        .find(|e| crate::functions::math_ast::try_eval_to_f64(e).is_none()),
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Play::pllim: Range specification {} is not of the form {x, xmin, \
+           xmax}.",
+          &[&range],
+        ));
+        return Ok(unevaluated(name, args));
+      }
+    };
+    if let Some(bad) = bad_limit {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Play::plln: Limiting value {} in {} is not a machine-sized real \
+         number.",
+        &[bad, &range],
+      ));
+      return Ok(unevaluated(name, args));
+    }
+  }
+  if name == "Play"
+    && let Some(Expr::List(range)) = args.get(1)
+    && let Some(variable) = range.first()
+    && range.len() == 3
+    && crate::functions::predicate_ast::is_numeric_q(variable)
+  {
+    crate::emit_message(
+      &crate::functions::list_helpers_ast::iterator_variable_message(
+        name, variable,
+      ),
+    );
+    return Ok(unevaluated(name, args));
+  }
   if name == "Play"
     && args.len() >= 2
     && matches!(&args[1], Expr::List(items) if items.len() == 3)
@@ -14447,6 +15199,32 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         ),
       ]));
       return Ok(unevaluated_call);
+    }
+    let rate = args[2..].iter().rev().find_map(|option| {
+      crate::functions::expr_form::rule_parts(option)
+        .filter(
+          |(key, _, _)| matches!(key, Expr::Identifier(s) if s == "SampleRate"),
+        )
+        .map(|(_, value, _)| value.clone())
+    });
+    if let Some(rate) = rate {
+      let rate = crate::evaluator::evaluate_expr_to_expr(&rate)?;
+      let valid = matches!(&rate, Expr::Integer(n) if *n > 0)
+        || matches!(&rate, Expr::Identifier(s) if s == "Automatic")
+        || matches!(&rate, Expr::FunctionCall { name, .. }
+          if name == "Quantity")
+        || matches!(&rate, Expr::Real(r) if *r > 0.0);
+      if !valid {
+        for _ in 0..3 {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "Play::srate: The sample rate should be a positive machine-sized \
+             integer number or a Quantity representing frequency instead of \
+             {}.",
+            &[&rate],
+          ));
+        }
+        return Ok(unevaluated("Play", args));
+      }
     }
     // Play holds its arguments; the sound samples their values.
     let evaluated = args
@@ -16008,6 +16786,10 @@ fn find_maximum_flow_impl(
   let (Some(s), Some(t)) = (vertex_idx(source), vertex_idx(sink)) else {
     return unevaluated("FindMaximumFlow", args);
   };
+  // Nothing has to flow from a vertex to itself.
+  if s == t && args.len() == 3 {
+    return Expr::Integer(0);
+  }
   let (positional, call_opts) = split_trailing_options(&args[3..]);
   if !positional.is_empty()
     || call_opts
@@ -16470,7 +17252,10 @@ fn compose_cycles_args(args: &[Expr]) -> Option<Expr> {
   Some(map_to_cycles_expr(&result))
 }
 
-fn builtin_message_text(sym: &Expr, tag: &Expr) -> Option<&'static str> {
+pub(crate) fn builtin_message_text(
+  sym: &Expr,
+  tag: &Expr,
+) -> Option<&'static str> {
   let sym_name = match sym {
     Expr::Identifier(s) => s.as_str(),
     _ => return None,
@@ -16483,6 +17268,13 @@ fn builtin_message_text(sym: &Expr, tag: &Expr) -> Option<&'static str> {
   match (sym_name, tag_str) {
     ("General", "argr") => {
       Some("`1` called with 1 argument; `2` arguments are expected.")
+    }
+    ("General", "argx") => {
+      Some("`1` called with `2` arguments; 1 argument is expected.")
+    }
+    ("General", "write") => Some("Tag `1` in `2` is Protected."),
+    ("General", "tag") => {
+      Some("Rule for `1` of `2` can only be attached to `3`.")
     }
     _ => None,
   }
@@ -17025,7 +17817,7 @@ fn unwrap_condition_guards(
     }
     match evaluate_expr_to_expr(&args[1])? {
       Expr::Identifier(ref s) if s == "True" => {
-        value = evaluate_expr_to_expr(&args[0])?;
+        value = crate::evaluator::take_return(evaluate_expr_to_expr(&args[0])?);
       }
       _ => return Ok(None),
     }
@@ -17489,21 +18281,11 @@ fn apply_user_overloads(
         let result = loop {
           match evaluate_expr_to_expr_inner(&body) {
             Err(InterpreterError::TailCall(next)) => body = *next,
-            Err(InterpreterError::ReturnValue(val)) => break Ok(*val),
             result => break result,
           }
         };
-        // Block/Module/While/For inside the body wrap an internal
-        // Return[val] as a literal `Return[val]` Expr; unwrap that here
-        // so user-defined functions still short-circuit to `val`,
-        // matching wolframscript's `f[] := Block[{}, Return[42]]; f[]`.
-        let result = match result {
-          Ok(Expr::FunctionCall {
-            name: ref n,
-            args: ref a,
-          }) if n == "Return" && a.len() == 1 => Ok(a[0].clone()),
-          other => other,
-        };
+        // A `Return[val]` that reaches the definition gives it its value.
+        let result = result.map(crate::evaluator::take_return);
         // Pop option context
         if opt_bindings.is_some() {
           crate::OPTION_VALUE_CONTEXT.with(|ctx| {
@@ -17865,8 +18647,6 @@ fn apply_user_overloads(
             ctx.borrow_mut().push((name.to_string(), bindings.clone()));
           });
         }
-        // Tail-call: return body for the trampoline to evaluate.
-        // Catch Return[] at the function call boundary via local trampoline.
         if is_identity_rewrite(name, args, &substituted) {
           // The rule rewrites the call to itself (`g[x_] := g[x]`), which
           // only `$IterationLimit` stops.
@@ -17888,20 +18668,11 @@ fn apply_user_overloads(
         let result = loop {
           match evaluate_expr_to_expr_inner(&body) {
             Err(InterpreterError::TailCall(next)) => body = *next,
-            Err(InterpreterError::ReturnValue(val)) => break Ok(*val),
             result => break result,
           }
         };
-        // Unwrap a Block/Module/While/For-produced literal `Return[val]`
-        // when it surfaces as the body's result of a user-defined function,
-        // matching wolframscript: `f[] := Block[{}, Return[42]]; f[]` ⇒ 42.
-        let result = match result {
-          Ok(Expr::FunctionCall {
-            name: ref n,
-            args: ref a,
-          }) if n == "Return" && a.len() == 1 => Ok(a[0].clone()),
-          other => other,
-        };
+        // A `Return[val]` that reaches the definition gives it its value.
+        let result = result.map(crate::evaluator::take_return);
         // Pop option context
         if opt_bindings.is_some() {
           crate::OPTION_VALUE_CONTEXT.with(|ctx| {
@@ -18824,6 +19595,8 @@ fn simplify_symbolic_permutation_product(args: &[Expr]) -> Option<Expr> {
     matches!(e, Expr::FunctionCall { name, args }
       if name == "Cycles" && args.len() == 1
         && matches!(&args[0], Expr::List(c) if c.is_empty()))
+      || matches!(e, Expr::List(items) if items.iter().enumerate().all(
+        |(i, v)| matches!(v, Expr::Integer(n) if *n == i as i128 + 1)))
   };
   let inverse_of = |e: &Expr| -> Option<Expr> {
     match e {
@@ -18972,8 +19745,14 @@ fn call_with_graphs(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
-  // FindShortestTour visits the elements of its list.
-  if !is_graph_message_function(name) || name == "FindShortestTour" {
+  // FindShortestTour visits the elements of its list, and the components
+  // read their edges themselves.
+  if !is_graph_message_function(name)
+    || matches!(
+      name,
+      "FindShortestTour" | "VertexInComponent" | "VertexOutComponent"
+    )
+  {
     return None;
   }
   // Lists of pairs are points or a matrix to these.
@@ -19066,6 +19845,8 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "FindSpanningTree",
   "HighlightGraph",
   "NeighborhoodGraph",
+  "VertexInComponent",
+  "VertexOutComponent",
   "TransitiveReductionGraph",
   "AdjacencyList",
   "AdjacencyMatrix",
@@ -19138,6 +19919,7 @@ const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "ReverseGraph",
   "UndirectedGraph",
   "VertexAdd",
+  "VertexComponent",
   "VertexConnectivity",
   "VertexContract",
   "VertexCount",
@@ -19173,6 +19955,33 @@ const SYMBOL_GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
 /// for a few functions; the others wait for it to be defined), as in
 /// wolframscript. A list is a graph when all of it are edges.
 fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
+  // The numbers of a Harary graph are known without its edges.
+  if matches!(name, "EdgeCount" | "VertexCount")
+    && let [
+      Expr::FunctionCall {
+        name: family,
+        args: size,
+      },
+    ] = args
+    && family == "HararyGraph"
+    && let [k, n] = size.as_slice()
+    && [(k, 2), (n, 1)].iter().all(|(e, least)| match e {
+      Expr::Integer(v) => v >= least,
+      Expr::Identifier(_) => true,
+      _ => false,
+    })
+  {
+    return Some(if name == "VertexCount" {
+      n.clone()
+    } else {
+      crate::evaluator::evaluate_expr_to_expr(&call1(
+        "Ceiling",
+        div2(times2(k.clone(), n.clone()), Expr::Integer(2)),
+      ))
+      .ok()?
+    });
+  }
+
   if is_graph_message_function(name)
     && let Some(first) = args.first()
     && !is_graph_argument(first)
@@ -19243,6 +20052,47 @@ fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
 /// stands for one.
 fn is_graph_argument(e: &Expr) -> bool {
   match e {
+    // (Lists followed by anything but options do not make a graph.)
+    Expr::FunctionCall { name, args } if name == "Graph" => {
+      let lists = args
+        .iter()
+        .take(2)
+        .take_while(|a| matches!(a, Expr::List(_)))
+        .count();
+      // A lone list holds edges, not vertices.
+      let is_atom = |e: &Expr| {
+        matches!(
+          e,
+          Expr::Integer(_)
+            | Expr::Real(_)
+            | Expr::String(_)
+            | Expr::Identifier(_)
+            | Expr::Constant(_)
+        )
+      };
+      // Nor does it hold any other call than edges and what wraps them.
+      let is_other_call = crate::syntax::is_other_call_than_edge;
+      let edges = lists > 1
+        || matches!(&args[0], Expr::List(items)
+        if !items.iter().any(|e| {
+          is_atom(e) || is_other_call(e) || matches!(e, Expr::List(_))
+        }));
+      // A list of weights has one for each edge.
+      let edge_count = match &args[lists.max(1) - 1] {
+        Expr::List(items) => items.len(),
+        _ => 0,
+      };
+      let weighted =
+        !crate::syntax::graph_weights_mismatch(&args[lists..], edge_count);
+      let connected = lists < 2
+        || matches!(&args[1], Expr::List(items)
+          if !crate::syntax::has_other_than_graph_edges(items));
+      lists > 0
+        && edges
+        && connected
+        && weighted
+        && args[lists..].iter().all(is_graph_option)
+    }
     Expr::FunctionCall { name, .. } => name == "Graph" || name == "Graph3D",
     Expr::List(items) => items.iter().all(|i| match i {
       Expr::Rule { .. } => true,
@@ -19258,9 +20108,112 @@ fn is_graph_argument(e: &Expr) -> bool {
   }
 }
 
+/// A rule, or a list of rules.
+fn is_graph_option(e: &Expr) -> bool {
+  match e {
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+    Expr::List(items) => items.iter().all(is_graph_option),
+    _ => false,
+  }
+}
+
 /// The region of a region-measure call when it is plainly no region: a
 /// number, string or constant, arithmetic, a relation, or an array of
 /// numbers.
+/// The measure of a region with a negative radius, which stays as it is, or
+/// with a zero one, which is undefined.
+fn degenerate_region_measure(name: &str, args: &[Expr]) -> Option<Expr> {
+  if !matches!(
+    name,
+    "Area"
+      | "Volume"
+      | "ArcLength"
+      | "Perimeter"
+      | "SurfaceArea"
+      | "RegionMeasure"
+      | "RegionCentroid"
+  ) {
+    return None;
+  }
+  let [
+    Expr::FunctionCall {
+      name: shape,
+      args: parts,
+    },
+  ] = args
+  else {
+    return None;
+  };
+  if !matches!(
+    shape.as_str(),
+    "Ball"
+      | "Sphere"
+      | "Disk"
+      | "Circle"
+      | "Cylinder"
+      | "Cone"
+      | "Annulus"
+      | "SphericalShell"
+      | "Ellipsoid"
+      | "Torus"
+  ) {
+    return None;
+  }
+  let radii: Vec<&Expr> = match parts.get(1)? {
+    Expr::List(items) => items.iter().collect(),
+    r => vec![r],
+  };
+  let sign = |wanted: std::cmp::Ordering| {
+    radii.iter().any(|r| {
+      crate::functions::math_ast::try_eval_to_f64(r)
+        .is_some_and(|v| v.total_cmp(&0.0) == wanted)
+    })
+  };
+  // A single point counts as one.
+  if name == "RegionMeasure"
+    && shape == "Ball"
+    && sign(std::cmp::Ordering::Equal)
+  {
+    return Some(Expr::Integer(1));
+  }
+  // An annulus is the same with its radii the other way around.
+  if shape == "Annulus"
+    && let [inner, outer] = radii[..]
+    && let (Some(r), Some(s)) = (
+      crate::functions::math_ast::try_eval_to_f64(inner),
+      crate::functions::math_ast::try_eval_to_f64(outer),
+    )
+    && r > s
+    && s >= 0.0
+  {
+    let mut swapped = parts.to_vec();
+    swapped[1] = Expr::List(vec![outer.clone(), inner.clone()].into());
+    return crate::evaluator::evaluate_function_call_ast(
+      name,
+      &[call(shape, swapped)],
+    )
+    .ok();
+  }
+  let undefined = Some(id_expr("Undefined"));
+  if sign(std::cmp::Ordering::Less) {
+    return if matches!(shape.as_str(), "Ellipsoid" | "Torus") {
+      undefined
+    } else {
+      Some(unevaluated(name, args))
+    };
+  }
+  let measures = matches!(
+    (name, shape.as_str()),
+    ("Volume", "Ball" | "Cylinder")
+      | ("Area", "Disk")
+      | ("ArcLength", "Circle")
+  );
+  if measures && sign(std::cmp::Ordering::Equal) {
+    return undefined;
+  }
+  None
+}
+
 pub(crate) fn non_region_argument<'a>(
   name: &str,
   args: &'a [Expr],
@@ -19328,7 +20281,8 @@ pub(crate) fn non_region_argument<'a>(
       matches!(
         name.as_str(),
         "Plus" | "Times" | "Power" | "Rational" | "Missing" | "Text" | "Deploy"
-      ) || !crate::evaluator::functions::is_builtin_symbol(name)
+      ) || crate::functions::predicate_ast::is_numeric_function(name)
+        || !crate::evaluator::functions::is_builtin_symbol(name)
     }
     Expr::BinaryOp { .. } => true,
     Expr::UnaryOp { .. } => true,
@@ -19373,9 +20327,25 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       _ => nonreal(e),
     }
   };
+  let no_variable = |e: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(e)
+      || matches!(e, Expr::Comparison { .. })
+      || matches!(e, Expr::FunctionCall { name, .. }
+        if name == "Plus" || name == "Times")
+      || matches!(
+        e,
+        Expr::BinaryOp {
+          op: BinaryOperator::Plus
+            | BinaryOperator::Minus
+            | BinaryOperator::Times
+            | BinaryOperator::Divide,
+          ..
+        }
+      )
+  };
   match (name, args) {
     ("Clip", [value, bounds, rest @ ..]) if rest.len() <= 1 => {
-      if complex(value) && !pair(bounds) {
+      if complex(value) && !pair(bounds) || complex(bounds) {
         return Some(
           "Clip::ncompl: Symbolic or noncomplex numerical arguments are \
            expected."
@@ -19453,11 +20423,41 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         shown(m)
       ))
     }
-    ("Eliminate" | "ApartSquareFree", [_, var])
+    ("Eliminate", [_, spec])
+      if let Some(var) = match spec {
+        Expr::List(items) => items.iter().find(|v| no_variable(v)),
+        one => no_variable(one).then_some(one),
+      } =>
+    {
+      Some(format!(
+        "General::ivar: {} is not a valid variable.",
+        shown(var)
+      ))
+    }
+    ("ApartSquareFree", [_, var])
       if matches!(
         var,
         Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_)
-      ) || matches!(var, Expr::FunctionCall { name, .. } if name == "Rational") =>
+      ) || matches!(var, Expr::FunctionCall { name, .. }
+        if name == "Rational" || name == "Plus" || name == "Times")
+        || matches!(
+          var,
+          Expr::BinaryOp {
+            op: BinaryOperator::Plus
+              | BinaryOperator::Minus
+              | BinaryOperator::Times,
+            ..
+          }
+        )
+        || matches!(var, Expr::BinaryOp { op: BinaryOperator::Divide, left, .. }
+          if !matches!(left.as_ref(), Expr::Integer(1)))
+        || crate::functions::symbolic_sums::as_power(var).is_some_and(
+          |(base, _)| {
+            crate::functions::polynomial_ast::collect_additive_terms(&base)
+              .len()
+              > 1
+          },
+        ) =>
     {
       Some(format!(
         "General::ivar: {} is not a valid variable.",
@@ -19543,7 +20543,7 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         shown(v)
       ))
     }
-    ("TrimmedMean", [data, ..])
+    ("TrimmedMean", [data])
       if (is_atomic_arg(data) && !symbol(data))
         || matches!(data, Expr::FunctionCall { name, .. }
           if name == "DirectedInfinity") =>
@@ -19585,13 +20585,46 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         shown(v)
       ))
     }
+    (
+      "MinLimit" | "MaxLimit",
+      [
+        _,
+        spec,
+        Expr::Rule {
+          pattern: option, ..
+        },
+      ],
+    ) if !matches!(spec, Expr::Rule { .. } | Expr::List(_))
+      && matches!(option.as_ref(), Expr::Identifier(o)
+          if !matches!(o.as_str(), "Assumptions" | "Direction"
+            | "GenerateConditions" | "Method" | "PerformanceGoal")) =>
+    {
+      Some(crate::syntax::format_message_slots(
+        &format!("{name}::optx: Unknown option {{}} in {{}}."),
+        &[option, &unevaluated(name, args)],
+      ))
+    }
+    ("MinLimit" | "MaxLimit", [_, spec, ..])
+      if let Expr::Rule { pattern, .. } = match spec {
+        Expr::List(items) if items.len() == 1 => &items[0],
+        one => one,
+      } && !matches!(pattern.as_ref(), Expr::List(_))
+        && crate::functions::calculus_ast::is_invalid_variable(pattern) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        &format!("{name}::ivar: "),
+        pattern,
+        " is not a valid variable.",
+      ))
+    }
     ("MinLimit" | "MaxLimit", [_, spec, ..])
       if !matches!(spec, Expr::Rule { .. } | Expr::List(_)) =>
     {
-      Some(crate::syntax::format_message_with_expr(
-        &format!("{name}::lim: Limit specification "),
-        spec,
-        " is not of the form x -> x0.",
+      Some(crate::syntax::format_message_slots(
+        &format!(
+          "{name}::lim: Limit specification {{}} is not of the form x -> x0."
+        ),
+        &[spec],
       ))
     }
     ("Pruning" | "Thinning", [first, ..])
@@ -19687,7 +20720,15 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("NRoots", [_, var, ..])
-      if !matches!(var, Expr::Identifier(_) | Expr::FunctionCall { .. }) =>
+      if (!matches!(var, Expr::Identifier(_) | Expr::FunctionCall { .. })
+        || crate::functions::symbolic_sums::as_power(var).is_some()
+        || crate::functions::polynomial_ast::collect_additive_terms(var)
+          .len()
+          > 1)
+        && args.get(2).is_none_or(|p| {
+          crate::syntax::is_rule_expr(p)
+            || crate::functions::math_ast::try_eval_to_f64(p).is_some()
+        }) =>
     {
       Some(crate::syntax::format_message_with_expr(
         "General::ivar: ",
@@ -19783,6 +20824,30 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         " should be a region or a list of points.",
       ))
     }
+    ("ArrayFlatten", [array, rest @ ..])
+      if let Some(rank) = match rest {
+        [] => Some(2),
+        [Expr::Integer(r)] => Some(*r),
+        _ => None,
+      } && (rest.is_empty() || !matches!(array, Expr::Identifier(_)))
+        && matches!(
+          crate::evaluator::evaluate_function_call_ast(
+            "ArrayDepth",
+            std::slice::from_ref(array),
+          ),
+          Ok(Expr::Integer(ref depth)) if *depth < rank
+        ) =>
+    {
+      Some(crate::syntax::format_message_with_expr(
+        "ArrayFlatten::depth: The ArrayDepth of the expression at position 1 \
+         of ",
+        &unevaluated(name, args),
+        &format!(
+          " must be at least equal to the specified rank {rank}. (The rank is \
+           given by the optional second argument, which defaults to 2.)"
+        ),
+      ))
+    }
     ("ArrayFlatten", [_, rank]) if !matches!(rank, Expr::Integer(r) if *r >= 0) =>
     {
       // Typeset like any message argument: a large real breaks the line
@@ -19833,8 +20898,15 @@ fn image_argument_message(name: &str, first: &Expr) -> Option<String> {
         || is_numeric_array(first)
         || image_and_labels(first),
       format!(
-        "{name}::invarg1: Expecting a valid label matrix, an image or a \
-         list of an image and a label matrix instead of "
+        "{name}::{} instead of ",
+        if matches!(first, Expr::List(rows)
+          if rows.iter().all(|r| matches!(r, Expr::List(_))))
+        {
+          "invsegs: Expecting a label matrix of machine integers"
+        } else {
+          "invarg1: Expecting a valid label matrix, an image or a list of \
+           an image and a label matrix"
+        }
       ),
       ".",
     ),
@@ -19920,4 +20992,834 @@ fn is_plain_atom(e: &Expr) -> bool {
       | Expr::Identifier(_)
       | Expr::Constant(_)
   ) || crate::functions::predicate_ast::is_atomic_number(e)
+}
+
+/// Whether `f` has no pole at a real `var` within `range`; `None` when that
+/// cannot be told.
+fn continuous_within(
+  f: &Expr,
+  var: &str,
+  range: &Expr,
+) -> Result<Option<bool>, InterpreterError> {
+  // The functions whose zeros are the poles of `e`; what has to be positive
+  // or at least 0 for it to be real joins `real`.
+  fn poles(
+    e: &Expr,
+    var: &str,
+    out: &mut Vec<Expr>,
+    real: &mut Vec<(Expr, ComparisonOp)>,
+  ) -> bool {
+    if crate::functions::calculus_ast::is_constant_wrt(e, var) {
+      return true;
+    }
+    if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e)
+    {
+      return match exponent {
+        Expr::Integer(n) => {
+          if n < 0 {
+            out.push(base.clone());
+          }
+          poles(&base, var, out, real)
+        }
+        exponent
+          if crate::functions::math_ast::expr_to_rational(&exponent)
+            .is_some() =>
+        {
+          let least = if crate::functions::math_ast::try_eval_to_f64(&exponent)
+            .is_some_and(|p| p < 0.0)
+          {
+            ComparisonOp::Greater
+          } else {
+            ComparisonOp::GreaterEqual
+          };
+          real.push((base.clone(), least));
+          poles(&base, var, out, real)
+        }
+        exponent => {
+          crate::functions::math_ast::try_eval_to_f64(&base)
+            .is_some_and(|b| b > 0.0)
+            && poles(&exponent, var, out, real)
+        }
+      };
+    }
+    match e {
+      Expr::Identifier(_) => true,
+      Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        left,
+        right,
+      } => {
+        out.push((**right).clone());
+        poles(left, var, out, real) && poles(right, var, out, real)
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus | BinaryOperator::Times,
+        left,
+        right,
+      } => poles(left, var, out, real) && poles(right, var, out, real),
+      Expr::UnaryOp { operand, .. } => poles(operand, var, out, real),
+      Expr::FunctionCall { name, args } => {
+        let zeros_of = match name.as_str() {
+          "Tan" | "Sec" => Some("Cos"),
+          "Cot" | "Csc" => Some("Sin"),
+          "Coth" | "Csch" => Some("Sinh"),
+          "Plus" | "Times" | "Sin" | "Cos" | "Sinh" | "Cosh" | "Tanh"
+          | "Sech" | "ArcTan" | "ArcSinh" | "Erf" | "Erfc" | "Abs" => None,
+          "Log" | "Sqrt" | "ArcSin" | "ArcCos" if args.len() == 1 => None,
+          _ => return false,
+        };
+        if let Some(function) = zeros_of {
+          out.push(call(function, args.to_vec()));
+        }
+        if let [one] = args.as_slice() {
+          match name.as_str() {
+            "Log" => real.push((one.clone(), ComparisonOp::Greater)),
+            "Sqrt" => real.push((one.clone(), ComparisonOp::GreaterEqual)),
+            "ArcSin" | "ArcCos" => real.push((
+              crate::helpers::minus2(
+                Expr::Integer(1),
+                crate::helpers::pow2(one.clone(), Expr::Integer(2)),
+              ),
+              ComparisonOp::GreaterEqual,
+            )),
+            _ => {}
+          }
+        }
+        args.iter().all(|a| poles(a, var, out, real))
+      }
+      _ => false,
+    }
+  }
+  let mut denominators = Vec::new();
+  let mut real = Vec::new();
+  if !poles(f, var, &mut denominators, &mut real) {
+    return Ok(None);
+  }
+  let broken = denominators
+    .into_iter()
+    .map(|denominator| (denominator, ComparisonOp::Equal))
+    .chain(real.into_iter().map(|(e, least)| {
+      let below = if least == ComparisonOp::Greater {
+        ComparisonOp::LessEqual
+      } else {
+        ComparisonOp::Less
+      };
+      (e, below)
+    }));
+  for (value, relation) in broken {
+    let zero = Expr::Comparison {
+      operands: vec![value, Expr::Integer(0)],
+      operators: vec![relation],
+    };
+    let reduced = crate::quietly(|| {
+      evaluate_function_call_ast(
+        "Reduce",
+        &[
+          call("And", vec![zero, range.clone()]),
+          id_expr(var),
+          id_expr("Reals"),
+        ],
+      )
+    })?;
+    match &reduced {
+      Expr::Identifier(s) if s == "False" => {}
+      Expr::FunctionCall { name, .. } if name == "Reduce" => return Ok(None),
+      _ => return Ok(Some(false)),
+    }
+  }
+  Ok(Some(true))
+}
+
+fn integer_rows(rows: Vec<Vec<i128>>) -> Vec<Vec<Expr>> {
+  rows
+    .into_iter()
+    .map(|r| r.into_iter().map(Expr::Integer).collect())
+    .collect()
+}
+
+/// A matrix of a graph as the sparse array that wolframscript gives, where a
+/// row may name its diagonal element first.
+fn sparse_graph_matrix(
+  rows: &[Vec<Expr>],
+  width: usize,
+  diagonal_first: bool,
+) -> Expr {
+  let mut entries = Vec::new();
+  for (i, row) in rows.iter().enumerate() {
+    let mut order: Vec<usize> = (0..row.len()).collect();
+    if diagonal_first {
+      order.sort_by_key(|j| *j != i);
+    }
+    for j in order {
+      if !matches!(row[j], Expr::Integer(0)) {
+        entries.push((vec![i + 1, j + 1], row[j].clone()));
+      }
+    }
+  }
+  super::list_operations::build_sparse_array_csr(
+    &[rows.len(), width],
+    &Expr::Integer(0),
+    &entries,
+  )
+}
+
+/// Whether every element of a nested list is a real number.
+/// `filtered`, whose numbers are some of those in the array `data`, with
+/// their exact values when `data` is exact: `5/2` for 2.5.
+fn with_exact_values_of(data: &Expr, filtered: Expr) -> Expr {
+  fn leaves(e: &Expr, out: &mut Vec<(f64, Expr)>) -> bool {
+    match e {
+      Expr::List(items) => items.iter().all(|i| leaves(i, out)),
+      other => match crate::functions::math_ast::try_eval_to_f64(other) {
+        Some(value) if !crate::syntax::contains_inexact(other) => {
+          out.push((value, other.clone()));
+          true
+        }
+        _ => false,
+      },
+    }
+  }
+  fn exact(e: &Expr, known: &[(f64, Expr)]) -> Expr {
+    match e {
+      Expr::List(items) => {
+        Expr::List(items.iter().map(|i| exact(i, known)).collect())
+      }
+      Expr::Real(v) => match known.iter().find(|(value, _)| value == v) {
+        Some((_, number)) => number.clone(),
+        None if v.fract() == 0.0 => Expr::Integer(*v as i128),
+        None => e.clone(),
+      },
+      _ => e.clone(),
+    }
+  }
+  let mut known = Vec::new();
+  if matches!(data, Expr::List(_)) && leaves(data, &mut known) {
+    exact(&filtered, &known)
+  } else {
+    filtered
+  }
+}
+
+fn has_real_leaves(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().all(has_real_leaves),
+    other => crate::functions::math_ast::try_eval_to_f64(other).is_some(),
+  }
+}
+
+/// The symbols of `f` besides `vars` as alternatives, with what has to hold
+/// for the parts of `f` in them alone to be real: `Log[a]` real, `1/a` with
+/// `a != 0`. `None` without such symbols.
+fn parameter_conditions(
+  f: &Expr,
+  vars: &[String],
+  conditions: &mut Vec<Expr>,
+) -> Option<Expr> {
+  fn symbols(e: &Expr, vars: &[String], out: &mut Vec<String>) {
+    match e {
+      Expr::Identifier(s) => {
+        if !vars.contains(s)
+          && !out.contains(s)
+          && !crate::evaluator::is_builtin_symbol(s)
+        {
+          out.push(s.clone());
+        }
+      }
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .for_each(|c| symbols(c, vars, out)),
+    }
+  }
+  fn walk(e: &Expr, vars: &[String], out: &mut Vec<Expr>) {
+    for child in crate::syntax::expr_children(e) {
+      walk(child, vars, out);
+    }
+    let free = vars
+      .iter()
+      .all(|v| crate::functions::calculus_ast::is_constant_wrt(e, v));
+    let mut names = Vec::new();
+    symbols(e, vars, &mut names);
+    if !free || names.is_empty() {
+      return;
+    }
+    let real = |e: &Expr| call("Element", vec![e.clone(), id_expr("Reals")]);
+    let nonzero = |e: Expr| {
+      let condition = Expr::Comparison {
+        operands: vec![e.clone(), Expr::Integer(0)],
+        operators: vec![ComparisonOp::NotEqual],
+      };
+      // `a + 1 != 0` reads `a != -1`.
+      let solved = crate::quietly(|| {
+        evaluate_function_call_ast(
+          "Solve",
+          &[
+            Expr::Comparison {
+              operands: vec![e, Expr::Integer(0)],
+              operators: vec![ComparisonOp::Equal],
+            },
+            id_expr(&names[0]),
+          ],
+        )
+      });
+      if names.len() == 1
+        && let Ok(Expr::List(solutions)) = &solved
+        && let [Expr::List(rules)] = &solutions[..]
+        && let [rule] = &rules[..]
+        && let Some((_, value, _)) =
+          crate::functions::expr_form::rule_parts(rule)
+        && crate::functions::math_ast::expr_to_rational(value).is_some()
+      {
+        return Expr::Comparison {
+          operands: vec![id_expr(&names[0]), value.clone()],
+          operators: vec![ComparisonOp::NotEqual],
+        };
+      }
+      condition
+    };
+    if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e)
+    {
+      match &exponent {
+        Expr::Integer(k) if *k < 0 => out.push(nonzero(base)),
+        Expr::Integer(_) => {}
+        _ => out.push(real(e)),
+      }
+      return;
+    }
+    if let Expr::FunctionCall { name, args } = e
+      && let [argument] = args.as_slice()
+    {
+      let plain_nonzero = |head: &str| Expr::Comparison {
+        operands: vec![call1(head, argument.clone()), Expr::Integer(0)],
+        operators: vec![ComparisonOp::NotEqual],
+      };
+      match name.as_str() {
+        "Log" | "ArcSin" | "ArcCos" | "ArcCosh" | "ArcTanh" => {
+          out.push(real(e));
+        }
+        "Tan" | "Sec" => out.push(plain_nonzero("Cos")),
+        "Cot" | "Csc" => out.push(plain_nonzero("Sin")),
+        _ => {}
+      }
+    }
+  }
+  let mut names = Vec::new();
+  symbols(f, vars, &mut names);
+  if names.is_empty() {
+    return None;
+  }
+  names.sort();
+  walk(f, vars, conditions);
+  let mut names: Vec<Expr> = names.iter().map(|n| id_expr(n)).collect();
+  Some(if names.len() == 1 {
+    names.remove(0)
+  } else {
+    call("Alternatives", names)
+  })
+}
+
+/// `Max[…]` (or `Min[…]`) as a `Piecewise`. A number among the arguments
+/// comes first and the others are compared with it directly: `{{3, x <= 3}}`
+/// with `x` otherwise; next to 0 alone, the other argument has the piece.
+fn extremum_pieces(args: &[Expr], greatest: bool) -> Expr {
+  use crate::functions::predicate_ast::is_numeric_q;
+  let (at_least, above, at_most) = if greatest {
+    (
+      ComparisonOp::GreaterEqual,
+      ComparisonOp::Greater,
+      ComparisonOp::LessEqual,
+    )
+  } else {
+    (
+      ComparisonOp::LessEqual,
+      ComparisonOp::Less,
+      ComparisonOp::GreaterEqual,
+    )
+  };
+  let (numbers, others): (Vec<&Expr>, Vec<&Expr>) =
+    args.iter().partition(|a| is_numeric_q(a));
+  let piecewise = |pieces: Vec<(Expr, Expr)>, default: Expr| {
+    call(
+      "Piecewise",
+      vec![
+        Expr::List(
+          pieces
+            .into_iter()
+            .map(|(value, condition)| Expr::List(vec![value, condition].into()))
+            .collect(),
+        ),
+        default,
+      ],
+    )
+  };
+  if let [zero @ Expr::Integer(0)] = &numbers[..] {
+    let between = |a: &Expr, b: &Expr, op| Expr::Comparison {
+      operands: vec![minus2(a.clone(), b.clone()), Expr::Integer(0)],
+      operators: vec![op],
+    };
+    let pieces = others
+      .iter()
+      .enumerate()
+      .map(|(i, value)| {
+        let mut conditions = vec![bounded(value, above, zero)];
+        for (j, other) in others.iter().enumerate() {
+          match j.cmp(&i) {
+            std::cmp::Ordering::Less => {
+              conditions.push(between(
+                other,
+                value,
+                if greatest {
+                  ComparisonOp::Less
+                } else {
+                  ComparisonOp::Greater
+                },
+              ));
+            }
+            std::cmp::Ordering::Equal => {}
+            std::cmp::Ordering::Greater => {
+              conditions.push(between(value, other, at_least));
+            }
+          }
+        }
+        let condition = match conditions.as_slice() {
+          [one] => one.clone(),
+          _ => call("And", conditions),
+        };
+        ((*value).clone(), condition)
+      })
+      .collect();
+    return piecewise(pieces, (*zero).clone());
+  }
+  let own: Vec<&Expr> = numbers.iter().chain(&others).copied().collect();
+  let pieces = own[..own.len() - 1]
+    .iter()
+    .enumerate()
+    .map(|(i, value)| {
+      let conditions = own
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| *j != i)
+        .map(
+          |(_, other)| match (is_numeric_q(value), is_numeric_q(other)) {
+            (true, false) => bounded(other, at_most, value),
+            (false, true) => bounded(value, above, other),
+            _ => Expr::Comparison {
+              operands: vec![
+                minus2((*value).clone(), (*other).clone()),
+                Expr::Integer(0),
+              ],
+              operators: vec![at_least],
+            },
+          },
+        )
+        .collect::<Vec<_>>();
+      let condition = match conditions.as_slice() {
+        [one] => one.clone(),
+        _ => call("And", conditions),
+      };
+      ((*value).clone(), condition)
+    })
+    .collect();
+  piecewise(pieces, own[own.len() - 1].clone())
+}
+
+/// `e op bound` for a number `bound`, solved for the variable of a polynomial
+/// `e` in one.
+fn bounded(e: &Expr, op: ComparisonOp, bound: &Expr) -> Expr {
+  let whole = Expr::Comparison {
+    operands: vec![e.clone(), bound.clone()],
+    operators: vec![op],
+  };
+  let mut names = std::collections::BTreeSet::new();
+  crate::functions::assumed_sign::parameters(e, &mut names);
+  let Some(var) = names.iter().next().filter(|_| names.len() == 1) else {
+    return whole;
+  };
+  if let Some((slope, start)) = crate::functions::symbolic_sums::linear(e, var)
+    && let Some((p, _)) = crate::functions::math_ast::expr_to_rational(&slope)
+    && p != 0
+  {
+    let op = match op {
+      _ if p > 0 => op,
+      ComparisonOp::Less => ComparisonOp::Greater,
+      ComparisonOp::LessEqual => ComparisonOp::GreaterEqual,
+      ComparisonOp::Greater => ComparisonOp::Less,
+      ComparisonOp::GreaterEqual => ComparisonOp::LessEqual,
+      other => other,
+    };
+    return Expr::Comparison {
+      operands: vec![id_expr(var), div2(minus2(bound.clone(), start), slope)],
+      operators: vec![op],
+    };
+  }
+  if crate::functions::polynomial_ast::is_polynomial(e, var)
+    && !crate::syntax::contains_inexact(&whole)
+    && let Ok(reduced) = crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast(
+        "Reduce",
+        &[whole.clone(), id_expr(var), id_expr("Reals")],
+      )
+    })
+    && !crate::functions::dsolve_tools::mentions_head(&reduced, "Reduce")
+    && !crate::functions::dsolve_tools::mentions_head(&reduced, "Root")
+  {
+    return reduced;
+  }
+  whole
+}
+
+/// `PiecewiseExpand` of `args[0]`, given the assumptions and the domain that
+/// follow it, with the conditions as they come.
+fn piecewise_expand(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The optional second/third arguments are assumptions and a domain. Any
+  // of them (other than Complexes) puts the expansion over the reals, which
+  // is what unlocks Abs and Sign; the assumption then refines the result.
+  let over_reals = args.len() > 1
+    && !args[1..]
+      .iter()
+      .any(|a| matches!(a, Expr::Identifier(d) if d == "Complexes"));
+  let refined = |expanded: Expr| -> Result<Expr, InterpreterError> {
+    match args.get(1) {
+      Some(assumption)
+        if !matches!(assumption, Expr::Identifier(d)
+            if d == "Reals" || d == "Complexes" || d == "True") =>
+      {
+        // (An assumption that is no condition is ignored without a word.)
+        crate::quietly(|| {
+          evaluate_expr_to_expr(&call(
+            "Refine",
+            vec![expanded, assumption.clone()],
+          ))
+        })
+      }
+      _ => Ok(expanded),
+    }
+  };
+
+  // Rounding functions and waves of a linear argument over a bounded
+  // interval take finitely many values; UnitBox and UnitTriangle expand
+  // with or without one.
+  if let Some(assum) = args.get(1)
+    && let Some(pw) =
+      crate::functions::piecewise_rounding::expand_rounding(&args[0], assum)?
+  {
+    return Ok(pw);
+  }
+  if args.len() == 1
+    && let Some(pw) =
+      crate::functions::piecewise_rounding::expand_unit_shape_plain(&args[0])?
+  {
+    return Ok(pw);
+  }
+  // A Piecewise itself takes its canonical form: disjoint conditions, the
+  // greatest value (or 0) as the default.
+  if args.len() == 1
+    && let Expr::FunctionCall {
+      name: pw,
+      args: pargs,
+    } = &args[0]
+    && pw == "Piecewise"
+    && (1..=2).contains(&pargs.len())
+    && let Expr::List(pieces) = &pargs[0]
+    && let Some(pairs) = pieces
+      .iter()
+      .map(|p| match p {
+        Expr::List(pv) if pv.len() == 2 => Some((pv[0].clone(), pv[1].clone())),
+        _ => None,
+      })
+      .collect::<Option<Vec<_>>>()
+    && let Some(canonical) =
+      crate::functions::calculus_ast::canonical_piecewise(
+        &pairs,
+        pargs.get(1).unwrap_or(&Expr::Integer(0)),
+      )?
+  {
+    return Ok(canonical);
+  }
+
+  // A Piecewise nested inside another collapses into a single one.
+  if let Some(flat) = flatten_nested_piecewise(&args[0])? {
+    return refined(flat);
+  }
+
+  if let Expr::FunctionCall {
+    name: fname,
+    args: fargs,
+  } = &args[0]
+  {
+    match fname.as_str() {
+      "If" if fargs.len() == 3 => {
+        let mut own = args.to_vec();
+        own[0] = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![fargs[1].clone(), fargs[0].clone()].into())]
+                .into(),
+            ),
+            fargs[2].clone(),
+          ],
+        );
+        return piecewise_expand(&own);
+      }
+      // Parts of complex numbers have no pieces.
+      "Re" | "Im" if fargs.len() == 1 => return Ok(args[0].clone()),
+      // Abs and Sign only split over the reals.
+      "Abs" if over_reals && fargs.len() == 1 => {
+        let x = fargs[0].clone();
+        let negative = Expr::Comparison {
+          operands: vec![x.clone(), Expr::Integer(0)],
+          operators: vec![ComparisonOp::Less],
+        };
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![neg1(x.clone()), negative].into())].into(),
+            ),
+            x,
+          ],
+        );
+        return refined(evaluate_expr_to_expr(&pw)?);
+      }
+      "Sign" if over_reals && fargs.len() == 1 => {
+        let x = fargs[0].clone();
+        let cmp = |op: ComparisonOp| Expr::Comparison {
+          operands: vec![x.clone(), Expr::Integer(0)],
+          operators: vec![op],
+        };
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![
+                Expr::List(
+                  vec![Expr::Integer(-1), cmp(ComparisonOp::Less)].into(),
+                ),
+                Expr::List(
+                  vec![Expr::Integer(1), cmp(ComparisonOp::Greater)].into(),
+                ),
+              ]
+              .into(),
+            ),
+            Expr::Integer(0),
+          ],
+        );
+        return refined(evaluate_expr_to_expr(&pw)?);
+      }
+      "Min" | "Max" if fargs.len() >= 2 => {
+        return evaluate_expr_to_expr(&extremum_pieces(fargs, fname == "Max"));
+      }
+      // KroneckerDelta[x, y] is 1 exactly when x - y == 0.
+      "KroneckerDelta" if fargs.len() == 2 => {
+        let cond = Expr::Comparison {
+          operands: vec![
+            minus2(fargs[0].clone(), fargs[1].clone()),
+            Expr::Integer(0),
+          ],
+          operators: vec![ComparisonOp::Equal],
+        };
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![Expr::Integer(1), cond].into())].into(),
+            ),
+            Expr::Integer(0),
+          ],
+        );
+        return evaluate_expr_to_expr(&pw);
+      }
+      "UnitStep" if fargs.len() == 1 => {
+        let cond = Expr::Comparison {
+          operands: vec![fargs[0].clone(), Expr::Integer(0)],
+          operators: vec![ComparisonOp::GreaterEqual],
+        };
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![Expr::Integer(1), cond].into())].into(),
+            ),
+            Expr::Integer(0),
+          ],
+        );
+        return evaluate_expr_to_expr(&pw);
+      }
+      // Ramp[x] = x for x >= 0, else 0.
+      "Ramp" if fargs.len() == 1 => {
+        let cond = Expr::Comparison {
+          operands: vec![fargs[0].clone(), Expr::Integer(0)],
+          operators: vec![ComparisonOp::GreaterEqual],
+        };
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![fargs[0].clone(), cond].into())].into(),
+            ),
+            Expr::Integer(0),
+          ],
+        );
+        return evaluate_expr_to_expr(&pw);
+      }
+      // Boole[cond] = 1 when cond is True, else 0.
+      "Boole" if fargs.len() == 1 => {
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![Expr::Integer(1), fargs[0].clone()].into())]
+                .into(),
+            ),
+            Expr::Integer(0),
+          ],
+        );
+        return evaluate_expr_to_expr(&pw);
+      }
+      "Clip" if !fargs.is_empty() => {
+        let x = fargs[0].clone();
+        let (lo, hi) = if fargs.len() >= 2 {
+          if let Expr::List(bounds) = &fargs[1] {
+            if bounds.len() == 2 {
+              (bounds[0].clone(), bounds[1].clone())
+            } else {
+              (Expr::Integer(-1), Expr::Integer(1))
+            }
+          } else {
+            (Expr::Integer(-1), Expr::Integer(1))
+          }
+        } else {
+          (Expr::Integer(-1), Expr::Integer(1))
+        };
+        let compare = |a: Expr, op: ComparisonOp, b: Expr| Expr::Comparison {
+          operands: vec![a, b],
+          operators: vec![op],
+        };
+        let zero = Expr::Integer(0);
+        let number = crate::functions::predicate_ast::is_numeric_q;
+        let mut cond_lo = compare(x.clone(), ComparisonOp::Less, lo.clone());
+        let mut cond_hi = compare(x.clone(), ComparisonOp::Greater, hi.clone());
+        // Below and above the bounds there may be other values.
+        let (below, above) = match fargs.get(2) {
+          Some(Expr::List(values)) if values.len() == 2 => {
+            (values[0].clone(), values[1].clone())
+          }
+          _ => (lo.clone(), hi.clone()),
+        };
+        // A piece that is 0 joins what is left over.
+        let is_zero = |e: &Expr| matches!(e, Expr::Integer(0));
+        if number(&lo) && number(&hi) && is_zero(&below) != is_zero(&above) {
+          let inside = Expr::Comparison {
+            operands: vec![lo, x.clone(), hi],
+            operators: vec![ComparisonOp::LessEqual, ComparisonOp::LessEqual],
+          };
+          let (value, condition) = if is_zero(&below) {
+            (above, cond_hi)
+          } else {
+            (below, cond_lo)
+          };
+          let outer =
+            (value, evaluate_expr_to_expr(&call1("Simplify", condition))?);
+          let pairs = [outer, (x, inside)];
+          if let Some(result) =
+            crate::functions::calculus_ast::canonical_piecewise(&pairs, &zero)?
+          {
+            return Ok(result);
+          }
+          let cases: Vec<Expr> = pairs
+            .into_iter()
+            .map(|(v, c)| Expr::List(vec![v, c].into()))
+            .collect();
+          return evaluate_expr_to_expr(&call(
+            "Piecewise",
+            vec![Expr::List(cases.into()), zero],
+          ));
+        }
+        if !number(&lo) && !number(&hi) {
+          let left = minus2(lo, x.clone());
+          cond_lo = compare(left.clone(), ComparisonOp::Greater, zero.clone());
+          cond_hi = call(
+            "And",
+            vec![
+              compare(minus2(hi, x.clone()), ComparisonOp::Less, zero.clone()),
+              compare(left, ComparisonOp::LessEqual, zero),
+            ],
+          );
+        }
+        let (lo, hi) = (below, above);
+        let pw = call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![
+                Expr::List(vec![lo, cond_lo].into()),
+                Expr::List(vec![hi, cond_hi].into()),
+              ]
+              .into(),
+            ),
+            x,
+          ],
+        );
+        return evaluate_expr_to_expr(&pw);
+      }
+      _ => {}
+    }
+  }
+  // Arithmetic over interval Piecewise parts folds into one Piecewise.
+  if let Some(folded) =
+    crate::functions::piecewise_combine::fold_piecewise(&args[0])?
+  {
+    return refined(folded);
+  }
+  // For functions that can't be expanded into Piecewise form,
+  // return the argument unchanged (not wrapped in PiecewiseExpand).
+  refined(args[0].clone())
+}
+
+/// The arguments of a solver over the numbers of one sign as ones over all
+/// of them under a condition: over `PositiveIntegers` the unknowns are
+/// integers from 1 on. `None` for other domains.
+fn with_domain_of_one_sign(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
+  use crate::syntax::ComparisonOp;
+  let ("Reduce" | "Solve" | "SolveValues" | "FindInstance") = name else {
+    return None;
+  };
+  let [condition, variables, Expr::Identifier(domain), rest @ ..] = args else {
+    return None;
+  };
+  let (base, (operator, least)) =
+    ["Integers", "Rationals", "Reals"].iter().find_map(|base| {
+      let whole = *base == "Integers";
+      let bound = match domain.strip_suffix(base)? {
+        "Positive" if whole => (ComparisonOp::GreaterEqual, 1),
+        "Negative" if whole => (ComparisonOp::LessEqual, -1),
+        "Positive" => (ComparisonOp::Greater, 0),
+        "Negative" => (ComparisonOp::Less, 0),
+        "NonNegative" => (ComparisonOp::GreaterEqual, 0),
+        "NonPositive" => (ComparisonOp::LessEqual, 0),
+        _ => return None,
+      };
+      Some((*base, bound))
+    })?;
+  let unknowns = match variables {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  };
+  if !unknowns.iter().all(|v| matches!(v, Expr::Identifier(_))) {
+    return None;
+  }
+  let bounds = unknowns.into_iter().map(|v| Expr::Comparison {
+    operands: vec![v, Expr::Integer(least)],
+    operators: vec![operator],
+  });
+  let conditions = match condition {
+    Expr::List(items) => items.iter().cloned().chain(bounds).collect(),
+    one => std::iter::once(one.clone())
+      .chain(bounds)
+      .collect::<Vec<_>>(),
+  };
+  let mut over_base =
+    vec![call("And", conditions), variables.clone(), id_expr(base)];
+  over_base.extend(rest.iter().cloned());
+  Some(over_base)
 }

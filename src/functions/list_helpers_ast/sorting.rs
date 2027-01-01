@@ -216,6 +216,23 @@ pub(crate) fn exact_real_cmp(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
 /// `Sort[{#, a, f[x]}]` = `{a, f[x], #1}`.
 pub(crate) fn slot_as_call(e: &Expr) -> Option<Expr> {
   match e {
+    Expr::Function { body } => {
+      Some(call("Function", vec![body.as_ref().clone()]))
+    }
+    Expr::NamedFunction {
+      params,
+      body,
+      bracketed,
+    } => {
+      let symbols: Vec<Expr> =
+        params.iter().map(|p| Expr::Identifier(p.clone())).collect();
+      let variables = if *bracketed || symbols.len() != 1 {
+        Expr::List(symbols.into())
+      } else {
+        symbols[0].clone()
+      };
+      Some(call("Function", vec![variables, body.as_ref().clone()]))
+    }
     Expr::Slot(n) => Some(call("Slot", vec![Expr::Integer(*n as i128)])),
     Expr::SlotSequence(n) => {
       Some(call("SlotSequence", vec![Expr::Integer(*n as i128)]))
@@ -471,6 +488,62 @@ fn atomic_object_order(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
       std::cmp::Ordering::Greater
     }),
     _ => None,
+  }
+}
+
+/// The order of `NumericalSort`: numbers and numeric expressions by their
+/// value (complex ones by their real part) before everything else, lists by
+/// their length and then entry by entry, and the rest in canonical order.
+pub fn numerical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  use std::cmp::Ordering;
+  // The real part, then the imaginary part by size and by sign.
+  type Value = (f64, f64, f64);
+  fn value(e: &Expr) -> Option<Value> {
+    let real = |v: f64| Some((v, 0.0, 0.0));
+    match e {
+      Expr::Identifier(i) | Expr::Constant(i) if i == "Infinity" => {
+        return real(f64::INFINITY);
+      }
+      _ if crate::functions::math_ast::is_neg_infinity(e) => {
+        return real(f64::NEG_INFINITY);
+      }
+      Expr::Identifier(i) if i != "I" => return None,
+      Expr::String(_) | Expr::List(_) => return None,
+      _ => {}
+    }
+    if let Some(v) = crate::functions::math_ast::expr_to_f64(e) {
+      return real(v);
+    }
+    let n = crate::evaluator::evaluate_expr_to_expr(&crate::helpers::call(
+      "N",
+      vec![e.clone()],
+    ))
+    .ok()?;
+    if let Some(v) = crate::functions::math_ast::expr_to_f64(&n) {
+      return real(v);
+    }
+    crate::functions::math_ast::try_extract_complex_f64(&n)
+      .map(|(re, im)| (re, im.abs(), im))
+  }
+  if let (Expr::List(la), Expr::List(lb)) = (a, b) {
+    return la.len().cmp(&lb.len()).then_with(|| {
+      la.iter()
+        .zip(lb.iter())
+        .map(|(x, y)| numerical_cmp(x, y))
+        .find(|order| *order != Ordering::Equal)
+        .unwrap_or(Ordering::Equal)
+    });
+  }
+  if let Some(order @ (Ordering::Less | Ordering::Greater)) =
+    crate::evaluator::core_eval::exact_real_ord(a, b)
+  {
+    return order;
+  }
+  match (value(a), value(b)) {
+    (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
+    (Some(_), None) => Ordering::Less,
+    (None, Some(_)) => Ordering::Greater,
+    (None, None) => canonical_cmp(a, b),
   }
 }
 
@@ -1100,21 +1173,6 @@ fn sort_key(func: &Expr, item: &Expr) -> Result<Expr, InterpreterError> {
   }
 }
 
-/// Ordering induced by a user-supplied comparison function. `p[a, b]` giving
-/// True puts `a` first and `p[b, a]` giving True puts `b` first; anything else
-/// (a symbolic, non-Boolean result — `c < a` say) leaves the pair
-/// incomparable, so a stable sort keeps them in their original order.
-pub fn comparator_cmp(p: &Expr, a: &Expr, b: &Expr) -> std::cmp::Ordering {
-  let is_true = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "True");
-  if matches!(apply_func_to_two_args(p, a, b), Ok(ref r) if is_true(r)) {
-    return std::cmp::Ordering::Less;
-  }
-  if matches!(apply_func_to_two_args(p, b, a), Ok(ref r) if is_true(r)) {
-    return std::cmp::Ordering::Greater;
-  }
-  std::cmp::Ordering::Equal
-}
-
 /// `SortBy[list, f, p]` — like [`sort_by_ast`], but the keys `f` produces are
 /// ordered by the comparison function `p` instead of canonically.
 pub fn sort_by_with_ordering_ast(
@@ -1130,10 +1188,17 @@ pub fn sort_by_with_ordering_ast(
       .iter()
       .map(|i| sort_key(func, key_of(i)))
       .collect::<Result<_, InterpreterError>>()?;
+    // (The elements are in canonical order to begin with.)
     let mut idx: Vec<usize> = (0..items.len()).collect();
     crate::functions::list_helpers_ast::stable_sort_by(&mut idx, |&a, &b| {
-      comparator_cmp(p, &keys[a], &keys[b])
+      crate::functions::list_helpers_ast::canonical_cmp(
+        key_of(&items[a]),
+        key_of(&items[b]),
+      )
     });
+    let idx = wl_ordering_sort(&idx, &mut |&a: &usize, &b: &usize| {
+      comparator_keeps_order(p, &keys[a], &keys[b])
+    })?;
     Ok(idx)
   };
   match list {
@@ -1201,12 +1266,8 @@ pub fn sort_by_ast(list: &Expr, func: &Expr) -> Result<Expr, InterpreterError> {
         .collect::<Result<_, InterpreterError>>()?;
 
       crate::functions::list_helpers_ast::stable_sort_by(&mut keyed, |a, b| {
-        let key_ord = canonical_cmp(&a.1, &b.1);
-        if key_ord == std::cmp::Ordering::Equal {
-          canonical_cmp(&(a.0).1, &(b.0).1)
-        } else {
-          key_ord
-        }
+        // (Values with equal keys keep their order.)
+        canonical_cmp(&a.1, &b.1)
       });
 
       Ok(Expr::Association(
@@ -1355,7 +1416,17 @@ pub fn position_extreme_ast(
     let n = match &args[1] {
       Expr::Integer(n) if *n >= 0 => Some(*n as usize),
       Expr::Identifier(s) if s == "Automatic" => None,
-      _ => return unevaluated(),
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!(
+            "{name}::intpma: Positive machine-sized integer or Automatic \
+             expected at position 2 in "
+          ),
+          &crate::helpers::unevaluated(name, args),
+          ".",
+        ));
+        return unevaluated();
+      }
     };
     return Ok(keep_extreme_groups(&groups, n, largest));
   }
@@ -1589,7 +1660,8 @@ fn limit_ordering(
 
 /// Sort with an explicit ordering function the way wolframscript does: a merge
 /// sort whose merge step takes from the left run unless `p[left, right]`
-/// evaluates to exactly `False`.
+/// evaluates to exactly `False`. Three elements are sorted by insertion, and
+/// two runs whose ends are in order already are joined without a merge.
 ///
 /// A definite `False` therefore *swaps* a pair the comparison cannot separate —
 /// `Sort[{1, 2}, #1 === #2 &]` is `{2, 1}` and `Sort[Range[5],
@@ -1604,15 +1676,45 @@ pub fn wl_ordering_sort<T: Clone>(
   if items.len() <= 1 {
     return Ok(items.to_vec());
   }
+  if items.len() == 3 {
+    let mut out: Vec<T> = Vec::with_capacity(3);
+    for item in items {
+      let mut at = out.len();
+      while at > 0 {
+        if take_left(&out[at - 1], item)? {
+          break;
+        }
+        at -= 1;
+      }
+      out.insert(at, item.clone());
+    }
+    return Ok(out);
+  }
   let mid = items.len() / 2;
   let left = wl_ordering_sort(&items[..mid], take_left)?;
   let right = wl_ordering_sort(&items[mid..], take_left)?;
   let mut out = Vec::with_capacity(items.len());
+  if items.len() > 2 && take_left(&left[left.len() - 1], &right[0])? {
+    out.extend(left);
+    out.extend(right);
+    return Ok(out);
+  }
   let (mut i, mut j) = (0usize, 0usize);
+  // That the last on the left comes after the first on the right is known by
+  // now, and is not asked again.
+  let known =
+    |i: usize, j: usize| items.len() > 2 && i + 1 == left.len() && j == 0;
   while i < left.len() && j < right.len() {
-    if take_left(&left[i], &right[j])? {
+    if !known(i, j) && take_left(&left[i], &right[j])? {
       out.push(left[i].clone());
       i += 1;
+      // Of two runs of three with the first one before the last of the right
+      // run only, the second one is compared to the middle one again: an
+      // inconsistent order may put it first now, and what is left is joined.
+      if items.len() == 6 && i == 1 && j == 2 && take_left(&left[1], &right[1])?
+      {
+        break;
+      }
     } else {
       out.push(right[j].clone());
       j += 1;
@@ -1726,6 +1828,7 @@ pub fn ordering_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       fc_args.as_slice()
     }
     _ => {
+      emit_nonatomic_normal_message("OrderingBy", args);
       return Ok(unevaluated("OrderingBy", args));
     }
   };
@@ -2047,6 +2150,12 @@ pub fn is_atomic_arg(e: &Expr) -> bool {
   ) || matches!(e, Expr::FunctionCall { name, args }
       if (name == "Rational" || name == "Complex") && args.len() == 2)
     || crate::functions::predicate_ast::is_complex_number(e)
+    || matches!(e, Expr::FunctionCall { name, .. }
+      if name == "Graph" || name == "Tree" || name == "BooleanFunction")
+      && crate::functions::predicate_ast::is_fully_atomic_object(e)
+    || matches!(e, Expr::FunctionCall { name, .. }
+      if name == "NumericArray" || name == "ByteArray")
+      && crate::functions::predicate_ast::is_atomic_object(e)
 }
 
 /// Emit `<F>::normal: Nonatomic expression expected at position 1 in <call>.`,
@@ -2155,6 +2264,45 @@ pub fn sort_ast(list: &Expr) -> Result<Expr, InterpreterError> {
     // `Blank[h]` has at most one part, and `Pattern[x, Blank[…]]` already
     // puts its symbol first: a pattern is its own sorted form.
     Expr::Pattern { .. } => Ok(list.clone()),
+    // The arguments of a part that could not be taken are put in order too.
+    Expr::Part { .. } => {
+      let Some(Expr::FunctionCall { ref args, .. }) = slot_as_call(list) else {
+        return Ok(call1("Sort", list.clone()));
+      };
+      let sorted = sort_ast(&Expr::List(args.clone()))?;
+      let Expr::List(ref sorted) = sorted else {
+        return Ok(call1("Sort", list.clone()));
+      };
+      let part =
+        sorted[1..]
+          .iter()
+          .fold(sorted[0].clone(), |e, index| Expr::Part {
+            expr: Box::new(e),
+            index: Box::new(index.clone()),
+          });
+      if crate::evaluator::expr_equal(&part, list) {
+        return Ok(part);
+      }
+      if !is_atomic_arg(&sorted[0]) {
+        return crate::evaluator::evaluate_expr_to_expr(&part);
+      }
+      if let Some(bad) = sorted[1..]
+        .iter()
+        .find(|i| !matches!(i, Expr::Integer(_) | Expr::List(_)))
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Part::pkspec1: The expression {} cannot be used as a part \
+           specification.",
+          &[bad],
+        ));
+        return Ok(part);
+      }
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Part::partd: Part specification {} is longer than depth of object.",
+        &[&part],
+      ));
+      Ok(part)
+    }
     other => {
       if is_atomic_arg(other) {
         emit_nonatomic_normal_message("Sort", std::slice::from_ref(other));
@@ -2569,7 +2717,47 @@ fn sum_terms_list(e: &Expr) -> Option<Vec<Expr>> {
   }
   let mut out = Vec::new();
   collect(e, false, &mut out);
+  // `1 - I` is one number, whatever it is written as.
+  let numbers = out.iter().filter(|t| is_written_number(t)).count();
+  if numbers > 1 {
+    let (numbers, others): (Vec<Expr>, Vec<Expr>) =
+      out.into_iter().partition(is_written_number);
+    let sum =
+      crate::evaluator::evaluate_expr_to_expr(&crate::helpers::plus(numbers))
+        .ok()?;
+    out = vec![sum];
+    out.extend(others);
+  }
   if out.len() >= 2 { Some(out) } else { None }
+}
+
+/// Whether `e` is a number: an integer, a fraction, a decimal or a complex
+/// number.
+fn is_written_number(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..)
+  ) || matches!(e, Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2)
+    || crate::functions::predicate_ast::is_complex_number(e)
+}
+
+/// The order of two sums that both have a number that is not real among
+/// their terms. `None` for other expressions.
+pub(crate) fn complex_sums_order(
+  a: &Expr,
+  b: &Expr,
+) -> Option<std::cmp::Ordering> {
+  let nonreal = |terms: &[Expr]| {
+    terms
+      .first()
+      .is_some_and(crate::functions::predicate_ast::is_complex_number)
+  };
+  if !mentions_imaginary_unit(a) || !mentions_imaginary_unit(b) {
+    return None;
+  }
+  let (a, b) = (sum_terms_list(a)?, sum_terms_list(b)?);
+  (nonreal(&a) && nonreal(&b)).then(|| cmp_sum_terms(&a, &b))
 }
 
 /// A symbol or a named constant (`Pi`, `E`; not `I`), which order alike

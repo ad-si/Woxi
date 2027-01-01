@@ -393,7 +393,7 @@ fn by_power_of_variable(f: &Expr) -> Option<Expr> {
     inverse.clone(),
     pow2(id_expr(Y), minus2(inverse, int(1))),
   ]);
-  let g = ev("PowerExpand", vec![eval(&g)]);
+  let g = ev("PowerExpand$Inner", vec![eval(&g)]);
   Some(eval(&substitute_variable(&g, K, &call1("Log", id_expr(Y)))))
 }
 
@@ -996,7 +996,10 @@ fn logarithm_over_half_line(f: &Expr, var: &str) -> Option<Expr> {
   let half = eval(&call1("Sqrt", id_expr(var)));
   if coefficients(&den, var).is_none() || coefficients(&num, var).is_none() {
     let square = pow2(id_expr(var), int(2));
-    let r = ev("PowerExpand", vec![substitute_variable(&r, var, &square)]);
+    let r = ev(
+      "PowerExpand$Inner",
+      vec![substitute_variable(&r, var, &square)],
+    );
     let r = together(times(vec![r, int(2), id_expr(var)]));
     if !mentions_head(&r, "Power") || crate::evaluator::expr_equal(&r, &half) {
       return None;

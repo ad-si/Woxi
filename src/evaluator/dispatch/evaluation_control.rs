@@ -199,6 +199,18 @@ pub fn dispatch_evaluation_control(
     "GammaDistribution" if args.len() == 2 => {
       return Some(Ok(unevaluated("GammaDistribution", args)));
     }
+    // Without means they are zero.
+    "MultinormalDistribution"
+      if let [covariance @ Expr::List(rows)] = args
+        && crate::functions::linear_algebra_ast::expr_to_matrix(covariance)
+          .is_some() =>
+    {
+      let means = vec![Expr::Integer(0); rows.len()];
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &[Expr::List(means.into()), covariance.clone()],
+      ));
+    }
     "MultinormalDistribution" if args.len() == 2 => {
       return Some(Ok(unevaluated("MultinormalDistribution", args)));
     }
@@ -397,6 +409,9 @@ pub fn dispatch_evaluation_control(
     "HypergeometricDistribution" if args.len() == 3 => {
       return Some(Ok(unevaluated("HypergeometricDistribution", args)));
     }
+    "FisherHypergeometricDistribution" if args.len() == 4 => {
+      return Some(Ok(unevaluated("FisherHypergeometricDistribution", args)));
+    }
     "BinormalDistribution" if (1..=3).contains(&args.len()) => {
       return Some(Ok(unevaluated("BinormalDistribution", args)));
     }
@@ -500,6 +515,52 @@ pub fn dispatch_evaluation_control(
     | "SARIMAProcess" => {
       return Some(Ok(unevaluated(name, args)));
     }
+    "RandomWalkProcess" if matches!(args.len(), 1 | 2) => {
+      return Some(Ok(unevaluated(name, args)));
+    }
+    // QueueingProcess[l, m] is a single server without a limit that starts
+    // empty.
+    "QueueingProcess" if (2..=5).contains(&args.len()) => {
+      let defaults = [Expr::Integer(1), id_expr("Infinity"), Expr::Integer(0)];
+      let mut full = args.to_vec();
+      full.extend(defaults[args.len() - 2..].iter().cloned());
+      return Some(Ok(call(name, full)));
+    }
+    "QueueProperties" | "MarkovProcessProperties" => {
+      use crate::functions::math_ast::process_slices;
+      let value = match args {
+        [process, Expr::String(property)] if name == "QueueProperties" => {
+          process_slices::queue_property(process, property)
+        }
+        [process, Expr::String(property)] => {
+          process_slices::markov_property(process, property)
+        }
+        _ => None,
+      };
+      return Some(Ok(value.unwrap_or_else(|| unevaluated(name, args))));
+    }
+    "PowerSpectralDensity" if args.len() == 2 => {
+      let value =
+        crate::functions::math_ast::process_slices::power_spectral_density(
+          &args[0], &args[1],
+        );
+      return Some(Ok(value.unwrap_or_else(|| unevaluated(name, args))));
+    }
+    "StateResponse" => {
+      let states = crate::functions::state_space::response(args, false);
+      return Some(Ok(states.unwrap_or_else(|| unevaluated(name, args))));
+    }
+    "ControllableModelQ"
+    | "ObservableModelQ"
+    | "ControllabilityGramian"
+    | "ObservabilityGramian"
+    | "SystemsModelOrder"
+    | "SystemsModelDimensions"
+      if args.len() == 1 =>
+    {
+      let value = crate::functions::state_space::property(name, &args[0]);
+      return Some(Ok(value.unwrap_or_else(|| unevaluated(name, args))));
+    }
     // RandomFunction[proc, {t0, t1, dt}] simulates one realization of the
     // process, returned as a TemporalData object. Only WienerProcess and
     // OrnsteinUhlenbeckProcess are simulated (see
@@ -519,6 +580,12 @@ pub fn dispatch_evaluation_control(
     // it echoes unevaluated and is consumed by ObservabilityMatrix /
     // ControllabilityMatrix.
     "StateSpaceModel" => {
+      if let [model] = args
+        && let Some(realized) =
+          crate::functions::state_space::realization(model)
+      {
+        return Some(Ok(realized));
+      }
       return Some(Ok(unevaluated("StateSpaceModel", args)));
     }
     // FailureDistribution[bexpr, {{x1, d1}, …}] normalizes the event
@@ -667,7 +734,12 @@ pub fn dispatch_evaluation_control(
       return Some(Ok(unevaluated("DirichletDistribution", args)));
     }
     // HalfSpace[n] normalizes to HalfSpace[n, 0] (wolframscript-verified).
-    "HalfSpace" if args.len() == 1 && matches!(&args[0], Expr::List(_)) => {
+    // (Without a direction there is nothing to normalize.)
+    "HalfSpace"
+      if args.len() == 1
+        && matches!(&args[0], Expr::List(n)
+          if !n.iter().all(|c| matches!(c, Expr::Integer(0)))) =>
+    {
       return Some(Ok(call(
         "HalfSpace",
         vec![args[0].clone(), Expr::Integer(0)],
@@ -920,35 +992,19 @@ pub fn dispatch_evaluation_control(
     }
     // DistributionParameterQ[dist] — test if a distribution's parameters are valid
     "DistributionParameterQ" if args.len() == 1 => {
-      if let Expr::FunctionCall {
-        name: dist_name,
-        args: dist_args,
-      } = &args[0]
-      {
-        let result = validate_distribution_params(dist_name, dist_args);
-        return Some(Ok(bool_expr(result)));
-      }
-      // Not a recognized distribution — return unevaluated
-      return Some(Ok(unevaluated("DistributionParameterQ", args)));
+      return Some(Ok(
+        match crate::functions::math_ast::distribution_parameters::distribution_parameter_q(&args[0]) {
+          Some(valid) => bool_expr(valid),
+          None => unevaluated("DistributionParameterQ", args),
+        },
+      ));
     }
     // DistributionParameterAssumptions[dist] — conditions on the parameters
     // under which `dist` is a valid distribution
     "DistributionParameterAssumptions" if args.len() == 1 => {
-      if let Expr::FunctionCall {
-        name: dist_name,
-        args: dist_args,
-      } = &args[0]
-        && let Some(conds) =
-          distribution_parameter_assumptions(dist_name, dist_args)
-      {
-        let result = if conds.len() == 1 {
-          conds.into_iter().next().unwrap()
-        } else {
-          call("And", conds)
-        };
-        return Some(crate::evaluator::evaluate_expr_to_expr(&result));
-      }
-      return Some(Ok(unevaluated("DistributionParameterAssumptions", args)));
+      return Some(
+        crate::functions::math_ast::distribution_parameters::distribution_parameter_assumptions(args),
+      );
     }
     // ByteArray[{b1, b2, ...}] — create a byte array from a list of unsigned bytes
     // ByteArray["base64string"] — create a byte array from base64
@@ -965,9 +1021,11 @@ pub fn dispatch_evaluation_control(
                 raw_bytes.push(*n as u8);
               }
               _ => {
-                crate::emit_message(
-                  "ByteArray::lend: The argument at position 1 in ByteArray[...] should be a vector of unsigned byte values or a Base64-encoded string.",
-                );
+                crate::emit_message(&crate::syntax::format_message_with_expr(
+                  "ByteArray::batd: Elements in ",
+                  &args[0],
+                  " are not unsigned byte values.",
+                ));
                 return Some(Ok(unevaluated("ByteArray", args)));
               }
             }
@@ -982,9 +1040,9 @@ pub fn dispatch_evaluation_control(
           if engine.decode(s).is_ok() {
             return Some(Ok(call1("ByteArray", Expr::String(s.clone()))));
           }
-          crate::emit_message(
-            "ByteArray::lend: The argument at position 1 in ByteArray[...] should be a vector of unsigned byte values or a Base64-encoded string.",
-          );
+          crate::emit_message(&format!(
+            "ByteArray::lend: The argument at position 1 in ByteArray[{s}] should be a vector of unsigned byte values or a Base64-encoded string."
+          ));
           return Some(Ok(unevaluated("ByteArray", args)));
         }
         _ => {
@@ -1014,7 +1072,12 @@ pub fn dispatch_evaluation_control(
     // and AtomQ already returns True for the head; OutputForm then renders
     // it as `NumericArray[<dim>, type]` to match wolframscript.
     "NumericArray" if args.len() == 1 || args.len() == 2 => {
-      let payload = &args[0];
+      if args.len() == 1
+        && matches!(&args[0], Expr::List(items) if items.is_empty())
+      {
+        return Some(Ok(args[0].clone()));
+      }
+      let mut payload = args[0].clone();
       let dtype: Option<String> = if args.len() == 2 {
         if let Expr::String(s) = &args[1] {
           if !NUMERIC_ARRAY_TYPES.contains(&s.as_str()) {
@@ -1030,7 +1093,10 @@ pub fn dispatch_evaluation_control(
           None
         }
       } else {
-        detect_numeric_array_dtype(payload)
+        detect_numeric_array_dtype(&payload).map(|(kind, data)| {
+          payload = data;
+          kind
+        })
       };
       match dtype {
         Some(t) => {
@@ -1073,7 +1139,19 @@ pub fn dispatch_evaluation_control(
         .unwrap_or_else(|_| args[1].clone());
       let bounds = crate::evaluator::evaluate_expr_to_expr(&args[0])
         .unwrap_or_else(|_| args[0].clone());
-      return Some(Ok(call("CensoredDistribution", vec![bounds, dist])));
+      return Some(
+        crate::functions::math_ast::clipped_distribution(name, &bounds, &dist)
+          .unwrap_or_else(|| {
+            Ok(call("CensoredDistribution", vec![bounds, dist]))
+          }),
+      );
+    }
+    "TruncatedDistribution" if args.len() == 2 => {
+      if let Some(result) = crate::functions::math_ast::clipped_distribution(
+        name, &args[0], &args[1],
+      ) {
+        return Some(result);
+      }
     }
     // Names["pattern", opts] with IgnoreCase -> True | False and
     // ResolveContextAliases -> True | False.
@@ -1176,17 +1254,46 @@ pub fn dispatch_evaluation_control(
           pattern,
           replacement,
         } = &args[1]
-        && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Method")
-        && let Expr::String(method) = replacement.as_ref()
-        && matches!(
-          method.as_str(),
-          "TrialEvaluation" | "SymbolDefinitionsPresent"
-        ) =>
+        && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Method") =>
     {
-      if method == "SymbolDefinitionsPresent" {
-        return dispatch_evaluation_control("ValueQ", &args[..1]);
+      let method = match replacement.as_ref() {
+        Expr::Identifier(s) if s == "Automatic" => "SymbolDefinitionsPresent",
+        Expr::String(s) => s.as_str(),
+        _ => "",
+      };
+      match method {
+        "SymbolDefinitionsPresent" => {
+          return dispatch_evaluation_control("ValueQ", &args[..1]);
+        }
+        "TrialEvaluation" | "Legacy" => {}
+        // (Only a symbol has a value of its own.)
+        "OwnValuesPresent" => {
+          return match &args[0] {
+            Expr::Identifier(_) => {
+              dispatch_evaluation_control("ValueQ", &args[..1])
+            }
+            _ => Some(Ok(bool_expr(false))),
+          };
+        }
+        "TrialReplacement"
+          if !matches!(
+            args[0],
+            Expr::Integer(_) | Expr::Real(_) | Expr::String(_)
+          ) =>
+        {
+          return Some(Ok(bool_expr(false)));
+        }
+        _ => {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "ValueQ::bdmtd: The value of the option {} is not Automatic, \
+             \"SymbolDefinitionsPresent\", \"OwnValuesPresent\", \
+             \"TrialEvaluation\", \"TrialReplacement\" or \"Legacy\".",
+            &[&args[1]],
+          ));
+          return Some(Ok(unevaluated("ValueQ", args)));
+        }
       }
-      let evaluated = match evaluate_expr_to_expr(&args[0]) {
+      let evaluated = match crate::quietly(|| evaluate_expr_to_expr(&args[0])) {
         Ok(v) => v,
         Err(e) => return Some(Err(e)),
       };
@@ -1194,30 +1301,20 @@ pub fn dispatch_evaluation_control(
         !crate::evaluator::pattern_matching::expr_equal(&args[0], &evaluated),
       )));
     }
+    "ValueQ"
+      if args.len() == 2
+        && let Expr::Rule { pattern, .. } = &args[1]
+        && let Expr::Identifier(option) = pattern.as_ref() =>
+    {
+      crate::emit_message(&format!(
+        "OptionValue::nodef: Unknown option {option} for ValueQ."
+      ));
+      return dispatch_evaluation_control("ValueQ", &args[..1]);
+    }
     "ValueQ" if args.len() == 1 => {
-      // ValueQ[head[args...]] is True iff `head` has any OwnValues or
-      // DownValues (matching wolframscript). For a bare symbol the same
-      // rule applies. Note: this does NOT require the specific
-      // call-site to match an existing rule — any definition on the head
-      // is enough.
-      let head_name: Option<&str> = match &args[0] {
-        Expr::Identifier(sym) | Expr::Constant(sym) => Some(sym.as_str()),
-        Expr::FunctionCall { name, .. } => Some(name.as_str()),
-        _ => None,
-      };
-      if let Some(sym) = head_name {
-        if sym == "I" || super::predicate_functions::has_system_own_value(sym) {
-          return Some(Ok(bool_expr(true)));
-        }
-        let has_value = ENV.with(|e| e.borrow().contains_key(sym));
-        let has_func = crate::FUNC_DEFS.with(|m| m.borrow().contains_key(sym));
-        // Memoized literal definitions (e.g. `Foo[5] = "five"`) live in
-        // MEMO_VALUES, not FUNC_DEFS, but still count as a DownValue.
-        let has_memo =
-          crate::MEMO_VALUES.with(|m| m.borrow().contains_key(sym));
-        return Some(Ok(bool_expr(has_value || has_func || has_memo)));
-      }
-      return Some(Ok(bool_expr(false)));
+      return Some(Ok(bool_expr(
+        has_definition(&args[0]) || parts_have_definition(&args[0]),
+      )));
     }
     "Piecewise" if !args.is_empty() && args.len() <= 2 => {
       return Some(crate::functions::control_flow_ast::piecewise_ast(args));
@@ -1238,25 +1335,16 @@ pub fn dispatch_evaluation_control(
         return Some(evaluate_expr_to_expr(&args[3]));
       }
     }
-    // Trace[expr] — minimal implementation: return
-    // {HoldForm[original], HoldForm[evaluated]} when the two differ,
-    // or {} when evaluation is idempotent, matching wolframscript.
-    "Trace" if args.len() == 1 => {
-      let original = args[0].clone();
-      let evaluated = match crate::evaluator::evaluate_expr_to_expr(&original) {
-        Ok(v) => v,
-        Err(e) => return Some(Err(e)),
-      };
-      // Compare via printed form since Expr doesn't implement PartialEq.
-      let orig_str = expr_to_string(&original);
-      let eval_str = expr_to_string(&evaluated);
-      if orig_str == eval_str {
-        return Some(Ok(Expr::List(vec![].into())));
-      }
-      let wrap = |e: Expr| call1("HoldForm", e);
-      return Some(Ok(Expr::List(
-        vec![wrap(original), wrap(evaluated)].into(),
-      )));
+    // `Trace[expr]` and `Trace[expr, form]`; options are not supported.
+    "Trace"
+      if args.len() == 1
+        || (args.len() == 2
+          && !matches!(
+            args[1],
+            Expr::Rule { .. } | Expr::RuleDelayed { .. }
+          )) =>
+    {
+      return Some(super::trace::trace_ast(args));
     }
     // Stack[] - return the current evaluation stack as a list of strings.
     // Exclude the outermost entry (which is the 'Stack' call itself) so that
@@ -1297,8 +1385,10 @@ fn release_hold_rec(e: &Expr) -> Expr {
       }
     }
     Expr::FunctionCall { name, args }
-      if matches!(name.as_str(), "HoldForm" | "HoldPattern")
-        && args.len() == 1 =>
+      if matches!(
+        name.as_str(),
+        "HoldForm" | "HoldCompleteForm" | "HoldPattern"
+      ) && args.len() == 1 =>
     {
       args[0].clone()
     }
@@ -1345,70 +1435,95 @@ fn release_hold_rec(e: &Expr) -> Expr {
   }
 }
 
-/// Pick the smallest NumericArray dtype that fits every element in the
-/// (possibly nested) list `e`. Currently recognizes only
-/// `UnsignedInteger8` — the type wolframscript uses by default for
-/// integer matrices in the 0..=255 range. Returns None when the payload
-/// isn't a list of suitable values.
-fn detect_numeric_array_dtype(e: &Expr) -> Option<String> {
-  fn walk(e: &Expr, all_uint8: &mut bool) -> bool {
+/// The type that holds all numbers of the (nested) list `e`, and the list
+/// with its numbers as that type has them: the smallest one for integers,
+/// machine numbers as soon as one of them is.
+fn detect_numeric_array_dtype(e: &Expr) -> Option<(String, Expr)> {
+  use crate::functions::math_ast::{
+    build_complex_float_expr_keep_real, expr_to_rational, machine_complex_parts,
+  };
+  fn entries<'a>(e: &'a Expr, all: &mut Vec<&'a Expr>) {
     match e {
-      Expr::List(items) => items.iter().all(|i| walk(i, all_uint8)),
-      Expr::Integer(n) => {
-        if !(0..=255).contains(n) {
-          *all_uint8 = false;
-        }
-        true
-      }
-      _ => false,
+      Expr::List(items) => items.iter().for_each(|i| entries(i, all)),
+      one => all.push(one),
     }
   }
-  let mut all_uint8 = true;
-  if !walk(e, &mut all_uint8) {
+  fn convert(e: &Expr, to: &dyn Fn(&Expr) -> Expr) -> Expr {
+    match e {
+      Expr::List(items) => Expr::List(
+        items
+          .iter()
+          .map(|i| convert(i, to))
+          .collect::<Vec<_>>()
+          .into(),
+      ),
+      one => to(one),
+    }
+  }
+  let mut all = Vec::new();
+  entries(e, &mut all);
+  if all.is_empty() || !matches!(e, Expr::List(_)) {
     return None;
   }
-  if all_uint8 {
-    Some("UnsignedInteger8".to_string())
-  } else {
-    None
+  let integers: Option<Vec<i128>> = all
+    .iter()
+    .map(|n| match n {
+      Expr::Integer(n) => Some(*n),
+      _ => None,
+    })
+    .collect();
+  if let Some(integers) = integers {
+    let (low, high) = (*integers.iter().min()?, *integers.iter().max()?);
+    let (prefix, bits) = if low >= 0 {
+      (
+        "UnsignedInteger",
+        [8, 16, 32, 64].into_iter().find(|b| high < 1i128 << b),
+      )
+    } else {
+      (
+        "Integer",
+        [8, 16, 32, 64]
+          .into_iter()
+          .find(|b| low >= -(1i128 << (b - 1)) && high < 1i128 << (b - 1)),
+      )
+    };
+    return Some((format!("{prefix}{}", bits?), e.clone()));
   }
-}
-
-/// Helper to check if a numeric expression is positive.
-fn is_positive(expr: &Expr) -> bool {
-  match expr {
-    Expr::Integer(n) => *n > 0,
-    Expr::Real(f) => *f > 0.0,
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
-    {
-      if let (Expr::Integer(n), Expr::Integer(d)) = (&args[0], &args[1]) {
-        (*n > 0 && *d > 0) || (*n < 0 && *d < 0)
-      } else {
-        false
-      }
+  if !all.iter().any(|n| crate::syntax::contains_inexact(n)) {
+    return None;
+  }
+  let parts = |n: &Expr| -> Option<(f64, f64)> {
+    match n {
+      Expr::Real(x) => Some((*x, 0.0)),
+      _ => expr_to_rational(n)
+        .map(|(p, q)| (p as f64 / q as f64, 0.0))
+        .or_else(|| machine_complex_parts(n))
+        .or_else(|| {
+          crate::functions::math_ast::try_extract_complex_float(n)
+            .filter(|_| {
+              !crate::syntax::any_child(n, &mut |c: &Expr| {
+                matches!(c, Expr::Constant(_))
+              })
+            })
+            .filter(|(_, im)| *im != 0.0)
+        }),
     }
-    _ => false,
-  }
-}
-
-/// Helper to check if a numeric expression is a probability (in [0, 1]).
-fn is_probability(expr: &Expr) -> bool {
-  match expr {
-    Expr::Integer(n) => *n == 0 || *n == 1,
-    Expr::Real(f) => (0.0..=1.0).contains(f),
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
-    {
-      if let (Expr::Integer(n), Expr::Integer(d)) = (&args[0], &args[1]) {
-        let val = *n as f64 / *d as f64;
-        (0.0..=1.0).contains(&val)
-      } else {
-        false
-      }
-    }
-    _ => false,
-  }
+  };
+  let values: Vec<(f64, f64)> =
+    all.iter().map(|n| parts(n)).collect::<Option<_>>()?;
+  let complex = all
+    .iter()
+    .zip(&values)
+    .any(|(n, (_, im))| *im != 0.0 || machine_complex_parts(n).is_some());
+  let machine = |n: &Expr| match parts(n) {
+    Some((re, im)) if complex => build_complex_float_expr_keep_real(re, im),
+    Some((re, _)) => Expr::Real(re),
+    None => n.clone(),
+  };
+  Some((
+    if complex { "ComplexReal64" } else { "Real64" }.to_string(),
+    convert(e, &machine),
+  ))
 }
 
 /// Helper to check if a numeric expression is a positive integer.
@@ -1470,224 +1585,6 @@ fn common_unit_magnitudes(args: &[Expr]) -> Option<(Vec<Expr>, Expr)> {
     magnitudes.push(q[0].clone());
   }
   Some((magnitudes, unit?.clone()))
-}
-
-fn is_positive_integer(expr: &Expr) -> bool {
-  matches!(expr, Expr::Integer(n) if *n > 0)
-}
-
-/// Validate distribution parameters. Returns true if valid.
-/// Parameter constraints of the common continuous distributions: `true`
-/// means the parameter must be a positive real, `false` any real.
-fn distribution_parameter_kinds(
-  name: &str,
-  n: usize,
-) -> Option<&'static [bool]> {
-  Some(match (name, n) {
-    ("NormalDistribution" | "LogNormalDistribution", 2) => &[false, true],
-    (
-      "CauchyDistribution" | "LaplaceDistribution" | "LogisticDistribution",
-      2,
-    ) => &[false, true],
-    ("GumbelDistribution" | "LevyDistribution", 2) => &[false, true],
-    ("StudentTDistribution", 3) => &[false, true, true],
-    (
-      "GammaDistribution"
-      | "InverseGammaDistribution"
-      | "WeibullDistribution"
-      | "BetaDistribution"
-      | "ParetoDistribution"
-      | "FrechetDistribution"
-      | "NakagamiDistribution",
-      2,
-    ) => &[true, true],
-    (
-      "ExponentialDistribution"
-      | "PoissonDistribution"
-      | "ChiSquareDistribution"
-      | "RayleighDistribution"
-      | "HalfNormalDistribution"
-      | "ChiDistribution"
-      | "StudentTDistribution",
-      1,
-    ) => &[true],
-    _ => return None,
-  })
-}
-
-/// `DistributionParameterAssumptions` conditions, one per parameter.
-fn distribution_parameter_assumptions(
-  name: &str,
-  args: &[Expr],
-) -> Option<Vec<Expr>> {
-  let kinds = distribution_parameter_kinds(name, args.len())?;
-  Some(
-    kinds
-      .iter()
-      .zip(args)
-      .map(|(positive, p)| {
-        if *positive {
-          call("Greater", vec![p.clone(), Expr::Integer(0)])
-        } else {
-          call("Element", vec![p.clone(), id_expr("Reals")])
-        }
-      })
-      .collect(),
-  )
-}
-
-fn validate_distribution_params(name: &str, args: &[Expr]) -> bool {
-  match name {
-    "NormalDistribution" => {
-      // NormalDistribution[mu, sigma] — sigma must be positive
-      if args.len() == 2 {
-        is_positive(&args[1])
-      } else {
-        args.is_empty() // NormalDistribution[] uses defaults
-      }
-    }
-    "ExponentialDistribution" => {
-      // ExponentialDistribution[lambda] — lambda must be positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "PoissonDistribution" => {
-      // PoissonDistribution[mu] — mu must be positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "BernoulliDistribution" => {
-      // BernoulliDistribution[p] — p must be in [0, 1]
-      args.len() == 1 && is_probability(&args[0])
-    }
-    "BinomialDistribution" => {
-      // BinomialDistribution[n, p] — n positive integer, p in [0, 1]
-      args.len() == 2
-        && is_positive_integer(&args[0])
-        && is_probability(&args[1])
-    }
-    "UniformDistribution" => {
-      // UniformDistribution[{a, b}] — a < b
-      if args.is_empty() {
-        return true;
-      }
-      let [Expr::List(bounds)] = args else {
-        return false;
-      };
-      // Check a < b
-      match &bounds[..] {
-        [Expr::Integer(a), Expr::Integer(b)] => a < b,
-        [Expr::Real(a), Expr::Real(b)] => a < b,
-        [Expr::Integer(a), Expr::Real(b)] => (*a as f64) < *b,
-        [Expr::Real(a), Expr::Integer(b)] => *a < (*b as f64),
-        _ => false,
-      }
-    }
-    "GeometricDistribution" => {
-      // GeometricDistribution[p] — p in (0, 1]
-      args.len() == 1 && is_probability(&args[0]) && is_positive(&args[0])
-    }
-    "BenfordDistribution" => {
-      // BenfordDistribution[b] — integer base b >= 2
-      args.len() == 1 && matches!(&args[0], Expr::Integer(b) if *b >= 2)
-    }
-    "BenktanderWeibullDistribution" => {
-      // BenktanderWeibullDistribution[a, b] — a > 0 and 0 < b <= 1
-      args.len() == 2
-        && is_positive(&args[0])
-        && is_positive(&args[1])
-        && is_probability(&args[1])
-    }
-    "SinghMaddalaDistribution" => {
-      // SinghMaddalaDistribution[q, a, b] — all parameters positive
-      args.len() == 3 && args.iter().all(is_positive)
-    }
-    "LogSeriesDistribution" => {
-      // LogSeriesDistribution[theta] — theta in (0, 1)
-      args.len() == 1 && is_probability(&args[0]) && is_positive(&args[0])
-    }
-    "NakagamiDistribution" => {
-      // NakagamiDistribution[m, w] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "LogLogisticDistribution" => {
-      // LogLogisticDistribution[g, s] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "GammaDistribution" => {
-      // GammaDistribution[alpha, beta] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "BetaDistribution" => {
-      // BetaDistribution[alpha, beta] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "ChiSquareDistribution" => {
-      // ChiSquareDistribution[k] — k positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "StudentTDistribution" => {
-      // StudentTDistribution[nu] — nu positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "WeibullDistribution" => {
-      // WeibullDistribution[alpha, beta] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "CauchyDistribution" => {
-      // CauchyDistribution[a, b] — b positive
-      args.len() == 2 && is_positive(&args[1])
-    }
-    "LogNormalDistribution" => {
-      // LogNormalDistribution[mu, sigma] — sigma positive
-      args.len() == 2 && is_positive(&args[1])
-    }
-    "NegativeBinomialDistribution" => {
-      // NegativeBinomialDistribution[n, p] — n positive, p in (0, 1]
-      args.len() == 2
-        && is_positive(&args[0])
-        && is_probability(&args[1])
-        && is_positive(&args[1])
-    }
-    "HalfNormalDistribution" => {
-      // HalfNormalDistribution[theta] — theta positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "ChiDistribution" => {
-      // ChiDistribution[k] — k positive
-      args.len() == 1 && is_positive(&args[0])
-    }
-    "FRatioDistribution" => {
-      // FRatioDistribution[n, m] — both positive
-      args.len() == 2 && is_positive(&args[0]) && is_positive(&args[1])
-    }
-    "LaplaceDistribution" => {
-      // LaplaceDistribution[mu, beta] — beta positive
-      if args.is_empty() {
-        true
-      } else {
-        args.len() == 2 && is_positive(&args[1])
-      }
-    }
-    // Recognize as a distribution but with symbolic params — assume valid
-    _ => {
-      // Check if it's a known distribution name
-      let known = [
-        "DiscreteUniformDistribution",
-        "MultinormalDistribution",
-        "DirichletDistribution",
-        "InverseGaussianDistribution",
-        "RayleighDistribution",
-        "MaxwellDistribution",
-        "GumbelDistribution",
-        "StableDistribution",
-        "TruncatedDistribution",
-        "CensoredDistribution",
-        "MixtureDistribution",
-        "ParameterMixtureDistribution",
-        "TransformedDistribution",
-      ];
-      known.contains(&name) || name.ends_with("Distribution")
-    }
-  }
 }
 
 /// The payload of `NumericArray[data, ty, "Clip…"]`: every number clipped
@@ -1800,3 +1697,84 @@ pub(crate) const NUMERIC_ARRAY_TYPES: &[&str] = &[
   "ComplexReal64",
   "Real16",
 ];
+
+/// Heads of `System`` that no code of the kernel acts on, options and
+/// typesetting symbols among them.
+static INERT_HEADS: std::sync::LazyLock<
+  std::collections::HashSet<&'static str>,
+> = std::sync::LazyLock::new(|| {
+  include_str!("inert_heads.txt").split_whitespace().collect()
+});
+
+pub(crate) fn is_inert_head(name: &str) -> bool {
+  INERT_HEADS.contains(name)
+}
+
+/// Whether a symbol or call within `expr` has a definition: `Foo[2*3]` holds
+/// a product, and `Foo[x]` with a value for `x`.
+fn parts_have_definition(expr: &Expr) -> bool {
+  let literal = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+        | Expr::String(_)
+        | Expr::Pattern { .. }
+    )
+  };
+  crate::syntax::any_child(expr, |part| {
+    !literal(part) && (has_definition(part) || parts_have_definition(part))
+  })
+}
+
+/// What `ValueQ` tells: whether a symbol has a value, or the head of a call
+/// has definitions, whether or not one of them fits the call. A built-in
+/// function counts as having some, an inert head (`List`, `Hold`) does not.
+fn has_definition(expr: &Expr) -> bool {
+  let defined = |sym: &str| {
+    ENV.with(|e| e.borrow().contains_key(sym))
+      || crate::FUNC_DEFS.with(|m| m.borrow().contains_key(sym))
+      // Literal definitions (`Foo[5] = "five"`) are kept apart.
+      || crate::MEMO_VALUES.with(|m| m.borrow().contains_key(sym))
+  };
+  match expr {
+    Expr::Identifier(sym) | Expr::Constant(sym) => {
+      sym == "I"
+        || super::predicate_functions::has_system_own_value(sym)
+        || crate::evaluator::listable::is_system_variable_name(sym)
+        || defined(sym)
+        // `Red`, `Thick`, …
+        || crate::evaluator::functions::is_builtin_symbol(sym)
+          && evaluate_expr_to_expr(expr).is_ok_and(|value| {
+            !crate::evaluator::pattern_matching::expr_equal(expr, &value)
+          })
+    }
+    Expr::CurriedCall { func, .. } => {
+      let mut head = func.as_ref();
+      while let Expr::CurriedCall { func, .. } = head {
+        head = func;
+      }
+      match head {
+        Expr::Identifier(sym) | Expr::FunctionCall { name: sym, .. } => {
+          defined(sym)
+            || crate::evaluator::assignment::SUB_VALUES
+              .with(|m| m.borrow().contains_key(sym))
+        }
+        _ => false,
+      }
+    }
+    _ => {
+      let head = match expr {
+        Expr::FunctionCall { name, .. } => name.clone(),
+        _ => crate::evaluator::pattern_matching::get_expr_head(expr),
+      };
+      defined(&head)
+        || crate::evaluator::assignment::SUB_VALUES
+          .with(|m| m.borrow().contains_key(&head))
+        || crate::evaluator::functions::is_builtin_symbol(&head)
+          && !INERT_HEADS.contains(head.as_str())
+    }
+  }
+}

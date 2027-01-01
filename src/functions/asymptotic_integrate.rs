@@ -301,7 +301,7 @@ impl Integral<'_> {
         c,
         weight,
         call1("Gamma", gamma),
-        eval("PowerExpand", &[evaluated(&scaled)?])?,
+        eval("PowerExpand$Inner", &[evaluated(&scaled)?])?,
       ]))?);
     }
     if parts.len() == 1 {

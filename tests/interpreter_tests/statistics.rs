@@ -1118,6 +1118,31 @@ mod rescale {
     assert_eq!(interpret("Rescale[{1, 2, 3}]").unwrap(), "{0, 1/2, 1}");
   }
 
+  // A value sitting on an empty range maps to the lower end of the target.
+  #[test]
+  fn rescale_value_on_an_empty_range() {
+    assert_eq!(
+      interpret(
+        "{Rescale[7, {7, 7}], Rescale[1/3, {1/3, 1/3}], \
+         Rescale[7, {7, 7}, {4, 9}], Rescale[{7, 7}, {7, 7}]}"
+      )
+      .unwrap(),
+      "{0, 0, 4, {0, 0}}"
+    );
+    assert_eq!(interpret("Rescale[2.5, {2.5, 2.5}]").unwrap(), "0.");
+  }
+
+  // Only the size of the range relative to its bounds makes it empty.
+  #[test]
+  fn rescale_over_a_tiny_range() {
+    assert_eq!(interpret("Rescale[1/10^20, {0, 4/10^20}]").unwrap(), "1/4");
+    assert_eq!(interpret("Rescale[1.*^-20, {0, 4.*^-20}]").unwrap(), "0.25");
+    assert_eq!(
+      interpret("Rescale[10^20 + 1, {10^20, 10^20 + 2}]").unwrap(),
+      "1/2"
+    );
+  }
+
   // Degenerate (zero-range) inexact data maps to the machine real 0.,
   // while exact data maps to the Integer 0.
   #[test]
@@ -3007,14 +3032,10 @@ mod covariance {
   }
 
   #[test]
-  fn covariance_symbolic_matrix_unevaluated() {
-    // The symbolic covariance *matrix* is still left unevaluated: its
-    // lower-triangle entries multiply a plain difference by a Conjugate
-    // difference, and Woxi's Times ordering of those factors diverges from
-    // wolframscript's.
+  fn covariance_symbolic_matrix() {
     assert_eq!(
       interpret("Covariance[{{a, b}, {c, d}}]").unwrap(),
-      "Covariance[{{a, b}, {c, d}}]"
+      "{{((a - c)*(Conjugate[a] - Conjugate[c]))/2, ((a - c)*(Conjugate[b] - Conjugate[d]))/2}, {((b - d)*(Conjugate[a] - Conjugate[c]))/2, ((b - d)*(Conjugate[b] - Conjugate[d]))/2}}"
     );
   }
 
@@ -7797,7 +7818,7 @@ mod johnson_distribution {
         r#"Variance[JohnsonDistribution["SU", gamma, delta, mu, sigma]]"#
       )
       .unwrap(),
-      "((-1 + E^delta^(-2))*sigma^2*(1 + E^delta^(-2)*Cosh[(2*gamma)/delta]))/2"
+      "((-1 + E^delta^(-2))*(E^delta^(-2) + 2*E^((2*gamma)/delta) + E^((1 + 4*delta*gamma)/delta^2))*sigma^2)/(4*E^((2*gamma)/delta))"
     );
   }
 
@@ -7805,7 +7826,7 @@ mod johnson_distribution {
   fn variance_su_numeric() {
     assert_eq!(
       interpret(r#"Variance[JohnsonDistribution["SU", 1, 2, 3, 4]]"#).unwrap(),
-      "8*(-1 + E^(1/4))*(1 + E^(1/4)*Cosh[1])"
+      "(4*(-1 + E^(1/4))*(E^(1/4) + 2*E + E^(9/4)))/E"
     );
   }
 
@@ -9417,12 +9438,10 @@ mod log_likelihood {
   }
 
   #[test]
-  fn symbolic_data_stays_unevaluated() {
-    // wolframscript wraps symbolic observations in domain Piecewise
-    // conditions; Woxi leaves them unevaluated
+  fn symbolic_data_has_to_lie_in_the_support() {
     assert_eq!(
       interpret("LogLikelihood[ExponentialDistribution[a], {x1, x2}]").unwrap(),
-      "LogLikelihood[ExponentialDistribution[a], {x1, x2}]"
+      "Piecewise[{{-(a*(x1 + x2)) + 2*Log[a], x1 >= 0 && x2 >= 0}}, -Infinity]"
     );
   }
 
@@ -11169,11 +11188,10 @@ mod standby_distribution {
       interpret("CDF[HypoexponentialDistribution[{2, 3}], x]").unwrap(),
       "Piecewise[{{1 + 2/E^(3*x) - 3/E^(2*x), x > 0}}, 0]"
     );
-    // Repeated rates need Erlang-style terms (wolframscript gives
-    // 4 x E^(-2 x) for {2, 2}) — unevaluated here.
+    // Repeated rates give Erlang-style terms.
     assert_eq!(
       interpret("PDF[HypoexponentialDistribution[{2, 2}], x]").unwrap(),
-      "PDF[HypoexponentialDistribution[{2, 2}], x]"
+      "Piecewise[{{(4*x)/E^(2*x), x > 0}}, 0]"
     );
   }
 }

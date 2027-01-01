@@ -648,6 +648,40 @@ mod table_with_step {
 mod union_sorting {
   use super::*;
 
+  #[test]
+  fn union_merges_machine_reals_one_ulp_apart() {
+    // Like SameQ, Union counts machine reals one ulp apart as one element;
+    // each is compared with the last one kept, so three neighboring floats
+    // leave the first and the third.
+    assert_eq!(
+      interpret("Union[{1.0000000000000002, 1., 2.}]").unwrap(),
+      "{1., 2.}"
+    );
+    assert_eq!(
+      interpret("Union[{1.0000000000000004, 1.0000000000000002, 1.}]").unwrap(),
+      "{1., 1.0000000000000004}"
+    );
+    assert_eq!(
+      interpret("Union[{{1., x}}, {{1.0000000000000002, x}}]").unwrap(),
+      "{{1., x}}"
+    );
+  }
+
+  #[test]
+  fn union_of_norms_keys_every_norm() {
+    // Norms of vectors with one squared length differ in the last bits;
+    // definitions made over their Union still answer for each of them.
+    assert_eq!(
+      interpret(
+        "m = Flatten[Table[Norm[{u, v}], {u, -100., 100.}, {v, -100., 100.}]]; \
+         Scan[(g[#] = 1) &, Union[m]]; \
+         Count[g /@ m, 1] == Length[m]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   /// Sums of nested radicals that the canonical order does not yet rank
   /// transitively used to abort Union and Sort with a "comparison function
   /// does not correctly implement a total order" panic.
@@ -3248,7 +3282,7 @@ mod map_at {
          {{2, 1}, {1}, {1, 2}, {2, 1}}]; r"
       )
       .unwrap(),
-      "{c, b, c, {a, b}}"
+      "{b, {a, b}, c, c}"
     );
   }
 
@@ -7433,6 +7467,58 @@ mod legacy_random {
   #[test]
   fn complex_head() {
     assert_eq!(interpret("Head[Random[Complex]]").unwrap(), "Complex");
+  }
+
+  #[test]
+  fn distribution_is_a_variate() {
+    // Random[dist] is the legacy form of RandomVariate[dist].
+    assert_eq!(
+      interpret("Head[Random[NormalDistribution[2, 1/2]]]").unwrap(),
+      "Real"
+    );
+    assert_eq!(
+      interpret("IntegerQ[Random[PoissonDistribution[3]]]").unwrap(),
+      "True"
+    );
+    let s = interpret("Random[UniformDistribution[{5, 6}]]").unwrap();
+    let v: f64 = s.parse().unwrap();
+    assert!((5.0..6.0).contains(&v));
+  }
+
+  #[test]
+  fn distribution_matches_random_variate() {
+    assert_eq!(
+      interpret(
+        "SeedRandom[7]; a = Random[ExponentialDistribution[2]]; \
+         SeedRandom[7]; a == RandomVariate[ExponentialDistribution[2]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn distribution_with_symbolic_parameter_stays() {
+    assert_eq!(
+      interpret("Random[NormalDistribution[a, 1]]").unwrap(),
+      "Random[NormalDistribution[a, 1]]"
+    );
+  }
+
+  #[test]
+  fn distribution_variates_feed_voronoi_diagram() {
+    // Points drawn with Random[dist] are numeric, so the legacy
+    // ComputationalGeometry functions accept them.
+    assert_eq!(
+      interpret(
+        "Get[\"ComputationalGeometry`\"]; SeedRandom[3]; \
+         pts = Table[{Random[NormalDistribution[0, 1]], \
+         Random[NormalDistribution[1, 1/2]]}, {8}]; \
+         Length[Last[ComputationalGeometry`VoronoiDiagram[pts]]]"
+      )
+      .unwrap(),
+      "8"
+    );
   }
 }
 
@@ -14339,12 +14425,12 @@ mod array_filter {
     );
   }
 
-  // A list-valued radius is left unevaluated.
+  // A list gives the radius of each dimension.
   #[test]
-  fn list_radius_unevaluated() {
+  fn list_radius() {
     assert_eq!(
       interpret("ArrayFilter[Mean, {1, 2, 3, 4}, {1}]").unwrap(),
-      "ArrayFilter[Mean, {1, 2, 3, 4}, {1}]"
+      "{4/3, 2, 3, 11/3}"
     );
   }
 }
@@ -15000,6 +15086,24 @@ mod nearest {
   #[test]
   fn basic_tie() {
     assert_eq!(interpret("Nearest[{1, 3, 5, 7, 9}, 4]").unwrap(), "{3, 5}");
+  }
+
+  // Exact irrational coordinates are measured by their value, and exact
+  // ties among them all count.
+  #[test]
+  fn exact_irrational_points() {
+    assert_eq!(
+      interpret("Nearest[CirclePoints[4], {0, 5}]").unwrap(),
+      "{{1/Sqrt[2], 1/Sqrt[2]}, {-(1/Sqrt[2]), 1/Sqrt[2]}}"
+    );
+    assert_eq!(
+      interpret("Nearest[{{Sqrt[2], 0}, {3, 0}}, {0, 0}]").unwrap(),
+      "{{Sqrt[2], 0}}"
+    );
+    assert_eq!(
+      interpret("Nearest[{{Pi, E}, {3, 0}}, {3, 3}]").unwrap(),
+      "{{Pi, E}}"
+    );
   }
 
   // Only exact ties count: machine distances a bit apart pick the closer.
@@ -21019,6 +21123,43 @@ mod replace_part_rules_and_patterns {
   use super::*;
 
   #[test]
+  fn many_literal_positions_stay_fast() {
+    // Every element used to be compared with every rule: replacing
+    // 40000 entries of a 400 x 400 matrix took minutes.
+    assert_eq!(
+      interpret(
+        "pos = Tuples[Range[200], 2]; \
+         m = ReplacePart[ConstantArray[0, {400, 400}], Thread[pos -> 1]]; \
+         {Total[m, 2], m[[200, 200]], m[[201, 200]], m[[200, 201]]}"
+      )
+      .unwrap(),
+      "{40000, 1, 0, 0}"
+    );
+  }
+
+  #[test]
+  fn index_and_pattern_rules_keep_rule_order() {
+    // Rules found through an index and through a pattern still apply in
+    // the order they were given.
+    assert_eq!(
+      interpret("ReplacePart[{a, b, c}, {_?EvenQ -> x, 2 -> y, 3 -> z}]")
+        .unwrap(),
+      "{a, x, z}"
+    );
+    assert_eq!(
+      interpret("ReplacePart[{a, b, c}, {2 -> y, _?EvenQ -> x}]").unwrap(),
+      "{a, y, c}"
+    );
+    assert_eq!(
+      interpret(
+        "ReplacePart[{{a, b}, {c, d}}, {{-1, _} -> x, {2, 1} -> y, {1, -1} -> z}]"
+      )
+      .unwrap(),
+      "{{a, z}, {x, x}}"
+    );
+  }
+
+  #[test]
   fn first_matching_rule_wins() {
     // Regression: the last duplicate rule used to win
     assert_eq!(
@@ -22712,7 +22853,7 @@ mod subsets_specs_and_messages {
     let msgs = woxi::get_captured_messages_raw();
     assert!(
       msgs.iter().any(|m| m.contains(
-        "Subsets::seq: Position 3 of Subsets[{a, b, c}, {2}, x] must be All, None, m, {m}, {m, n} or {m, n, s}, where m and n are integers, and s is a nonzero integer."
+        "Subsets::seq: Position 3 of Subsets[{a, b, c}, {2}, x] must be All, None, m, {m}, {m, n} or {m, n, s}, where m and n are integers and s is a nonzero integer."
       )),
       "expected seq message, got {msgs:?}"
     );
@@ -25524,7 +25665,7 @@ mod atomic_numbers_have_no_parts {
       assert_eq!(result.result, format!("(1/2)[[{spec}]]"));
       assert!(
         result.warnings.iter().any(|w| w.contains(&format!(
-          "Part::partd: Part specification (1/2)[[{spec}]] is longer than depth of object."
+          "Part::partd: Part specification (-)[[{spec}]] is longer than depth of object."
         ))),
         "expected partd for [[{spec}]], got {:?}",
         result.warnings
@@ -25769,6 +25910,50 @@ mod part_assignment_failures {
     assert_eq!(interpret("a = {1,2}; a[[0]] = g; a").unwrap(), "g[1, 2]");
     assert_eq!(interpret("a = f[1,2]; a[[0]] = List; a").unwrap(), "{1, 2}");
     assert_eq!(interpret("a = f[1,2]; a[[0]] = 5; a").unwrap(), "5[1, 2]");
+  }
+
+  /// Regression: a compound head assigned to part 0 was stored as a symbol
+  /// named after its printed form, so reading it back gave a `Symbol`.
+  #[test]
+  fn a_compound_head_assigned_to_part_zero_stays_an_expression() {
+    for (code, expected) in [
+      (
+        "a = {1, 2}; a[[0]] = p[q]; {a, a[[0]], Head[a[[0]]], a[[0]] === p[q]}",
+        "{p[q][1, 2], p[q], p, True}",
+      ),
+      ("a = {1, 2}; a[[0]] = \"s\"; Head[a[[0]]]", "String"),
+      ("a = {1, 2}; a[[0]] = 3; Head[a[[0]]]", "Integer"),
+      ("a = {1, 2}; a[[0]] = #1 + #2 &; a", "3"),
+      (
+        "a = {{1, 2}, {3}}; a[[All, 0]] = p[q]; {a, Head[a[[2, 0]]]}",
+        "{{p[q][1, 2], p[q][3]}, p}",
+      ),
+      // The other parts can still be assigned, and the head replaced again.
+      ("a = {1, 2}; a[[0]] = p[q]; a[[1]] = 7; a", "p[q][7, 2]"),
+      ("a = {1, 2}; a[[0]] = p[q]; a[[0]] = List; a", "{1, 2}"),
+      // A graphic kept there is still a graphic.
+      (
+        "a = {1, 2}; a[[0]] = Graphics[Disk[]]; a[[1]] = 7; \
+         {Head[a[[0]]], a[[0]] === Graphics[Disk[]], a[[1]]}",
+        "{Graphics, True, 7}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  /// `a[[0, i]]` assigns into a compound head.
+  #[test]
+  fn assigning_into_a_compound_head() {
+    for (code, expected) in [
+      ("a = p[q][1, 2]; a[[0, 1]] = z; a", "p[z][1, 2]"),
+      ("a = p[q][1, 2]; a[[0, 0]] = z; a", "z[q][1, 2]"),
+      ("a = p[q][r][1, 2]; a[[0, 0, 1]] = z; a", "p[z][r][1, 2]"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
   }
 
   /// A negative position counts from the end of a call, just as it does for
@@ -26346,10 +26531,10 @@ mod machine_real_iterators {
     );
   }
 
-  // A fused min + k*step that cancels to within its rounding error is
-  // zero: the product 100*0.01 is a hair over 1, yet {x, -1, 0, 0.01} ends
-  // at 0. (so Sqrt[-x] stays real), in Table, Do, Sum and Range alike, for
-  // ascending and descending steps and for zero crossings mid-range.
+  // A fused min + k*step that cancels to within its rounding error is zero
+  // at the end of the range: the product 100*0.01 is a hair over 1, yet
+  // {x, -1, 0, 0.01} ends at 0. (so Sqrt[-x] stays real), in Table, Do, Sum
+  // and Range alike. A zero crossing inside the range keeps its residue.
   #[test]
   fn values_cancelling_to_zero_are_zero() {
     assert_eq!(
@@ -26364,9 +26549,7 @@ mod machine_real_iterators {
          Sum[Boole[x == 0 && x === 0.], {x, -1, 0, 0.01}]}]"
       )
       .unwrap(),
-      "InputForm[{0., 0., 0., 0., {-0.09999999999999995, 0., \
-       0.10000000000000006}, {-0.09999999999999995, 0., \
-       0.10000000000000006}, 0., 1}]"
+      "InputForm[{0., 0., 0., 0., {-0.09999999999999995, 5.551115123125783*^-17, 0.10000000000000006}, {-0.09999999999999995, 5.551115123125783*^-17, 0.10000000000000006}, 5.551115123125783*^-16, 1}]"
     );
     assert_eq!(
       interpret(
@@ -29282,5 +29465,66 @@ mod span_output_form {
       interpret("ToString[{1/2 ;; 3}]").unwrap(),
       " 1\n{- ;; 3}\n 2"
     );
+  }
+}
+
+mod parts_and_ranges_of_held_expressions {
+  use super::*;
+
+  // A held chain of products or sums is one flat expression.
+  #[test]
+  fn parts_of_held_products() {
+    clear_state();
+    for (input, expected) in [
+      (r#"Hold[a*b*c][[1, 2]]"#, r#"b"#),
+      (r#"Hold[a - b - c][[1]]"#, r#"a - b - c"#),
+      (r#"Hold[a/b][[1]]"#, r#"a/b"#),
+      (r#"Hold[a + +b]"#, r#"Hold[a + b]"#),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+
+  // Only a range that ends at zero is snapped to it.
+  #[test]
+  fn range_crossing_zero_keeps_the_residue() {
+    clear_state();
+    for (input, expected) in [
+      (r#"Range[-1, 1, 0.1][[11]]"#, r#"5.551115123125783*^-17"#),
+      (r#"Last[Range[-1, 0, 0.01]]"#, r#"0."#),
+      (
+        r#"Table[x, {x, 1, -1, -0.1}][[11]]"#,
+        r#"-5.551115123125783*^-17"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+}
+
+mod multiple_harmonic_numbers_of_negative_weight {
+  use super::*;
+
+  // A negative weight multiplies by a power of the index.
+  #[test]
+  fn integer_weights_of_any_sign() {
+    clear_state();
+    for (input, expected) in [
+      ("MultipleHarmonicNumber[5, {-2, 1}]", "1187/12"),
+      ("MultipleHarmonicNumber[1, {-2, 1}]", "0"),
+      ("MultipleHarmonicNumber[4, {-3, 2, 1}]", "401/12"),
+      ("MultipleHarmonicNumber[3, {-1}]", "6"),
+      ("MultipleHarmonicNumber[5, {2, 1}]", "59/96"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
   }
 }
