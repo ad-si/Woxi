@@ -528,26 +528,14 @@ pub fn jacobi_p_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return times_ast(&[half, numer]);
   }
 
-  // n >= 2 with rational (non-integer) a, b and a non-numeric x: build the
-  // (x - 1) expansion the way wolframscript prints it. Restricted to exact
-  // rational a, b because with those the Pochhammer coefficients collapse to
-  // numbers, so the sum keeps wolframscript's term/factor order; a fully
-  // symbolic a/b would reorder under Woxi's Times/Plus canonicalization.
-  let is_exact_rational = |e: &Expr| {
-    matches!(e, Expr::Integer(_))
-      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
-  };
-  if is_exact_rational(&args[1]) && is_exact_rational(&args[2]) {
-    return jacobi_p_rational_ab(n, &args[1], &args[2], &args[3]);
-  }
-  Ok(unevaluated("JacobiP", args))
+  // n >= 2: the (x - 1) expansion the way wolframscript prints it.
+  jacobi_p_expansion(n, &args[1], &args[2], &args[3])
 }
 
-/// P_n^{(a,b)}(x) for n >= 2 and exact rational order parameters, in
-/// wolframscript's factored (x - 1) form:
+/// P_n^{(a,b)}(x) for n >= 2 in wolframscript's factored (x - 1) form:
 ///   P_n^{(a,b)}(x) = Σ_{s=0}^{n} c_s (x - 1)^s,
 ///   c_s = Pochhammer[1+a+s, n-s] · Pochhammer[1+a+b+n, s] / (2^s s! (n-s)!).
-fn jacobi_p_rational_ab(
+fn jacobi_p_expansion(
   n: usize,
   a: &Expr,
   b: &Expr,
@@ -583,7 +571,11 @@ fn jacobi_p_rational_ab(
     }
     terms.push(times(factors));
   }
-  crate::evaluator::evaluate_expr_to_expr(&plus(terms))
+  let sum = crate::evaluator::evaluate_expr_to_expr(&plus(terms))?;
+  if [a, b, x].iter().any(|e| contains_inexact_real(e)) {
+    return n_ast(&[sum]);
+  }
+  Ok(sum)
 }
 
 /// Evaluate the Jacobi polynomial P_n^{(a,b)}(x) numerically using

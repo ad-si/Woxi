@@ -1010,6 +1010,9 @@ pub fn continued_fraction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Handle Rational[p, q] or Integer
   match &args[0] {
+    Expr::Identifier(name) if name == "Infinity" && args.len() == 1 => {
+      return Ok(Expr::List(Vec::new().into()));
+    }
     Expr::Integer(n) => {
       return Ok(finalize_exact_continued_fraction(
         vec![Expr::Integer(*n)],
@@ -1231,6 +1234,18 @@ pub fn continued_fraction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // A real number that is no root of a quadratic equation.
+  if args.len() == 1
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && try_eval_to_f64(&args[0]).is_some()
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ContinuedFraction::noterms: ",
+      &args[0],
+      " does not have a terminating or periodic continued fraction \
+       expansion; specify an explicit number of terms to generate.",
+    ));
+  }
   Ok(unevaluated("ContinuedFraction", args))
 }
 

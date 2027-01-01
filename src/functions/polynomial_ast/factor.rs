@@ -6424,6 +6424,44 @@ fn factor_inexact(
   if !is_sum || !contains_machine_real(expr) {
     return Ok(None);
   }
+  // Calls are unknowns like the symbols, after them in order.
+  fn calls(e: &Expr, found: &mut Vec<Expr>) {
+    match e {
+      Expr::FunctionCall { name, .. }
+        if !matches!(
+          name.as_str(),
+          "Plus" | "Times" | "Power" | "Rational" | "Complex"
+        ) =>
+      {
+        if !crate::functions::predicate_ast::is_numeric_q(e)
+          && !found.iter().any(|f| crate::evaluator::expr_equal(f, e))
+        {
+          found.push(e.clone());
+        }
+      }
+      Expr::CurriedCall { .. } => {}
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .for_each(|child| calls(child, found)),
+    }
+  }
+  let mut unknowns = Vec::new();
+  calls(expr, &mut unknowns);
+  if !unknowns.is_empty() {
+    unknowns.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+    let replace = crate::functions::calculus_ast::replace_subexpr_simple;
+    let stand_in = |i: usize| Expr::Identifier(format!("zzzz$Call{i:04}"));
+    let plain = unknowns
+      .iter()
+      .enumerate()
+      .fold(expr.clone(), |e, (i, u)| replace(&e, u, &stand_in(i)));
+    return Ok(factor_inexact(&plain, multivariate)?.map(|factored| {
+      unknowns
+        .iter()
+        .enumerate()
+        .fold(factored, |e, (i, u)| replace(&e, &stand_in(i), u))
+    }));
+  }
   let mut vars = std::collections::HashSet::new();
   super::simplify::collect_variables(expr, &mut vars);
   let mut vars: Vec<String> = vars.into_iter().collect();

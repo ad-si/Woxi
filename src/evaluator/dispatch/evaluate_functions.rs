@@ -12165,6 +12165,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     && args.len() == 2
     && let Expr::List(xy) = &args[1]
     && xy.len() == 2
+    && matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Graph")
   {
     let func =
       evaluate_function_call_ast("TuttePolynomial", &[args[0].clone()])?;
@@ -20318,7 +20319,18 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         var,
         Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_)
       ) || matches!(var, Expr::FunctionCall { name, .. }
-        if name == "Rational" || name == "Plus") =>
+        if name == "Rational" || name == "Plus" || name == "Times")
+        || matches!(
+          var,
+          Expr::BinaryOp {
+            op: BinaryOperator::Plus
+              | BinaryOperator::Minus
+              | BinaryOperator::Times,
+            ..
+          }
+        )
+        || matches!(var, Expr::BinaryOp { op: BinaryOperator::Divide, left, .. }
+          if !matches!(left.as_ref(), Expr::Integer(1))) =>
     {
       Some(format!(
         "General::ivar: {} is not a valid variable.",

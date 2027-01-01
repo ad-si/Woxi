@@ -100842,4 +100842,1495 @@ mod mutated_test_snippets {
       ],
     );
   }
+
+  #[test]
+  fn seed_1147_1() {
+    for (input, expected) in [
+      ("5 - 2. I", "5. - 2.*I"),
+      (
+        "AbsoluteCorrelationFunction[{1 + I, 2, 3 - I}, 2]",
+        "4/3 + (2*I)/3",
+      ),
+      (
+        "AbsoluteCorrelationFunction[{1, 2 I, 3, 4, 5}, {1, 3}]",
+        "{32/5 + (8*I)/5, 18/5 + (8*I)/5, 4/5 + 2*I}",
+      ),
+      ("AbsoluteCorrelationFunction[{1, 2 I, 3}, -1]", "(8*I)/3"),
+      ("AbsoluteCorrelationFunction[{1, 2 I, 3}, 1]", "(8*I)/3"),
+      (
+        "AbsoluteCorrelationFunction[{1, 2 I, 3}, {2}]",
+        "{2, (8*I)/3, 1}",
+      ),
+      ("AbsoluteCorrelationFunction[{1, 2, 4}, 1]", "10/3"),
+      (
+        "AbsoluteCorrelationFunction[{1., 2 I, 3}, 1]",
+        "0. + 2.6666666666666665*I",
+      ),
+      (
+        "AbsoluteCorrelationFunction[{a, 2 I, c}, 1]",
+        "((2*I)*a + (2*I)*c)/3",
+      ),
+      (
+        "AbsoluteCorrelationFunction[{a, b, c}, 0]",
+        "(a^2 + b^2 + c^2)/3",
+      ),
+      ("AbsoluteCorrelationFunction[{a, b, c}, 1]", "(a*b + b*c)/3"),
+      ("ApartSquareFree[1/(x^2 - 1), 1/x]", "(-1 + x^2)^(-1)"),
+      ("ApartSquareFree[1/(x^2 - 1), f[x]]", "(-1 + x^2)^(-1)"),
+      ("ApartSquareFree[1/(x^2 - 1), x^2]", "(-1 + x^2)^(-1)"),
+      ("Apart[1/(x^2 - 1), 1/x]", "1/(2*(-1 + x)) - 1/(2*(1 + x))"),
+      (
+        "AppellF1[a, 2, c1, c2, x, 0]",
+        "Hypergeometric2F1[2, a, c2, x]",
+      ),
+      ("AppellF1[b, a, c, d, x, y]", "AppellF1[b, a, c, d, x, y]"),
+      (
+        "AppellF4[2, b, c1, c2, x, 0]",
+        "Hypergeometric2F1[2, b, c1, x]",
+      ),
+      (
+        "AppellF4[a, (-1/2), c1, c2, x, 0]",
+        "Hypergeometric2F1[-1/2, a, c1, x]",
+      ),
+      (
+        "AppellF4[a, 2, c1, c2, x, 0]",
+        "Hypergeometric2F1[2, a, c1, x]",
+      ),
+      (
+        "AppellF4[a, b, c1, c2, 0, y]",
+        "Hypergeometric2F1[a, b, c2, y]",
+      ),
+      (
+        "AppellF4[a, b, c1, c2, x, 0]",
+        "Hypergeometric2F1[a, b, c1, x]",
+      ),
+      ("AppellF4[b, a, c, d, x, y]", "AppellF4[b, a, c, d, x, y]"),
+      ("Assert[1/2 + 2 == 3]", "Assert[1/2 + 2 == 3]"),
+      ("Assert[x - 1/2 == 3]", "Assert[x - 1/2 == 3]"),
+      (r#"ContinuedFraction["a"]"#, "ContinuedFraction[a]"),
+      (
+        "ContinuedFraction[ComplexInfinity]",
+        "ContinuedFraction[ComplexInfinity]",
+      ),
+      ("ContinuedFraction[GoldenRatio]", "{1, {1}}"),
+      (
+        "ContinuedFraction[Indeterminate]",
+        "ContinuedFraction[Indeterminate]",
+      ),
+      ("ContinuedFraction[Infinity]", "{}"),
+      ("ContinuedFraction[Pi + x]", "ContinuedFraction[Pi + x]"),
+      ("ContinuedFraction[Sqrt[2]]", "{1, {2}}"),
+      ("ContinuedFraction[x]", "ContinuedFraction[x]"),
+      ("CorrelationFunction[{1, 1, I}, 1]", "I/6"),
+      ("CorrelationFunction[{1, 2 I, 3}, 0]", "3/11 - (8*I)/11"),
+      ("CorrelationFunction[{1, 2 I, 3}, 1]", "(16*I)/33"),
+      (
+        "CorrelationFunction[{a, b, c}, 1]",
+        "(3*((a + (-a - b - c)/3)*(b + (-a - b - c)/3) + (b + (-a - b - c)/3)*((-a - b - c)/3 + c)))/((2*a - b - c)*Conjugate[a] + (-a + 2*b - c)*Conjugate[b] + (-a - b + 2*c)*Conjugate[c])",
+      ),
+      ("CorrelationFunction[{{1, 2}, {3, 4}}, 1]", "-1/2"),
+      ("CovarianceFunction[{1, 2 I, 3}, 0]", "2/3 - (16*I)/9"),
+      ("CovarianceFunction[{1, 2 I, 3}, 1]", "(32*I)/27"),
+      ("CovarianceFunction[{1, 2, 4}, 1]", "-1/27"),
+      (
+        "CovarianceFunction[{1, 2, x}, 0]",
+        "((1 + (-3 - x)/3)^2 + (2 + (-3 - x)/3)^2 + ((-3 - x)/3 + x)^2)/3",
+      ),
+      (
+        "CovarianceFunction[{a, b, c}, 1]",
+        "((a + (-a - b - c)/3)*(b + (-a - b - c)/3) + (b + (-a - b - c)/3)*((-a - b - c)/3 + c))/3",
+      ),
+      (
+        "CovarianceFunction[{a, b, c}, {1}]",
+        "{((a + (-a - b - c)/3)^2 + (b + (-a - b - c)/3)^2 + ((-a - b - c)/3 + c)^2)/3, ((a + (-a - b - c)/3)*(b + (-a - b - c)/3) + (b + (-a - b - c)/3)*((-a - b - c)/3 + c))/3}",
+      ),
+      (
+        "DSolve[y'[x] + 2 x y[x]/(x^2 + 1) == x, y[x], x]",
+        "{{y[x] -> (x^2/2 + x^4/4)/(1 + x^2) + C[1]/(1 + x^2)}}",
+      ),
+      (
+        "DSolve[y'[x] + 2 x y[x]/(x^2 - 1) == x, y[x], x]",
+        "{{y[x] -> (-1/2*x^2 + x^4/4)/(-1 + x^2) + C[1]/(-1 + x^2)}}",
+      ),
+      (
+        "DSolve[y'[x] + y[x]/(x - 1) + y[x]/(x + 1) == 0, y[x], x]",
+        "{{y[x] -> C[1]/(-1 + x^2)}}",
+      ),
+      (
+        "DSolve[y'[x] + y[x]/(x - 1) + y[x]/(x - 2) == x, y[x], x]",
+        "{{y[x] -> (x^2 - x^3 + x^4/4)/(2 - 3*x + x^2) + C[1]/(2 - 3*x + x^2)}}",
+      ),
+      (
+        "DSolve[z'[x] + x z[x]/(x^2 - 1) == 1, z[x], x]",
+        "{{z[x] -> ((x*Sqrt[-1 + x^2])/2 - ArcTanh[x/Sqrt[-1 + x^2]]/2)/Sqrt[-1 + x^2] + C[1]/Sqrt[-1 + x^2]}}",
+      ),
+      (
+        "DSolve[z'[x] == x z[x]/(x^2 - 1), z[x], x]",
+        "{{z[x] -> Sqrt[-1 + x^2]*C[1]}}",
+      ),
+      (
+        "DSolve[z[x]/(2 (x - 1)) + z[x]/(2 (x + 1)) + 5 z'[x] == x, z[x], x]",
+        "{{z[x] -> (-1 + x^2)/11 + C[1]/(-1 + x^2)^(1/10)}}",
+      ),
+      (
+        "DSolve[z[x]/(x - 1) + z[x]/(x + 1) + z'[x] == x, z[x], x]",
+        "{{z[x] -> (-1/2*x^2 + x^4/4)/(-1 + x^2) + C[1]/(-1 + x^2)}}",
+      ),
+      (
+        "D[ExponentialGeneratingFunction[a[n], n, x], x]",
+        "ExponentialGeneratingFunction[a[1 + n], n, x]",
+      ),
+      (
+        "D[FourierTransform[f[t], t, w], w]",
+        "I*FourierTransform[t*f[t], t, w]",
+      ),
+      (
+        "D[GeneratingFunction[a[n, y], n, x], y]",
+        "GeneratingFunction[Derivative[0, 1][a][n, y], n, x]",
+      ),
+      (
+        "D[GeneratingFunction[a[n], n, x], x]",
+        "D[GeneratingFunction[a[n], n, x], x]",
+      ),
+      ("D[GeneratingFunction[a[n], n, x], y]", "0"),
+      (
+        "D[Hypergeometric2F1[b, a, c, x], a]",
+        "Derivative[1, 0, 0, 0][Hypergeometric2F1][a, b, c, x]",
+      ),
+      (
+        "D[Hypergeometric2F1[b, a, c, x], x]",
+        "(a*b*Hypergeometric2F1[1 + a, 1 + b, 1 + c, x])/c",
+      ),
+      (
+        "D[InverseLaplaceTransform[f[s], s, t], t]",
+        "InverseLaplaceTransform[s*f[s], s, t]",
+      ),
+      (
+        "D[LaplaceTransform[f[t], t, s], s]",
+        "D[LaplaceTransform[f[t], t, s], s]",
+      ),
+      (
+        "D[MellinTransform[f[t], t, s], s]",
+        "D[MellinTransform[f[t], t, s], s]",
+      ),
+      (
+        "D[ZTransform[a[n], n, z], z]",
+        "D[ZTransform[a[n], n, z], z]",
+      ),
+      (
+        "Derivative[1, 0, 0, 0][Hypergeometric2F1][b, a, c, x]",
+        "Derivative[1, 0, 0, 0][Hypergeometric2F1][b, a, c, x]",
+      ),
+      ("Differences[f[1, 2]]", "Differences[f[1, 2]]"),
+      ("Differences[f[x]]", "Differences[f[x]]"),
+      ("Differences[x]", "Differences[x]"),
+      ("DirectedEdge[1, 2] -> 3", "1  2 -> 3"),
+      ("DirectedEdge[1, 2] == 3", "1  2 == 3"),
+      ("DirectedEdge[1, 2]^2", "(1  2)^2"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1147_2() {
+    for (input, expected) in [
+      (
+        "FactorList[x^2 - 1, Modulus -> 3]",
+        "{{1, 1}, {1 + x, 1}, {2 + x, 1}}",
+      ),
+      (
+        "FactorSquareFreeList[x^2 - 1, Modulus -> 3]",
+        "{{1, 1}, {2 + x^2, 1}}",
+      ),
+      ("Factor[-2.5 f[x] + 1]", "-2.5*(-0.4 + 1.*f[x])"),
+      ("Factor[0.5 f[x] + 1]", "0.5*(2. + 1.*f[x])"),
+      ("Factor[1.5 E^x + 1]", "1.5*(0.6666666666666666 + 1.*E^x)"),
+      ("Factor[1.5 x + y]", "1.5*(1.*x + 0.6666666666666666*y)"),
+      ("Factor[1.5 x y + 3]", "1.5*(2. + 1.*x*y)"),
+      ("Factor[1.5/x + 1]", "(1.*(1.5 + 1.*x))/x"),
+      (
+        "Factor[2. Sin[x] Cos[x] + 1]",
+        "2.*(0.5 + 1.*Cos[x]*Sin[x])",
+      ),
+      ("Factor[2. f[x] - 3. f[y]]", "2.*(1.*f[x] - 1.5*f[y])"),
+      ("Factor[2. f[x]^2 + 3]", "2.*(1.5 + 1.*f[x]^2)"),
+      ("Factor[2. x + 2 f[x]]", "2.*(1.*x + 1.*f[x])"),
+      ("Factor[2.5 Sin[x] + 1]", "2.5*(0.4 + 1.*Sin[x])"),
+      ("Factor[2.5 f[x] + 1 + y]", "1.*(1. + 1.*y + 2.5*f[x])"),
+      ("Factor[2.5 f[x] + 1]", "2.5*(0.4 + 1.*f[x])"),
+      ("Factor[2.5 f[x] + 2.5]", "2.5*(1. + 1.*f[x])"),
+      ("Factor[2.5 f[x] + 5 y]", "5.*(1.*y + 0.5*f[x])"),
+      ("Factor[2.5 f[x] g[x] + 1]", "2.5*(0.4 + 1.*f[x]*g[x])"),
+      ("Factor[2.5 x + 1]", "2.5*(0.4 + 1.*x)"),
+      ("Factor[2.5 x + 5.]", "2.5*(2. + 1.*x)"),
+      ("Factor[2.5 x^2 + 1]", "2.5*(0.4 + 1.*x^2)"),
+      ("Factor[3.5 + f[x]]", "1.*(3.5 + 1.*f[x])"),
+      ("Factor[f[x]^2 - 1.]", "1.*(-1. + 1.*f[x])*(1. + 1.*f[x])"),
+      ("FullForm[1, 2]", "FullForm[1, 2]"),
+      ("FullSimplify[12 Sin[x] Cos[x]]", "6*Sin[2*x]"),
+      (
+        "GeneratingFunction[a[n, n], n, x]",
+        "GeneratingFunction[a[n, n], n, x]",
+      ),
+      ("HarmonicNumber[Infinity, 0]", "Infinity"),
+      ("HarmonicNumber[Infinity, 1/2]", "Infinity"),
+      ("HarmonicNumber[Infinity, 1]", "Infinity"),
+      ("HarmonicNumber[Infinity, x]", "HarmonicNumber[Infinity, x]"),
+      ("Hold[(-1/2) + 2]", "Hold[-2^(-1) + 2]"),
+      ("Hold[(-1/2) + x]", "Hold[-2^(-1) + x]"),
+      ("Hold[(-1/2) x]", "Hold[-2^(-1)*x]"),
+      ("Hold[(-1/3) + x]", "Hold[-3^(-1) + x]"),
+      ("Hold[(-3/2) + x]", "Hold[-3/2 + x]"),
+      ("Hold[-1/2 + x]", "Hold[-2^(-1) + x]"),
+      ("Hold[x - 1/2]", "Hold[x - 1/2]"),
+      (
+        "Hypergeometric2F1Regularized[b, a, c, z]",
+        "Hypergeometric2F1Regularized[a, b, c, z]",
+      ),
+      (
+        "Hypergeometric2F1[1/2, 1/3, c, x]",
+        "Hypergeometric2F1[1/3, 1/2, c, x]",
+      ),
+      (
+        "Hypergeometric2F1[3, 2, c, x]",
+        "Hypergeometric2F1[2, 3, c, x]",
+      ),
+      (
+        "Hypergeometric2F1[I, 2, c, z]",
+        "Hypergeometric2F1[I, 2, c, z]",
+      ),
+      (
+        "Hypergeometric2F1[a + 1, a, c, z]",
+        "Hypergeometric2F1[a, 1 + a, c, z]",
+      ),
+      (
+        "Hypergeometric2F1[a, -1/2, c, x]",
+        "Hypergeometric2F1[-1/2, a, c, x]",
+      ),
+      (
+        "Hypergeometric2F1[a, 1.5, c, z]",
+        "Hypergeometric2F1[1.5, a, c, z]",
+      ),
+      (
+        "Hypergeometric2F1[a, 2, c, x]",
+        "Hypergeometric2F1[2, a, c, x]",
+      ),
+      ("Hypergeometric2F1[b, a, b, x]", "(1 - x)^(-a)"),
+      (
+        "Hypergeometric2F1[b, a, c, x]",
+        "Hypergeometric2F1[a, b, c, x]",
+      ),
+      (
+        "Hypergeometric2F1[b, a, c, x] + 1",
+        "1 + Hypergeometric2F1[a, b, c, x]",
+      ),
+      (
+        "Hypergeometric2F1[f[1], 2, c, z]",
+        "Hypergeometric2F1[2, f[1], c, z]",
+      ),
+      (
+        "Hypergeometric2F1[n + 1, -n, 1, z]",
+        "Hypergeometric2F1[-n, 1 + n, 1, z]",
+      ),
+      (
+        "Hypergeometric2F1[x, a, c, z]",
+        "Hypergeometric2F1[a, x, c, z]",
+      ),
+      (
+        "HypergeometricPFQRegularized[{b, a}, {d, c}, z]",
+        "HypergeometricPFQRegularized[{b, a}, {d, c}, z]",
+      ),
+      ("HypergeometricPFQ[{b, a, c}, {c, a}, z]", "(1 - z)^(-b)"),
+      (
+        "HypergeometricPFQ[{b, a}, {d, c}, z]",
+        "HypergeometricPFQ[{a, b}, {c, d}, z]",
+      ),
+      (
+        "HypergeometricPFQ[{b, a}, {}, z]",
+        "HypergeometricPFQ[{a, b}, {}, z]",
+      ),
+      (
+        "HypergeometricPFQ[{x, a + 1}, {2}, z]",
+        "HypergeometricPFQ[{1 + a, x}, {2}, z]",
+      ),
+      (r#"Infix["+", {-3}]"#, "Infix[+, {-3}]"),
+      (r#"Infix["+"]"#, "Infix[+]"),
+      (r#"Infix[3, "+"]"#, "Infix[3, +]"),
+      ("Infix[3] + 1", "1 + Infix[3]"),
+      (r#"Infix[x, "+"]"#, "Infix[x, +]"),
+      ("Infix[x]", "Infix[x]"),
+      ("Infix[{1, 2}]", "Infix[{1, 2}]"),
+      ("InputForm[1, 2]", "InputForm[1, 2]"),
+      ("InputForm[1, x]", "InputForm[1, x]"),
+      ("InputForm[Sqrt[2], Sqrt[2]]", "InputForm[Sqrt[2], Sqrt[2]]"),
+      ("InputForm[a, b, c]", "InputForm[a, b, c]"),
+      (
+        "Integrate[(x + (-1.5))/(x^2 + 1), x]",
+        "-1.5*ArcTan[x] + 0.5*Log[1. + x^2]",
+      ),
+      (
+        "Integrate[(x + 0.5)/(x^2 + x + 3), x]",
+        "0.5*Log[3. + x + x^2]",
+      ),
+      (
+        "Integrate[(x + 1.5)/(4 x^2 + 1), x]",
+        "0.75*ArcTan[2.*x] + 0.125*Log[0.25 + 1.*x^2]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1147_3() {
+    for (input, expected) in [
+      (
+        "Integrate[(x + 1.5)/(x^2 + 1), x]",
+        "1.5*ArcTan[x] + 0.5*Log[1. + x^2]",
+      ),
+      (
+        "Integrate[(x + 1.5)/(x^2 + 2), x]",
+        "1.0606601717798212*ArcTan[0.7071067811865475*x] + 0.5*Log[2. + 1.*x^2]",
+      ),
+      (
+        "Integrate[(x + 1.5)/(x^2 + 4), x]",
+        "0.75*ArcTan[0.5*x] + 0.5*Log[4. + 1.*x^2]",
+      ),
+      (
+        "Integrate[(x + 1.5)/(x^2 + 9), x]",
+        "0.5*ArcTan[0.3333333333333333*x] + 0.5*Log[9. + 1.*x^2]",
+      ),
+      ("Integrate[(x + 1.5)/x, x]", "x + 1.5*Log[x]"),
+      ("Integrate[(x + 1.5)/x^2, x]", "-1.5/x + Log[x]"),
+      (
+        "Integrate[(x - 1.5)/(x^2 + 2 x + 1), x]",
+        "2.5/(1. + x) + Log[1. + x]",
+      ),
+      (
+        "Integrate[(x - 1.5)/(x^2 - 1), x]",
+        "-0.25*Log[1. - 1.*x] + 1.25*Log[1. + x]",
+      ),
+      (
+        "Integrate[(x^2 + 1.5)/(x + 2), x]",
+        "-2.*x + 0.5*x^2 + 5.5*Log[2. + 1.*x]",
+      ),
+      ("Integrate[1.5/(x^2 + 1), x]", "1.5*ArcTan[x]"),
+      ("Integrate[1/(x + 1.5), x]", "Log[1.5 + x]"),
+      ("Integrate[1/(x + Infinity), x]", "0"),
+      (
+        "Integrate[1/(x^2 + 1.5), x]",
+        "0.8164965809277261*ArcTan[0.8164965809277261*x]",
+      ),
+      (
+        "Integrate[1/(x^2 - 1.5), x]",
+        "0.4082482904638631*Log[1.224744871391589 - 1.*x] - 0.4082482904638631*Log[1.224744871391589 + 1.*x]",
+      ),
+      (
+        "Integrate[Hypergeometric2F1[b, a, c, x], x]",
+        "(Gamma[c]*(-1 + Gamma[-1 + c]*HypergeometricPFQRegularized[{-1 + a, -1 + b}, {-1 + c}, x]))/((-1 + a)*(-1 + b)*Gamma[-1 + c])",
+      ),
+      ("Integrate[x/(x + 1.5), x]", "x - 1.5*Log[1.5 + 1.*x]"),
+      ("Integrate[x/(x^2 + 1.), x]", "0.5*Log[1. + x^2]"),
+      ("Integrate[x^2 + 1.5, x]", "1.5*x + x^3/3"),
+      ("Integrate[x^2/(x^2 + 1.), x]", "x - 1.*ArcTan[x]"),
+      (
+        "Integrate[x^2/(x^6 - 5), x]",
+        "-1/3*ArcTanh[x^3/Sqrt[5]]/Sqrt[5]",
+      ),
+      (
+        "Integrate[x^3/(x^2 + 2.5), x]",
+        "0.5*x^2 - 1.25*Log[2.5 + 1.*x^2]",
+      ),
+      (
+        "InverseLaplaceTransform[1/(s (s^2 + a^7)), x^2, t]",
+        "DiracDelta[t]/(s*(a^7 + s^2))",
+      ),
+      (
+        "InverseLaplaceTransform[1/(s + 1), x^2, t]",
+        "DiracDelta[t]/(1 + s)",
+      ),
+      ("InverseLaplaceTransform[1/(x^2 + 1), x^2, t]", "E^(-t)"),
+      ("InverseLaplaceTransform[1/g[x], g[x], t]", "1"),
+      ("InverseLaplaceTransform[1/s, s, t^2]", "1"),
+      ("InverseLaplaceTransform[1/x, f[x], t]", "DiracDelta[t]/x"),
+      (
+        "InverseLaplaceTransform[1/x^2, x^2, t]",
+        "DiracDelta[t]/x^2",
+      ),
+      ("InverseLaplaceTransform[a, s, t]", "a*DiracDelta[t]"),
+      (
+        "InverseLaplaceTransform[h[f[x]], f[x], t]",
+        "InverseLaplaceTransform[h[f[x]], f[x], t]",
+      ),
+      ("InverseLaplaceTransform[x, x^2, t]", "x*DiracDelta[t]"),
+      ("JacobiP[-1, a, b, x]", "JacobiP[-1, a, b, x]"),
+      ("JacobiP[0, a, b, x]", "1"),
+      ("JacobiP[1, 1, I, x]", "((1 - I) + (3 + I)*x)/2"),
+      ("JacobiP[1, a, b, x]", "(a - b + (2 + a + b)*x)/2"),
+      (
+        "JacobiP[2, -1, b, x]",
+        "((2 + b)*(-1 + x))/2 + ((2 + b)*(3 + b)*(-1 + x)^2)/8",
+      ),
+      (
+        "JacobiP[2, 0, b, x]",
+        "1 + (3 + b)*(-1 + x) + ((3 + b)*(4 + b)*(-1 + x)^2)/8",
+      ),
+      (
+        "JacobiP[2, 1, 2 I, x]",
+        "3 + (6 + 3*I)*(-1 + x) + (2 + (9*I)/4)*(-1 + x)^2",
+      ),
+      ("JacobiP[2, 1, 2, x]", "3 + 9*(-1 + x) + (21*(-1 + x)^2)/4"),
+      (
+        "JacobiP[2, 1, b, x]",
+        "3 + (3*(4 + b)*(-1 + x))/2 + ((4 + b)*(5 + b)*(-1 + x)^2)/8",
+      ),
+      (
+        "JacobiP[2, 1.5, 2, x]",
+        "4.375 + 11.375*(-1. + x) + 6.09375*(-1. + x)^2",
+      ),
+      (
+        "JacobiP[2, 1/2, I, x]",
+        "15/8 + (35/8 + (5*I)/4)*(-1 + x) + (59/32 + I)*(-1 + x)^2",
+      ),
+      (
+        "JacobiP[2, 1/2, b, x]",
+        "15/8 + (5*(7/2 + b)*(-1 + x))/4 + ((7/2 + b)*(9/2 + b)*(-1 + x)^2)/8",
+      ),
+      (
+        "JacobiP[2, a + 1, b, x]",
+        "((2 + a)*(3 + a))/2 + ((3 + a)*(4 + a + b)*(-1 + x))/2 + ((4 + a + b)*(5 + a + b)*(-1 + x)^2)/8",
+      ),
+      (
+        "JacobiP[2, a, 1, x]",
+        "((1 + a)*(2 + a))/2 + ((2 + a)*(4 + a)*(-1 + x))/2 + ((4 + a)*(5 + a)*(-1 + x)^2)/8",
+      ),
+      (
+        "JacobiP[2, a, a, x]",
+        "((1 + a)*(2 + a))/2 + ((2 + a)*(3 + 2*a)*(-1 + x))/2 + ((3 + 2*a)*(4 + 2*a)*(-1 + x)^2)/8",
+      ),
+      (
+        "JacobiP[2, a, b, -1]",
+        "((1 + a)*(2 + a))/2 - (2 + a)*(3 + a + b) + ((3 + a + b)*(4 + a + b))/2",
+      ),
+      (
+        "JacobiP[2, a, b, 0.5]",
+        "0.5*(1. + a)*(2. + a) - 0.25*(2. + a)*(3. + a + b) + 0.03125*(3. + a + b)*(4. + a + b)",
+      ),
+      (
+        "JacobiP[2, a, b, 0]",
+        "((1 + a)*(2 + a))/2 - ((2 + a)*(3 + a + b))/2 + ((3 + a + b)*(4 + a + b))/8",
+      ),
+      ("JacobiP[2, a, b, 1]", "((1 + a)*(2 + a))/2"),
+      (
+        "JacobiP[2, a, b, 3]",
+        "((1 + a)*(2 + a))/2 + (2 + a)*(3 + a + b) + ((3 + a + b)*(4 + a + b))/2",
+      ),
+      (
+        "JacobiP[2, a, b, x]",
+        "((1 + a)*(2 + a))/2 + ((2 + a)*(3 + a + b)*(-1 + x))/2 + ((3 + a + b)*(4 + a + b)*(-1 + x)^2)/8",
+      ),
+      (
+        "JacobiP[3, 1, b, x]",
+        "4 + 3*(5 + b)*(-1 + x) + ((5 + b)*(6 + b)*(-1 + x)^2)/2 + ((5 + b)*(6 + b)*(7 + b)*(-1 + x)^3)/48",
+      ),
+      (
+        "JacobiP[4, a, b, x]",
+        "((1 + a)*(2 + a)*(3 + a)*(4 + a))/24 + ((2 + a)*(3 + a)*(4 + a)*(5 + a + b)*(-1 + x))/12 + ((3 + a)*(4 + a)*(5 + a + b)*(6 + a + b)*(-1 + x)^2)/16 + ((4 + a)*(5 + a + b)*(6 + a + b)*(7 + a + b)*(-1 + x)^3)/48 + ((5 + a + b)*(6 + a + b)*(7 + a + b)*(8 + a + b)*(-1 + x)^4)/384",
+      ),
+      (
+        "JacobiP[5, 1, b, x]",
+        "6 + (15*(7 + b)*(-1 + x))/2 + (5*(7 + b)*(8 + b)*(-1 + x)^2)/2 + (5*(7 + b)*(8 + b)*(9 + b)*(-1 + x)^3)/16 + ((7 + b)*(8 + b)*(9 + b)*(10 + b)*(-1 + x)^4)/64 + ((7 + b)*(8 + b)*(9 + b)*(10 + b)*(11 + b)*(-1 + x)^5)/3840",
+      ),
+      ("JacobiP[n, a, b, x]", "JacobiP[n, a, b, x]"),
+      ("LaplaceTransform[2, 3, s]", "LaplaceTransform[2, 3, s]"),
+      ("LaplaceTransform[Sin[f[x]], f[x], t]", "(1 + t^2)^(-1)"),
+      ("LaplaceTransform[Sin[x^2], x^2, t]", "(1 + t^2)^(-1)"),
+      ("LaplaceTransform[a, x^2, t]", "a/t"),
+      ("LaplaceTransform[f[x], f[x], s]", "s^(-2)"),
+      ("LaplaceTransform[f[x]^2, f[x], t]", "2/t^3"),
+      (
+        "LaplaceTransform[h[f[x]], f[x], t]",
+        "LaplaceTransform[h[f[x]], f[x], t]",
+      ),
+      ("LaplaceTransform[x, x^2, s]", "x/s"),
+      (
+        "LaplaceTransform[x^2, x^2, t]",
+        "LaplaceTransform[x^2, x^2, t]",
+      ),
+      ("LaplaceTransform[x^4, x^2, t]", "x^4/t"),
+      ("Limit[1.5, x -> 0]", "1.5"),
+      (
+        "Limit[2 - 1/Sqrt[-2.], x -> 0]",
+        "2. + 0.7071067811865475*I",
+      ),
+      ("Limit[2. I, x -> 0]", "0. + 2.*I"),
+      ("Limit[5 - 2. I, x -> Infinity]", "5. - 2.*I"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1147_4() {
+    for (input, expected) in [
+      ("Limit[Cross[x], x -> 0]", "Limit[Cross[x], x -> 0]"),
+      ("Limit[Det[x], x -> 0]", "Limit[Det[x], x -> 0]"),
+      ("Limit[Det[{{x, 1}, {2, x}}], x -> 0]", "-2"),
+      ("Limit[Dimensions[x], x -> 0]", "{}"),
+      ("Limit[Dot[x, x], x -> 0]", "Limit[x . x, x -> 0]"),
+      ("Limit[Head[x], x -> 0]", "Symbol"),
+      (
+        "Limit[IntegerDigits[x], x -> 0]",
+        "Limit[IntegerDigits[x], x -> 0]",
+      ),
+      ("Limit[Inverse[x], x -> 0]", "Limit[Inverse[x], x -> 0]"),
+      ("Limit[Length[x], x -> 0]", "0"),
+      ("Limit[Max[x, 1], x -> 0]", "1"),
+      ("Limit[Mean[x], x -> 0]", "Limit[Mean[x], x -> 0]"),
+      ("Limit[Minors[x], x -> 0]", "Limit[Minors[x], x -> 0]"),
+      ("Limit[Norm[x], x -> 0]", "0"),
+      ("Limit[ToString[x], x -> 0]", "x"),
+      ("Limit[Total[x], x -> 0]", "Limit[Total[x], x -> 0]"),
+      ("Limit[Tr[x], x -> 0]", "Limit[Tr[x], x -> 0]"),
+      ("Limit[Transpose[x], x -> 0]", "Limit[Transpose[x], x -> 0]"),
+      ("Limit[f[x], x -> 0]", "Limit[f[x], x -> 0]"),
+      ("Limit[x Tr[x], x -> 0]", "Limit[x*Tr[x], x -> 0]"),
+      (
+        r#"MusicChord["C", "Quarter"]"#,
+        "MusicChord[<|Duration -> MusicDuration[<|Duration -> 1/4, Name -> Quarter|>], Root -> MusicPitch[<|Key -> C, Accidental -> 0|>]|>]",
+      ),
+      (
+        r#"MusicChord["C", 1/4]"#,
+        "MusicChord[<|Duration -> MusicDuration[<|Duration -> 1/4|>], Root -> MusicPitch[<|Key -> C, Accidental -> 0|>]|>]",
+      ),
+      (
+        r#"MusicNote["C", "Quarter"]"#,
+        "MusicNote[<|Pitch -> MusicPitch[<|Accidental -> 0, Key -> C|>], Duration -> MusicDuration[<|Duration -> 1/4, Name -> Quarter|>]|>]",
+      ),
+      (
+        r#"MusicNote["C", 1/4]"#,
+        "MusicNote[<|Pitch -> MusicPitch[<|Accidental -> 0, Key -> C|>], Duration -> MusicDuration[<|Duration -> 1/4|>]|>]",
+      ),
+      ("OutputForm[1, 2]", "OutputForm[1, 2]"),
+      ("PeakDetect[{1, 1, 3}]", "{0, 0, 1}"),
+      ("PeakDetect[{1, 2, 3, 2, 3}, 0]", "{0, 0, 1, 0, 1}"),
+      ("PeakDetect[{1, 2, 3, 2, 3}]", "{0, 0, 1, 0, 1}"),
+      ("PeakDetect[{3, 1, 1, 2}, 1]", "{1, 0, 0, 1}"),
+      ("PeakDetect[{3, 1}, 0]", "{1, 0}"),
+      ("PeakDetect[{3, 3, 1}]", "{1, 1, 0}"),
+      (
+        "PeakDetect[{5, 1, 3, 2, 5, 1, 4, 2}, 0]",
+        "{1, 0, 1, 0, 1, 0, 1, 0}",
+      ),
+      (
+        "PeakDetect[{5, 1, 3, 2, 5, 1, 4, 2}, 2]",
+        "{0, 0, 0, 0, 1, 0, 0, 0}",
+      ),
+      (
+        "PeakDetect[{5, 1, 3, 2, 5, 1, 4, 2}]",
+        "{1, 0, 1, 0, 1, 0, 1, 0}",
+      ),
+      (
+        "PeakDetect[{5, 1, 3, 2, 5, 1, 4, 9}]",
+        "{1, 0, 1, 0, 1, 0, 0, 1}",
+      ),
+      ("PeakDetect[{5, 1, 3}, 1]", "{1, 0, 1}"),
+      ("PeakDetect[{5, 1, 3}]", "{1, 0, 1}"),
+      ("PolynomialMod[x^2 - 1, 1]", "0"),
+      ("Postfix[x]", "Postfix[x]"),
+      ("PowerExpand[Log[-1/6]]", "I*Pi - Log[2] - Log[3]"),
+      ("PowerExpand[Log[-1]]", "I*Pi"),
+      ("PowerExpand[Log[-6]]", "I*Pi + Log[2] + Log[3]"),
+      ("PowerExpand[Log[1/2]]", "-Log[2]"),
+      ("PowerExpand[Log[10, x]]", "Log[x]/(Log[2] + Log[5])"),
+      ("PowerExpand[Log[10.]]", "2.302585092994046"),
+      ("PowerExpand[Log[1000003 * 17]]", "Log[17] + Log[1000003]"),
+      ("PowerExpand[Log[12] + y]", "y + 2*Log[2] + Log[3]"),
+      ("PowerExpand[Log[12]]", "2*Log[2] + Log[3]"),
+      ("PowerExpand[Log[2]]", "Log[2]"),
+      ("PowerExpand[Log[360]]", "3*Log[2] + 2*Log[3] + Log[5]"),
+      ("PowerExpand[Log[6 + x]]", "Log[6 + x]"),
+      ("PowerExpand[Log[7/5]]", "-Log[5] + Log[7]"),
+      ("PowerExpand[Log[8]]", "3*Log[2]"),
+      ("PowerExpand[Log[E^x, 12]]", "(2*Log[2] + Log[3])/x"),
+      ("PowerExpand[Log[Sqrt[6]]]", "(Log[2] + Log[3])/2"),
+      ("PowerExpand[Log[x, 12]]", "(2*Log[2] + Log[3])/Log[x]"),
+      ("PowerExpand[Log[x/12]]", "-2*Log[2] - Log[3] + Log[x]"),
+      ("PowerExpand[Sin[Log[6]]]", "Sin[Log[2] + Log[3]]"),
+      (
+        "PowerExpand[Sqrt[12] Log[6]]",
+        "2*Sqrt[3]*(Log[2] + Log[3])",
+      ),
+      (
+        "PowerExpand[x^2 Log[6 x]]",
+        "x^2*(Log[2] + Log[3] + Log[x])",
+      ),
+      ("Prefix[x]", "Prefix[x]"),
+      (
+        "RSolve[x[n + 1] == 2 x[n] (1 - x[n]), x[n], n]",
+        "{{x[n] -> 1/2 - E^(2^n*C[1])/2}}",
+      ),
+      (
+        "RSolve[{x[n + 1] == 2 x[n], x[1/2] == 1/10}, x[n], n]",
+        "{{x[n] -> 2^(-3/2 + n)/5}}",
+      ),
+      (
+        "RSolve[{x[n + 1] == 2 x[n], x[Sqrt[2]] == 1/10}, x, n]",
+        "{{x -> Function[{n}, 2^(-1 - Sqrt[2] + n)/5]}}",
+      ),
+      (
+        "Reduce[Abs[{a, b}] < 3, x, Reals]",
+        "Abs[a] < 3 && Abs[b] < 3",
+      ),
+      ("Reduce[{a, b} < 3, x, Reals]", "a < 3 && b < 3"),
+      ("Reduce[{a, b} < 3, x]", "a < 3 && b < 3"),
+      ("Reduce[{a, b} == 3, a]", "b == 3 && a == 3"),
+      ("Reduce[{a, b} == 3, x]", "a == 3 && b == 3"),
+      (
+        "Reduce[{x, 2 x} < 3 && x > 0, x]",
+        "Inequality[0, Less, x, Less, 3/2]",
+      ),
+      ("Reduce[{x, y} > 1, x]", "y > 1 && x > 1"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1147_5() {
+    for (input, expected) in [
+      (
+        "RegionCentroid[Prism[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {2, 0, 1}, {0, 2, 1}}]]",
+        "{15/28, 15/28, 17/28}",
+      ),
+      ("Resolve[{a, b} < 3]", "a < 3 && b < 3"),
+      ("SeriesCoefficient[1/(x^2 - 1), {x, 1, -1}]", "1/2"),
+      ("SeriesCoefficient[1/Sin[x]^3, {x, 0, -3}]", "1"),
+      ("SeriesCoefficient[1/x + f[x], {x, 0, -1}]", "1"),
+      ("SeriesCoefficient[1/x, {x, 0, -1}]", "1"),
+      ("SeriesCoefficient[1/x, {x, 0, -2}]", "0"),
+      ("SeriesCoefficient[1/x^5, {x, 0, -3}]", "0"),
+      ("SeriesCoefficient[5, {x, 0, -1}]", "0"),
+      ("SeriesCoefficient[Cot[x], {x, 0, -1}]", "1"),
+      ("SeriesCoefficient[Gamma[x], {x, 0, -1}]", "1"),
+      ("SeriesCoefficient[Log[3 + x], {x, 0, -1}]", "0"),
+      ("SeriesCoefficient[Log[3 + x], {x, 0, 1/2}]", "0"),
+      ("SeriesCoefficient[Log[3 + x], {x, a, -1}]", "0"),
+      ("SeriesCoefficient[Log[x], {x, 0, -1}]", "0"),
+      ("SeriesCoefficient[Sin[x], {x, 0, -2}]", "0"),
+      ("SeriesCoefficient[Sqrt[3 + x], {x, 0, -1}]", "0"),
+      ("SeriesCoefficient[Sqrt[x], {x, 0, -1}]", "0"),
+      ("SeriesCoefficient[f[x], {x, 0, -1}]", "0"),
+      ("SeriesCoefficient[f[x], {x, a, -1}]", "0"),
+      ("SeriesCoefficient[x, {x, Infinity, -1}]", "1"),
+      ("SeriesCoefficient[x^2, {x, 0, -1}]", "0"),
+      ("Simplify[-12 Sin[x] Cos[x]]", "-6*Sin[2*x]"),
+      ("Simplify[-6 Sin[x] Cos[x]]", "-6*Cos[x]*Sin[x]"),
+      ("Simplify[10 Cos[3] Sin[3]]", "5*Sin[6]"),
+      ("Simplify[10 Sin[x] Cos[x]]", "5*Sin[2*x]"),
+      ("Simplify[100 Sin[x] Cos[x]]", "50*Sin[2*x]"),
+      ("Simplify[110 Sin[x] Cos[x]]", "55*Sin[2*x]"),
+      ("Simplify[12 Cos[x] Sin[x] + x]", "x + 6*Sin[2*x]"),
+      ("Simplify[12 Cos[x] Sin[x]/y]", "(6*Sin[2*x])/y"),
+      ("Simplify[12 Cos[x]^2 - 12 Sin[x]^2]", "12*Cos[2*x]"),
+      ("Simplify[12 Sin[x] Cos[x] + 1]", "1 + 6*Sin[2*x]"),
+      ("Simplify[12 Sin[x] Cos[x]]", "6*Sin[2*x]"),
+      ("Simplify[12 Sinh[x] Cosh[x]]", "6*Sinh[2*x]"),
+      ("Simplify[12 a Sin[x] Cos[x]]", "6*a*Sin[2*x]"),
+      ("Simplify[13 Sin[x] Cos[x]]", "13*Cos[x]*Sin[x]"),
+      ("Simplify[14 Sin[x] Cos[x]]", "7*Sin[2*x]"),
+      ("Simplify[14 Sinh[x] Cosh[x]]", "7*Sinh[2*x]"),
+      ("Simplify[16 Sin[x] Cos[x]]", "8*Sin[2*x]"),
+      ("Simplify[18 Sin[x] Cos[x]]", "9*Sin[2*x]"),
+      ("Simplify[2 Sin[x] Cos[x]]", "Sin[2*x]"),
+      ("Simplify[2 Sinh[x] Cosh[x]]", "Sinh[2*x]"),
+      ("Simplify[20 Sin[x] Cos[x]]", "20*Cos[x]*Sin[x]"),
+      ("Simplify[200 Sin[x] Cos[x]]", "200*Cos[x]*Sin[x]"),
+      ("Simplify[22 Sin[x] Cos[x]]", "22*Cos[x]*Sin[x]"),
+      ("Simplify[24 Sin[2 x] Cos[2 x]]", "12*Sin[4*x]"),
+      ("Simplify[3 Cos[x]^2 - 3 Sin[x]^2]", "3*Cos[2*x]"),
+      ("Simplify[3 Sin[x] Cos[x]/2]", "(3*Cos[x]*Sin[x])/2"),
+      ("Simplify[3 Sin[x] Cos[x]]", "3*Cos[x]*Sin[x]"),
+      ("Simplify[30 Sin[x] Cos[x]]", "30*Cos[x]*Sin[x]"),
+      ("Simplify[4 Sin[x] Cos[x]]", "4*Cos[x]*Sin[x]"),
+      ("Simplify[6 Cos[x]^2 - 6 Sin[x]^2]", "6*Cos[2*x]"),
+      ("Simplify[6 Sin[x] Cos[x] + 1]", "1 + 6*Cos[x]*Sin[x]"),
+      ("Simplify[6 Sin[x] Cos[x]]", "6*Cos[x]*Sin[x]"),
+      ("Simplify[6 Sinh[x] Cosh[x]]", "6*Cosh[x]*Sinh[x]"),
+      ("Simplify[8 Sin[x] Cos[x]]", "8*Cos[x]*Sin[x]"),
+      ("Simplify[Cos[x]^2 - Sin[x]^2 + 1]", "2*Cos[x]^2"),
+      ("Simplify[Cosh[x]^2 + Sinh[x]^2]", "Cosh[2*x]"),
+      ("Simplify[Sin[3]^2 - Cos[3]^2]", "-Cos[6]"),
+      ("Simplify[Sin[x] Cos[x] + 1]", "1 + Cos[x]*Sin[x]"),
+      ("Simplify[Sin[x] Cos[x]]", "Cos[x]*Sin[x]"),
+      ("Simplify[Sin[x]^2 - Cos[x]^2]", "-Cos[2*x]"),
+      ("Simplify[a Cos[x]^2 - a Sin[x]^2]", "a*Cos[2*x]"),
+      ("Simplify[a Sin[x] Cos[x]]", "a*Cos[x]*Sin[x]"),
+      ("Solve[{a, b} == 3, a]", "{}"),
+      (
+        "Sort[{x -> -Sqrt[7], x -> 1, x -> 2, x -> -1/Sqrt[3], x -> Pi/2}]",
+        "{x -> 1, x -> 2, x -> -(1/Sqrt[3]), x -> -Sqrt[7], x -> Pi/2}",
+      ),
+      (
+        "SurfaceArea[Prism[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 2}, {0, 1, 1}}]]",
+        "3 + 2*Sqrt[2]",
+      ),
+      (
+        "SurfaceArea[Prism[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {2, 0, 1}, {0, 2, 1}}]]",
+        "(11 + 3*Sqrt[3])/2",
+      ),
+      (
+        "SurfaceArea[Prism[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 0, 1}, {2, 0, 1}, {1, 1, 1}}]]",
+        "2 + Sqrt[2] + Sqrt[3]",
+      ),
+      (
+        "SurfaceArea[Prism[{{0,0,0},{2,0,0},{0,2,0},{0,0,3},{2,0,3},{0,2,3}}]]",
+        "16 + 6*Sqrt[2]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1147_6() {
+    for (input, expected) in [
+      (
+        "SurfaceArea[Prism[{{0,0,0},{2,0,0},{0,2,0},{0,0,3},{2,0,3},{0,4,3}}]]",
+        "SurfaceArea[Prism[{{0, 0, 0}, {2, 0, 0}, {0, 2, 0}, {0, 0, 3}, {2, 0, 3}, {0, 4, 3}}]]",
+      ),
+      (
+        "SurfaceArea[Prism[{{0,0,0},{2,0,0},{0,2,0},{1,0,3},{3,0,3},{1,2,3}}]]",
+        "2*(5 + Sqrt[10] + Sqrt[19])",
+      ),
+      (
+        "ToString[1 + DirectedEdge[1, 2], InputForm]",
+        "1 + (DirectedEdge[1, 2])",
+      ),
+      ("ToString[Infix[f[6]]]", "Infix[f[6]]"),
+      (r#"ToString[Infix[f[a, b], "+"]]"#, "a+b"),
+      ("ToString[Infix[x], InputForm]", "Infix[x]"),
+      ("ToString[Prefix[f[x]]]", "f@ x"),
+      (
+        "ToString[f[DirectedEdge[1, 2]], InputForm]",
+        "f[DirectedEdge[1, 2]]",
+      ),
+      ("TuttePolynomial[Graph[{1 <-> 2}], {x, y}]", "x"),
+      ("TuttePolynomial[x, 3]", "TuttePolynomial[x, 3]"),
+      ("TuttePolynomial[x, {1, 2}]", "TuttePolynomial[x, {1, 2}]"),
+      ("TuttePolynomial[x]", "TuttePolynomial[x]"),
+      (
+        "Volume[Prism[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 0, 2}, {0, 1, 1}}]]",
+        "2/3",
+      ),
+      (
+        "Volume[Prism[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {2, 0, 1}, {0, 2, 1}}]]",
+        "7/6",
+      ),
+      (
+        "Volume[Prism[{{0,0,0},{2,0,0},{0,2,0},{0,0,3},{2,0,3},{0,2,3}}]]",
+        "6",
+      ),
+      (
+        "Volume[Prism[{{0,0,0},{2,0,0},{0,2,0},{0,0,3},{2,0,3},{0,4,3}}]]",
+        "10",
+      ),
+      (
+        r#"WaveletFilterCoefficients["Haar", "PrimalLowpass"]"#,
+        "WaveletFilterCoefficients[Haar, PrimalLowpass]",
+      ),
+      (
+        r#"WaveletFilterCoefficients["LiftingFilter"]"#,
+        "WaveletFilterCoefficients[LiftingFilter]",
+      ),
+      (
+        r#"WaveletFilterCoefficients["a"]"#,
+        "WaveletFilterCoefficients[a]",
+      ),
+      (
+        r#"WaveletFilterCoefficients["x", "y"]"#,
+        "WaveletFilterCoefficients[x, y]",
+      ),
+      (
+        r#"WaveletFilterCoefficients["x"]"#,
+        "WaveletFilterCoefficients[x]",
+      ),
+      (
+        "WaveletFilterCoefficients[5]",
+        "WaveletFilterCoefficients[5]",
+      ),
+      (
+        "WaveletFilterCoefficients[HaarWavelet[]]",
+        "{{0, 0.5}, {1, 0.5}}",
+      ),
+      (
+        "WaveletFilterCoefficients[x]",
+        "WaveletFilterCoefficients[x]",
+      ),
+      ("x + DirectedEdge[1, 2]", "x + (1  2)"),
+      (
+        "{x (1 -> 2), x DirectedEdge[1, 2], y UndirectedEdge[1, 2]}",
+        "{x*(1 -> 2), x*(1  2), y*(1  2)}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1147_messages_1() {
+    reports(
+      "AbsoluteCorrelationFunction[{a, b}, 2]",
+      "AbsoluteCorrelationFunction[{a, b}, 2]",
+      &[
+        "AbsoluteCorrelationFunction::bdlag: The lag specification 2 should be a symbol, an integer with magnitude less than the length of the data or a range specification indicating such integers.",
+      ],
+    );
+    reports(
+      "ApartSquareFree[1/(x^2 - 1), 2 x]",
+      "ApartSquareFree[(-1 + x^2)^(-1), 2*x]",
+      &["General::ivar: 2 x is not a valid variable."],
+    );
+    reports(
+      "ApartSquareFree[1/(x^2 - 1), 2]",
+      "ApartSquareFree[(-1 + x^2)^(-1), 2]",
+      &["General::ivar: 2 is not a valid variable."],
+    );
+    reports(
+      "ApartSquareFree[1/(x^2 - 1), 5]",
+      "ApartSquareFree[(-1 + x^2)^(-1), 5]",
+      &["General::ivar: 5 is not a valid variable."],
+    );
+    reports(
+      "ApartSquareFree[1/(x^2 - 1), x + 1]",
+      "ApartSquareFree[(-1 + x^2)^(-1), 1 + x]",
+      &["General::ivar: 1 + x is not a valid variable."],
+    );
+    reports(
+      "Apart[1/(x^2 - 1), 2 x]",
+      "Apart[(-1 + x^2)^(-1), 2*x]",
+      &["General::ivar: 2 x is not a valid variable."],
+    );
+    reports(
+      "Apart[1/(x^2 - 1), 2]",
+      "Apart[(-1 + x^2)^(-1), 2]",
+      &["General::ivar: 2 is not a valid variable."],
+    );
+    reports(
+      "Apart[1/(x^2 - 1), 5]",
+      "Apart[(-1 + x^2)^(-1), 5]",
+      &["General::ivar: 5 is not a valid variable."],
+    );
+    reports(
+      "Apart[1/(x^2 - 1), x + 1]",
+      "Apart[(-1 + x^2)^(-1), 1 + x]",
+      &["General::ivar: 1 + x is not a valid variable."],
+    );
+    reports(
+      "ContinuedFraction[-Pi]",
+      "ContinuedFraction[-Pi]",
+      &[
+        "ContinuedFraction::noterms: -Pi does not have a terminating or periodic continued fraction expansion; specify an explicit number of terms to generate.",
+      ],
+    );
+    reports(
+      "ContinuedFraction[1 + I]",
+      "ContinuedFraction[1 + I]",
+      &["ContinuedFraction::realx: The value 1 + I is not a real number."],
+    );
+    reports(
+      "ContinuedFraction[E]",
+      "ContinuedFraction[E]",
+      &[
+        "ContinuedFraction::noterms: E does not have a terminating or periodic continued fraction expansion; specify an explicit number of terms to generate.",
+      ],
+    );
+    reports(
+      "ContinuedFraction[EulerGamma]",
+      "ContinuedFraction[EulerGamma]",
+      &[
+        "ContinuedFraction::noterms: EulerGamma does not have a terminating or periodic continued fraction expansion; specify an explicit number of terms to generate.",
+      ],
+    );
+    reports(
+      "ContinuedFraction[Log[2]]",
+      "ContinuedFraction[Log[2]]",
+      &[
+        "ContinuedFraction::noterms: Log[2] does not have a terminating or periodic continued fraction expansion; specify an explicit number of terms to generate.",
+      ],
+    );
+    reports(
+      "ContinuedFraction[Pi]",
+      "ContinuedFraction[Pi]",
+      &[
+        "ContinuedFraction::noterms: Pi does not have a terminating or periodic continued fraction expansion; specify an explicit number of terms to generate.",
+      ],
+    );
+    reports(
+      "ContinuedFraction[Sin[1]]",
+      "ContinuedFraction[Sin[1]]",
+      &[
+        "ContinuedFraction::noterms: Sin[1] does not have a terminating or periodic continued fraction expansion; specify an explicit number of terms to generate.",
+      ],
+    );
+    reports(
+      "ContinuedFraction[Sqrt[2] + I]",
+      "ContinuedFraction[I + Sqrt[2]]",
+      &[
+        "ContinuedFraction::realx: The value I + Sqrt[2] is not a real number.",
+      ],
+    );
+    reports(
+      "ContinuedFraction[Sqrt[2] + Sqrt[3]]",
+      "ContinuedFraction[Sqrt[2] + Sqrt[3]]",
+      &[
+        "ContinuedFraction::noterms: Sqrt[2] + Sqrt[3] does not have a terminating or periodic continued fraction expansion; specify an explicit number of terms to generate.",
+      ],
+    );
+    reports(
+      "ContinuedFraction[Sqrt[2] Pi]",
+      "ContinuedFraction[Sqrt[2]*Pi]",
+      &[
+        "ContinuedFraction::noterms: Sqrt[2] Pi does not have a terminating or periodic continued fraction expansion; specify an explicit number of terms to generate.",
+      ],
+    );
+    reports(
+      "ContinuedFraction[{Pi, E}]",
+      "{ContinuedFraction[Pi], ContinuedFraction[E]}",
+      &[
+        "ContinuedFraction::noterms: Pi does not have a terminating or periodic continued fraction expansion; specify an explicit number of terms to generate.",
+        "ContinuedFraction::noterms: E does not have a terminating or periodic continued fraction expansion; specify an explicit number of terms to generate.",
+      ],
+    );
+    reports(
+      "Differences[BooleanFunction[1, 3]]",
+      "Differences[BooleanFunction[BDD -> {-3, 0, 1, 2, 1, 1, 3, 2, 1, -1}]]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[BooleanFunction[<3>]].",
+      ],
+    );
+    reports(
+      "Differences[BooleanFunction[30, 3]]",
+      "Differences[BooleanFunction[BDD -> {-3, 0, 2, -2, 1, 1, 3, 2, 1, -1}]]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[BooleanFunction[<3>]].",
+      ],
+    );
+    reports(
+      "Differences[Graph[{1 -> 2}]]",
+      "Differences[Graph[<2>, <1>]]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[Graph[<2>, <1>]].",
+      ],
+    );
+    reports(
+      "Differences[Sin[x]]",
+      "Differences[Sin[x]]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[Sin[x]].",
+      ],
+    );
+    reports(
+      "Differences[x + y]",
+      "Differences[x + y]",
+      &[
+        "Differences::listrp: List, SparseArray object or structured array expected at position 1 in Differences[x + y].",
+      ],
+    );
+    reports(
+      "FactorList[(x^2 + 1)^2 (x + 3), Modulus -> 1]",
+      "FactorList[(3 + x)*(1 + x^2)^2, Modulus -> 1]",
+      &[
+        "FactorList::modp: The value of the option Modulus -> 1 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "FactorList[x^2 - 1, Modulus -> 4]",
+      "FactorList[-1 + x^2, Modulus -> 4]",
+      &[
+        "FactorList::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "FactorSquareFreeList[(x^2 + 1)^2 (x + 3), Modulus -> 1]",
+      "FactorSquareFreeList[(3 + x)*(1 + x^2)^2, Modulus -> 1]",
+      &[
+        "FactorSquareFreeList::modp: The value of the option Modulus -> 1 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "FactorSquareFreeList[(x^2 + 1)^2 (x + 3), Modulus -> 4]",
+      "FactorSquareFreeList[(3 + x)*(1 + x^2)^2, Modulus -> 4]",
+      &[
+        "FactorSquareFreeList::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "FactorSquareFreeList[x^2 - 1, Modulus -> 1]",
+      "FactorSquareFreeList[-1 + x^2, Modulus -> 1]",
+      &[
+        "FactorSquareFreeList::modp: The value of the option Modulus -> 1 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "FactorSquareFreeList[x^2 - 1, Modulus -> 4]",
+      "FactorSquareFreeList[-1 + x^2, Modulus -> 4]",
+      &[
+        "FactorSquareFreeList::modp: The value of the option Modulus -> 4 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "FactorSquareFree[(x^2 + 1)^2 (x + 3), Modulus -> 1]",
+      "FactorSquareFree[(3 + x)*(1 + x^2)^2, Modulus -> 1]",
+      &[
+        "FactorSquareFree::modp: The value of the option Modulus -> 1 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "FactorSquareFree[x^2 - 1, Modulus -> 1]",
+      "FactorSquareFree[-1 + x^2, Modulus -> 1]",
+      &[
+        "FactorSquareFree::modp: The value of the option Modulus -> 1 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "Factor[(x^2 + 1)^2 (x + 3), Modulus -> 1]",
+      "Factor[(3 + x)*(1 + x^2)^2, Modulus -> 1]",
+      &[
+        "Factor::modp: The value of the option Modulus -> 1 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "FindInstance[a x == 1, x]",
+      "FindInstance[a*x == 1, x]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression a independent of variables {x}.",
+      ],
+    );
+    reports(
+      "FindInstance[a x == 1, {x, Cosh[z]}]",
+      "FindInstance[a*x == 1, {x, Cosh[z]}]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression a independent of variables {x, Cosh[z]}.",
+      ],
+    );
+    reports(
+      "FindInstance[x + y + z == 0, {x, f[z]}]",
+      "FindInstance[x + y + z == 0, {x, f[z]}]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression y independent of variables {x, f[z]}.",
+      ],
+    );
+    reports(
+      "FindInstance[x + y == 0 && y > 1, x]",
+      "FindInstance[x + y == 0 && y > 1, x]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression y independent of variables {x}.",
+      ],
+    );
+    reports(
+      "FindInstance[x + y == 0, {x, Sin[z]}, Reals]",
+      "FindInstance[x + y == 0, {x, Sin[z]}, Reals]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression y independent of variables {x, Sin[z]}.",
+      ],
+    );
+    reports(
+      "FindInstance[x + y == 0, {x, f[z]}]",
+      "FindInstance[x + y == 0, {x, f[z]}]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression y independent of variables {x, f[z]}.",
+      ],
+    );
+    reports(
+      "FindInstance[x + y == 2, {f[y]}]",
+      "FindInstance[x + y == 2, {f[y]}]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression x independent of variables {f[y]}.",
+      ],
+    );
+    reports(
+      "FindInstance[x + y == 2, {x, f[1]}]",
+      "FindInstance[x + y == 2, {x, f[1]}]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression y independent of variables {x, f[1]}.",
+      ],
+    );
+    reports(
+      "FindInstance[x > y, {f[y]}, Reals]",
+      "FindInstance[x > y, {f[y]}, Reals]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression x independent of variables {f[y]}.",
+      ],
+    );
+    reports(
+      "FindInstance[x^2 + y^2 == 0, x]",
+      "FindInstance[x^2 + y^2 == 0, x]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression y independent of variables {x}.",
+      ],
+    );
+    reports(
+      "FindInstance[x^2 + y^2 == 0, {x}]",
+      "FindInstance[x^2 + y^2 == 0, {x}]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression y independent of variables {x}.",
+      ],
+    );
+    reports(
+      "Limit[StringJoin[x], x -> 0]",
+      "Limit[StringJoin[x], x -> 0]",
+      &["StringJoin::string: String expected at position 1 in StringJoin[x]."],
+    );
+    reports(
+      "Limit[StringLength[x], x -> 0]",
+      "Limit[StringLength[x], x -> 0]",
+      &[
+        "StringLength::string: String expected at position 1 in StringLength[x].",
+      ],
+    );
+    reports(
+      r##"Head[MusicChord["C", "x"]]"##,
+      "MusicChord",
+      &[
+        r#"MusicChord::pvinv2: x is not a valid value for the "Duration" property."#,
+      ],
+    );
+    reports(
+      r#"Head[MusicChord["C", -1]]"#,
+      "MusicChord",
+      &[
+        r#"MusicChord::pvinv2: -1 is not a valid value for the "Duration" property."#,
+      ],
+    );
+    reports(
+      r#"Head[MusicChord["C", x]]"#,
+      "MusicChord",
+      &[
+        r#"MusicChord::pvinv2: x is not a valid value for the "Duration" property."#,
+      ],
+    );
+    reports(
+      r##"Head[MusicChord["Csus4", "Csus4"]]"##,
+      "MusicChord",
+      &[
+        r#"MusicChord::pvinv2: Csus4 is not a valid value for the "Duration" property."#,
+      ],
+    );
+    reports(
+      r##"Head[MusicChord["zz", "x"]]"##,
+      "MusicChord",
+      &[
+        r#"MusicChord::pvinv2: x is not a valid value for the "Duration" property."#,
+      ],
+    );
+    reports(
+      r##"Head[MusicNote["C", "x"]]"##,
+      "MusicNote",
+      &[
+        r#"MusicNote::pvinv2: x is not a valid value for the "Duration" property."#,
+      ],
+    );
+    reports(
+      r#"Head[MusicNote["C", x]]"#,
+      "MusicNote",
+      &[
+        r#"MusicNote::pvinv2: x is not a valid value for the "Duration" property."#,
+      ],
+    );
+    reports(
+      r#"Head[MusicNote["C", {1}]]"#,
+      "MusicNote",
+      &[
+        r#"MusicNote::pvinv2: {1} is not a valid value for the "Duration" property."#,
+      ],
+    );
+    reports(
+      r##"Head[MusicNote["zz", "x"]]"##,
+      "MusicNote",
+      &[
+        r#"MusicNote::pvinv2: zz is not a valid value for the "Pitch" property."#,
+      ],
+    );
+    reports(
+      "NDEigensystem[{-u''[x], DirichletCondition[u[x] == 1, True]}, u[x], {x, 0, Pi}, 2]",
+      "NDEigensystem[{-Derivative[2][u][x], DirichletCondition[u[x] == 1, True]}, u[x], {x, 0, Pi}, 2]",
+      &[
+        "NDEigensystem::inhbcs: Equations with inhomogeneous (nonzero) boundary conditions can currently not be solved and need to be replaced with homogeneous boundary conditions for the equations to be solvable.",
+        "NDEigensystem::inhbcs: Equations with inhomogeneous (nonzero) boundary conditions can currently not be solved and need to be replaced with homogeneous boundary conditions for the equations to be solvable.",
+        "NDEigensystem::inhbcs: Equations with inhomogeneous (nonzero) boundary conditions can currently not be solved and need to be replaced with homogeneous boundary conditions for the equations to be solvable.",
+        "General::stop: Further output of NDEigensystem::inhbcs will be suppressed during this calculation.",
+      ],
+    );
+    reports(
+      "NDEigenvalues[{-u''[x], DirichletCondition[u[x] == 1, True]}, u[x], {x, 0, Pi}, 2]",
+      "NDEigenvalues[{-Derivative[2][u][x], DirichletCondition[u[x] == 1, True]}, u[x], {x, 0, Pi}, 2]",
+      &[
+        "NDEigenvalues::inhbcs: Equations with inhomogeneous (nonzero) boundary conditions can currently not be solved and need to be replaced with homogeneous boundary conditions for the equations to be solvable.",
+        "NDEigenvalues::inhbcs: Equations with inhomogeneous (nonzero) boundary conditions can currently not be solved and need to be replaced with homogeneous boundary conditions for the equations to be solvable.",
+        "NDEigenvalues::inhbcs: Equations with inhomogeneous (nonzero) boundary conditions can currently not be solved and need to be replaced with homogeneous boundary conditions for the equations to be solvable.",
+        "General::stop: Further output of NDEigenvalues::inhbcs will be suppressed during this calculation.",
+      ],
+    );
+    reports(
+      "PolynomialGCD[x^2 - 1, x - 1, Modulus -> 1]",
+      "PolynomialGCD[-1 + x^2, -1 + x, Modulus -> 1]",
+      &[
+        "PolynomialGCD::modp: The value of the option Modulus -> 1 should be a prime number or zero.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[0] == -3}, x[n], n]",
+      "{{x[n] -> (1 - 7^2^n)/2}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[0] == 0}, x[n], n]",
+      "{{x[n] -> 0}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[0] == 1/10}, x, n]",
+      "{{x -> Function[{n}, (-2^2^(1 + n) + 5^2^n)/(2*5^2^n)]}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[0] == 1/10}, x[n], n]",
+      "{{x[n] -> (-2^2^(1 + n) + 5^2^n)/(2*5^2^n)}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[0] == 1/18}, x[n], n]",
+      "{{x[n] -> (-2^(3*2^n) + 9^2^n)/(2*9^2^n)}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[0] == 1/4}, x[n], n]",
+      "{{x[n] -> 2^(-1 - 2^n)*(-1 + 2^2^n)}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[0] == 19/54}, x[n], n]",
+      "{{x[n] -> (-2^(3*2^n) + 27^2^n)/(2*27^2^n)}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[0] == 3}, x[n], n]",
+      "{{x[n] -> (1 - E^(I*2^n*(Pi - I*Log[5])))/2}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[0] == 9/10}, x[n], n]",
+      "{{x[n] -> (1 - E^(I*2^n*(Pi + I*Log[5/4])))/2}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[0] == Sqrt[2]}, x[n], n]",
+      "{{x[n] -> (1 - E^(I*2^n*(Pi - I*Log[-1 + 2*Sqrt[2]])))/2}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[0] == b}, x[n], n]",
+      "{{x[n] -> (1 - (1 - 2*b)^2^n)/2}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+  }
+
+  #[test]
+  fn seed_1147_messages_2() {
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[1] == 1/10}, x, n]",
+      "{{x -> Function[{n}, (-2^2^n + 5^2^(-1 + n))/(2*5^2^(-1 + n))]}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[1] == b}, x[n], n]",
+      "{{x[n] -> (1 - (1 - 2*b)^2^(-1 + n))/2}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 2 x[n] (1 - x[n]), x[2] == 1/3}, x[n], n]",
+      "{{x[n] -> (-1 + 3^2^(-2 + n))/(2*3^2^(-2 + n))}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "RSolve[{x[n + 1] == 4 x[n] (1 - x[n]), x[1] == 1/10}, x[n], n]",
+      "{{x[n] -> (1 - Cos[2^(-1 + n)*ArcCos[4/5]])/2}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "ToString[1, InputForm, 2]",
+      "ToString[1, InputForm, 2]",
+      &[
+        "ToString::nonopt: Options expected (instead of 2) beyond position 2 in ToString[1, InputForm, 2]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      r#"ToString[Infix["+", {-3}]]"#,
+      "Infix[+, {-3}]",
+      &[
+        "Infix::normal: Nonatomic expression expected at position 1 in Infix[+, {-3}].",
+      ],
+    );
+    reports(
+      "ToString[Infix[x]]",
+      "Infix[x]",
+      &[
+        "Infix::normal: Nonatomic expression expected at position 1 in Infix[x].",
+      ],
+    );
+    reports(
+      r#"ToString[Postfix["a"]]"#,
+      "Postfix[a]",
+      &[
+        "Postfix::normal: Nonatomic expression expected at position 1 in Postfix[a].",
+      ],
+    );
+    reports(
+      "ToString[Postfix[3]]",
+      "Postfix[3]",
+      &[
+        "Postfix::normal: Nonatomic expression expected at position 1 in Postfix[3].",
+      ],
+    );
+    reports(
+      "ToString[Prefix[3]]",
+      "Prefix[3]",
+      &[
+        "Prefix::normal: Nonatomic expression expected at position 1 in Prefix[3].",
+      ],
+    );
+    reports(
+      "ToString[Prefix[x]]",
+      "Prefix[x]",
+      &[
+        "Prefix::normal: Nonatomic expression expected at position 1 in Prefix[x].",
+      ],
+    );
+    reports(
+      "ToString[{Infix[x]}]",
+      "{Infix[x]}",
+      &[
+        "Infix::normal: Nonatomic expression expected at position 1 in Infix[x].",
+      ],
+    );
+    reports(
+      "TuttePolynomial[5]",
+      "TuttePolynomial[5]",
+      &[
+        "TuttePolynomial::graph: A graph object is expected at position 1 in TuttePolynomial[5].",
+      ],
+    );
+    reports(
+      "TuttePolynomial[Graph[{1 -> 2}], 3]",
+      "TuttePolynomial[Graph[<2>, <1>], 3]",
+      &[
+        "TuttePolynomial::inv: The argument 3 in TuttePolynomial[Graph[<2>, <1>], 3] is not a valid parameter.",
+      ],
+    );
+    reports(
+      "TuttePolynomial[Graph[{1 -> 2}], x]",
+      "TuttePolynomial[Graph[<2>, <1>], x]",
+      &[
+        "TuttePolynomial::inv: The argument x in TuttePolynomial[Graph[<2>, <1>], x] is not a valid parameter.",
+      ],
+    );
+    reports(
+      "TuttePolynomial[Graph[{1 -> 2}], {1, 2, 3}]",
+      "TuttePolynomial[Graph[<2>, <1>], {1, 2, 3}]",
+      &[
+        "TuttePolynomial::inv: The argument {1, 2, 3} in TuttePolynomial[Graph[<2>, <1>], {1, 2, 3}] is not a valid parameter.",
+      ],
+    );
+    reports(
+      "TuttePolynomial[Graph[{1}, {}], Graph[{1}, {}]]",
+      "TuttePolynomial[Graph[<1>, <0>], Graph[<1>, <0>]]",
+      &[
+        "TuttePolynomial::inv: The argument Graph[<1>, <0>] in TuttePolynomial[Graph[<1>, <0>], Graph[<1>, <0>]] is not a valid parameter.",
+      ],
+    );
+    reports(
+      "WaveletFilterCoefficients[f[x]]",
+      "WaveletFilterCoefficients[f[x]]",
+      &[
+        "WaveletFilterCoefficients::bbdwave: The specification f[x] is not a valid wavelet specification recognized by the system.",
+      ],
+    );
+  }
+
+  #[test]
+  fn seed_1147_messages_n() {
+    reports(
+      "N[3] = 5",
+      "5",
+      &[
+        "Set::write: Tag Integer in N[3, {MachinePrecision, MachinePrecision}] is Protected.",
+      ],
+    );
+    reports(
+      "N[a + b] := 3",
+      "$Failed",
+      &[
+        "SetDelayed::write: Tag Plus in N[a + b, {MachinePrecision, MachinePrecision}] is Protected.",
+      ],
+    );
+    reports(
+      "N[Sin[x]] = 4",
+      "4",
+      &[
+        "Set::write: Tag Sin in N[Sin[x], {MachinePrecision, MachinePrecision}] is Protected.",
+      ],
+    );
+    reports(
+      "N[Pi] = 3",
+      "3",
+      &[
+        "Set::write: Tag Pi in N[Pi, {MachinePrecision, MachinePrecision}] is Protected.",
+      ],
+    );
+    reports(
+      "N[x y] = 3",
+      "3",
+      &[
+        "Set::write: Tag Times in N[x y, {MachinePrecision, MachinePrecision}] is Protected.",
+      ],
+    );
+  }
 }

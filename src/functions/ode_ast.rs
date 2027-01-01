@@ -1927,7 +1927,7 @@ fn solve_reducible(
       let [Expr::Rule { replacement, .. }] = rules.as_slice() else {
         return None;
       };
-      let rhs = ev("PowerExpand", (**replacement).clone())?;
+      let rhs = ev("PowerExpand$Inner", (**replacement).clone())?;
       solutions.extend(solve_explicit_first_order(
         &rhs,
         &u,
@@ -16226,7 +16226,7 @@ fn solve_symbolic_second_order(
   let i_unit = id_expr("I");
   let simplify = |e: Expr| eval(&call1("Simplify", e));
   let power_expand_sqrt =
-    |e: Expr| eval(&call1("PowerExpand", call1("Sqrt", e)));
+    |e: Expr| eval(&call1("PowerExpand$Inner", call1("Sqrt", e)));
   // `Some(p)` when `e` reads as `-p`.
   let negated = |e: &Expr| crate::functions::math_ast::strip_negation(e);
   let exp_of = |root: &Expr| call("Exp", vec![times2(root.clone(), x.clone())]);
@@ -16445,7 +16445,7 @@ fn solve_cauchy_euler(
       }
     }
     _ if matches!(p, Expr::Integer(0)) => {
-      let s = eval(&call1("PowerExpand", call1("Sqrt", q.clone())))?;
+      let s = eval(&call1("PowerExpand$Inner", call1("Sqrt", q.clone())))?;
       plus2(times2(c(1), trig("Cos", &s)), times2(c(2), trig("Sin", &s)))
     }
     (_, q_num) => {
@@ -16832,7 +16832,7 @@ fn solve_first_order_linear(
     ));
   }
 
-  let mu = pow2(const_expr("E"), p_integral.clone());
+  let mu = with_joined_sums(pow2(const_expr("E"), p_integral.clone()), x_name);
 
   // Evaluated before simplifying, so `x/x^2` is `1/x` and its primitive
   // `Log[x]`, not `Log[x^2]/2`.
@@ -16847,7 +16847,7 @@ fn solve_first_order_linear(
 
   // y = E^(-∫P dx) * (∫(μ*Q)dx + C[1])
   let neg_p_integral = negate_expr(&p_integral);
-  let inv_mu = pow2(const_expr("E"), neg_p_integral);
+  let inv_mu = with_joined_sums(pow2(const_expr("E"), neg_p_integral), x_name);
 
   // Distribute the integrating factor over the particular part and the
   // constant separately, matching wolframscript's form, e.g.
@@ -16897,6 +16897,44 @@ fn solve_first_order_linear(
   let homogeneous =
     crate::functions::calculus_ast::simplify(times2(inv_mu, make_c(1)));
   Ok(plus2(particular, homogeneous))
+}
+
+/// A product of polynomials in `x` to one and the same power as the power of
+/// their product: `1/((-1 + x) (1 + x))` is `1/(-1 + x^2)`.
+fn with_joined_sums(factor: Expr, x: &str) -> Expr {
+  let Ok(value) = crate::evaluator::evaluate_expr_to_expr(&factor) else {
+    return factor;
+  };
+  let parts =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&value);
+  let powers: Option<Vec<(Expr, Expr)>> = parts
+    .iter()
+    .map(|p| {
+      let (base, exponent) = crate::functions::symbolic_sums::as_power(p)?;
+      (crate::functions::polynomial_ast::collect_additive_terms(&base).len()
+        > 1
+        && crate::functions::polynomial_ast::is_polynomial(&base, x)
+        && crate::functions::predicate_ast::is_numeric_q(&exponent))
+      .then_some((base, exponent))
+    })
+    .collect();
+  match powers {
+    Some(powers)
+      if powers.len() > 1
+        && powers
+          .iter()
+          .all(|(_, e)| crate::evaluator::expr_equal(e, &powers[0].1)) =>
+    {
+      let exponent = powers[0].1.clone();
+      let product = powers.into_iter().map(|(base, _)| base).collect();
+      crate::evaluator::evaluate_expr_to_expr(&pow2(
+        call1("Expand", times(product)),
+        exponent,
+      ))
+      .unwrap_or(factor)
+    }
+    _ => factor,
+  }
 }
 
 /// An exact second-order linear equation `a2 y'' + a1 y' + a0 y == 0`, one

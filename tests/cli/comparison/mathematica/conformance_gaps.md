@@ -18054,3 +18054,44 @@ Found with seed 1146:
 - `AssessmentFunction[…]` applied to several values gives a `Failure`.
 - `f[a_:(1 + 1)] := …` stores the default evaluated, `f[a_:2]`.
 - `a_:b ~~ c` parses as `(a_:b) ~~ c`.
+
+Found with seed 1147:
+
+- `PeakDetect[list, sigma]` with a scale above zero follows a scale-space
+  tracking that differs at the ends of the list.
+- `NIntegrate` over an infinite range from a complex number is precise to about
+  ten digits; `Sin[x]/x` and functions with a pole between the path and the
+  real line stay.
+- `NIntegrate[E^(-x), {x, 0, Infinity}]` is off by `10^-10`.
+- `Integrate` of an inexact quotient: a polynomial part has the coefficient
+  `1.`, and logarithms of the factors of a quadratic combine.
+- `Integrate[x/(x^6 + 2), x]` and `Integrate[x/(x^6 - 1), x]` have one common
+  denominator.
+- `Integrate` with `Infinity` among the coefficients,
+  `Integrate[1/(4 + Infinity x), x]`.
+- `HarmonicNumber[Infinity, -2]` reports `Infinity::indet`.
+- `Solve[{x == 2, f[x] == 4}, x]` reports `Solve::incnst` and `Solve::ifun`.
+- `FindInstance[x + f[1] == 2, {x, f[1]}]` takes the call for an unknown.
+- `NSolve[Tan[x] == 2, x]` keeps a factor `1.` in front of the sum, and
+  `NSolve[Sin[x] == 1/3, x]` lists the roots near zero.
+- `RSolve` of `x[n + 1] == x[n]^2`, and of the logistic map with a start at a
+  symbolic index or at `1/2`.
+- `Limit[Sort[x], x -> 0]`, `Limit[Reverse[x], x -> 0]` and the like are `0`,
+  `Limit[First[x], x -> 0]` is `1`.
+- `SeriesCoefficient[E^(1/x), {x, 0, -2}]` at an essential singularity.
+- `LaplaceTransform[x^2 + 1, x^2, t]` reports `FunctionPeriod::isvar`.
+- `D[DirichletTransform[a[n], n, s], s]`.
+- `AbsoluteCorrelationFunction` and `PartialCorrelationFunction` of vector and
+  complex data.
+- `Factor[1.5 Sqrt[x] + 1]` and `Factor[1.5 f[x]/x + 1]`.
+- `FactorSquareFreeList[p, Modulus -> -3]` and `Modulus -> x`.
+- `HypergeometricPFQ[{1/2, 2, a}, {3, d}, z]` lowers a parameter that an
+  integer separates from a lower one.
+- `Hypergeometric2F1[a, -2, c, x]` is one fraction.
+- `MusicChord["C", 0]`.
+- `NDEigenvalues` with a negative number of values, the largest ones.
+- `ToString[x DirectedEdge[1, 2], InputForm]` writes the edge as a call.
+- Held `Assert[(-1/2) + 2 == 3]` shows `-2^(-1)`.
+- `(x -> 1) + (x -> -Sqrt[7])` orders the rules by their values, integers
+  first.
+- `Maximize[{x^3 - x, x^12 <= 4}, x]` gives `-(1/Sqrt[3])`.

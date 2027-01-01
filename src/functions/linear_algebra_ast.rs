@@ -7005,8 +7005,10 @@ fn discriminant_root(disc: &Expr) -> Result<(Expr, bool), InterpreterError> {
   });
   if content % 4 == 0 && monomial {
     let quarter = evaluate_expr_to_expr(&div2(disc.clone(), Expr::Integer(4)))?;
-    let root =
-      evaluate_expr_to_expr(&call1("PowerExpand", call1("Sqrt", quarter)))?;
+    let root = evaluate_expr_to_expr(&call1(
+      "PowerExpand$Inner",
+      call1("Sqrt", quarter),
+    ))?;
     return Ok((times(vec![Expr::Integer(2), root]), true));
   }
   // A numeric discriminant (`{{a, 5}, {1, a}}`).
@@ -7101,7 +7103,7 @@ fn eigenvalues_over_common_denominator(
   let root = times(vec![
     Expr::Integer(square / reduced),
     call1("Sqrt", Expr::Integer(free)),
-    call1("PowerExpand", call1("Sqrt", rest.clone())),
+    call1("PowerExpand$Inner", call1("Sqrt", rest.clone())),
   ]);
   let of_sign = |root: Expr| {
     evaluate_expr_to_expr(&div2(

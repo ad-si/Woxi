@@ -33678,6 +33678,36 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // Calls among the variables are unknowns next to which no other symbol may
+  // stay.
+  if var_names.len() < var_exprs.len()
+    && var_exprs
+      .iter()
+      .any(|v| matches!(v, Expr::FunctionCall { .. }))
+  {
+    let mut known = var_names.clone();
+    let mut plain = cond.clone();
+    for (i, unknown) in var_exprs.iter().enumerate() {
+      if matches!(unknown, Expr::FunctionCall { .. }) {
+        let name = format!("FindInstance$Unknown{i}");
+        plain = crate::functions::calculus_ast::replace_subexpr_simple(
+          &plain,
+          unknown,
+          &Expr::Identifier(name.clone()),
+        );
+        known.push(name);
+      }
+    }
+    if let Some(parameter) = free_parameter(&plain, &known) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "FindInstance::exvar: The system contains a nonconstant expression {} \
+         independent of variables {}.",
+        &[&parameter, &Expr::List(var_exprs.into())],
+      ));
+      return Ok(call("FindInstance", args.to_vec()));
+    }
+  }
+
   // One root of an equation in one variable.
   if n == 1
     && var_names.len() == 1

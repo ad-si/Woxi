@@ -360,7 +360,7 @@ fn quadric(
     .into_iter()
     .map(|a| {
       ev(&call1(
-        "PowerExpand",
+        "PowerExpand$Inner",
         call1("Sqrt", div2(times2(int(2), level.clone()), a)),
       ))
     })

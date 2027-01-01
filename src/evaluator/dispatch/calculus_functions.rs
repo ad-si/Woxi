@@ -1155,14 +1155,14 @@ pub fn dispatch_calculus_functions(
       // SeriesCoefficient[f, {x, x0, n}]
       if let Expr::List(spec) = &args[1]
         && spec.len() == 3
-        && let Some(n_val) = crate::functions::math_ast::expr_to_i128(&spec[2])
-        && n_val >= 0
+        && let Some(n) = crate::functions::math_ast::expr_to_i128(&spec[2])
       {
-        let n = n_val as usize;
-        // Compute Series[f, {x, x0, n}]
+        // Compute Series[f, {x, x0, n}], from the poles on.
+        let mut up_to = spec.to_vec();
+        up_to[2] = Expr::Integer(n.max(0));
         let series_result = crate::functions::calculus_ast::series_ast(&[
           args[0].clone(),
-          Expr::List(spec.clone()),
+          Expr::List(up_to.into()),
         ]);
         match series_result {
           Ok(Expr::FunctionCall {
@@ -1177,7 +1177,7 @@ pub fn dispatch_calculus_functions(
                 crate::functions::math_ast::expr_to_i128(&sargs[5])
             {
               return Some(Ok(
-                usize::try_from(n as i128 * den - nmin)
+                usize::try_from(n * den - nmin)
                   .ok()
                   .and_then(|i| coeffs.get(i).cloned())
                   .unwrap_or(Expr::Integer(0)),
@@ -1575,6 +1575,58 @@ pub fn dispatch_calculus_functions(
           value
         }
       }));
+    }
+    // A power or call as the variable stands for itself wherever it occurs.
+    "LaplaceTransform" | "InverseLaplaceTransform"
+      if let [f, variable, to] = args
+        && !crate::functions::predicate_ast::is_numeric_q(variable)
+        && (matches!(variable, Expr::FunctionCall { name, .. }
+          if !matches!(name.as_str(), "Plus" | "Times"))
+          || matches!(
+            variable,
+            Expr::BinaryOp {
+              op: crate::syntax::BinaryOperator::Power,
+              ..
+            }
+          )) =>
+    {
+      let stand_in = Expr::Identifier("Transform$Variable".to_string());
+      let replace = crate::functions::calculus_ast::replace_subexpr_simple;
+      // (Nothing is known of polynomials in a power.)
+      if name == "LaplaceTransform"
+        && crate::functions::symbolic_sums::as_power(variable).is_some()
+        && let plain = replace(f, variable, &stand_in)
+        && crate::functions::polynomial_ast::contains_var(
+          &plain,
+          "Transform$Variable",
+        )
+        && crate::functions::polynomial_ast::is_polynomial(
+          &plain,
+          "Transform$Variable",
+        )
+      {
+        return Some(Ok(unevaluated(name, args)));
+      }
+      let result = match crate::evaluator::evaluate_function_call_ast(
+        name,
+        &[
+          replace(f, variable, &stand_in),
+          stand_in.clone(),
+          to.clone(),
+        ],
+      ) {
+        Ok(result) => result,
+        Err(e) => return Some(Err(e)),
+      };
+      return Some(
+        if crate::functions::math_ast::expr_contains_head(&result, name) {
+          Ok(unevaluated(name, args))
+        } else {
+          crate::evaluator::evaluate_expr_to_expr(&replace(
+            &result, &stand_in, variable,
+          ))
+        },
+      );
     }
     "LaplaceTransform" if args.len() == 3 => {
       return Some(laplace_transform(&args[0], &args[1], &args[2]));
@@ -4981,7 +5033,7 @@ fn inverse_laplace_by_roots(expr: &Expr, s: &str, t: &str) -> Option<Expr> {
         .is_some_and(|v| v > 0.0);
     if positive {
       let k = ev(call1(
-        "PowerExpand",
+        "PowerExpand$Inner",
         pow2(fourth, div2(Expr::Integer(1), Expr::Integer(4))),
       ))?;
       let growth = |n: i128| {

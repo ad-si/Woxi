@@ -8297,6 +8297,29 @@ fn alternating_group_generators(n: usize) -> Expr {
 
 // ─── CovarianceFunction[ARMAProcess[...], s, t] ───────────────────────
 
+/// The values of a time series: the elements of a list of numbers and
+/// symbolic expressions as they are, otherwise [`series_values`].
+fn scalar_series(data: &Expr) -> Option<Vec<Expr>> {
+  match data {
+    Expr::List(items)
+      if !items.is_empty()
+        && !items.iter().any(|e| {
+          matches!(
+            e,
+            Expr::List(_)
+              | Expr::String(_)
+              | Expr::Association(_)
+              | Expr::Rule { .. }
+              | Expr::RuleDelayed { .. }
+          )
+        }) =>
+    {
+      Some(items.to_vec())
+    }
+    _ => series_values(data),
+  }
+}
+
 /// CovarianceFunction[data, h] gives the sample autocovariance of a numeric
 /// time series at lag `h`:
 ///   γ(h) = (1/n) · Σ_{t=1}^{n-|h|} (x_t − x̄)(x_{t+|h|} − x̄),  n = Length[data].
@@ -8315,12 +8338,7 @@ pub fn covariance_function_data(
   let h = *h;
   // A list of `{time, value}` pairs (or a temporal object) is estimated
   // from its values; any other numeric list is used as it is.
-  let items: Vec<Expr> = match data {
-    Expr::List(items) if !items.is_empty() && all_numeric_scalars(items) => {
-      items.to_vec()
-    }
-    _ => series_values(data)?,
-  };
+  let items = scalar_series(data)?;
   let items = &items[..];
   let n = items.len();
   // The lag magnitude must be strictly less than the series length.
@@ -8353,11 +8371,16 @@ pub fn lag_range_ast(name: &str, args: &[Expr]) -> Option<Expr> {
   let [data, spec] = args else {
     return None;
   };
-  let n = series_values(data)?.len() as i128;
+  let partial = name == "PartialCorrelationFunction";
+  let values = if partial {
+    series_values(data)?
+  } else {
+    scalar_series(data)?
+  };
+  let n = values.len() as i128;
   if n == 0 {
     return None;
   }
-  let partial = name == "PartialCorrelationFunction";
   let valid = |h: i128| h.abs() < n && !(partial && h == 0);
   let range = |from: i128, to: i128, step: i128| -> Option<Vec<i128>> {
     if step == 0 || !valid(to) || !valid(from) {
@@ -8430,7 +8453,9 @@ pub fn absolute_correlation_function_ast(
   let Expr::List(items) = &args[0] else {
     return unevaluated();
   };
-  if items.is_empty() || !all_numeric_scalars(items) {
+  if scalar_series(&args[0]).is_none_or(|values| values.len() != items.len())
+    || items.is_empty()
+  {
     return unevaluated();
   }
   let n = items.len();
@@ -10295,7 +10320,7 @@ pub fn correlation_function_ast(
   if let Some(rho) = arma_family_correlation(&args[0], k) {
     return rho;
   }
-  let Some(values) = series_values(&args[0]) else {
+  let Some(values) = scalar_series(&args[0]) else {
     return Ok(uneval());
   };
   let data = &values;
@@ -10304,6 +10329,34 @@ pub fn correlation_function_ast(
     return Ok(uneval());
   }
   let lag = k.unsigned_abs() as usize;
+
+  // Complex and symbolic values: over the sum of the squares of the
+  // absolute values of the deviations.
+  if data.iter().any(|x| expr_to_num(x).is_none()) {
+    let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e);
+    let mean = mean_ast(&[Expr::List(values.clone().into())])?;
+    let dev = |x: &Expr| minus2(x.clone(), mean.clone());
+    let products = (0..data.len() - lag)
+      .map(|i| times2(dev(&data[i]), dev(&data[i + lag])))
+      .collect();
+    let total = plus(data.clone());
+    let squares = data
+      .iter()
+      .map(|x| {
+        let scaled =
+          plus2(times2(Expr::Integer(n), x.clone()), neg(total.clone()));
+        times2(call1("Expand", scaled), call1("Conjugate", x.clone()))
+      })
+      .collect();
+    let squares = eval(&plus(squares))?;
+    if matches!(squares, Expr::Integer(0)) {
+      return Ok(id_expr("Indeterminate"));
+    }
+    return eval(&div2(
+      times2(Expr::Integer(n), eval(&plus(products))?),
+      squares,
+    ));
+  }
 
   // Machine-precision data: the same sums in plain floating point, which
   // keeps a long series (and the many lags of a partial correlation) fast.

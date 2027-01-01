@@ -753,8 +753,10 @@ pub(crate) fn wavelet_filter_coefficients_ast(args: &[Expr]) -> Expr {
   }
   let Some(spec) = parse_discrete_wavelet(positional[0]) else {
     // A symbol may still name a wavelet later.
-    if !matches!(positional[0], Expr::Identifier(_) | Expr::Constant(_))
-      && !crate::functions::predicate_ast::is_numeric_q(positional[0])
+    if !matches!(
+      positional[0],
+      Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_)
+    ) && !crate::functions::predicate_ast::is_numeric_q(positional[0])
       && !super::data::report_wavelet_order(positional[0])
     {
       crate::emit_message(&crate::syntax::format_message_with_expr(

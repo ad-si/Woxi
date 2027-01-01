@@ -2394,9 +2394,8 @@ pub fn apart_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let var = if args.len() == 2 {
     match &args[1] {
       Expr::Identifier(name) => name.clone(),
-      _ => {
-        return Ok(unevaluated("ApartSquareFree", args));
-      }
+      // (A power or call is a variable the fraction is free of.)
+      _ => return unchanged(),
     }
   } else {
     match find_single_variable(&args[0]) {

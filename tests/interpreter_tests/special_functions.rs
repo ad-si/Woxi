@@ -3290,9 +3290,10 @@ mod cases {
       r#"JacobiP[2, 3/2, 1/2, x]"#,
       r#"35/8 + (35*(-1 + x))/4 + (15*(-1 + x)^2)/4"#,
     );
-    // A fully symbolic order is left unevaluated (Woxi's Times/Plus ordering
-    // would not match wolframscript there).
-    assert_case(r#"JacobiP[2, a, b, x]"#, r#"JacobiP[2, a, b, x]"#);
+    assert_case(
+      r#"JacobiP[2, a, b, x]"#,
+      r#"((1 + a)*(2 + a))/2 + ((2 + a)*(3 + a + b)*(-1 + x))/2 + ((3 + a + b)*(4 + a + b)*(-1 + x)^2)/8"#,
+    );
   }
 
   #[test]

@@ -1441,15 +1441,77 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[properties],
       ))
     }
-    ("MusicNote", [Expr::String(_), beats])
-      if crate::functions::predicate_ast::is_numeric_q(beats)
-        && crate::functions::math_ast::try_eval_to_f64(beats)
-          .is_none_or(|b| b <= 0.0) =>
+    ("MusicNote" | "MusicChord", [root @ Expr::String(_), beats])
+      if if crate::functions::predicate_ast::is_numeric_q(beats) {
+        crate::functions::math_ast::try_eval_to_f64(beats)
+          .is_none_or(|b| b < 0.0 || (b == 0.0 && name == "MusicNote"))
+      } else {
+        match beats {
+          Expr::String(_) => crate::functions::music_ast::music_duration(
+            std::slice::from_ref(beats),
+          )
+          .is_none_or(|d| {
+            matches!(&d, Expr::FunctionCall { args, .. }
+              if matches!(&args[..], [Expr::String(_)]))
+          }),
+          Expr::Identifier(_) | Expr::List(_) => true,
+          _ => false,
+        }
+      } =>
+    {
+      // (The pitch of a note comes first.)
+      let pitch = name == "MusicNote"
+        && crate::functions::music_ast::music_note(std::slice::from_ref(root))
+          .is_none_or(|n| {
+            matches!(&n, Expr::FunctionCall { args, .. }
+              if matches!(&args[..], [Expr::String(_)]))
+          });
+      Some(format_message_slots(
+        &format!(
+          "{name}::pvinv2: {{}} is not a valid value for the \"{}\" \
+           property.",
+          if pitch { "Pitch" } else { "Duration" }
+        ),
+        &[if pitch { root } else { beats }],
+      ))
+    }
+    (
+      "TuttePolynomial",
+      [graph @ Expr::FunctionCall { name: head, .. }, at],
+    ) if head == "Graph"
+      && !matches!(at, Expr::List(pair) if pair.len() == 2) =>
     {
       Some(format_message_slots(
-        "MusicNote::pvinv2: {} is not a valid value for the \"Duration\" \
-         property.",
-        &[beats],
+        "TuttePolynomial::inv: The argument {} in {} is not a valid \
+         parameter.",
+        &[at, &unevaluated(name, &[graph.clone(), at.clone()])],
+      ))
+    }
+    ("Differences", [Expr::FunctionCall { name: head, .. }, ..])
+      if matches!(head.as_str(), "BooleanFunction" | "Graph") =>
+    {
+      Some(format_message_slots(
+        "Differences::listrp: List, SparseArray object or structured array \
+         expected at position 1 in {}.",
+        &[&{
+          let mut args = args.to_vec();
+          // (A Boolean function shows the number of its variables.)
+          if let Expr::FunctionCall {
+            name: head,
+            args: parts,
+          } = &args[0]
+            && head == "BooleanFunction"
+            && let Some(Expr::Rule { replacement, .. }) = parts.first()
+            && let Expr::List(diagram) = replacement.as_ref()
+            && let Some(Expr::Integer(n)) = diagram.first()
+          {
+            args[0] = crate::helpers::call1(
+              "BooleanFunction",
+              Expr::Identifier(format!("<{}>", n.abs())),
+            );
+          }
+          unevaluated(name, &args)
+        }],
       ))
     }
     ("MusicDuration", [Expr::String(_), beats] | [beats])
@@ -4289,6 +4351,8 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       | "PolynomialQuotientRemainder"
       | "Factor"
       | "FactorSquareFree"
+      | "FactorSquareFreeList"
+      | "FactorList"
       | "Cancel"
       | "Together",
       [_, .., option],

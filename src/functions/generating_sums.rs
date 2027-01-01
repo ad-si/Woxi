@@ -137,7 +137,7 @@ fn is_negative(e: &Expr) -> bool {
 
 /// `z^(1/k)`, the root of a square taken without its sign.
 fn root(z: &Expr, k: i128) -> Option<Expr> {
-  by("PowerExpand", eval(&pow(z.clone(), ratio(1, k)))?)
+  by("PowerExpand$Inner", eval(&pow(z.clone(), ratio(1, k)))?)
 }
 
 /// Whether a series of this radius converges at `z`; a symbolic argument
@@ -281,7 +281,7 @@ fn logarithm_sum(r: &Expr, var: &str, min: i128) -> Option<Expr> {
   if !try_eval_to_f64(&product).is_some_and(|value| value > 0.0) {
     return None;
   }
-  by("PowerExpand", call1("Log", product))
+  by("PowerExpand$Inner", call1("Log", product))
 }
 
 // ---- Dirichlet series ----------------------------------------------------

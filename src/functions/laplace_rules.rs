@@ -319,7 +319,7 @@ fn mentions_symbol(e: &Expr, symbols: &[&str]) -> bool {
 /// `Erf`, powers of `s` joined, a quotient of expanded polynomials or, where
 /// it is a derivative of one, of factored ones.
 fn formed(value: &Expr, f: &Expr, t: &str) -> Expr {
-  let value = ev("PowerExpand", vec![value.clone()]);
+  let value = ev("PowerExpand$Inner", vec![value.clone()]);
   if mentions_head(&value, "Erf") {
     let swapped = map_erf(&value);
     return simplify(ev("Expand", vec![swapped]));
@@ -493,7 +493,7 @@ pub(crate) fn inverse_of_repeated_quadratic(
     return None;
   }
   let w = ev(
-    "PowerExpand",
+    "PowerExpand$Inner",
     vec![crate::functions::math_ast::make_sqrt(square.clone())],
   );
   let time = || id_expr(t);
@@ -589,7 +589,7 @@ pub(crate) fn inverse_of_tables(f: &Expr, s: &str, t: &str) -> Option<Expr> {
                     "Cos",
                     times2(
                       ev(
-                        "PowerExpand",
+                        "PowerExpand$Inner",
                         vec![crate::functions::math_ast::make_sqrt(b.clone())],
                       ),
                       time(),

@@ -281,7 +281,7 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // With a negated argument the waves are circular.
       let form = |template: &str, z: &Expr| {
         let root = crate::functions::dsolve_tools::ev(
-          "PowerExpand",
+          "PowerExpand$Inner",
           vec![call1("Sqrt", z.clone())],
         );
         Ok(crate::functions::primitive_rules::form(
@@ -1254,6 +1254,14 @@ pub fn hypergeometric_2f1_regularized_ast(
 ) -> Result<Expr, InterpreterError> {
   if args.len() != 4 {
     return Ok(unevaluated("Hypergeometric2F1Regularized", args));
+  }
+  // The first two parameters are interchangeable and go in order.
+  if crate::functions::list_helpers_ast::canonical_cmp(&args[0], &args[1])
+    == std::cmp::Ordering::Greater
+  {
+    let mut ordered = args.to_vec();
+    ordered.swap(0, 1);
+    return hypergeometric_2f1_regularized_ast(&ordered);
   }
   let a = args[0].clone();
   let b = args[1].clone();
@@ -2537,6 +2545,14 @@ pub fn hypergeometric2f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "Hypergeometric2F1 expects exactly 4 arguments".into(),
     ));
+  }
+  // The first two parameters are interchangeable and go in order.
+  if crate::functions::list_helpers_ast::canonical_cmp(&args[0], &args[1])
+    == std::cmp::Ordering::Greater
+  {
+    let mut ordered = args.to_vec();
+    ordered.swap(0, 1);
+    return hypergeometric2f1_ast(&ordered);
   }
 
   let z = &args[3];

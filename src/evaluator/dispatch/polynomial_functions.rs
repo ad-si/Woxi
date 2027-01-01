@@ -1382,6 +1382,18 @@ pub fn dispatch_polynomial_functions(
         ),
       );
     }
+    // An inequality with a list on a side holds for each element.
+    "Reduce" | "Resolve"
+      if let Some(statement) = args.first()
+        && let Some(threaded) = inequalities_by_element(statement) =>
+    {
+      let mut args = args.to_vec();
+      args[0] = match crate::evaluator::evaluate_expr_to_expr(&threaded) {
+        Ok(statement) => statement,
+        Err(e) => return Some(Err(e)),
+      };
+      return Some(crate::evaluator::evaluate_function_call_ast(name, &args));
+    }
     "Reduce" | "Resolve"
       if let Some(result) = reduce_argument_checks(name, args) =>
     {
@@ -3763,6 +3775,87 @@ fn trig_rational_transform(
       let combined = eval(call1(name, inert))?;
       eval(call("ReplaceAll", vec![combined, back]))
     }
+  }
+}
+
+/// A statement with its inequalities between lists, or lists and single
+/// values, as those of the elements. `None` if it holds none.
+fn inequalities_by_element(statement: &Expr) -> Option<Expr> {
+  use crate::syntax::ComparisonOp;
+  match statement {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operators.iter().all(|o| {
+      matches!(
+        o,
+        ComparisonOp::Less
+          | ComparisonOp::LessEqual
+          | ComparisonOp::Greater
+          | ComparisonOp::GreaterEqual
+      )
+    }) =>
+    {
+      let mut length = None;
+      for operand in operands {
+        if let Expr::List(items) = operand {
+          if length.is_some_and(|n| n != items.len()) {
+            return None;
+          }
+          length = Some(items.len());
+        }
+      }
+      let statements = (0..length?)
+        .map(|i| {
+          let statement = Expr::Comparison {
+            operands: operands
+              .iter()
+              .map(|o| match o {
+                Expr::List(items) => items[i].clone(),
+                single => single.clone(),
+              })
+              .collect(),
+            operators: operators.clone(),
+          };
+          inequalities_by_element(&statement).unwrap_or(statement)
+        })
+        .collect();
+      Some(call("And", statements))
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "And" | "Or" | "Not") =>
+    {
+      let parts: Vec<Option<Expr>> =
+        args.iter().map(inequalities_by_element).collect();
+      parts.iter().any(Option::is_some).then(|| {
+        call(
+          name,
+          parts
+            .into_iter()
+            .zip(args.iter())
+            .map(|(part, whole)| part.unwrap_or_else(|| whole.clone()))
+            .collect(),
+        )
+      })
+    }
+    Expr::BinaryOp {
+      op:
+        op @ (crate::syntax::BinaryOperator::And
+        | crate::syntax::BinaryOperator::Or),
+      left,
+      right,
+    } => {
+      let (l, r) = (
+        inequalities_by_element(left),
+        inequalities_by_element(right),
+      );
+      (l.is_some() || r.is_some()).then(|| Expr::BinaryOp {
+        op: *op,
+        left: Box::new(l.unwrap_or_else(|| (**left).clone())),
+        right: Box::new(r.unwrap_or_else(|| (**right).clone())),
+      })
+    }
+    _ => None,
   }
 }
 

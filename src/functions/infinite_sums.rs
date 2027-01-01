@@ -724,7 +724,10 @@ fn alternating_quadratic_sum(
   } else {
     square.clone()
   };
-  let root = by("PowerExpand", crate::functions::math_ast::make_sqrt(size))?;
+  let root = by(
+    "PowerExpand$Inner",
+    crate::functions::math_ast::make_sqrt(size),
+  )?;
   let pi = || const_expr("Pi");
   let head = match (odd, negative) {
     (true, false) => "Sech",
@@ -932,7 +935,7 @@ fn quadratic_pole(pole: &QuadraticPole, first: Option<i128>) -> Option<Expr> {
   let center = eval(&div2(first.clone(), int(2)))?;
   // Its roots are -(center ∓ I Sqrt[square]).
   let radius = crate::functions::math_ast::make_sqrt(square.clone());
-  let radius = by("PowerExpand", radius)?;
+  let radius = by("PowerExpand$Inner", radius)?;
   let ends = |sign: i128| {
     eval(&plus2(
       center.clone(),
@@ -993,7 +996,7 @@ fn central_sum(p: i128, square: &Expr, order: i128) -> Option<Expr> {
     square.clone()
   };
   let root = by(
-    "PowerExpand",
+    "PowerExpand$Inner",
     crate::functions::math_ast::make_sqrt(size.clone()),
   )?;
   let turn = eval(&times2(const_expr("Pi"), root.clone()))?;

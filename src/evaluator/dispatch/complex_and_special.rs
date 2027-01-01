@@ -2367,7 +2367,7 @@ pub fn dispatch_complex_and_special(
                 call1(
                   "Simplify",
                   call1(
-                    "PowerExpand",
+                    "PowerExpand$Inner",
                     call1("StandardDeviation", args[0].clone()),
                   ),
                 ),
@@ -15460,13 +15460,77 @@ fn pyramid_pts(args: &[Expr]) -> Option<Vec<Expr>> {
   }
 }
 
-/// Volume of a translational triangular Prism[{p1, …, p6}]:
-/// (1/2)|Det[p2-p1, p3-p1, p4-p1]|. Defined only for six 3-D points.
+/// The triangles of the surface of `Prism[{p1, …, p6}]`: the caps (0,1,2) and
+/// (3,4,5) and the sides (0,1,4,3), (1,2,5,4) and (2,0,3,5) in halves, all in
+/// one sense.
+const PRISM_SURFACE: [(usize, usize, usize); 8] = [
+  (0, 2, 1),
+  (3, 4, 5),
+  (0, 1, 4),
+  (0, 4, 3),
+  (1, 2, 5),
+  (1, 5, 4),
+  (2, 0, 3),
+  (2, 3, 5),
+];
+
+/// `Det[{a, b, c} - p]` for each triangle of the surface of a prism with the
+/// first vertex `p`, six times the signed volume of a tetrahedron.
+fn prism_tetrahedra(
+  c: &[Vec<Expr>],
+) -> Result<Vec<((usize, usize, usize), Expr)>, InterpreterError> {
+  PRISM_SURFACE
+    .iter()
+    .filter(|(i, j, k)| ![i, j, k].contains(&&0))
+    .map(|&(i, j, k)| {
+      let rows = [i, j, k].map(|v| coord_vec_sub(&c[v], &c[0]));
+      crate::evaluator::evaluate_expr_to_expr(&call1(
+        "Det",
+        Expr::List(rows.to_vec().into()),
+      ))
+      .map(|det| ((i, j, k), det))
+    })
+    .collect()
+}
+
+/// A list of numeric quantities.
+fn is_numeric_point(p: &Expr) -> bool {
+  matches!(p, Expr::List(items)
+    if items.iter().all(crate::functions::predicate_ast::is_numeric_q))
+}
+
+/// Whether the caps of a prism are translates of each other.
+fn is_translational_prism(c: &[Vec<Expr>]) -> bool {
+  (1..3).all(|k| {
+    (0..3).all(|d| {
+      crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+        c[k][d].clone(),
+        neg(c[0][d].clone()),
+        neg(c[k + 3][d].clone()),
+        c[3][d].clone(),
+      ]))
+      .is_ok_and(|e| matches!(e, Expr::Integer(0)))
+    })
+  })
+}
+
+/// Volume of a triangular Prism[{p1, …, p6}]: (1/2)|Det[p2-p1, p3-p1, p4-p1]|
+/// when its caps are translates, otherwise that of the solid its triangulated
+/// surface bounds. Defined only for six 3-D points.
 fn prism_volume(pts: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
   if pts.len() != 6 {
     return None;
   }
   let c: Vec<Vec<Expr>> = pts.iter().map(as_pt3).collect::<Option<_>>()?;
+  if !is_translational_prism(&c) && pts.iter().all(is_numeric_point) {
+    return Some(prism_tetrahedra(&c).and_then(|parts| {
+      let sum = plus(parts.into_iter().map(|(_, det)| det).collect());
+      crate::evaluator::evaluate_expr_to_expr(&div2(
+        call1("Abs", sum),
+        Expr::Integer(6),
+      ))
+    }));
+  }
   let rows = vec![
     coord_vec_sub(&c[1], &c[0]),
     coord_vec_sub(&c[2], &c[0]),
@@ -15508,8 +15572,27 @@ fn pyramid_volume(pts: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
 /// Centroid of a translational triangular Prism[{p1, …, p6}] — the mean of the
 /// six vertices (equivalently the midpoint of the two triangle centroids).
 fn prism_centroid(pts: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
-  if pts.len() != 6 || !pts.iter().all(|p| as_pt3(p).is_some()) {
+  if pts.len() != 6 {
     return None;
+  }
+  let c: Vec<Vec<Expr>> = pts.iter().map(as_pt3).collect::<Option<_>>()?;
+  if !is_translational_prism(&c) && pts.iter().all(is_numeric_point) {
+    return Some(prism_tetrahedra(&c).and_then(|parts| {
+      let weights = plus(parts.iter().map(|(_, det)| det.clone()).collect());
+      let moments = parts
+        .into_iter()
+        .map(|((i, j, k), det)| {
+          times2(
+            det,
+            plus([0, i, j, k].iter().map(|&v| pts[v].clone()).collect()),
+          )
+        })
+        .collect();
+      crate::evaluator::evaluate_expr_to_expr(&div2(
+        plus(moments),
+        times2(Expr::Integer(4), weights),
+      ))
+    }));
   }
   let mean = call1("Mean", Expr::List(pts.to_vec().into()));
   Some(crate::evaluator::evaluate_expr_to_expr(&mean))
@@ -15601,18 +15684,24 @@ fn prism_surface_area(pts: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
     return None;
   }
   let c: Vec<Vec<Expr>> = pts.iter().map(as_pt3).collect::<Option<_>>()?;
-  // Caps (0,1,2) and (3,4,5); sides (0,1,4,3), (1,2,5,4), (2,0,3,5).
-  let tris = [
-    (0, 1, 2),
-    (3, 4, 5),
-    (0, 1, 4),
-    (0, 4, 3),
-    (1, 2, 5),
-    (1, 5, 4),
-    (2, 0, 3),
-    (2, 3, 5),
-  ];
-  Some(triangulated_surface_area(&c, &tris))
+  // (The corners of a side must lie in a plane.)
+  if pts.iter().all(is_numeric_point)
+    && [(0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)]
+      .iter()
+      .any(|&(p, i, j, k)| {
+        let rows = [i, j, k].map(|v| coord_vec_sub(&c[v], &c[p]));
+        crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Det",
+          Expr::List(rows.to_vec().into()),
+        ))
+        .ok()
+        .and_then(|det| crate::functions::math_ast::try_eval_to_f64(&det))
+        .is_some_and(|det| det.abs() > 1e-9)
+      })
+  {
+    return None;
+  }
+  Some(triangulated_surface_area(&c, &PRISM_SURFACE))
 }
 
 /// SurfaceArea of a square Pyramid[{p1, …, p4, apex}] — the quadrilateral base

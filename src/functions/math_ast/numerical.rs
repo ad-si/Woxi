@@ -6863,6 +6863,8 @@ fn try_complex_accuracy(expr: &Expr) -> Option<Expr> {
 
 /// How far `PowerExpand` goes.
 struct PowerExpansion {
+  /// Whether the logarithm of a number goes over its prime factors.
+  primes: bool,
   /// `PowerExpand[expr, {x, …}]` expands only what contains one of these.
   variables: Option<Vec<Expr>>,
   /// `Assumptions -> a` keeps the phases, which `a` may then settle.
@@ -6980,10 +6982,23 @@ fn full_turns(turns: Expr) -> Expr {
 /// PowerExpand[expr] - expand powers of products and powers
 /// Rules: (a^b)^c -> a^(b*c), (a*b)^c -> a^c * b^c
 pub fn power_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  power_expand_with(args, true)
+}
+
+/// [`power_expand_ast`] with the logarithms of numbers left whole.
+pub fn power_expand_inner_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  power_expand_with(args, false)
+}
+
+fn power_expand_with(
+  args: &[Expr],
+  primes: bool,
+) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated("PowerExpand", args));
   }
   let mut scope = PowerExpansion {
+    primes,
     variables: None,
     phases: false,
     assumption: None,
@@ -7013,6 +7028,42 @@ pub fn power_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   crate::evaluator::evaluate_expr_to_expr(&power_expand_recursive(
     &args[0], &scope,
   ))
+}
+
+/// `Log[q]` of a composite fraction as the sum of the logarithms of its
+/// prime factors.
+fn logarithm_over_primes(q: &Expr) -> Option<Expr> {
+  if !(matches!(q, Expr::Integer(_) | Expr::BigInteger(_))
+    || matches!(q, Expr::FunctionCall { name, .. } if name == "Rational"))
+  {
+    return None;
+  }
+  let factors = crate::evaluator::evaluate_function_call_ast(
+    "FactorInteger",
+    std::slice::from_ref(q),
+  )
+  .ok()?;
+  let Expr::List(factors) = &factors else {
+    return None;
+  };
+  let mut terms = Vec::new();
+  for factor in factors {
+    let Expr::List(pair) = factor else {
+      return None;
+    };
+    let [prime, exponent] = &pair[..] else {
+      return None;
+    };
+    if matches!(prime, Expr::Integer(0 | 1)) {
+      return None;
+    }
+    let log = match prime {
+      Expr::Integer(-1) => times2(id_expr("I"), const_expr("Pi")),
+      _ => call1("Log", prime.clone()),
+    };
+    terms.push(times2(exponent.clone(), log));
+  }
+  crate::evaluator::evaluate_expr_to_expr(&plus(terms)).ok()
 }
 
 /// `f[g[x]]` with `g` the function whose inverse `f` is.
@@ -7242,6 +7293,7 @@ fn power_expand_recursive(expr: &Expr, scope: &PowerExpansion) -> Expr {
         && factors.len() >= 2
       {
         let plain = PowerExpansion {
+          primes: scope.primes,
           variables: scope.variables.clone(),
           phases: false,
           assumption: None,
@@ -7282,6 +7334,15 @@ fn power_expand_recursive(expr: &Expr, scope: &PowerExpansion) -> Expr {
           },
           Err(_) => call1("Log", expanded_arg),
         };
+      }
+
+      // The logarithm of a fraction goes over the primes in it.
+      if scope.primes
+        && !scope.phases
+        && scope.variables.is_none()
+        && let Some(log) = logarithm_over_primes(&expanded_arg)
+      {
+        return log;
       }
 
       // Evaluate Log to simplify cases like Log[E] -> 1, Log[1] -> 0

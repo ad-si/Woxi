@@ -775,7 +775,7 @@ pub(super) fn derived_density(
       let (base, p, range) = power_transform(params)?;
       let (back, slope) = inverse_power(&p, x)?;
       let value = evaluated(&call1(
-        "PowerExpand",
+        "PowerExpand$Inner",
         times2(density_at(&base, &back)?, slope),
       ))?;
       let positive = try_eval_to_f64(&p)? > 0.0;
@@ -845,7 +845,7 @@ pub(super) fn derived_cumulative(
       let name = "DerivedDistribution$v";
       let below = cumulative(&base, &id_expr(name))?;
       let value = evaluated(&call1(
-        "PowerExpand",
+        "PowerExpand$Inner",
         crate::syntax::substitute_variable(&below, name, &back),
       ))?;
       let cases = match range {

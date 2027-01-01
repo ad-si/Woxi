@@ -4374,12 +4374,13 @@ fn n_value_tag(lhs_args: &[Expr]) -> Option<String> {
 /// Store `N[target] → rhs` (or `N[target, p] → rhs`) under the target's
 /// NValues with the canonical left side Wolfram reports: `N[target]` is
 /// `N[target, {MachinePrecision, MachinePrecision}]` and a numeric `p`
-/// becomes `N[target, {p., Infinity}]`. A same-LHS rule is replaced.
+/// becomes `N[target, {p., Infinity}]`. A same-LHS rule is replaced. False
+/// for a target whose symbol is protected, which is reported.
 fn store_n_value(
   lhs_args: &[Expr],
   rhs: Expr,
   delayed: bool,
-) -> Result<(), InterpreterError> {
+) -> Result<bool, InterpreterError> {
   // `N` holds nothing, so the target evaluates first: with `F[x_] = G[x]`
   // in effect, `N[F[x_]] = v` is an NValue of `G`.
   let target = match &lhs_args[0] {
@@ -4388,15 +4389,14 @@ fn store_n_value(
     {
       normalize_structural_pattern(call)
     }
-    call @ Expr::FunctionCall { .. } => evaluate_expr_to_expr(call)?,
+    call @ (Expr::FunctionCall { .. } | Expr::BinaryOp { .. }) => {
+      evaluate_expr_to_expr(call)?
+    }
     other => other.clone(),
   };
   let mut lhs_args = lhs_args.to_vec();
   lhs_args[0] = target;
   let lhs_args = &lhs_args[..];
-  let Some(tag) = n_value_tag(lhs_args) else {
-    return Ok(());
-  };
   let prec_part = if lhs_args.len() == 2 {
     let prec_eval = evaluate_expr_to_expr(&lhs_args[1])?;
     match &prec_eval {
@@ -4416,6 +4416,26 @@ fn store_n_value(
     )
   };
   let canonical_lhs = call("N", vec![lhs_args[0].clone(), prec_part]);
+  let protected = match &lhs_args[0] {
+    Expr::Identifier(name) | Expr::Constant(name) => {
+      is_symbol_protected(name).then(|| name.clone())
+    }
+    target => protected_operator_tag(target),
+  };
+  if let Some(tag) = protected {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "{}::write: Tag {tag} in ",
+        if delayed { "SetDelayed" } else { "Set" }
+      ),
+      &canonical_lhs,
+      " is Protected.",
+    ));
+    return Ok(false);
+  }
+  let Some(tag) = n_value_tag(lhs_args) else {
+    return Ok(true);
+  };
   N_VALUES.with(|m| {
     let mut map = m.borrow_mut();
     let entries = map.entry(tag).or_default();
@@ -4424,7 +4444,7 @@ fn store_n_value(
     });
     entries.push((canonical_lhs, rhs, delayed));
   });
-  Ok(())
+  Ok(true)
 }
 
 pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
@@ -4784,7 +4804,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     args: lhs_args,
   } = lhs
     && func_name == "N"
-    && n_value_tag(lhs_args).is_some()
+    && (1..=2).contains(&lhs_args.len())
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
     store_n_value(lhs_args, rhs_value.clone(), false)?;
@@ -5600,10 +5620,13 @@ fn store_definition(
     args: lhs_args,
   } = lhs
     && func_name == "N"
-    && n_value_tag(lhs_args).is_some()
+    && (1..=2).contains(&lhs_args.len())
   {
-    store_n_value(lhs_args, body.clone(), delayed)?;
-    return Ok(null_expr());
+    return Ok(if store_n_value(lhs_args, body.clone(), delayed)? {
+      null_expr()
+    } else {
+      id_expr("$Failed")
+    });
   }
 
   if let Some((root, _)) = chained_key_target(lhs)

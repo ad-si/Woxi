@@ -811,7 +811,7 @@ fn exponential_of_power(m: &Expr, exponent: &Expr, var: &str) -> Option<Expr> {
       let primitive = if try_eval_to_f64(c).is_some() {
         primitive
       } else {
-        ev("PowerExpand", vec![primitive])
+        ev("PowerExpand$Inner", vec![primitive])
       };
       let value = crate::syntax::substitute_variable(&primitive, u, &inner);
       let front = eval(&times2(scale, div2(int(2), n.clone())));
@@ -1671,7 +1671,10 @@ fn quadratic_with_parameters(
         && as_int(c2) == Some(1)
         && !term_is_negative(c0) =>
     {
-      let r = ev("PowerExpand", vec![pow2(c0.clone(), make_rational(1, 2))]);
+      let r = ev(
+        "PowerExpand$Inner",
+        vec![pow2(c0.clone(), make_rational(1, 2))],
+      );
       Some(form(
         "((r$ x$)/q$ + ArcTan[x$/r$])/(2 r$^3)",
         &[("r$", &r), ("q$", base), ("x$", &x)],

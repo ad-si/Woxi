@@ -2315,6 +2315,23 @@ pub fn dispatch_math_functions(
       return Some(crate::functions::math_ast::riemann_r_ast(args));
     }
     // A list of points gives a list of values.
+    // The parameters of each kind go in order.
+    "HypergeometricPFQ"
+      if let [Expr::List(upper), Expr::List(lower), z] = args
+        && let cmp = crate::functions::list_helpers_ast::canonical_cmp
+        && !(upper.is_sorted_by(|a, b| cmp(a, b).is_le())
+          && lower.is_sorted_by(|a, b| cmp(a, b).is_le())) =>
+    {
+      let sorted = |items: &[Expr]| {
+        let mut items = items.to_vec();
+        items.sort_by(cmp);
+        Expr::List(items.into())
+      };
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &[sorted(upper), sorted(lower), z.clone()],
+      ));
+    }
     "HypergeometricPFQ" | "HypergeometricPFQRegularized"
       if args.len() == 3 && matches!(&args[2], Expr::List(_)) =>
     {
@@ -4179,6 +4196,10 @@ crate::syntax::MessagePiece::Text("].".to_string()),
     }
     "Chop" if !args.is_empty() && args.len() <= 2 => {
       return Some(crate::functions::math_ast::chop_ast(args));
+    }
+    // The form for other functions leaves the logarithms of numbers whole.
+    "PowerExpand$Inner" => {
+      return Some(crate::functions::math_ast::power_expand_inner_ast(args));
     }
     "PowerExpand" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::power_expand_ast(args));

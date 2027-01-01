@@ -584,7 +584,7 @@ fn simplest_signed_difference(a: &Expr, b: &Expr) -> Expr {
 /// `PDF[NormalDistribution[mu, sigma], x]`, shifted or not), unlike matching
 /// the `Power[E, …]` shape directly.
 fn gaussian_shape(expr: &Expr, x_var: &str) -> Option<(Frac, Expr, Expr)> {
-  let log_expr = call1("PowerExpand", call1("Log", expr.clone()));
+  let log_expr = call1("PowerExpand$Inner", call1("Log", expr.clone()));
   let expanded =
     crate::evaluator::evaluate_expr_to_expr(&call1("Expand", log_expr)).ok()?;
 

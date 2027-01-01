@@ -16330,6 +16330,22 @@ pub fn infix_layout(args: &[Expr]) -> Option<InfixLayout> {
 /// whose grouping (fourth) is not a grouping specification; the call then
 /// keeps its function form.
 pub fn operator_form_spec_message(head: &str, args: &[Expr]) -> Option<String> {
+  if let Some(
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::String(_)
+    | Expr::Identifier(_)
+    | Expr::Constant(_),
+  ) = args.first()
+  {
+    let parts: Vec<String> = args.iter().map(expr_to_output).collect();
+    return Some(format!(
+      "{head}::normal: Nonatomic expression expected at position 1 in \
+       {head}[{}].",
+      parts.join(", ")
+    ));
+  }
   if let Some(prec) = args.get(2)
     && !matches!(prec, Expr::Integer(p) if i64::try_from(*p).is_ok())
   {

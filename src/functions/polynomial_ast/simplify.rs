@@ -6721,19 +6721,22 @@ fn try_double_angle_product(expr: &Expr) -> Option<Expr> {
   let mut changed = false;
   while let Some((si, ci, u)) =
     factors.iter().enumerate().find_map(|(si, f)| {
-      let u = arg_of(f, "Sin")?;
+      let (sine, cosine, u) = [("Sin", "Cos"), ("Sinh", "Cosh")]
+        .into_iter()
+        .find_map(|(sine, cosine)| Some((sine, cosine, arg_of(f, sine)?)))?;
       let key = expr_to_string(&u);
       let ci = factors.iter().position(|g| {
-        arg_of(g, "Cos").is_some_and(|v| expr_to_string(&v) == key)
+        arg_of(g, cosine).is_some_and(|v| expr_to_string(&v) == key)
       })?;
-      Some((si, ci, u))
+      Some((si, ci, (sine, u)))
     })
   {
+    let (sine, u) = u;
     let (hi, lo) = if si > ci { (si, ci) } else { (ci, si) };
     factors.remove(hi);
     factors.remove(lo);
     factors.push(make_rational(1, 2));
-    factors.push(call1("Sin", times2(Expr::Integer(2), u)));
+    factors.push(call1(sine, times2(Expr::Integer(2), u)));
     changed = true;
   }
   if !changed {
@@ -6742,7 +6745,15 @@ fn try_double_angle_product(expr: &Expr) -> Option<Expr> {
   let candidate =
     crate::evaluator::evaluate_expr_to_expr(&build_times_product(factors))
       .ok()?;
-  (leaf_count(&candidate) < leaf_count(expr)).then_some(candidate)
+  folds_to_simpler(&candidate, expr).then_some(candidate)
+}
+
+/// Whether `candidate` has fewer leaves than `expr`, or as many with shorter
+/// numbers among them.
+fn folds_to_simpler(candidate: &Expr, expr: &Expr) -> bool {
+  let (new, old) = (leaf_count(candidate), leaf_count(expr));
+  new < old
+    || (new == old && wl_simplify_count(candidate) < wl_simplify_count(expr))
 }
 
 /// The squares of a cosine or sine of a number next to minus half of their
@@ -6751,7 +6762,7 @@ fn try_double_angle_product(expr: &Expr) -> Option<Expr> {
 fn doubled_angle_of_squares(expr: &Expr) -> Option<Expr> {
   use crate::functions::symbolic_sums::as_power;
   let mut terms = collect_additive_terms(expr);
-  if terms.len() < 3 {
+  if terms.len() < 2 {
     return None;
   }
   // `(coefficient, is it a cosine, angle)`
@@ -6879,7 +6890,7 @@ fn try_double_angles(expr: &Expr) -> Option<Expr> {
     return None;
   }
   let candidate = crate::evaluator::evaluate_expr_to_expr(&folded).ok()?;
-  (leaf_count(&candidate) < leaf_count(expr)).then_some(candidate)
+  folds_to_simpler(&candidate, expr).then_some(candidate)
 }
 
 /// Simplify's trig-expansion transformation: when `expr` holds a

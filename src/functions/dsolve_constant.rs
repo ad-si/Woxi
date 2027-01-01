@@ -126,7 +126,7 @@ pub(crate) fn symbolic_roots(coefficients: &[Expr]) -> Option<Vec<Expr>> {
     let negated = crate::functions::math_ast::strip_negation(&c);
     let ratio = crate::functions::math_ast::make_rational;
     let size = ev(
-      "PowerExpand",
+      "PowerExpand$Inner",
       vec![pow(negated.clone().unwrap_or(c), ratio(1, order))],
     );
     let start = match (&negated, order % 2) {
@@ -385,7 +385,7 @@ fn binomial_modes(c: &Expr, n: i128) -> Vec<Mode> {
     None => crate::functions::math_ast::strip_negation(c).is_none(),
   };
   let size = ev(
-    "PowerExpand",
+    "PowerExpand$Inner",
     vec![pow(
       if positive { c.clone() } else { neg(c.clone()) },
       crate::functions::math_ast::make_rational(1, n),

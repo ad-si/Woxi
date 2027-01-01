@@ -439,7 +439,7 @@ fn lead_power(base: &Expr, exponent: &Expr, var: &str) -> Option<Lead> {
     }
     let k = numeric(exponent).unwrap_or(f64::NAN);
     let raised = ev(&pow(l.expr, exponent.clone()))?;
-    let expanded = ev_call("PowerExpand", &[raised])?;
+    let expanded = ev_call("PowerExpand$Inner", &[raised])?;
     return Some(Lead::new(expanded, l.growth.scale(k)));
   }
   let (c, d) = linear_parts(exponent, var)?;
@@ -497,7 +497,8 @@ fn lead_log(x: &Expr, var: &str) -> Option<Lead> {
     return None;
   }
   // Log of the leading term, expanded into a sum of simpler pieces.
-  let expanded = ev_call("PowerExpand", &[ev(&call1("Log", l.expr.clone()))?])?;
+  let expanded =
+    ev_call("PowerExpand$Inner", &[ev(&call1("Log", l.expr.clone()))?])?;
   if let Some((h, a)) = full_form(&expanded)
     && h == "Log"
     && a.len() == 1
@@ -527,7 +528,7 @@ fn lead_gamma(x: &Expr, var: &str, goal: usize) -> Option<Lead> {
       }
       e = times(vec![e, stirling_correction(&c0, var, goal)?]);
     }
-    let e = ev_call("PowerExpand", &[ev(&e)?])?;
+    let e = ev_call("PowerExpand$Inner", &[ev(&e)?])?;
     let ln_c1 = c1_f.ln();
     return Some(Lead::new(
       e,
@@ -598,7 +599,7 @@ fn lead_binomial(x: &Expr, k: &Expr, var: &str) -> Option<Lead> {
     }
     let kf = numeric(k).unwrap_or(f64::NAN);
     let e = ev(&times(vec![
-      ev_call("PowerExpand", &[pow(l.expr, k.clone())])?,
+      ev_call("PowerExpand$Inner", &[pow(l.expr, k.clone())])?,
       pow(call1("Factorial", k.clone()), Expr::Integer(-1)),
     ]))?;
     return Some(Lead::new(e, l.growth.scale(kf)));

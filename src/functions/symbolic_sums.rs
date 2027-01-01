@@ -1547,7 +1547,10 @@ fn square_pole_sum(f: &Expr, var: &str, min: &Expr) -> Option<Expr> {
   } else {
     square.clone()
   };
-  let q = by("PowerExpand", crate::functions::math_ast::make_sqrt(size))?;
+  let q = by(
+    "PowerExpand$Inner",
+    crate::functions::math_ast::make_sqrt(size),
+  )?;
   // A pole at an integer.
   if negative && expr_to_rational(&q).is_some_and(|(_, d)| d == 1) {
     return None;
@@ -1799,7 +1802,10 @@ fn gamma_product(f: &Expr, var: &str, min: &Expr, max: &Expr) -> Option<Expr> {
       return None;
     }
     let square = eval(&div2(b.clone(), a.clone()))?;
-    let q = by("PowerExpand", crate::functions::math_ast::make_sqrt(square))?;
+    let q = by(
+      "PowerExpand$Inner",
+      crate::functions::math_ast::make_sqrt(square),
+    )?;
     let q = eval(&times2(q, id_expr("I")))?;
     scale.push(pow(a.clone(), int(e)));
     roots.push((eval(&neg(q.clone()))?, e));

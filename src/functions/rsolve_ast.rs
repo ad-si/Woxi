@@ -717,13 +717,12 @@ fn logistic_parameter(
   }
 }
 
-/// Nonlinear logistic map `a[n+1] == 4 a[n] (1 - a[n])`. Only the fully chaotic
-/// case r == 4 has the closed form this solver returns:
+/// Nonlinear logistic map `a[n+1] == r a[n] (1 - a[n])`. The fully chaotic
+/// case r == 4 has the closed form
 ///   IC `a[k0] == c`:  a[n] = (1 - Cos[2^(n-k0)*ArcCos[1 - 2 c]]) / 2
 ///   no IC:            a[n] = 1/2 - Cos[2^n*C[1]] / 2
-/// (r == 2 is also solvable in closed form, but wolframscript displays it in a
-/// rewritten rational form this solver doesn't reproduce, so it's left
-/// unevaluated.) Returns None for any other shape.
+/// and r == 2 with `a[k0] == c` has a[n] = (1 - (1 - 2 c)^2^(n-k0)) / 2.
+/// Returns None for any other shape.
 fn solve_logistic_map(
   lhs: &Expr,
   rhs: &Expr,
@@ -797,7 +796,88 @@ fn solve_logistic_map(
     };
   }
 
-  if logistic_parameter(poly_side, func_name, var_name)? != 4 {
+  let parameter = logistic_parameter(poly_side, func_name, var_name)?;
+  // `1 - 2 a[n]` is squared with each step.
+  if parameter == 2 {
+    use crate::functions::math_ast::{expr_to_rational, make_rational};
+    let halved = |power: Expr| {
+      eval(&div2(
+        plus2(Expr::Integer(1), neg1(power)),
+        Expr::Integer(2),
+      ))
+    };
+    let [(k0, c)] = ics else {
+      let doubling = pow2(Expr::Integer(2), n_var);
+      return ics.is_empty().then(|| {
+        plus2(
+          make_rational(1, 2),
+          times2(
+            make_rational(-1, 2),
+            pow2(
+              const_expr("E"),
+              times2(doubling, call1("C", Expr::Integer(1))),
+            ),
+          ),
+        )
+      });
+    };
+    let start = eval(&plus2(
+      Expr::Integer(1),
+      times2(Expr::Integer(-2), c.clone()),
+    ));
+    let doubling =
+      pow2(Expr::Integer(2), plus2(Expr::Integer(-k0), n_var.clone()));
+    let value = match expr_to_rational(&start) {
+      Some((0, _)) => return None,
+      Some((p, q)) if p > 0 && q > 1 => {
+        // (A power of two takes its exponent along: `2^(3*2^n)`.)
+        let power = |base: i128| {
+          let (base, exponent) = if base > 1 && base & (base - 1) == 0 {
+            (2, i128::from(base.trailing_zeros()))
+          } else {
+            (base, 1)
+          };
+          pow2(
+            Expr::Integer(base),
+            eval(&times2(Expr::Integer(exponent), doubling.clone())),
+          )
+        };
+        let below = power(q);
+        eval(&div2(
+          plus2(below.clone(), neg1(power(p))),
+          times2(Expr::Integer(2), below),
+        ))
+      }
+      _ if crate::functions::math_ast::contains_inexact_real(&start) => {
+        return None;
+      }
+      None if !crate::functions::predicate_ast::is_numeric_q(&start) => {
+        halved(pow2(start, doubling))
+      }
+      _ => {
+        let value = crate::functions::math_ast::try_eval_to_f64(&start)?;
+        if value > 0.0 {
+          halved(pow2(start, doubling))
+        } else {
+          let angle = plus2(
+            const_expr("Pi"),
+            times(vec![
+              Expr::Integer(-1),
+              id_expr("I"),
+              call1("Log", neg1(start)),
+            ]),
+          );
+          halved(pow2(
+            const_expr("E"),
+            times(vec![id_expr("I"), doubling, angle]),
+          ))
+        }
+      }
+    };
+    inverted();
+    return Some(value);
+  }
+  if parameter != 4 {
     return None;
   }
 

@@ -1208,7 +1208,7 @@ fn beta_integral(f: &Expr, var: &str, hi: &Expr) -> Option<KernelIntegral> {
   let r = add(&q, &Expr::Integer(1));
   conditions.require(&r)?;
   let scale = evaluate(&call1(
-    "PowerExpand",
+    "PowerExpand$Inner",
     times2(pow2(a, q), pow2(hi.clone(), p)),
   ));
   let value = evaluate(&times(vec![

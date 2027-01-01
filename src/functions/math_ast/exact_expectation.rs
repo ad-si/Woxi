@@ -58,7 +58,7 @@ pub(super) fn exact_expectation(
   if name == "LogNormalDistribution" {
     let rule = rule_expr(id_expr(var), pow2(id_expr("E"), id_expr(var)));
     let of_log = evaluated(&call1(
-      "PowerExpand",
+      "PowerExpand$Inner",
       call("ReplaceAll", vec![expr.clone(), rule]),
     ))?;
     return exact_expectation(&of_log, var, "NormalDistribution", params);
@@ -492,7 +492,7 @@ fn over_density(
     | "WeibullDistribution"
       if !is_numeric(params) =>
     {
-      evaluated(&call1("PowerExpand", found))
+      evaluated(&call1("PowerExpand$Inner", found))
         .and_then(|e| evaluated(&call1("Cancel", e)))
     }
     _ => Some(found),
