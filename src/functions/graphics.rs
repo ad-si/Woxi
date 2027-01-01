@@ -1,7 +1,9 @@
 use super::*;
 use crate::evaluator::evaluate_expr_to_expr;
 use crate::functions::math_ast::try_eval_to_f64;
-use crate::functions::plot::{DEFAULT_HEIGHT, DEFAULT_WIDTH, parse_image_size};
+use crate::functions::plot::{
+  DEFAULT_HEIGHT, DEFAULT_WIDTH, ExplicitTick, parse_image_size,
+};
 
 /// Dash length for the "Small" named size in Dashing directives.
 /// This is the default dash segment length used by Dashed, Dotted, etc.
@@ -41,6 +43,11 @@ fn rescale_relative_point_sizes(primitives: &mut [Primitive], factor: f64) {
     }
   }
 }
+
+/// How far a drawing reaches past an explicit plot range by default: half
+/// the width of a default stroke, so a line along the range's edge shows
+/// whole.
+const EDGE_BLEED: f64 = 0.5;
 
 /// Half of the one-pixel minimum diameter of a drawn point.
 pub(crate) const MIN_POINT_RADIUS: f64 = 0.5;
@@ -239,6 +246,60 @@ const BLACK: Color = Color {
   b: 0.0,
   a: 1.0,
 };
+
+thread_local! {
+  /// The ink chosen for the picture being drawn from its own `Background`;
+  /// `None` while the theme's ink applies.
+  static PICTURE_INK: std::cell::Cell<Option<Color>> =
+    const { std::cell::Cell::new(None) };
+}
+
+/// The color a primitive without a color directive is drawn in: black, or
+/// the dark theme's foreground on a dark page. A picture that paints its own
+/// `Background` is read against that instead of the page (see
+/// [`PictureInkGuard`]).
+fn default_ink() -> Color {
+  if !crate::is_dark_mode() {
+    return BLACK;
+  }
+  PICTURE_INK.get().unwrap_or_else(dark_theme_ink)
+}
+
+fn dark_theme_ink() -> Color {
+  parse_hex_color(DARK_THEME.stroke_default).unwrap_or(BLACK)
+}
+
+/// Keeps the default ink readable on a picture's explicit `Background`,
+/// restoring the surrounding picture's ink when dropped. A picture without
+/// one (or with a mostly transparent one) shares its surroundings' ink.
+struct PictureInkGuard(Option<Color>);
+
+impl PictureInkGuard {
+  fn new(background: Option<&Color>) -> Self {
+    let previous = PICTURE_INK.get();
+    if let Some(bg) = background.filter(|c| c.a >= 0.5) {
+      let luminance = 0.299 * bg.r + 0.587 * bg.g + 0.114 * bg.b;
+      PICTURE_INK.set(Some(if luminance > 0.5 {
+        BLACK
+      } else {
+        dark_theme_ink()
+      }));
+    }
+    Self(previous)
+  }
+}
+
+impl Drop for PictureInkGuard {
+  fn drop(&mut self) {
+    PICTURE_INK.set(self.0);
+  }
+}
+
+/// `svg`, a picture drawn for the dark theme, with its default ink turned
+/// black for a light page (a PDF export, or Studio's light theme).
+pub fn dark_ink_to_light(svg: &str) -> String {
+  svg.replace(&dark_theme_ink().to_svg_rgb(), &BLACK.to_svg_rgb())
+}
 
 /// The RGB color (each channel `0.0..=1.0`) of `Hue[h]` at full saturation
 /// and brightness — the same HSB→RGB conversion `Hue[…]` itself evaluates
@@ -598,26 +659,68 @@ pub(crate) fn stretched_arrowhead_polygon(
     .collect()
 }
 
-/// Shorten a screen polyline by `start` pixels at its first end and `end`
-/// pixels at its last, measured along the path.
+/// Where a screen polyline, walked from its first point, first gets `r`
+/// pixels away from that point: the index of the segment it leaves the
+/// circle on and the crossing point there. `None` when it never does.
+fn leave_circle(pts: &[(f64, f64)], r: f64) -> Option<(usize, (f64, f64))> {
+  let c = *pts.first()?;
+  let dist = |p: (f64, f64)| ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt();
+  let i = (0..pts.len().saturating_sub(1)).find(|&i| dist(pts[i + 1]) >= r)?;
+  let (a, b) = (pts[i], pts[i + 1]);
+  // Solve |a + f (b - a) - c| = r for the f in [0, 1]: `a` is inside the
+  // circle and `b` is not, so there is exactly one.
+  let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+  let (ex, ey) = (a.0 - c.0, a.1 - c.1);
+  let qa = dx * dx + dy * dy;
+  let qb = 2.0 * (ex * dx + ey * dy);
+  let qc = ex * ex + ey * ey - r * r;
+  let f = if qa > 0.0 {
+    ((-qb + (qb * qb - 4.0 * qa * qc).max(0.0).sqrt()) / (2.0 * qa))
+      .clamp(0.0, 1.0)
+  } else {
+    0.0
+  };
+  Some((i, (a.0 + f * dx, a.1 + f * dy)))
+}
+
+/// The direction a polyline heads in at its first point, over a head
+/// `len` pixels long: from where it first leaves the circle of that radius
+/// around the point back to the point. Wolfram sets an end arrowhead's
+/// base on the path this way, so on a finely sampled curve the head
+/// follows the curve's overall course, not its last tiny segment (which
+/// at a cusp may run almost backwards). A path that stays inside the
+/// circle points along the chord to its farthest point.
+fn end_chord_direction(pts: &[(f64, f64)], len: f64) -> Option<(f64, f64)> {
+  let c = *pts.first()?;
+  let base = leave_circle(pts, len).map(|(_, p)| p).or_else(|| {
+    pts.iter().copied().max_by(|p, q| {
+      let dp = (p.0 - c.0).powi(2) + (p.1 - c.1).powi(2);
+      let dq = (q.0 - c.0).powi(2) + (q.1 - c.1).powi(2);
+      dp.total_cmp(&dq)
+    })
+  })?;
+  let (dx, dy) = (c.0 - base.0, c.1 - base.1);
+  let n = (dx * dx + dy * dy).sqrt();
+  (n > 0.0 && n.is_finite()).then_some((dx / n, dy / n))
+}
+
+/// Shorten a screen polyline at each end to where it first gets `start`
+/// pixels from its first point and `end` pixels from its last, so it
+/// stops inside heads whose bases sit on the path at those distances.
 fn trim_screen_path(
   pts: &[(f64, f64)],
   start: f64,
   end: f64,
 ) -> Vec<(f64, f64)> {
-  fn cut_front(pts: &[(f64, f64)], mut d: f64) -> Vec<(f64, f64)> {
-    for i in 0..pts.len().saturating_sub(1) {
-      let (a, b) = (pts[i], pts[i + 1]);
-      let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
-      if d < len {
-        let f = d / len;
-        let mut out = vec![(a.0 + f * (b.0 - a.0), a.1 + f * (b.1 - a.1))];
+  fn cut_front(pts: &[(f64, f64)], d: f64) -> Vec<(f64, f64)> {
+    match leave_circle(pts, d) {
+      Some((i, p)) => {
+        let mut out = vec![p];
         out.extend_from_slice(&pts[i + 1..]);
-        return out;
+        out
       }
-      d -= len;
+      None => Vec::new(),
     }
-    Vec::new()
   }
   let front = if start > 0.0 {
     cut_front(pts, start)
@@ -810,7 +913,7 @@ impl Default for StyleState {
   fn default() -> Self {
     Self {
       texture: None,
-      color: BLACK,
+      color: default_ink(),
       color_set: false,
       face_color: None,
       face_opacity: None,
@@ -1310,13 +1413,15 @@ enum Primitive {
     /// InputForm of the `Dynamic`'s first argument.
     target: String,
   },
-  /// Opens a `<g>` carrying the hex-encoded hover label of a
-  /// `Tooltip[prim, label]`; the primitives up to the matching
-  /// [`Primitive::TooltipGroupEnd`] are the shape the label belongs to.
-  TooltipGroupStart {
-    hex: String,
+  /// Opens a `<g>` with the given `id` around the shapes of a pointer
+  /// target: a `Tooltip[prim, label]` (see [`TOOLTIP_HIT_ID_PREFIX`]) or a
+  /// `Mouseover[prim, over]` (see [`MOUSEOVER_HIT_ID_PREFIX`]). The
+  /// primitives up to the matching [`Primitive::HitGroupEnd`] are the
+  /// shape the pointer has to be over.
+  HitGroupStart {
+    id: String,
   },
-  TooltipGroupEnd,
+  HitGroupEnd,
   /// Opens a `<g>` clipped to the rectangle with corners `(x0, y0)` and
   /// `(x1, y1)` in data coordinates; the primitives up to the matching
   /// [`Primitive::ClipGroupEnd`] are cut off at its edges. An inset
@@ -1582,8 +1687,8 @@ impl Primitive {
       Self::ClickGroupStart { .. }
       | Self::LocatorHandleStart { .. }
       | Self::ClickGroupEnd
-      | Self::TooltipGroupStart { .. }
-      | Self::TooltipGroupEnd
+      | Self::HitGroupStart { .. }
+      | Self::HitGroupEnd
       | Self::ClipGroupStart { .. }
       | Self::ClipGroupEnd => None,
       Self::RasterPrim { .. }
@@ -3673,8 +3778,14 @@ pub(crate) fn typeset_constant_glyph(name: &str) -> Option<&'static str> {
     "Degree" => "\u{00B0}",      // °
     "EulerGamma" => "\u{03B3}",  // γ
     "GoldenRatio" => "\u{03D5}", // ϕ
-    // The number domains are set in double-struck capitals: `Element[x,
-    // Reals]` reads x ∈ ℝ and `Subscript[Integers, n]` reads ℤₙ.
+    _ => return number_domain_glyph(name),
+  })
+}
+
+/// The double-struck capital a number domain is set in: `Element[x, Reals]`
+/// reads x ∈ ℝ and `Subscript[Integers, n]` reads ℤₙ.
+pub(crate) fn number_domain_glyph(name: &str) -> Option<&'static str> {
+  Some(match name {
     "Integers" => "\u{2124}",    // ℤ
     "Reals" => "\u{211D}",       // ℝ
     "Complexes" => "\u{2102}",   // ℂ
@@ -3814,7 +3925,7 @@ fn needs_early_initialization(spec: &Expr) -> bool {
 /// `Style[x, {RGBColor[…], 15}]` and `Style[x, Directive[Red, 15]]` — lists
 /// and `Directive`s of directives are the same as the directives written out
 /// one by one, so splice (nested) ones in place.
-fn splice_directives(directives: &[Expr]) -> Vec<&Expr> {
+pub(crate) fn splice_directives(directives: &[Expr]) -> Vec<&Expr> {
   fn flatten<'a>(ds: &'a [Expr], out: &mut Vec<&'a Expr>) {
     for d in ds {
       match d {
@@ -3828,6 +3939,10 @@ fn splice_directives(directives: &[Expr]) -> Vec<&Expr> {
   }
   let mut flat = Vec::new();
   flatten(directives, &mut flat);
+  // A named style ("Label", "Title", …) is only the base that the other
+  // directives override, wherever it is written: `Directive[24, "Label"]`
+  // is set at 24 points, not at the style's size.
+  flat.sort_by_key(|d| !matches!(d, Expr::String(_)));
   flat
 }
 
@@ -3959,7 +4074,9 @@ impl TextDecoration {
 /// explicit directives sit on top of it, whichever side of it they were
 /// written. `Style["A", 20, "Label"]` is 20-point text, not the 9-point the
 /// "Label" stylesheet entry gives on its own.
-fn style_directives_in_application_order(directives: &[Expr]) -> Vec<&Expr> {
+pub(crate) fn style_directives_in_application_order(
+  directives: &[Expr],
+) -> Vec<&Expr> {
   let flat = splice_directives(directives);
   let (named, explicit): (Vec<&Expr>, Vec<&Expr>) = flat.into_iter().partition(
     |d| matches!(d, Expr::String(s) if named_style_appearance(s).is_some()),
@@ -4584,7 +4701,12 @@ fn collect_primitives(
         "BezierCurve" if !args.is_empty() => {
           let before = prims.len();
           parse_bezier(args, &style.stroked(), prims);
-          if prims.len() == before {
+          // A curve through a single point (`BezierCurve[{{0, 0}}]`) is
+          // valid but too short to draw anything, like `Line[{{0, 0}}]`.
+          if prims.len() == before
+            && !is_empty_list(&args[0])
+            && expr_to_point_list(&args[0]).is_none()
+          {
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
         }
@@ -4598,7 +4720,12 @@ fn collect_primitives(
         "BSplineCurve" if !args.is_empty() => {
           let before = prims.len();
           parse_bspline(args, &style.stroked(), prims);
-          if prims.len() == before {
+          // A curve through a single point (`BSplineCurve[{{0, 0}}]`) is
+          // valid but too short to draw anything, like `Line[{{0, 0}}]`.
+          if prims.len() == before
+            && !is_empty_list(&args[0])
+            && expr_to_point_list(&args[0]).is_none()
+          {
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
         }
@@ -5026,7 +5153,7 @@ fn collect_primitives(
                     )
                   }
                 });
-              let width_factor = (sx * sy).abs().sqrt();
+              let width_factor = relative_width_factor([[sx, 0.0], [0.0, sy]]);
               for p in &inner {
                 let mut p = scale_primitive(p, cx, cy, sx, sy);
                 scale_relative_thickness(&mut p, width_factor);
@@ -5056,8 +5183,7 @@ fn collect_primitives(
             prims.extend(inner);
           } else {
             for (m, v) in &transforms {
-              let det = m[0][0] * m[1][1] - m[0][1] * m[1][0];
-              let width_factor = det.abs().sqrt();
+              let width_factor = relative_width_factor(*m);
               for p in &inner {
                 let mut p = affine_primitive(p, *m, *v);
                 scale_relative_thickness(&mut p, width_factor);
@@ -5153,16 +5279,25 @@ fn collect_primitives(
           if label.trim().is_empty() {
             collect_primitives(&args[0], style, prims, errors);
           } else {
-            prims.push(Primitive::TooltipGroupStart {
-              hex: hex_encode(&label),
+            prims.push(Primitive::HitGroupStart {
+              id: format!("{TOOLTIP_HIT_ID_PREFIX}{}", hex_encode(&label)),
             });
             collect_primitives(&args[0], style, prims, errors);
-            prims.push(Primitive::TooltipGroupEnd);
+            prims.push(Primitive::HitGroupEnd);
           }
         }
         // `Mouseover[g, hover]` draws `g`; the hover appearance replaces it
         // only while the pointer is over it, so a static picture must not
-        // draw it as well.
+        // draw it as well. The shapes of `g` are grouped under an id naming
+        // the whole `Mouseover`, so a live widget can draw the picture
+        // again with `hover` in its place while the pointer is over them.
+        "Mouseover" if args.len() > 1 => {
+          prims.push(Primitive::HitGroupStart {
+            id: mouseover_hit_id(expr),
+          });
+          collect_primitives(&args[0], style, prims, errors);
+          prims.push(Primitive::HitGroupEnd);
+        }
         "Mouseover" if !args.is_empty() => {
           collect_primitives(&args[0], style, prims, errors);
         }
@@ -5468,6 +5603,9 @@ fn substitute_indices_in_points(pts: &[Expr], expr: &Expr) -> Expr {
         .collect::<Vec<_>>()
         .into(),
     ),
+    // A curve standing in for the points (`Arrow[BezierCurve[{1, 3, 2}]]`)
+    // names its own points by index.
+    Expr::FunctionCall { .. } => substitute_complex_indices(pts, expr, &[]),
     _ => expr.clone(),
   }
 }
@@ -7079,10 +7217,12 @@ const SCRIPT_SCALE: f64 = 0.7;
 /// size.
 const SCRIPT_MIN_SIZE: f64 = 9.0;
 
-/// The size a script of text at `font_size` points is set at:
-/// [`SCRIPT_SCALE`] of it, but not below [`SCRIPT_MIN_SIZE`].
-fn floored_script_size(font_size: f64) -> f64 {
-  (font_size * SCRIPT_SCALE).max(SCRIPT_MIN_SIZE.min(font_size))
+/// The size a script of text at `font_size` is set at: [`SCRIPT_SCALE`] of
+/// it, but not below [`SCRIPT_MIN_SIZE`] points. `unit` is the length of a
+/// point in the units `font_size` is given in (1 for points, the render
+/// scale for a plot drawn at a finer resolution).
+fn floored_script_size(font_size: f64, unit: f64) -> f64 {
+  (font_size * SCRIPT_SCALE).max((SCRIPT_MIN_SIZE * unit).min(font_size))
 }
 
 /// Hold the scripts of `<text>` markup to [`SCRIPT_MIN_SIZE`]: every
@@ -7091,8 +7231,13 @@ fn floored_script_size(font_size: f64) -> f64 {
 /// instead. The size around a script is read from the enclosing `<text>`
 /// and `<tspan>` elements; `font_size` is the size of markup that starts
 /// outside any `<text>`. Markup whose scripts are large enough comes back
-/// unchanged.
-fn floor_script_sizes(markup: &str, font_size: Option<f64>) -> String {
+/// unchanged. `unit` is the length of a point in the markup's font-size
+/// units (see [`floored_script_size`]).
+pub(crate) fn floor_script_sizes(
+  markup: &str,
+  font_size: Option<f64>,
+  unit: f64,
+) -> String {
   const SCRIPT_SIZE_ATTR: &str = "font-size=\"70%\"";
   if !markup.contains(SCRIPT_SIZE_ATTR) {
     return markup.to_string();
@@ -7137,7 +7282,7 @@ fn floor_script_sizes(markup: &str, font_size: Option<f64>) -> String {
           if let Some(size) = around
             && tag.contains(SCRIPT_SIZE_ATTR)
           {
-            let floored = floored_script_size(size);
+            let floored = floored_script_size(size, unit);
             if floored > size * SCRIPT_SCALE + 1e-9 {
               inside = Some(floored);
               let percent = format!("{:.2}", floored / size * 100.0);
@@ -7513,6 +7658,19 @@ fn row_image_width_points(row_args: &[Expr]) -> Option<f64> {
     .filter(|w| *w > 0.0)
 }
 
+/// How much wider the text of `label` is drawn than it is laid out in the
+/// label font's metrics (1 when no wider): the text of a button, which must
+/// not run past its box, is broken into lines that fit as they are drawn.
+pub(crate) fn drawn_text_spread(label: &Expr) -> f64 {
+  let text = graphics_text_content(label);
+  let laid_out = proportional_text_width(&text, 1.0);
+  if laid_out > 0.0 {
+    drawn_text_width(&text, 1.0) / laid_out
+  } else {
+    1.0
+  }
+}
+
 /// Break `text` into lines no wider than `width` printer's points when set
 /// at `font_size` points, measuring each word with the glyph widths of the
 /// label font (a longer word keeps its own line); existing line breaks stay.
@@ -7562,12 +7720,13 @@ pub(crate) fn grid_wrapped_to_pane_width(
   grid_wrapped_to_pane_width_in(source, width, overflow, false)
 }
 
-/// A `Column` whose `ItemSize -> w` makes it `overflow` points wider than
+/// A `Column` or `Grid` whose `ItemSize -> w` makes it `overflow` points wider than
 /// the `width` of its pane, with `w` narrowed in proportion so the column
 /// fits the pane and its text breaks onto further lines at the pane's edge
 /// (the ems of `w` are those of the column's font, whatever its size).
 /// `None` without a numeric `ItemSize` width.
-fn column_narrowed_to_width(
+fn layout_narrowed_to_width(
+  name: &str,
   args: &[Expr],
   width: f64,
   overflow: f64,
@@ -7594,7 +7753,23 @@ fn column_narrowed_to_width(
       vec![Expr::Real(w * width / drawn), height].into(),
     )),
   };
-  Some(call("Column", new_args))
+  Some(call(name, new_args))
+}
+
+/// Whether the content of a `Grid` runs past `width` even without its
+/// `ItemSize`: only then is a fixed column width narrowed to a pane. A grid
+/// whose text fits keeps its columns, however far they reach.
+fn grid_content_exceeds_width(args: &[Expr], width: f64) -> bool {
+  let unsized_args: Vec<Expr> = args
+    .iter()
+    .enumerate()
+    .filter(|(i, a)| {
+      *i == 0 || option_kv(a).is_none_or(|(k, _)| k != "ItemSize")
+    })
+    .map(|(_, a)| a.clone())
+    .collect();
+  parse_svg_wh(&crate::evaluator::expr_to_svg(&call("Grid", unsized_args))).0
+    > width + 0.5
 }
 
 /// [`grid_wrapped_to_pane_width`], `in_text` once a `Text[…]` wrapper was
@@ -7624,7 +7799,16 @@ fn grid_wrapped_to_pane_width_in(
     return Some(call(name, rebuilt));
   }
   if name == "Column" {
-    return column_narrowed_to_width(args, width, overflow);
+    return layout_narrowed_to_width(name, args, width, overflow);
+  }
+  if name == "Grid"
+    && args[1..]
+      .iter()
+      .filter_map(option_kv)
+      .any(|(k, _)| k == "ItemSize")
+    && grid_content_exceeds_width(args, width)
+  {
+    return layout_narrowed_to_width(name, args, width, overflow);
   }
   let Some(Expr::List(rows)) = args.first() else {
     return None;
@@ -7649,9 +7833,14 @@ fn grid_wrapped_to_pane_width_in(
     match e {
       Expr::String(s) => s.clone(),
       Expr::FunctionCall { name, args }
-        if is_style_wrapper(name) && !args.is_empty() =>
+        if (is_style_wrapper(name) || name == "Tooltip")
+          && !args.is_empty() =>
       {
         atom_text(&args[0])
+      }
+      Expr::FunctionCall { name, .. } if name == "Entity" => {
+        crate::functions::entity_ast::entity_label(e)
+          .map_or_else(|| crate::syntax::expr_to_string(e), |(label, _)| label)
       }
       // A nested text `Row` shows its items joined by its separator.
       Expr::FunctionCall { name, args } if name == "Row" => {
@@ -7671,15 +7860,37 @@ fn grid_wrapped_to_pane_width_in(
       other => crate::syntax::expr_to_string(other),
     }
   }
-  // The items of a one-line text `Row` cell.
+  // The items of a one-line text `Row` cell. With a separator each item
+  // but the last carries it along (`Row[{item, sep}]`), so a line breaks
+  // after a separator, never before one.
   let row_items = |cell: &Expr| -> Option<Vec<Expr>> {
     one_line_text_row(cell)?;
-    match cell {
-      Expr::FunctionCall { name, args } if name == "Row" && args.len() == 1 => {
-        match &args[0] {
-          Expr::List(items) => Some(items.to_vec()),
-          _ => None,
-        }
+    let Expr::FunctionCall { name, args } = cell else {
+      return None;
+    };
+    let (Some(Expr::List(items)), true) = (args.first(), name == "Row") else {
+      return None;
+    };
+    match args.get(1) {
+      None => Some(items.to_vec()),
+      Some(separator @ Expr::String(_)) if args.len() == 2 => {
+        let last = items.len().saturating_sub(1);
+        Some(
+          items
+            .iter()
+            .enumerate()
+            .map(|(k, item)| {
+              if k < last {
+                call1(
+                  "Row",
+                  Expr::List(vec![item.clone(), separator.clone()].into()),
+                )
+              } else {
+                item.clone()
+              }
+            })
+            .collect(),
+        )
       }
       _ => None,
     }
@@ -7704,6 +7915,11 @@ fn grid_wrapped_to_pane_width_in(
   // `Text[…]` display or in a serif face the cell or the grid's
   // `BaseStyle` names, at the fixed advance of the label font otherwise.
   let base_style = grid_base_style(&args[1..], &GridStyle::default());
+  // The fixed advance of the label font, which scales with the size the
+  // grid's `BaseStyle` sets its text at (`"Small"` text takes 9/14 of the
+  // room).
+  let scale = base_style.font_size.map_or(1.0, |size| size / font_size);
+  let fixed_advance = |s: &str| s.chars().count() as f64 * 8.4 * scale;
   let shown_width = |cell: &Expr| {
     if let Some(w) = proportional_family_cell_width(
       cell,
@@ -7714,7 +7930,7 @@ fn grid_wrapped_to_pane_width_in(
     } else if in_text {
       cell_width(cell)
     } else {
-      cell_width_by(cell, &|s: &str| s.chars().count() as f64 * 8.4)
+      cell_width_by(cell, &fixed_advance)
     }
   };
   // The column whose widest text cell is the widest of the table.
@@ -7739,8 +7955,11 @@ fn grid_wrapped_to_pane_width_in(
     return None;
   }
   // A `Row` broken at the spaces of its strings into lines of at most
-  // `target` points, each word keeping the style of its item.
-  let wrap_row = |items: &[Expr]| -> Option<Expr> {
+  // `limit` points in `measure`, each word keeping the style of its item.
+  let wrap_row = |items: &[Expr],
+                  measure: &dyn Fn(&str) -> f64,
+                  limit: f64|
+   -> Option<Expr> {
     let mut lines: Vec<Vec<Expr>> = vec![Vec::new()];
     let mut line_w = 0.0;
     for item in items {
@@ -7767,8 +7986,8 @@ fn grid_wrapped_to_pane_width_in(
           )
         }
         other => {
-          let w = em(&atom_text(other));
-          if line_w > 0.0 && line_w + w > target {
+          let w = measure(&atom_text(other));
+          if line_w > 0.0 && line_w + w > limit {
             lines.push(Vec::new());
             line_w = 0.0;
           }
@@ -7780,8 +7999,8 @@ fn grid_wrapped_to_pane_width_in(
       // Words after the first follow a space, which a line break replaces.
       for (k, word) in words.into_iter().enumerate() {
         let lead = if k > 0 { " " } else { "" };
-        let w = em(&word);
-        if line_w > 0.0 && line_w + em(lead) + w > target {
+        let w = measure(&word);
+        if line_w > 0.0 && line_w + measure(lead) + w > limit {
           lines.push(Vec::new());
           line_w = 0.0;
           if !word.is_empty() {
@@ -7789,7 +8008,7 @@ fn grid_wrapped_to_pane_width_in(
           }
         } else if !word.is_empty() || k > 0 {
           lines.last_mut()?.push(restyle(format!("{lead}{word}")));
-          line_w += em(lead);
+          line_w += measure(lead);
         }
         line_w += w;
       }
@@ -7837,7 +8056,54 @@ fn grid_wrapped_to_pane_width_in(
               )
             })
           }
-          other => row_items(other).and_then(|items| wrap_row(&items)),
+          // Outside a `Text[…]` display a row is set at the fixed advance
+          // of the label font, at the size of the grid's `BaseStyle`, so it
+          // breaks where that width reaches the room the pane leaves it.
+          other => row_items(other).and_then(|items| {
+            if in_text
+              || proportional_family_cell_width(
+                other,
+                &base_style,
+                base_style.font_size.unwrap_or(font_size),
+              )
+              .is_some()
+            {
+              wrap_row(&items, &em, target)
+            } else {
+              // The width `cell` is drawn at alone in a table of the
+              // same style.
+              let drawn_alone = |cell: &Expr| {
+                let mut alone = vec![Expr::List(
+                  vec![Expr::List(vec![cell.clone()].into())].into(),
+                )];
+                alone.extend(args[1..].iter().cloned());
+                parse_svg_wh(
+                  &crate::evaluator::dispatch::io_functions::expr_to_svg(
+                    &call("Grid", alone),
+                  ),
+                )
+                .0
+              };
+              let natural = drawn_alone(other);
+              let room = natural - overflow;
+              (natural > 0.0 && room > 0.0).then_some(())?;
+              // The row's share of the pane sets the first limit; while
+              // the spacing around its items still makes a line too wide,
+              // the limit narrows by the excess.
+              let mut limit =
+                cell_width_by(other, &fixed_advance)? * room / natural;
+              let mut wrapped = wrap_row(&items, &fixed_advance, limit)?;
+              for _ in 0..3 {
+                let width = drawn_alone(&wrapped);
+                if width <= room + 0.5 {
+                  break;
+                }
+                limit *= room / width;
+                wrapped = wrap_row(&items, &fixed_advance, limit)?;
+              }
+              Some(wrapped)
+            }
+          }),
         };
         if let Some(wrapped) = wrapped {
           *cell = wrapped;
@@ -8235,6 +8501,14 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
       runs.map_or_else(|| s.clone(), |runs| flatten_label_runs(&runs))
     }
     Expr::String(s) => s.clone(),
+    // An entity whose name is known reads as that name.
+    Expr::FunctionCall { name, .. }
+      if name == "Entity"
+        && let Some((label, _)) =
+          crate::functions::entity_ast::entity_label(expr) =>
+    {
+      label
+    }
     // `Null` typesets as nothing (a `Row` part, a Manipulate readout).
     Expr::Identifier(n) if n == "Null" => String::new(),
     // Text inside a picture is typeset, not printed: a mathematical
@@ -9125,15 +9399,7 @@ fn button_cell_svg(args: &[Expr]) -> String {
   // A `"Frameless"` button shows no plate either until the pointer is over
   // it, so a static rendering draws just its label (an empty label leaves
   // the cell blank).
-  if args.len() >= 2
-    && args[2..].iter().any(|o| {
-      matches!(
-        option_kv(o),
-        Some(("Appearance", Expr::Identifier(v) | Expr::String(v)))
-          if v == "None" || v == "Frameless"
-      )
-    })
-  {
+  if is_plateless_button(args) {
     let label = evaluate_expr_to_expr(&args[0]).unwrap_or(args[0].clone());
     // A button face sets its label in the same proportional text face as
     // the plate's, not the monospace face of a printed string; it is laid
@@ -9146,7 +9412,10 @@ fn button_cell_svg(args: &[Expr]) -> String {
       // plate's, not the monospace face of a printed string.
       let svg =
         svg.replace("font-family=\"monospace\"", "font-family=\"sans-serif\"");
-      return with_button_cell_chrome(svg, args);
+      return with_button_cell_chrome(
+        tight_button_label_svg(svg, &label),
+        args,
+      );
     }
   }
   // A text label (a keyboard of letter keys, a "SPACE"/"BACKSPACE" pair)
@@ -9158,6 +9427,108 @@ fn button_cell_svg(args: &[Expr]) -> String {
   } else {
     plate
   }
+}
+
+/// Whether the arguments of a `Button[label, action, opts…]` drop its plate
+/// (`Appearance -> None` or `"Frameless"`), so it shows only its label.
+pub(crate) fn is_plateless_button(args: &[Expr]) -> bool {
+  args.len() >= 2
+    && args[2..].iter().any(|o| {
+      matches!(
+        option_kv(o),
+        Some(("Appearance", Expr::Identifier(v) | Expr::String(v)))
+          if v == "None" || v == "Frameless"
+      )
+    })
+}
+
+/// Whether a layout item (seen through `Style` and hover wrappers) is a
+/// plate-less `Button` with a text label: a box exactly as tall as its lines
+/// of text (see [`tight_button_label_svg`]), with no blank margin of its own.
+pub(crate) fn is_plateless_text_button(item: &Expr) -> bool {
+  match item {
+    Expr::FunctionCall { name, args }
+      if (is_style_wrapper(name) || is_hover_wrapper(name))
+        && !args.is_empty() =>
+    {
+      is_plateless_text_button(&args[0])
+    }
+    Expr::FunctionCall { name, args } if name == "Button" => {
+      is_plateless_button(args)
+        && (is_plain_text_item(&args[0]) || is_inset_text_column(&args[0]))
+    }
+    _ => false,
+  }
+}
+
+/// Whether `name[content, …]` shows just `content` until the pointer is over
+/// it.
+pub(crate) fn is_hover_wrapper(name: &str) -> bool {
+  matches!(name, "Tooltip" | "Mouseover" | "StatusArea")
+}
+
+/// The picture of a plate-less button's text `label` cut down to its lines
+/// of text, as the front end sizes such a button: the blank margin a line of
+/// text is laid out with above and below, and the one a `Column` (a label
+/// broken into lines) carries on either side, are left out. Any other label
+/// keeps its picture as it is.
+fn tight_button_label_svg(svg: String, label: &Expr) -> String {
+  const TEXT_PAD_X: f64 = 6.0;
+  const TEXT_PAD_Y: f64 = 8.0;
+  let is_column = is_inset_text_column(label);
+  if !is_column && !is_plain_text_item(label) {
+    return svg;
+  }
+  let Some(header) = svg_root_header(&svg) else {
+    return svg;
+  };
+  let Some(dims) = find_svg_attr(header, "viewBox") else {
+    return svg;
+  };
+  let dims: Vec<f64> = dims
+    .split_whitespace()
+    .filter_map(|v| v.parse().ok())
+    .collect();
+  let [x, y, w, h] = dims[..] else {
+    return svg;
+  };
+  let (x, w) = if is_column {
+    // The lines may be drawn in a wider face than the one they are laid
+    // out in: the box holds them as drawn.
+    let size = extract_cell_style(label).size_in(14.0);
+    let drawn = button_label_lines(label)
+      .0
+      .iter()
+      .map(|line| drawn_text_width(&graphics_text_content(line), size))
+      .fold(0.0, f64::max);
+    (x + TEXT_PAD_X, (w - 2.0 * TEXT_PAD_X).max(drawn.ceil()))
+  } else {
+    (x, w)
+  };
+  let line_height = (h - TEXT_PAD_Y) * TEXT_FACE_LINE_PITCH;
+  // A label of several lines (`"a\nb"`) is no padded single line.
+  let one_line = !is_column && svg.matches("<text").count() == 1;
+  let (y, h) = if one_line && line_height > 0.0 && line_height < h {
+    (y + (h - line_height) / 2.0, line_height)
+  } else if is_column {
+    (y, h)
+  } else {
+    return svg;
+  };
+  let start = svg.find("<svg").unwrap_or(0);
+  let body = &svg[start + header.len()..];
+  let body = if is_column {
+    body.replace(
+      "preserveAspectRatio=\"xMidYMid meet\">",
+      "preserveAspectRatio=\"xMidYMid meet\" overflow=\"visible\">",
+    )
+  } else {
+    body.to_string()
+  };
+  format!(
+    "{}<svg width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{x:.2} {y:.2} {w:.2} {h:.2}\" xmlns=\"http://www.w3.org/2000/svg\"{body}",
+    &svg[..start],
+  )
 }
 
 /// A `Button[label, action, opts…]` exported on its own: the plate (or
@@ -10145,6 +10516,91 @@ fn parse_inset_layout_size(args: &[Expr]) -> (Option<f64>, Option<f64>) {
   }
 }
 
+/// The width, in points, of a two-dimensional picture inset with no `size`
+/// whose own `ImageSize` is automatic: inside another graphic such a
+/// picture is laid out at `ImageSize -> Small`, not at the 360 points it
+/// spans on its own.
+const SIZELESS_INSET_WIDTH: i128 = 180;
+
+/// Whether a two-dimensional picture states its own `ImageSize`: as an
+/// option of its symbolic `Graphics[…]` form, or of the plot call it came
+/// from. `None` when the picture keeps neither form, so its size can only
+/// be read off the rendering.
+fn picture_states_image_size(object: &Expr) -> Option<bool> {
+  let states = |options: &[Expr]| {
+    options.iter().any(|o| {
+      matches!(option_name_value(o), Some((n, v)) if n == "ImageSize"
+        && !matches!(v.as_ref(), Expr::Identifier(a) if a == "Automatic"))
+    })
+  };
+  let symbolic = match object {
+    call @ Expr::FunctionCall { name, args }
+      if (name == "Graphics" || name == "GraphicsBox") && !args.is_empty() =>
+    {
+      Some(call)
+    }
+    Expr::Graphics {
+      structure: Some(structure),
+      is_3d: false,
+      ..
+    } => Some(structure.as_ref()),
+    Expr::Graphics {
+      source: Some(source),
+      is_3d: false,
+      ..
+    } => return Some(states(&source.options)),
+    _ => None,
+  };
+  match symbolic? {
+    Expr::FunctionCall { name, args }
+      if (name == "Graphics" || name == "GraphicsBox") && !args.is_empty() =>
+    {
+      let args: Vec<Expr> = args.iter().cloned().collect();
+      Some(states(&splice_option_lists(&args)[1..]))
+    }
+    _ => None,
+  }
+}
+
+/// `Inset[g, …]` with no `size`, where `g` is a two-dimensional picture of
+/// automatic `ImageSize`: `g` laid out anew at [`SIZELESS_INSET_WIDTH`]
+/// points wide. Its text keeps its own font size and `ImageScaled`
+/// coordinates inside it measure that smaller picture, so labels a plot's
+/// `Epilog` places with `Inset[Graphics[Text[…, ImageScaled[…]]]]` land
+/// near the middle of the plot rather than beyond its edges.
+pub(crate) fn sizeless_inset_picture(args: &[Expr]) -> Option<String> {
+  if args.len() > 3
+    && !matches!(&args[3], Expr::Identifier(a) if a == "Automatic")
+  {
+    return None;
+  }
+  let object = peel_style_wrapper(&args[0]);
+  if picture_states_image_size(object)? {
+    return None;
+  }
+  let shown = evaluate_expr_to_expr(&call(
+    "Show",
+    vec![
+      object.clone(),
+      Expr::Rule {
+        pattern: Box::new(Expr::Identifier("ImageSize".to_string())),
+        replacement: Box::new(Expr::Integer(SIZELESS_INSET_WIDTH)),
+      },
+    ],
+  ))
+  .ok()?;
+  let svg = match &shown {
+    Expr::Graphics {
+      svg, is_3d: false, ..
+    } => svg.clone(),
+    Expr::FunctionCall { name, .. } if name == "Graphics" => {
+      crate::evaluator::expr_to_svg(&shown)
+    }
+    _ => return None,
+  };
+  svg.starts_with("<svg").then_some(svg)
+}
+
 /// `Inset[obj, pos, opos, Scaled[size]]`: the size is a fraction of the
 /// enclosing plot range, known only at render time.
 fn inset_size_is_scaled(args: &[Expr]) -> bool {
@@ -10662,28 +11118,48 @@ pub(crate) fn text_row_inset_object(
 /// the line becomes a line break. A word longer than the line stays whole,
 /// and existing line breaks are kept. Breaks may fall in any run, so a
 /// run's trailing space can end the line before a differently styled run.
+/// An inline box segment (`\!\(\*SubscriptBox[\(V\), \(1\)]\)`) is one
+/// unbreakable piece as wide as the glyphs it typesets to (`V₁`), not as
+/// its markup.
 fn flow_text_runs(runs: &[String], width: f64, size: f64) -> Vec<String> {
+  use crate::functions::string_ast::{BOX_OPEN, BOX_START, matching_box_close};
   let mut chars: Vec<Vec<char>> =
     runs.iter().map(|r| r.chars().collect()).collect();
-  let char_width =
-    |c: char| crate::functions::plot_padding::text_width(&c.to_string(), size);
+  let text_width =
+    |s: &str| crate::functions::plot_padding::text_width(s, size);
   let mut line_width = 0.0;
   // The last space on the current line and the width set after it.
   let mut last_space: Option<(usize, usize)> = None;
   let mut since_space = 0.0;
   for r in 0..chars.len() {
-    for i in 0..chars[r].len() {
+    let mut i = 0;
+    while i < chars[r].len() {
       let c = chars[r][i];
       if c == '\n' {
         line_width = 0.0;
         since_space = 0.0;
         last_space = None;
+        i += 1;
         continue;
       }
-      let w = char_width(c);
+      let w = if let Some(end) = (c == BOX_START
+        && chars[r].get(i + 1) == Some(&BOX_OPEN))
+      .then(|| matching_box_close(&chars[r], i + 1))
+      .flatten()
+      {
+        let segment: String = chars[r][i..=end].iter().collect();
+        let cs: Vec<char> = normalize_box_markers(&segment).chars().collect();
+        let drawn: String =
+          parse_box_units(&cs).iter().map(box_expr_to_plain).collect();
+        i = end + 1;
+        text_width(&drawn)
+      } else {
+        i += 1;
+        text_width(&c.to_string())
+      };
       line_width += w;
       if c == ' ' {
-        last_space = Some((r, i));
+        last_space = Some((r, i - 1));
         since_space = 0.0;
         continue;
       }
@@ -10732,27 +11208,48 @@ pub(crate) fn inset_object_is_plain_value(obj: &Expr) -> bool {
 /// numeric `opos` is already a `Text` offset (`{-1, 0}` is the middle of
 /// the label's left edge) and is passed on as it is.
 pub(crate) fn inset_text(obj: &Expr, pos: &Expr, inset_args: &[Expr]) -> Expr {
-  if let Some(Expr::List(opos)) = inset_args.get(2)
-    && opos.len() == 2
-    && opos
-      .iter()
-      .all(|c| matches!(c, Expr::Integer(_) | Expr::Real(_)))
-  {
-    return call(
-      "Text",
-      vec![obj.clone(), pos.clone(), inset_args[2].clone()],
-    );
+  let offset = match inset_args.get(2) {
+    Some(Expr::List(opos))
+      if opos.len() == 2
+        && opos
+          .iter()
+          .all(|c| matches!(c, Expr::Integer(_) | Expr::Real(_))) =>
+    {
+      Some(inset_args[2].clone())
+    }
+    other => other.and_then(symbolic_alignment_offset).map(|(dx, dy)| {
+      Expr::List(vec![Expr::Integer(dx), Expr::Integer(dy)].into())
+    }),
+  };
+  let mut text_args = vec![obj.clone(), pos.clone()];
+  // `dirs` turns the label: `Inset[Text["…"], pos, opos, size, {0, 1}]`
+  // runs upward, like `Text["…", pos, opos, {0, 1}]`.
+  match (offset, inset_x_direction(inset_args)) {
+    (offset, Some(dir)) => {
+      text_args.push(offset.unwrap_or_else(|| {
+        Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into())
+      }));
+      text_args.push(dir);
+    }
+    (Some(offset), None) => text_args.push(offset),
+    (None, None) => {}
   }
-  match inset_args.get(2).and_then(symbolic_alignment_offset) {
-    Some((dx, dy)) => call(
-      "Text",
-      vec![
-        obj.clone(),
-        pos.clone(),
-        Expr::List(vec![Expr::Integer(dx), Expr::Integer(dy)].into()),
-      ],
-    ),
-    None => call("Text", vec![obj.clone(), pos.clone()]),
+  call("Text", text_args)
+}
+
+/// The direction of the object's x axis that the `dirs` slot of
+/// `Inset[obj, pos, opos, size, dirs, …]` gives: either the pair
+/// `{{dx, dy}, {ex, ey}}` of axis directions or just `{dx, dy}`.
+fn inset_x_direction(args: &[Expr]) -> Option<Expr> {
+  let is_option =
+    |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  match args.iter().take_while(|e| !is_option(e)).nth(4) {
+    Some(Expr::List(rows)) if rows.len() == 2 => match &rows[0] {
+      Expr::List(v) if v.len() == 2 => Some(rows[0].clone()),
+      Expr::List(_) => None,
+      _ => Some(Expr::List(rows.clone())),
+    },
+    _ => None,
   }
 }
 
@@ -10794,17 +11291,7 @@ fn inset_as_text_args(args: &[Expr]) -> Vec<Expr> {
       vec![Expr::Integer(ox), Expr::Integer(oy)].into(),
     ));
   }
-  // `dirs` is either the pair `{{dx, dy}, {ex, ey}}` of the object's axis
-  // directions or just the x direction `{dx, dy}`.
-  let x_direction = match positional.get(4) {
-    Some(Expr::List(rows)) if rows.len() == 2 => match &rows[0] {
-      Expr::List(v) if v.len() == 2 => Some(rows[0].clone()),
-      Expr::List(_) => None,
-      _ => Some(Expr::List(rows.clone())),
-    },
-    _ => None,
-  };
-  if let Some(dir) = x_direction {
+  if let Some(dir) = inset_x_direction(args) {
     // `opos` defaults to the center, which is `Text`'s zero offset.
     while text_args.len() < 3 {
       text_args
@@ -10960,8 +11447,15 @@ fn text_row_layout_inset(
 /// expression is embedded as a picture the way `Inset` embeds one, that
 /// offset becomes the matching `Scaled` point of the object, since an
 /// `Inset` reads a bare `{0, 0}` as the object's lower left corner.
+///
+/// `Text[expr]` without a position stands at `{0, 0}`, whereas a bare
+/// `Inset[obj]` sits at the center of the plot range, so the default
+/// position is written out.
 fn text_offset_as_inset_args(args: &[Expr]) -> Vec<Expr> {
   let mut out = args.to_vec();
+  if out.len() == 1 {
+    out.push(Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()));
+  }
   if let Some(offset) = out.get_mut(2)
     && let Some((ox, oy)) = expr_to_point(offset)
   {
@@ -11104,20 +11598,22 @@ fn inset_primitives(
     let mut inner_args = args.to_vec();
     inner_args[0] = wargs[0].clone();
     let inner = inset_primitives(&inner_args, errors)?;
-    let label = if wrapper == "Tooltip" {
-      wargs.get(1).map_or_default(tooltip_label_text)
-    } else {
-      String::new()
+    let id = match wrapper.as_str() {
+      "Tooltip" => {
+        let label = wargs.get(1).map_or_default(tooltip_label_text);
+        (!label.trim().is_empty())
+          .then(|| format!("{TOOLTIP_HIT_ID_PREFIX}{}", hex_encode(&label)))
+      }
+      "Mouseover" if wargs.len() > 1 => Some(mouseover_hit_id(&args[0])),
+      _ => None,
     };
-    if label.trim().is_empty() {
+    let Some(id) = id else {
       return Some(inner);
-    }
+    };
     let mut prims = Vec::with_capacity(inner.len() + 2);
-    prims.push(Primitive::TooltipGroupStart {
-      hex: hex_encode(&label),
-    });
+    prims.push(Primitive::HitGroupStart { id });
     prims.extend(inner);
-    prims.push(Primitive::TooltipGroupEnd);
+    prims.push(Primitive::HitGroupEnd);
     return Some(prims);
   }
   // `Inset[Labeled[g, label], …]` keeps its caption: the picture is
@@ -11280,7 +11776,9 @@ fn inset_primitives(
     }
     _ => None,
   };
+  let small_picture = sizeless_inset_picture(args);
   let embedded = match scene.as_ref().unwrap_or(peel_style_wrapper(&args[0])) {
+    _ if small_picture.is_some() => small_picture.as_ref(),
     Expr::Graphics {
       svg,
       structure: None,
@@ -12349,6 +12847,11 @@ fn row_frame_as_framed(label: &Expr) -> Option<Expr> {
       Some(("FrameStyle", _)) if framed => wrapper_opts.push(o.clone()),
       Some(("FrameStyle", _)) => {}
       Some(("Background", _)) => wrapper_opts.push(o.clone()),
+      Some(("FrameMargins", _)) => {
+        if framed {
+          wrapper_opts.push(o.clone());
+        }
+      }
       _ => row_args.push(o.clone()),
     }
   }
@@ -12364,38 +12867,6 @@ fn row_frame_as_framed(label: &Expr) -> Option<Expr> {
   })
 }
 
-/// The `FrameMargins` of a `Framed` label as `(left, right, bottom, top)`
-/// points: one number for all sides, or `{{l, r}, {b, t}}`. Sides left
-/// unsaid take `default_margin`.
-fn frame_margins(
-  frame_opts: &[Expr],
-  default_margin: f64,
-) -> (f64, f64, f64, f64) {
-  let margins = frame_opts.iter().find_map(|o| match option_kv(o) {
-    Some(("FrameMargins", v)) => Some(v),
-    _ => None,
-  });
-  let pair = |v: &Expr| -> Option<(f64, f64)> {
-    match v {
-      Expr::List(p) if p.len() == 2 => {
-        Some((expr_to_f64(&p[0])?, expr_to_f64(&p[1])?))
-      }
-      other => expr_to_f64(other).map(|m| (m, m)),
-    }
-  };
-  match margins {
-    Some(Expr::List(p)) if p.len() == 2 => {
-      let (l, r) = pair(&p[0]).unwrap_or((default_margin, default_margin));
-      let (b, t) = pair(&p[1]).unwrap_or((default_margin, default_margin));
-      (l, r, b, t)
-    }
-    other => {
-      let m = other.and_then(expr_to_f64).unwrap_or(default_margin);
-      (m, m, m, m)
-    }
-  }
-}
-
 /// Box a label already typeset as a picture — a string whose box notation
 /// stacks a fraction — the way `Framed` does: the `FrameMargins` around it,
 /// the optional `background` behind and, unless `FrameStyle -> None` left
@@ -12407,7 +12878,8 @@ fn frame_typeset_picture(
   background: Option<Color>,
   frame_opts: &[Expr],
 ) -> (String, f64, f64) {
-  let (left, right, bottom, top) = frame_margins(frame_opts, 5.0);
+  let (left, right, bottom, top) =
+    framed_margins(frame_opts, FRAMED_DEFAULT_MARGIN);
   let w = (picture_w + left + right).ceil().max(1.0);
   let h = (picture_h + top + bottom).ceil().max(1.0);
   let (fill, fill_opacity) = match background {
@@ -12697,8 +13169,14 @@ fn framed_label_picture(
   let content_w = pane_size.0.map_or(content_w, |w| w.max(content_w));
   let content_h = pane_size.1.map_or(content_h, |h| h.max(content_h));
 
-  let (left, right, bottom, top) =
-    frame_margins(frame_opts, if frame_color.is_some() { 5.0 } else { 0.0 });
+  let (left, right, bottom, top) = framed_margins(
+    frame_opts,
+    if frame_color.is_some() {
+      FRAMED_DEFAULT_MARGIN
+    } else {
+      0.0
+    },
+  );
   let w = (content_w + left + right).ceil().max(1.0);
   let h = (content_h + top + bottom).ceil().max(1.0);
   let (fill, fill_opacity) = match background {
@@ -13054,6 +13532,17 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     }
     other => other,
   };
+  // A label that is only a hyphen (the `-` beside an electrode, opposite a
+  // `+`) is set as an operator: Wolfram draws a minus sign as wide as the
+  // plus. A hyphen within a longer string stays as it is.
+  let minus_label;
+  let content = match content {
+    Expr::String(s) if s.trim() == "-" => {
+      minus_label = Expr::String(s.replace('-', "\u{2212}"));
+      &minus_label
+    }
+    other => other,
+  };
   // `Style[Invisible[…], dirs…]` — the wrapper inside the styling.
   let content = match peel_invisible(content) {
     Some(inner) => {
@@ -13356,8 +13845,12 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   // A graphic's `FormatType` is `TraditionalForm`: a mathematical label
   // (`Row[{"|", HoldForm[D - F], "| = ", 5.}]`, a bare symbol `x`) sets its
   // one-letter symbols in italics.
-  let traditional =
-    traditional_text_runs(content).filter(|runs| runs.iter().any(|r| r.italic));
+  // Only a label the typesetting itself slants takes these runs: an
+  // `Italic` its parts' `Style`s ask for keeps the plain text reading.
+  let traditional = traditional_text_runs(content).filter(|_| {
+    traditional_text_runs(&without_text_run_styles(content))
+      .is_some_and(|runs| runs.iter().any(|r| r.italic))
+  });
   let text = match &traditional {
     Some(runs) => flatten_label_runs(runs),
     None => graphics_text_content(content),
@@ -13581,7 +14074,7 @@ fn split_framed_column_label(
     }
     let pitch = crate::functions::plot_padding::line_pitch(fs);
     let margins = frame_opts.map_or(0.0, |opts| {
-      let (_, _, bottom, top) = frame_margins(opts, 5.0);
+      let (_, _, bottom, top) = framed_margins(opts, FRAMED_DEFAULT_MARGIN);
       bottom + top
     });
     if lines == 1 {
@@ -14732,10 +15225,18 @@ fn parse_locator(
   prims: &mut Vec<Primitive>,
   errors: &mut Vec<String>,
 ) {
-  let markers = locator_markers(args);
-  // A setter function makes the marker a handle a live widget drags.
-  let handle = locator_setter(args).filter(|_| !markers.is_empty());
-  if let Some((setter, target)) = &handle {
+  let mut markers = locator_markers(args);
+  // A position that can be written back makes the marker a handle a live
+  // widget drags.
+  let mut handle = locator_setter(args);
+  if handle.is_some() && markers.is_empty() {
+    markers = locator_grab_areas(args);
+  }
+  // The point itself follows the drag only where the marker shows one
+  // point: a list of points is not replaced by the dragged one.
+  handle = handle
+    .filter(|h| !markers.is_empty() && (h.explicit || markers.len() == 1));
+  if let Some(LocatorSetter { setter, target, .. }) = &handle {
     prims.push(Primitive::LocatorHandleStart {
       setter: setter.clone(),
       target: target.clone(),
@@ -14756,30 +15257,138 @@ fn parse_locator(
   }
 }
 
+/// What dragging a `Locator` runs (see [`locator_setter`]).
+struct LocatorSetter {
+  /// InputForm of the setter function.
+  setter: String,
+  /// InputForm of the position expression the `Dynamic` holds.
+  target: String,
+  /// Whether the `Dynamic` names the setter itself.
+  explicit: bool,
+}
+
 /// The setter function `f` of `Locator[Dynamic[pos, f], …]` (the one run
 /// while dragging, of `{start, f, end}` or `{f, end}`) and the `pos`
-/// expression, as InputForm. `None` when the `Dynamic` names no setter or
-/// `None`/`Automatic` for it: the point then simply follows the drag.
-fn locator_setter(args: &[Expr]) -> Option<(String, String)> {
+/// expression, as InputForm. Without a setter (or with `Automatic`) a
+/// variable or a part of one (`Dynamic[pts[[k]]]`) follows the drag itself.
+/// `None` when the position cannot be written: it is no `Dynamic`, its
+/// setter is `None`, or the locator is `Enabled -> False`.
+fn locator_setter(args: &[Expr]) -> Option<LocatorSetter> {
   let Some(Expr::FunctionCall { name, args: dargs }) = args.first() else {
     return None;
   };
-  if name != "Dynamic" || dargs.len() < 2 {
+  if name != "Dynamic"
+    || dargs.is_empty()
+    || matches!(option_value(&args[1..], "Enabled"),
+         Some(Expr::Identifier(s)) if s == "False")
+  {
     return None;
   }
-  let setter = match &dargs[1] {
-    Expr::List(items) if items.len() == 2 => &items[0],
-    Expr::List(items) if items.len() == 3 => &items[1],
-    Expr::List(_) => return None,
+  let setter = match dargs.get(1) {
+    Some(Expr::List(items)) if items.len() == 2 => Some(&items[0]),
+    Some(Expr::List(items)) if items.len() == 3 => Some(&items[1]),
+    Some(Expr::List(_)) => return None,
+    // An option of the `Dynamic` (`TrackedSymbols :> …`) is no setter.
+    Some(Expr::Rule { .. } | Expr::RuleDelayed { .. }) => None,
     other => other,
   };
-  if matches!(setter, Expr::Identifier(s) if s == "None" || s == "Automatic") {
-    return None;
+  let target = crate::syntax::expr_to_source_form(&dargs[0]);
+  match setter {
+    Some(Expr::Identifier(s)) if s == "None" => None,
+    Some(f) if !matches!(f, Expr::Identifier(s) if s == "Automatic") => {
+      Some(LocatorSetter {
+        setter: crate::syntax::expr_to_source_form(f),
+        target,
+        explicit: true,
+      })
+    }
+    _ => {
+      let mut base = &dargs[0];
+      while let Expr::Part { expr, .. } = base {
+        base = expr;
+      }
+      matches!(base, Expr::Identifier(_)).then(|| LocatorSetter {
+        setter: format!("({target} = #1) & "),
+        target,
+        explicit: false,
+      })
+    }
   }
-  Some((
-    crate::syntax::expr_to_source_form(setter),
-    crate::syntax::expr_to_source_form(&dargs[0]),
-  ))
+}
+
+/// The appearance a `Locator` asks for, as its second argument
+/// (`Locator[pos, g]`) or as an `Appearance -> g` option; `None` for the
+/// default marker.
+fn locator_appearance(args: &[Expr]) -> Option<&Expr> {
+  args
+    .get(1)
+    .filter(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .or_else(|| option_value(&args[1..], "Appearance"))
+    .filter(|a| !matches!(a, Expr::Identifier(s) if s == "Automatic"))
+}
+
+/// Marks the rectangle standing in for an invisible locator's marker.
+const LOCATOR_GRAB_AREA: &str = "class=\"woxi-locator-grab\"";
+
+/// The transparent rectangles, one per point, by which the invisible
+/// `Locator[pos, None]` can still be dragged: as large as its `ImageSize`,
+/// or as the default marker without one.
+fn locator_grab_areas(args: &[Expr]) -> Vec<LocatorMark> {
+  if !matches!(locator_appearance(args),
+    Some(Expr::Identifier(s)) if s == "None")
+  {
+    return Vec::new();
+  }
+  let default = DEFAULT_LOCATOR_MARKER_SIZE;
+  let (w, h) = match option_value(&args[1..], "ImageSize") {
+    Some(Expr::List(wh)) if wh.len() == 2 => (
+      expr_to_f64(&wh[0]).unwrap_or(default),
+      expr_to_f64(&wh[1]).unwrap_or(default),
+    ),
+    Some(size) => {
+      let size = expr_to_f64(size).unwrap_or(default);
+      (size, size)
+    }
+    None => (default, default),
+  };
+  if w <= 0.0 || h <= 0.0 {
+    return Vec::new();
+  }
+  locator_points(&args[0])
+    .into_iter()
+    .map(|(x, y)| LocatorMark::Picture {
+      x,
+      y,
+      svg: format!(
+        "<svg width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\">\
+         <rect {LOCATOR_GRAB_AREA} width=\"{w}\" height=\"{h}\" fill=\"#000\" fill-opacity=\"0\"/></svg>"
+      ),
+      w,
+      h,
+    })
+    .collect()
+}
+
+/// The current points of a `Locator`'s position (a point or a list of
+/// points, possibly held in a `Dynamic`).
+fn locator_points(pos: &Expr) -> Vec<(f64, f64)> {
+  let pos_expr = match pos {
+    Expr::FunctionCall { name, args: dargs }
+      if name == "Dynamic" && !dargs.is_empty() =>
+    {
+      &dargs[0]
+    }
+    other => other,
+  };
+  // Anything a computed position rendered is no output of its own.
+  let captured = crate::captured_graphics_count();
+  let evaluated = crate::evaluator::evaluate_expr_to_expr(pos_expr)
+    .unwrap_or_else(|_| pos_expr.clone());
+  crate::truncate_captured_graphics(captured);
+  match expr_to_point(&evaluated) {
+    Some(p) => vec![p],
+    None => expr_to_point_list(&evaluated).unwrap_or_default(),
+  }
 }
 
 /// One marker a `Locator` draws (see [`locator_markers`]).
@@ -14801,43 +15410,25 @@ pub(crate) enum LocatorMark {
 /// The markers `Locator[pos, appearance]` draws: one per point at `pos` (a
 /// point or a list of points), each the appearance graphic at its own size,
 /// the appearance expression inset at the point, or Wolfram's default
-/// crosshair, and none for `Appearance -> None`. Shared by `Graphics` and
+/// crosshair, and none for `Appearance -> None` (given as an option or as
+/// the second argument). Shared by `Graphics` and
 /// plot overlays (`Epilog`).
 pub(crate) fn locator_markers(args: &[Expr]) -> Vec<LocatorMark> {
   let mut markers = Vec::new();
   if args.is_empty() {
     return markers;
   }
-  let pos_expr = match &args[0] {
-    Expr::FunctionCall { name, args: dargs }
-      if name == "Dynamic" && !dargs.is_empty() =>
-    {
-      &dargs[0]
-    }
-    other => other,
-  };
-  let captured = crate::captured_graphics_count();
-  let evaluated = crate::evaluator::evaluate_expr_to_expr(pos_expr)
-    .unwrap_or_else(|_| pos_expr.clone());
-  let points: Vec<(f64, f64)> = if let Some(p) = expr_to_point(&evaluated) {
-    vec![p]
-  } else {
-    expr_to_point_list(&evaluated).unwrap_or_default()
-  };
+  let points = locator_points(&args[0]);
   if points.is_empty() {
-    crate::truncate_captured_graphics(captured);
     return markers;
   }
 
   // The appearance graphic, pre-rendered at its own ImageSize. `Automatic`
   // (or no appearance) uses the default crosshair marker; `None` hides the
   // marker entirely.
-  let appearance = args
-    .get(1)
-    .filter(|a| !matches!(a, Expr::Identifier(s) if s == "Automatic"));
+  let appearance = locator_appearance(args);
   if appearance.is_some_and(|a| matches!(a, Expr::Identifier(s) if s == "None"))
   {
-    crate::truncate_captured_graphics(captured);
     return markers;
   }
   // An appearance graphic of zero width has no extent, so it marks
@@ -14846,9 +15437,9 @@ pub(crate) fn locator_markers(args: &[Expr]) -> Vec<LocatorMark> {
     && name == "Graphics"
     && crate::functions::field_plot::image_size_is_zero_width(gargs, 1)
   {
-    crate::truncate_captured_graphics(captured);
     return markers;
   }
+  let captured = crate::captured_graphics_count();
   // The appearance as a picture pre-rendered at its own ImageSize, or (for
   // a string, a styled glyph, …) as the expression to inset at each point.
   enum Appearance {
@@ -14883,9 +15474,8 @@ pub(crate) fn locator_markers(args: &[Expr]) -> Vec<LocatorMark> {
     }
     None
   });
-  // Sub-evaluations may have rendered graphics (the appearance itself, or
-  // anything a Dynamic position computed); those are embedded here, not
-  // standalone outputs.
+  // Rendering the appearance may have captured graphics; those are embedded
+  // here, not standalone outputs.
   crate::truncate_captured_graphics(captured);
 
   for (x, y) in points {
@@ -14919,12 +15509,15 @@ pub(crate) fn locator_markers(args: &[Expr]) -> Vec<LocatorMark> {
   markers
 }
 
+/// The width and height of the default Locator marker, in pixels.
+const DEFAULT_LOCATOR_MARKER_SIZE: f64 = 16.0;
+
 /// Wolfram's default Locator appearance: a dark ring with a translucent
 /// gray face, crossed by hairline ticks that reach past the ring on all
 /// four sides and stop short of the center, leaving the point itself
 /// visible. The glyph is symmetric about its center, which marks the point.
 fn default_locator_marker_svg() -> (String, f64) {
-  let size = 16.0;
+  let size = DEFAULT_LOCATOR_MARKER_SIZE;
   let c = size / 2.0;
   let gap = 1.5;
   let ticks = format!(
@@ -14982,8 +15575,8 @@ fn primitive_bbox(prim: &Primitive) -> BBox {
     Primitive::ClickGroupStart { .. }
     | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
-    | Primitive::TooltipGroupStart { .. }
-    | Primitive::TooltipGroupEnd
+    | Primitive::HitGroupStart { .. }
+    | Primitive::HitGroupEnd
     | Primitive::ClipGroupStart { .. }
     | Primitive::ClipGroupEnd => {}
     Primitive::PointSingle { x, y, .. } => {
@@ -15029,9 +15622,11 @@ fn primitive_bbox(prim: &Primitive) -> BBox {
       bb.include_point(*cx, *cy);
     }
     // A marker is a screen-space icon: only its anchor point occupies data
-    // space.
-    Primitive::MarkerPrim { x, y, .. } => {
-      bb.include_point(*x, *y);
+    // space. The grab area of an invisible locator draws nothing.
+    Primitive::MarkerPrim { x, y, svg, .. } => {
+      if !svg.contains(LOCATOR_GRAB_AREA) {
+        bb.include_point(*x, *y);
+      }
     }
     Primitive::DiskSector {
       cx,
@@ -15337,8 +15932,8 @@ fn rotate_primitive(
     Primitive::ClickGroupStart { .. }
     | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
-    | Primitive::TooltipGroupStart { .. }
-    | Primitive::TooltipGroupEnd
+    | Primitive::HitGroupStart { .. }
+    | Primitive::HitGroupEnd
     | Primitive::ClipGroupEnd => prim.clone(),
     // A turned rectangle is clipped to the box around it.
     Primitive::ClipGroupStart { x0, y0, x1, y1 } => {
@@ -15709,8 +16304,8 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
     Primitive::ClickGroupStart { .. }
     | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
-    | Primitive::TooltipGroupStart { .. }
-    | Primitive::TooltipGroupEnd
+    | Primitive::HitGroupStart { .. }
+    | Primitive::HitGroupEnd
     | Primitive::ClipGroupEnd => prim.clone(),
     Primitive::ClipGroupStart { x0, y0, x1, y1 } => {
       let (ax, ay) = tp(*x0, *y0);
@@ -16014,8 +16609,8 @@ fn scale_primitive(
     Primitive::ClickGroupStart { .. }
     | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
-    | Primitive::TooltipGroupStart { .. }
-    | Primitive::TooltipGroupEnd
+    | Primitive::HitGroupStart { .. }
+    | Primitive::HitGroupEnd
     | Primitive::ClipGroupEnd => prim.clone(),
     Primitive::ClipGroupStart { x0, y0, x1, y1 } => {
       let (ax, ay) = sp(*x0, *y0);
@@ -16840,7 +17435,7 @@ fn edge_stroke(
     return None;
   }
   Some((
-    ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0)),
+    ef.color.unwrap_or_else(default_ink),
     ef.thickness
       .map_or(1.0, |t| style.thickness_px_of(t, bb, svg_w)),
   ))
@@ -16884,16 +17479,26 @@ fn clip_infinite_line_to_box(
   ))
 }
 
+/// How much an affine map with the matrix `m` widens a relative `Thickness`.
+/// Such a thickness is a fraction of the picture's *width*, so it grows as
+/// the horizontal unit vector does: `Scale[…, {sx, sy}]` widens it by `sx`
+/// whatever `sy` is, and the stroke stays equally wide in all directions.
+pub(crate) fn relative_width_factor(m: [[f64; 2]; 2]) -> f64 {
+  let factor = m[0][0].hypot(m[1][0]);
+  if factor.is_finite() && factor > 0.0 {
+    factor
+  } else {
+    1.0
+  }
+}
+
 /// Widen a primitive's relative `Thickness` (and its `EdgeForm`'s) by
-/// `factor`, the linear magnification of the `Scale` or
+/// `factor`, the [`relative_width_factor`] of the `Scale` or
 /// `GeometricTransformation` that drew it. Wolfram renders a transformed
 /// group as a magnified picture, so a line drawn with `Thickness[t]` inside
 /// `Scale[…, 2]` comes out twice as wide; absolute widths
 /// (`AbsoluteThickness`, the default hairline, `Thick`) stay as they are.
 fn scale_relative_thickness(prim: &mut Primitive, factor: f64) {
-  if !factor.is_finite() || factor <= 0.0 || factor == 1.0 {
-    return;
-  }
   if let Some(style) = prim.style_mut() {
     if style.thickness > 0.0 {
       style.thickness *= factor;
@@ -18457,7 +19062,10 @@ pub(crate) fn is_range_function(e: &Expr) -> bool {
       "None" | "Automatic" | "All" | "Full" | "True" | "False" | "Null"
     ),
     Expr::Function { .. } | Expr::NamedFunction { .. } => true,
-    Expr::FunctionCall { name, .. } => name == "Function",
+    // `ticks[len]` of a definition `ticks[len_][min_, max_] := …`. A call
+    // that is no such function gives no list, so `apply_range_function`
+    // keeps it as it is.
+    Expr::FunctionCall { .. } | Expr::CurriedCall { .. } => true,
     _ => false,
   }
 }
@@ -18581,14 +19189,14 @@ fn parse_frame_tick_modes(value: &Expr) -> [EdgeTicks; 4] {
   }
 }
 
-/// Explicit tick lists (`{pos, …}` / `{pos, label}` entries) a `FrameTicks`
-/// value gives per edge, in bottom, left, top, right order. Edges given as
+/// Explicit tick lists (`{pos, …}` / `{pos, label}` entries, which may state
+/// their mark's length and style) a `FrameTicks` value gives per edge, in bottom, left, top, right order. Edges given as
 /// anything else (`Automatic`, `None`, `All`) hold `None`.
-fn parse_frame_tick_lists(value: &Expr) -> [Option<Vec<(f64, String)>>; 4] {
+fn parse_frame_tick_lists(value: &Expr) -> [Option<Vec<ExplicitTick>>; 4] {
   let one = |e: &Expr| {
     let ticks = match e {
       Expr::List(_) | Expr::FunctionCall { .. } => {
-        crate::functions::plot::parse_explicit_ticks(e)
+        crate::functions::plot::parse_explicit_tick_entries(e)
       }
       _ => None,
     };
@@ -18596,13 +19204,25 @@ fn parse_frame_tick_lists(value: &Expr) -> [Option<Vec<(f64, String)>>; 4] {
       // Charting separates a tick mark with Spacer[0] from its label at
       // the same position. Draw one combined tick, retaining every visible
       // label and avoiding a duplicate stroke under it.
+      // The combined tick takes the blank one's mark (its length and style).
       ticks
         .iter()
-        .filter(|(pos, label)| {
-          !label.is_empty()
-            || !ticks.iter().any(|(p, l)| p == pos && !l.is_empty())
+        .filter(|t| {
+          !t.label.is_empty()
+            || !ticks.iter().any(|o| o.pos == t.pos && !o.label.is_empty())
         })
-        .cloned()
+        .map(|t| {
+          let mut t = t.clone();
+          if !t.label.is_empty()
+            && let Some(mark) = ticks
+              .iter()
+              .find(|o| o.pos == t.pos && o.label.is_empty() && o.len.is_some())
+          {
+            t.len = mark.len;
+            t.style = mark.style.clone();
+          }
+          t
+        })
         .collect()
     })
   };
@@ -18792,7 +19412,7 @@ fn graphics_decorations(
   axes: (bool, bool),
   origin: (Option<f64>, Option<f64>),
   ticks: (&TickSpec, &TickSpec),
-  frame: Option<(&[EdgeTicks; 4], &[Option<Vec<(f64, String)>>; 4])>,
+  frame: Option<(&[EdgeTicks; 4], &[Option<Vec<ExplicitTick>>; 4])>,
   frame_label: Option<&(String, String, String, String)>,
   rotate_label: bool,
   axes_label: Option<&(String, String)>,
@@ -18879,13 +19499,16 @@ fn graphics_decorations(
         continue;
       }
       let horizontal = edge % 2 == 0;
-      let listed = lists[edge].clone().unwrap_or_else(|| {
-        if horizontal {
-          auto_labels(bb.x_min, bb.x_max)
-        } else {
-          auto_labels(bb.y_min, bb.y_max)
-        }
-      });
+      let listed = lists[edge].as_ref().map_or_else(
+        || {
+          if horizontal {
+            auto_labels(bb.x_min, bb.x_max)
+          } else {
+            auto_labels(bb.y_min, bb.y_max)
+          }
+        },
+        |ticks| ticks.iter().map(|t| (t.pos, t.label.clone())).collect(),
+      );
       d.frame_ticks[edge] = listed
         .iter()
         .filter(|(_, l)| !l.is_empty())
@@ -19019,7 +19642,7 @@ fn render_frame(
   svg_h: f64,
   edges: [bool; 4],
   ticks: [EdgeTicks; 4],
-  explicit: &[Option<Vec<(f64, String)>>; 4],
+  explicit: &[Option<Vec<ExplicitTick>>; 4],
   frame_styles: &[AxisLineStyle; 4],
   ticks_style: Option<AxisLineStyle>,
   label_fill: Option<Color>,
@@ -19078,10 +19701,6 @@ fn render_frame(
     return;
   }
 
-  let x_ticks = generate_ticks(bb.x_min, bb.x_max);
-  let y_ticks = generate_ticks(bb.y_min, bb.y_max);
-  let x_step = tick_sequence_step(&x_ticks);
-  let y_step = tick_sequence_step(&y_ticks);
   // A tick starting on the origin edge is written as a bare `0`.
   let tick_coord = |v: f64| {
     if v == 0.0 {
@@ -19119,30 +19738,26 @@ fn render_frame(
     }
     let (tick_stroke, tick_label_fill) =
       (&tick_strokes[i], &tick_label_fills[i]);
-    let (listed, minor): (Vec<(f64, String)>, Vec<f64>) = match &explicit[i] {
-      Some(list) => (list.clone(), Vec::new()),
-      None => (
-        x_ticks
-          .iter()
-          .map(|&v| (v, svg_escape(&format_tick_in_sequence(v, x_step))))
-          .collect(),
-        axis_minor_ticks(&TickSpec::Automatic, bb.x_min, bb.x_max),
-      ),
-    };
-    let marks = listed
-      .iter()
-      .map(|(v, l)| (*v, Some(l.as_str()), major_len))
-      .chain(minor.iter().map(|&v| (v, None, minor_len)));
-    for (t_val, label, len) in marks {
+    let marks = frame_edge_marks(
+      explicit[i].as_deref(),
+      (bb.x_min, bb.x_max),
+      (major_len, minor_len),
+      svg_w,
+      tick_stroke,
+    );
+    for (t_val, label, (len, out), stroke) in &marks {
+      let (t_val, label, len, out) = (*t_val, label.as_deref(), *len, *out);
       let x = coord_x(t_val, bb, svg_w);
       if !x.is_finite() || !in_range(t_val, bb.x_min, bb.x_max) {
         continue;
       }
-      svg.push_str(&format!(
-        "<line x1=\"{x:.2}\" y1=\"{}\" x2=\"{x:.2}\" y2=\"{}\" {tick_stroke}/>\n",
-        tick_coord(edge_y),
-        tick_coord(edge_y + inward * len)
-      ));
+      if len + out > 0.0 {
+        svg.push_str(&format!(
+          "<line x1=\"{x:.2}\" y1=\"{}\" x2=\"{x:.2}\" y2=\"{}\" {stroke}/>\n",
+          tick_coord(edge_y - inward * out),
+          tick_coord(edge_y + inward * len)
+        ));
+      }
       if let Some(label) = label
         && ticks[i] == EdgeTicks::Labels
       {
@@ -19207,30 +19822,26 @@ fn render_frame(
     }
     let (tick_stroke, tick_label_fill) =
       (&tick_strokes[i], &tick_label_fills[i]);
-    let (listed, minor): (Vec<(f64, String)>, Vec<f64>) = match &explicit[i] {
-      Some(list) => (list.clone(), Vec::new()),
-      None => (
-        y_ticks
-          .iter()
-          .map(|&v| (v, svg_escape(&format_tick_in_sequence(v, y_step))))
-          .collect(),
-        axis_minor_ticks(&TickSpec::Automatic, bb.y_min, bb.y_max),
-      ),
-    };
-    let marks = listed
-      .iter()
-      .map(|(v, l)| (*v, Some(l.as_str()), major_len))
-      .chain(minor.iter().map(|&v| (v, None, minor_len)));
-    for (t_val, label, len) in marks {
+    let marks = frame_edge_marks(
+      explicit[i].as_deref(),
+      (bb.y_min, bb.y_max),
+      (major_len, minor_len),
+      svg_w,
+      tick_stroke,
+    );
+    for (t_val, label, (len, out), stroke) in &marks {
+      let (t_val, label, len, out) = (*t_val, label.as_deref(), *len, *out);
       let y = coord_y(t_val, bb, svg_h);
       if !y.is_finite() || !in_range(t_val, bb.y_min, bb.y_max) {
         continue;
       }
-      svg.push_str(&format!(
-        "<line x1=\"{}\" y1=\"{y:.2}\" x2=\"{}\" y2=\"{y:.2}\" {tick_stroke}/>\n",
-        tick_coord(edge_x),
-        tick_coord(edge_x + inward * len)
-      ));
+      if len + out > 0.0 {
+        svg.push_str(&format!(
+          "<line x1=\"{}\" y1=\"{y:.2}\" x2=\"{}\" y2=\"{y:.2}\" {stroke}/>\n",
+          tick_coord(edge_x - inward * out),
+          tick_coord(edge_x + inward * len)
+        ));
+      }
       if let Some(label) = label
         && ticks[i] == EdgeTicks::Labels
       {
@@ -19274,6 +19885,79 @@ fn render_frame(
   }
 }
 
+/// The marks of one frame edge spanning `range`: the explicit ticks when the
+/// edge lists them, else the automatic labeled and unlabeled ones. Each is
+/// its position, its label (none for a minor mark), how far it reaches into
+/// and out of the frame, and its stroke attributes. An explicit tick's own
+/// length (`{pos, label, {plen, mlen}}`) is a fraction of the frame width
+/// `svg_w`, and its own style (`{pos, label, len, Red}`) paints its mark.
+#[allow(clippy::type_complexity)]
+fn frame_edge_marks(
+  explicit: Option<&[ExplicitTick]>,
+  range: (f64, f64),
+  (major_len, minor_len): (f64, f64),
+  svg_w: f64,
+  edge_stroke: &str,
+) -> Vec<(f64, Option<String>, (f64, f64), String)> {
+  if let Some(list) = explicit {
+    list
+      .iter()
+      .map(|t| {
+        let reach = t
+          .len
+          .map_or((major_len, 0.0), |(i, o)| (i * svg_w, o * svg_w));
+        let stroke = t.style.as_ref().map_or_else(
+          || edge_stroke.to_string(),
+          |st| frame_tick_mark_stroke(st, edge_stroke),
+        );
+        (t.pos, Some(t.label.clone()), reach, stroke)
+      })
+      .collect()
+  } else {
+    let ticks = generate_ticks(range.0, range.1);
+    let step = tick_sequence_step(&ticks);
+    let minor = axis_minor_ticks(&TickSpec::Automatic, range.0, range.1);
+    ticks
+      .iter()
+      .map(|&v| {
+        let label = svg_escape(&format_tick_in_sequence(v, step));
+        (v, Some(label), (major_len, 0.0), edge_stroke.to_string())
+      })
+      .chain(
+        minor
+          .into_iter()
+          .map(|v| (v, None, (minor_len, 0.0), edge_stroke.to_string())),
+      )
+      .collect()
+  }
+}
+
+/// The stroke attributes of a frame tick mark given its own style: its color
+/// and thickness replace the edge's (`edge_stroke`), whose other attributes
+/// stay.
+fn frame_tick_mark_stroke(
+  style: &crate::functions::plot::SeriesStyle,
+  edge_stroke: &str,
+) -> String {
+  let mut attrs: Vec<String> =
+    edge_stroke.split_whitespace().map(str::to_string).collect();
+  let mut set = |key: &str, value: String| {
+    let attr = format!("{key}=\"{value}\"");
+    match attrs.iter_mut().find(|a| a.starts_with(&format!("{key}="))) {
+      Some(a) => *a = attr,
+      None => attrs.push(attr),
+    }
+  };
+  if let Some(c) = style.color {
+    let (r, g, b) = crate::functions::plot::color_to_rgb8(c);
+    set("stroke", format!("rgb({r},{g},{b})"));
+  }
+  if let Some(t) = style.thickness {
+    set("stroke-width", format!("{}", (t * 100.0).round() / 100.0));
+  }
+  attrs.join(" ")
+}
+
 /// One frame tick label whose first line has its baseline at `y`. A label
 /// with newlines (`"Mean\noutcome"`) is stacked one line per `<tspan>`,
 /// the way Wolfram draws it, instead of running together on one line.
@@ -19307,18 +19991,6 @@ fn frame_tick_label(
 
 /// Wolfram's grid lines: mid gray, 0.2 points wide, under whatever
 /// `GridLinesStyle` and per-line styles add.
-/// Whether one entry of a `{xstyle, ystyle}` option value is a style of its
-/// own — a list or `Directive` of directives, or `None`/`Automatic` — as
-/// opposed to a bare directive of a single style (`{Red, Dashed}`).
-pub(crate) fn is_axis_style_entry(entry: &Expr) -> bool {
-  match entry {
-    Expr::List(_) => true,
-    Expr::FunctionCall { name, .. } => name == "Directive",
-    Expr::Identifier(s) => s == "None" || s == "Automatic",
-    _ => false,
-  }
-}
-
 fn default_grid_line_style() -> StyleState {
   StyleState {
     color: Color::gray(0.5),
@@ -19543,24 +20215,41 @@ pub(crate) struct BigFloatDisplay {
   pub(crate) exponent: Option<i64>,
 }
 
-/// Prepare BigFloat digits for graphical display, using scientific notation
+/// Prepare BigFloat digits for graphical display, showing the figures
+/// [`crate::bigfloat_shown_digits`] counts and using scientific notation
 /// when the number is very large (>= 1e6) or very small (< 1e-5).
-/// Returns a struct with the truncated mantissa and optional exponent.
+/// Returns a struct with the rounded mantissa and optional exponent.
 fn bigfloat_display_parts(digits: &str, prec: f64) -> BigFloatDisplay {
   let negative = digits.starts_with('-');
   let d = if negative { &digits[1..] } else { digits };
   let prefix = if negative { "-" } else { "" };
 
+  let shown = crate::bigfloat_shown_digits(d, prec);
+  // The number `d.ddd… 10^exp` of these significant digits, rounded to the
+  // shown figures; nines that round up carry into the exponent.
+  let scientific = |digits: &str, exp: i64| {
+    let (first, rest) = digits.split_at(1);
+    let rounded = crate::round_significant(
+      &format!("{first}.{rest}"),
+      shown.min(digits.len()),
+    );
+    let (mantissa, exp) = match rounded.strip_prefix("10.") {
+      Some(rest) => (format!("1.0{rest}"), exp + 1),
+      None => (rounded, exp),
+    };
+    BigFloatDisplay {
+      mantissa: format!("{prefix}{mantissa}"),
+      exponent: Some(exp),
+    }
+  };
+
   // Compact storage (`d.ddd…e<exponent>`) is already in scientific form.
   if let Some((mantissa, exponent)) =
     crate::functions::math_ast::numerical::split_compact_digits(d)
   {
-    let keep = (prec.ceil() as usize).max(1) + 1;
-    let mantissa: String = mantissa.chars().take(keep.max(2)).collect();
-    return BigFloatDisplay {
-      mantissa: format!("{prefix}{mantissa}"),
-      exponent: Some(exponent),
-    };
+    let digits: String =
+      mantissa.chars().filter(char::is_ascii_digit).collect();
+    return scientific(&digits, exponent);
   }
 
   let dot_pos = d.find('.');
@@ -19585,19 +20274,7 @@ fn bigfloat_display_parts(digits: &str, prec: f64) -> BigFloatDisplay {
       };
     }
     let exp = int_part.len() as i64 - 1;
-    // Truncate to prec significant digits
-    let prec_usize = (prec.ceil() as usize).max(1);
-    let trunc_len = prec_usize.min(sig_digits.len());
-    let trunc = &sig_digits[..trunc_len];
-    let mantissa = if trunc.len() > 1 {
-      format!("{}{}.{}", prefix, &trunc[..1], &trunc[1..])
-    } else {
-      format!("{}{}.", prefix, &trunc[..1])
-    };
-    return BigFloatDisplay {
-      mantissa,
-      exponent: Some(exp),
-    };
+    return scientific(sig_digits, exp);
   }
 
   // Very small number (5+ leading fractional zeros) → scientific notation
@@ -19613,27 +20290,13 @@ fn bigfloat_display_parts(digits: &str, prec: f64) -> BigFloatDisplay {
         };
       }
       let exp = -(leading_zeros as i64 + 1);
-      let prec_usize = (prec.ceil() as usize).max(1);
-      let trunc_len = prec_usize.min(sig_digits.len());
-      let trunc = &sig_digits[..trunc_len];
-      let mantissa = if trunc.len() > 1 {
-        format!("{}{}.{}", prefix, &trunc[..1], &trunc[1..])
-      } else {
-        format!("{}{}.", prefix, &trunc[..1])
-      };
-      return BigFloatDisplay {
-        mantissa,
-        exponent: Some(exp),
-      };
+      return scientific(sig_digits, exp);
     }
   }
 
-  // Normal range — just truncate
+  // Normal range — just round
   BigFloatDisplay {
-    mantissa: bigfloat_digits_at_precision(
-      digits,
-      (prec.ceil() as usize).max(1),
-    ),
+    mantissa: bigfloat_digits_at_precision(digits, shown),
     exponent: None,
   }
 }
@@ -19955,6 +20618,33 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
     | Expr::Integer(_)
     | Expr::BigInteger(_)
     | Expr::Real(_) => Some(vec![plain(graphics_text_content(content))]),
+    // A number under a number-display form (`NumberForm[1.5, {4, 3}]`)
+    // is text like any other number, so a `Row` holding one beside a
+    // symbol (`Row[{Subscript[ϵ, G], " = ", NumberForm[x, {4, 3}]}]`)
+    // still sets its symbols traditionally.
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "NumberForm" | "PaddedForm" | "AccountingForm"
+      ) && matches!(
+        args.first(),
+        Some(Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
+      ) =>
+    {
+      Some(vec![plain(graphics_text_content(content))])
+    }
+    // A part restyled in color, weight, slant or size (`Style[Subscript[ϵ,
+    // G], Bold, Red]`) keeps the traditional typesetting of what it wraps
+    // (an italic ϵ and G), with its directives laid over every run.
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name)
+        && args.len() >= 2
+        && args[1..].iter().all(is_text_run_style_directive) =>
+    {
+      let mut runs = traditional_text_runs(&args[0])?;
+      apply_label_style(&mut runs, &args[1..]);
+      Some(runs)
+    }
     Expr::FunctionCall { name, args }
       if name == "Row" && matches!(args.len(), 1 | 2) =>
     {
@@ -20008,6 +20698,44 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
     }
     _ => None,
   }
+}
+
+/// `content` with the `Style`s [`traditional_text_runs`] lays over its runs
+/// (and those of the parts of a `Row`) taken off, leaving what they wrap.
+fn without_text_run_styles(content: &Expr) -> Expr {
+  match content {
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name)
+        && args.len() >= 2
+        && args[1..].iter().all(is_text_run_style_directive) =>
+    {
+      without_text_run_styles(&args[0])
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Row" && matches!(args.len(), 1 | 2) =>
+    {
+      let Expr::List(items) = &args[0] else {
+        return content.clone();
+      };
+      let mut new_args = args.to_vec();
+      new_args[0] =
+        Expr::List(items.iter().map(without_text_run_styles).collect());
+      call("Row", new_args)
+    }
+    _ => content.clone(),
+  }
+}
+
+/// Whether a `Style` directive only sets what a [`LabelRun`] carries: a
+/// color, `Bold`, `Italic` or a font size (a number, a named absolute size
+/// or `FontSize -> n`).
+fn is_text_run_style_directive(d: &Expr) -> bool {
+  let one = std::slice::from_ref(d);
+  is_bold_directive(d)
+    || is_italic_directive(d)
+    || (!matches!(d, Expr::String(_))
+      && style_directive_font_size(one.iter()).is_some())
+    || style_directive_color(one.iter(), "FontColor").is_some()
 }
 
 /// Whether `expr` is a formula (a `Plus`, `Times` or `Power`) that a
@@ -20159,7 +20887,8 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
       Some(vec![plain(&text)])
     }
     Expr::String(s) => {
-      let s = strip_precision_marker(s);
+      let shown = strip_precision_marker(s);
+      let s: &str = &shown;
       let unquoted =
         s.strip_prefix('"').and_then(|rest| rest.strip_suffix('"'));
       Some(match unquoted {
@@ -20792,8 +21521,8 @@ fn render_primitive_smoothing_as_given(
     Primitive::ClickGroupStart { hex } => {
       out.push_str(&format!("<g id=\"{BUTTON_HIT_ID_PREFIX}{hex}\">\n"));
     }
-    Primitive::TooltipGroupStart { hex } => {
-      out.push_str(&format!("<g id=\"{TOOLTIP_HIT_ID_PREFIX}{hex}\">\n"));
+    Primitive::HitGroupStart { id } => {
+      out.push_str(&format!("<g id=\"{id}\">\n"));
     }
     Primitive::LocatorHandleStart { setter, target } => {
       // The map from graphics to SVG coordinates (`x = a + b gx`,
@@ -20823,7 +21552,7 @@ fn render_primitive_smoothing_as_given(
       ));
     }
     Primitive::ClickGroupEnd
-    | Primitive::TooltipGroupEnd
+    | Primitive::HitGroupEnd
     | Primitive::ClipGroupEnd => {
       out.push_str("</g>\n");
     }
@@ -21831,9 +22560,22 @@ fn render_primitive_smoothing_as_given(
       // every position it names — except the ones carrying their own
       // graphic, which `parse_arrow` already placed.
       for (t, head_len, dir) in heads {
-        let Some(((tip_x, tip_y), (ux, uy))) = at(t) else {
+        let Some(((tip_x, tip_y), (mut ux, mut uy))) = at(t) else {
           continue;
         };
+        // A head at either end lies along the chord to where its base
+        // meets the path (see `end_chord_direction`).
+        let end_dir = if t >= 1.0 {
+          let rev: Vec<(f64, f64)> = screen.iter().rev().copied().collect();
+          end_chord_direction(&rev, head_len)
+        } else if t <= 0.0 {
+          end_chord_direction(&screen, head_len).map(|(x, y)| (-x, -y))
+        } else {
+          None
+        };
+        if let Some((x, y)) = end_dir {
+          (ux, uy) = (x, y);
+        }
         let pts: Vec<String> = default_arrowhead_polygon(
           (tip_x, tip_y),
           (ux * dir, uy * dir),
@@ -21876,7 +22618,13 @@ fn render_primitive_smoothing_as_given(
         .split('\n')
         .map(label_line_width_units)
         .fold(0.0, f64::max);
-      let text_w = longest * fs * 0.6;
+      let text_w = styled_text_width(
+        text,
+        styled_ranges,
+        fs,
+        label_line_width_units,
+        |_| 1.0,
+      ) * 0.6;
       // A stacked fraction is set compactly (see
       // `label_stacked_fraction_svg`), so its box is that of the stacked
       // fraction rather than of the three text lines it is written as.
@@ -21920,6 +22668,15 @@ fn render_primitive_smoothing_as_given(
       // A label set in a box of fixed width (`Pane[…, w]`,
       // `Row[…, ImageSize -> w]`) is positioned by that box.
       let block_w = style.text_block_width.filter(|_| frame.is_none());
+      // A painted panel is never narrower than the glyphs as drawn: what it
+      // hides would otherwise show through the outermost ones.
+      let box_line_em = if (background.is_some() || frame.is_some())
+        && style.font_family.is_empty()
+      {
+        label_line_drawn_width_em
+      } else {
+        label_line_width_em
+      };
       let box_w = if frame.is_some() {
         text_w
       } else if let Some(w) = block_w {
@@ -21927,11 +22684,7 @@ fn render_primitive_smoothing_as_given(
       } else if let Some((w, _)) = fraction_size {
         w
       } else {
-        text
-          .split('\n')
-          .map(label_line_width_em)
-          .fold(0.0, f64::max)
-          * fs
+        styled_text_width(text, styled_ranges, fs, box_line_em, |_| 1.0)
       };
       // A single line flush with one edge of its box hangs from that edge,
       // just as the lines of a multi-line label do.
@@ -22023,15 +22776,13 @@ fn render_primitive_smoothing_as_given(
         // It is measured like the box the offset positions, with scripts
         // at their reduced size and their markers drawing nothing, so a
         // panel never reaches past that box over what the label points at.
-        let glyphs_w = text
-          .split('\n')
-          .map(|line| label_line_width_em(line) * fs)
-          .fold(0.0, f64::max)
-          * if style.font_weight == "bold" {
-            crate::functions::plot_padding::BOLD_WIDTH_SCALE
-          } else {
-            1.0
-          };
+        let glyphs_w =
+          styled_text_width(text, styled_ranges, fs, box_line_em, |_| 1.0)
+            * if style.font_weight == "bold" {
+              crate::functions::plot_padding::BOLD_WIDTH_SCALE
+            } else {
+              1.0
+            };
         let (m_left, m_right, m_bottom, m_top) =
           frame.as_ref().map_or((0.0, 0.0, 0.0, 0.0), |f| f.margins);
         let panel_w = glyphs_w + m_left + m_right;
@@ -22262,8 +23013,15 @@ fn render_primitive_smoothing_as_given(
         } else {
           ""
         };
+        // The glyphs of a label with a subscript are centered on the box
+        // they span, rather than the em box of the label's font.
+        let text_y = sy
+          + subscripted_label_extent(text, styled_ranges, fs)
+            .map_or(0.0, |(above, below)| {
+              (above - below) / 2.0 - NESTED_CENTRAL_LIFT * fs
+            });
         out.push_str(&format!(
-          "<text x=\"{sx:.2}\" y=\"{sy:.2}\" fill=\"{}\" font-size=\"{fs}\" font-weight=\"{}\" font-style=\"{}\"{ff_attr}{deco_attr} text-anchor=\"{anchor_attr}\" dominant-baseline=\"central\"{}{rotate_attr}{preserve_attr}{cut_attr}>{}</text>\n",
+          "<text x=\"{sx:.2}\" y=\"{text_y:.2}\" fill=\"{}\" font-size=\"{fs}\" font-weight=\"{}\" font-style=\"{}\"{ff_attr}{deco_attr} text-anchor=\"{anchor_attr}\" dominant-baseline=\"central\"{}{rotate_attr}{preserve_attr}{cut_attr}>{}</text>\n",
           color.to_svg_rgb(),
           style.font_weight,
           style.font_style,
@@ -22278,7 +23036,7 @@ fn render_primitive_smoothing_as_given(
       }
       // The front end never sets a script below its minimum script size.
       if out[text_start..].contains("font-size=\"70%\"") {
-        let floored = floor_script_sizes(&out[text_start..], None);
+        let floored = floor_script_sizes(&out[text_start..], None, 1.0);
         out.truncate(text_start);
         out.push_str(&floored);
       }
@@ -22500,15 +23258,22 @@ fn render_primitive_smoothing_as_given(
       // pixelated `<image>` of a large raster does.
       out.push_str("<g shape-rendering=\"crispEdges\">\n");
       // Row 0 in Wolfram is at the bottom (y_min), so iterate bottom-to-top
+      //
+      // Each cell spans from its own rounded edge to its neighbor's, so
+      // the rounding of the written coordinates cannot open a gap between
+      // them either: rounding the width on its own (a 0.575-wide cell
+      // written as 0.57) leaves the gaps adding up to visible seams.
+      let round2 = |v: f64| (v * 100.0).round() / 100.0;
       for (ri, row) in data.iter().enumerate() {
         let y = y_min + ri as f64 * cell_h;
+        // The top edge in SVG is the cell's upper data-space edge.
+        let sy = round2(coord_y(y + cell_h, bb, svg_h));
+        let sh = round2(coord_y(y, bb, svg_h)) - sy;
         for (ci, color) in row.iter().enumerate() {
           let x = x_min + ci as f64 * cell_w;
 
-          let sx = coord_x(x, bb, svg_w);
-          let sy = coord_y(y + cell_h, bb, svg_h); // top edge in SVG
-          let sw = cell_w / bb.width() * svg_w;
-          let sh = cell_h / bb.height() * svg_h;
+          let sx = round2(coord_x(x, bb, svg_w));
+          let sw = round2(coord_x(x + cell_w, bb, svg_w)) - sx;
 
           let opacity_attr = if color.a < 1.0 {
             format!(" fill-opacity=\"{}\"", color.a)
@@ -22924,8 +23689,8 @@ fn primitives_to_box_elements(primitives: &[Primitive]) -> Vec<String> {
       Primitive::ClickGroupStart { .. }
       | Primitive::LocatorHandleStart { .. }
       | Primitive::ClickGroupEnd
-      | Primitive::TooltipGroupStart { .. }
-      | Primitive::TooltipGroupEnd
+      | Primitive::HitGroupStart { .. }
+      | Primitive::HitGroupEnd
       | Primitive::ClipGroupStart { .. }
       | Primitive::ClipGroupEnd => {}
       Primitive::PointSingle { x, y, style } => {
@@ -23105,8 +23870,75 @@ pub fn graphics_option_args(args: &[Expr]) -> Vec<Expr> {
         true
       }
     })
-    .map(|(_, arg)| arg)
+    .map(|(i, arg)| {
+      if i == 0 {
+        arg
+      } else {
+        unwrap_dynamic_option(arg)
+      }
+    })
     .collect()
+}
+
+/// An `Image` as a primitive whose coordinates are its pixel grid: it fills
+/// `{0, w} × {0, h}`.
+fn image_pixel_raster(image: &Expr, w: f64, h: f64) -> Expr {
+  let corner =
+    |x: f64, y: f64| Expr::List(vec![Expr::Real(x), Expr::Real(y)].into());
+  call(
+    "Raster",
+    vec![
+      image.clone(),
+      Expr::List(vec![corner(0.0, 0.0), corner(w, h)].into()),
+    ],
+  )
+}
+
+/// The `PlotRange` that shows exactly the pixels of [`image_pixel_raster`].
+fn image_pixel_plot_range(w: f64, h: f64) -> Expr {
+  let range =
+    |hi: f64| Expr::List(vec![Expr::Integer(0), Expr::Real(hi)].into());
+  rule_expr(
+    id_expr("PlotRange"),
+    Expr::List(vec![range(w), range(h)].into()),
+  )
+}
+
+/// A picture drawn once shows an option set to `Dynamic[v]` with the
+/// current value of `v`: `Axes -> Dynamic[False]` hides the axes just like
+/// `Axes -> False` does, instead of reading the unknown head as truthy.
+pub fn unwrap_dynamic_option(arg: Expr) -> Expr {
+  let (Expr::Rule {
+    pattern,
+    replacement,
+  }
+  | Expr::RuleDelayed {
+    pattern,
+    replacement,
+  }) = &arg
+  else {
+    return arg;
+  };
+  let Expr::FunctionCall { name, args } = replacement.as_ref() else {
+    return arg;
+  };
+  if name != "Dynamic" || args.is_empty() {
+    return arg;
+  }
+  let value = Box::new(
+    evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone()),
+  );
+  let pattern = pattern.clone();
+  match &arg {
+    Expr::RuleDelayed { .. } => Expr::RuleDelayed {
+      pattern,
+      replacement: value,
+    },
+    _ => Expr::Rule {
+      pattern,
+      replacement: value,
+    },
+  }
 }
 
 pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -23137,6 +23969,43 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       let inner: Vec<Expr> = inner.iter().cloned().collect();
       return graphics_ast(&inner);
+    }
+    // `Graphics[img]` for an `Image` shows its pixels, at the size the image
+    // itself is shown at unless the `Graphics` names an `ImageSize`.
+    Expr::Image {
+      width,
+      height,
+      display_size,
+      ..
+    } if *width > 0 && *height > 0 => {
+      let (w, h) = (*width as f64, *height as f64);
+      let (shown_w, shown_h) = display_size.unwrap_or((*width, *height));
+      let mut with_raster = vec![image_pixel_raster(&content, w, h)];
+      with_raster.extend(args[1..].iter().cloned());
+      for default in [
+        image_pixel_plot_range(w, h),
+        rule_expr(
+          id_expr("ImageSizeRaw"),
+          Expr::List(
+            vec![
+              Expr::Integer(shown_w as i128),
+              Expr::Integer(shown_h as i128),
+            ]
+            .into(),
+          ),
+        ),
+      ] {
+        let Some((name, _)) = option_name_value(&default) else {
+          continue;
+        };
+        if !args[1..]
+          .iter()
+          .any(|o| option_name_value(o).is_some_and(|(n, _)| n == name))
+        {
+          with_raster.push(default);
+        }
+      }
+      return graphics_ast(&with_raster);
     }
     _ => {}
   }
@@ -23175,6 +24044,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // markup: the captions that sit outside the frame, in the order
   // bottom, left, top, right.
   let mut frame_label: Option<(String, String, String, String)> = None;
+  // The angle a `Rotate[label, θ]` turns each `FrameLabel` by.
+  let mut frame_label_rotations = [0.0; 4];
   // `RotateLabel -> False` keeps the left and right frame labels upright.
   let mut rotate_label = true;
   // `Ticks -> {xspec, yspec}`: which tick marks each axis carries.
@@ -23185,7 +24056,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut frame_edges = [false; 4];
   // What each frame edge carries (see `parse_frame_tick_modes`).
   let mut frame_tick_modes = DEFAULT_FRAME_TICKS;
-  let mut frame_tick_lists: [Option<Vec<(f64, String)>>; 4] =
+  let mut frame_tick_lists: [Option<Vec<ExplicitTick>>; 4] =
     [None, None, None, None];
   let mut stored_frame_ticks = None;
   // `GridLines -> {xspec, yspec}` / `Ticks -> {xspec, yspec}` when a side
@@ -23349,6 +24220,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                       .map_or_default(|sl| sl.line_alignment);
                 }
                 plot_label = Some(lines);
+              } else {
+                // An empty label (`PlotLabel -> ""`) draws nothing, but it
+                // still takes up the title's line, as `Null` does.
+                plot_label = Some(vec![String::new()]);
               }
             }
           }
@@ -23430,6 +24305,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 .unwrap_or_else(|| traditional_box_string_to_svg(&texts[edge]))
             };
             frame_label = Some((markup(0), markup(1), markup(2), markup(3)));
+            frame_label_rotations = fl.rotations;
           }
         }
         "Frame" => {
@@ -23504,9 +24380,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
           // `{xstyle, ystyle}` styles the two sets of lines apart.
           grid_style = match replacement {
-            Expr::List(items)
-              if items.len() == 2 && items.iter().all(is_axis_style_entry) =>
-            {
+            Expr::List(items) if items.len() == 2 => {
               (styled(&items[0]), styled(&items[1]))
             }
             other => (styled(other), styled(other)),
@@ -23560,6 +24434,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg_width = ((svg_height as f64 / r).round() as u32).max(1);
     auto_width = false;
   }
+
+  let _ink = PictureInkGuard::new(background.as_ref());
 
   // Collect primitives. `DefaultBaseStyle` and then `BaseStyle` directives
   // are in force before any of the drawing's own. They act like a `Style`
@@ -23807,6 +24683,12 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let free_x = free_ends(plot_range_x, half_open_range[0]);
   let free_y = free_ends(plot_range_y, half_open_range[1]);
+  // The height an automatically sized picture is kept under.
+  let tall_limit = (!explicit_height
+    && (!explicit_size || named_size_max_height.is_some()))
+  .then(|| {
+    named_size_max_height.unwrap_or_else(|| (1.2 * svg_width as f64).round())
+  });
   for _ in 0..24 {
     let kx = plot_w / bb.width();
     let ky = if explicit_height {
@@ -23819,7 +24701,18 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       Some(kx.min(ky))
     };
-    let (kx, ky) = k.map_or((kx, ky), |k| (k, k));
+    // A tall picture of automatic size is narrowed to keep under its height
+    // limit (see `capped_tall` below), so a label takes a larger share of
+    // the range than it would at the full width. Sizes relative to the
+    // picture's width shrink along with it.
+    let narrowed = match tall_limit {
+      Some(max_h) if !aspect_ratio_full => {
+        (max_h / (svg_width as f64 * bb.height() / bb.width())).min(1.0)
+      }
+      _ => 1.0,
+    };
+    let (kx, ky) = k.map_or((kx, ky), |k| (k * narrowed, k * narrowed));
+    let relative_w = svg_width as f64 * narrowed;
     if !(kx.is_finite() && ky.is_finite() && kx > 0.0 && ky > 0.0) {
       break;
     }
@@ -23885,7 +24778,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .filter(|h| h.graphic.is_none())
             .map(|h| {
               let size = if h.absolute {
-                h.size / svg_width as f64
+                h.size / relative_w
               } else {
                 h.size
               };
@@ -23903,7 +24796,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if norm <= 0.0 || !norm.is_finite() {
             continue;
           }
-          let len = size.abs() * plot_w;
+          let len = size.abs() * plot_w * narrowed;
           let (ux, uy) = (dx / norm * size.signum(), dy / norm * size.signum());
           for (along, across) in [(1.0, 0.28), (1.0, -0.28)] {
             let px = -ux * len * along - uy * len * across;
@@ -23930,7 +24823,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Primitive::PointMulti { points, style } => (points.clone(), style),
           _ => continue,
         };
-        let r = point_radius(style.point_size, svg_width as f64);
+        let r = point_radius(style.point_size, relative_w);
         for (x, y) in pts {
           if !(x.is_finite() && y.is_finite()) {
             continue;
@@ -23961,7 +24854,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       else {
         continue;
       };
-      let r = style.thickness_px(&bb, svg_width as f64) / 2.0;
+      let r = style.thickness_px(&bb, relative_w) / 2.0;
       if !(r.is_finite() && r > 0.0) {
         continue;
       }
@@ -23991,7 +24884,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let Primitive::CircleArc { style, .. } = prim else {
         continue;
       };
-      let r = style.thickness_px(&bb, svg_width as f64) / 2.0;
+      let r = style.thickness_px(&bb, relative_w) / 2.0;
       if !(r.is_finite() && r > 0.0) {
         continue;
       }
@@ -24113,7 +25006,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // grows by half its width and height in data units — plus the default
     // padding (1/50 of the padded width) unless `PlotRangePadding` is set.
     let inset_margin = if plot_range_padding.is_none() {
-      plot_w / 50.0
+      plot_w * narrowed / 50.0
     } else {
       0.0
     };
@@ -24393,6 +25286,14 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     axes_label_font,
     tick_font,
   );
+  // A `Rotate[label, θ]` caption reaches as far as its turned box.
+  if frame_label.is_some() {
+    crate::functions::plot::turn_frame_label_extents(
+      &mut decorations.frame_labels,
+      &mut decorations.frame_label_lengths,
+      frame_label_rotations,
+    );
+  }
   // A typeset `PlotLabel` picture takes its own height above the drawing,
   // not that height rounded up to whole lines of the default title font.
   if let Some((_, _, h)) = &plot_label_picture {
@@ -24458,8 +25359,15 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           (left, right.max(1.0), bottom.max(1.0), top)
         },
       ),
+      // Content on the edge of an explicit range is common (such a range has
+      // no padding), so there the point is split evenly: a line along any
+      // edge keeps its whole width inside the picture.
       None if !frame && !axes.0 && !axes.1 && pad.title == 0.0 => {
-        (0.0, 1.0, 1.0, 0.0)
+        if clip_x.is_some() || clip_y.is_some() {
+          (EDGE_BLEED, EDGE_BLEED, EDGE_BLEED, EDGE_BLEED)
+        } else {
+          (0.0, 1.0, 1.0, 0.0)
+        }
       }
       None => (pad.left, pad.right, pad.bottom, pad.above()),
     };
@@ -24688,12 +25596,37 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     format!("plotClip_{svg_w:.0}x{svg_h:.0}")
   };
+  // A line along the edge of an explicit range shows at its whole width,
+  // so the clip leaves room for the outer half of a default stroke unless
+  // `PlotRangeClipping -> True` asks for the exact range. (A frame or axes
+  // have margins of their own to spill into.)
+  let bare = !frame && !axes.0 && !axes.1;
+  let bleed = |explicit: bool| {
+    if explicit && bare && !clipping_requested {
+      EDGE_BLEED
+    } else {
+      0.0
+    }
+  };
+  let (bleed_x, bleed_y) = (bleed(clip_x.is_some()), bleed(clip_y.is_some()));
+  let clip_id = if bleed_x > 0.0 || bleed_y > 0.0 {
+    let sides = match (bleed_x > 0.0, bleed_y > 0.0) {
+      (true, true) => "xy",
+      (true, false) => "x",
+      _ => "y",
+    };
+    clip_id.replacen("plotClip_", &format!("plotClip_edge_{sides}_"), 1)
+  } else {
+    clip_id
+  };
   svg.push_str("<defs>\n");
-  if narrowed {
+  if narrowed || bleed_x > 0.0 || bleed_y > 0.0 {
     svg.push_str(&format!(
-      "<clipPath id=\"{clip_id}\"><rect x=\"{clip_x0:.2}\" y=\"{clip_y0:.2}\" width=\"{:.2}\" height=\"{:.2}\"/></clipPath>\n",
-      clip_x1 - clip_x0,
-      clip_y1 - clip_y0
+      "<clipPath id=\"{clip_id}\"><rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\"/></clipPath>\n",
+      clip_x0 - bleed_x,
+      clip_y0 - bleed_y,
+      clip_x1 - clip_x0 + 2.0 * bleed_x,
+      clip_y1 - clip_y0 + 2.0 * bleed_y
     ));
   } else {
     svg.push_str(&format!(
@@ -24731,6 +25664,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map_or_else(|| theme().tick_label_fill.to_string(), Color::to_svg_rgb)
   });
 
+  // The labels drawn from here on hold their scripts to the minimum
+  // script size, like a graphics `Text`.
+  let labels_start = svg.len();
   // PlotLabel: centered above the drawing area, in the reserved strip. It
   // arrives already typeset as SVG markup (sub/superscript tspans included).
   if let (Some(_), Some((picture, w, h))) = (&plot_label, &plot_label_picture) {
@@ -25023,13 +25959,13 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     match prim {
       Primitive::ClickGroupStart { .. }
-      | Primitive::TooltipGroupStart { .. }
+      | Primitive::HitGroupStart { .. }
       | Primitive::LocatorHandleStart { .. }
       | Primitive::ClipGroupStart { .. } => {
         open_groups.push((prim.clone(), prim_index));
       }
       Primitive::ClickGroupEnd
-      | Primitive::TooltipGroupEnd
+      | Primitive::HitGroupEnd
       | Primitive::ClipGroupEnd => {
         open_groups.pop();
       }
@@ -25109,11 +26045,65 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::functions::plot_padding::markup_font_size(label).unwrap_or(flf)
     };
     let pitch_of = |label: &str| line_pitch(size_of(label));
-    let room =
-      |edge: usize| decorations.frame_tick_room(edge, 0.0) + FRAME_LABEL_GAP;
+    // An `ImagePadding` slightly too tight for that gap closes it as far as
+    // the caption needs to stay whole inside the padding.
+    let room = |edge: usize| {
+      let room = decorations.frame_tick_room(edge, 0.0) + FRAME_LABEL_GAP;
+      let excess = image_padding.map_or(0.0, |[left, right, bottom, top]| {
+        room + decorations.frame_labels[edge].unwrap_or(0.0)
+          - [bottom, left, top, right][edge]
+      });
+      if (0.0..=FRAME_LABEL_GAP).contains(&excess) {
+        room - excess
+      } else {
+        room
+      }
+    };
     // A stacked-fraction caption is a picture, centered on its edge at
     // its own height (padded for by `frame_labels` above).
     let picture_h = |s: &str| axes_label_picture_size(s).map(|(_, h)| h);
+    // How far an upright caption reaches across (its width) and down (its
+    // height).
+    let upright_size = |label: &str| {
+      axes_label_picture_size(label).unwrap_or_else(|| {
+        let lines = text_label_lines(label);
+        (
+          lines
+            .iter()
+            .map(|line| {
+              crate::functions::plot_padding::text_width(line, size_of(label))
+            })
+            .fold(0.0, f64::max),
+          block_height(lines.len(), size_of(label)),
+        )
+      })
+    };
+    // A `Rotate[label, θ]` caption: the edge's markup (appended to `svg`
+    // from `start` on) turned by θ about its center.
+    let turn = |svg: &mut String, start: usize, edge: usize, label: &str| {
+      let angle = frame_label_rotations[edge];
+      if angle == 0.0 || label.is_empty() || svg.len() == start {
+        return;
+      }
+      let (w, h) = upright_size(label);
+      let extent = if edge % 2 == 1 && !rotate_label {
+        (w, h)
+      } else {
+        (h, w)
+      };
+      let across = extent.0;
+      let center = match edge {
+        0 => (svg_w / 2.0, svg_h + room(0) + across / 2.0),
+        1 => (-(room(1) + across / 2.0), svg_h / 2.0),
+        2 => (svg_w / 2.0, -room(2) - across / 2.0),
+        _ => (svg_w + room(3) + across / 2.0, svg_h / 2.0),
+      };
+      let markup = svg.split_off(start);
+      svg.push_str(&crate::functions::plot::turned_frame_label_svg(
+        &markup, edge, angle, extent, center,
+      ));
+    };
+    let start = svg.len();
     if let Some(h) = picture_h(bottom) {
       svg.push_str(&frame_label_picture_svg(
         bottom,
@@ -25131,6 +26121,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::functions::plot::join_label_lines(&text_label_lines(bottom), x, pitch_of(bottom)),
       ));
     }
+    turn(&mut svg, start, 0, bottom);
     // An upright (`RotateLabel -> False`) side caption: its lines centered
     // on `x` and stacked downward, the block centered on the frame's height.
     let upright_width = |label: &str| {
@@ -25159,6 +26150,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         axes_label_picture_size(label).map_or(h, |(w, _)| w)
       }
     };
+    let start = svg.len();
     if let Some(h) = picture_h(left) {
       svg.push_str(&frame_label_picture_svg(
         left,
@@ -25186,6 +26178,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::functions::plot::join_label_lines(&lines, lx, pitch_of(left)),
       ));
     }
+    turn(&mut svg, start, 1, left);
+    let start = svg.len();
     if let Some(h) = picture_h(top) {
       svg.push_str(&frame_label_picture_svg(
         top,
@@ -25206,6 +26200,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::functions::plot::join_label_lines(&lines, x, pitch_of(top)),
       ));
     }
+    turn(&mut svg, start, 2, top);
+    let start = svg.len();
     if let Some(h) = picture_h(right) {
       svg.push_str(&frame_label_picture_svg(
         right,
@@ -25230,6 +26226,13 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::functions::plot::join_label_lines(&text_label_lines(right), rx, pitch_of(right)),
       ));
     }
+    turn(&mut svg, start, 3, right);
+  }
+
+  if svg[labels_start..].contains("font-size=\"70%\"") {
+    let floored = floor_script_sizes(&svg[labels_start..], None, 1.0);
+    svg.truncate(labels_start);
+    svg.push_str(&floored);
   }
 
   if has_margin {
@@ -25599,7 +26602,7 @@ fn pane_box_lines(
 /// (see the host CSS), whose glyphs advance 632/1000 em. The per-atom width
 /// estimate must match this, or successive atoms (e.g. a function name and its
 /// opening `[`) overlap.
-pub(crate) const MONO_ADVANCE: f64 = 0.632;
+pub const MONO_ADVANCE: f64 = 0.632;
 
 /// The width of one `Grid` `ItemSize` unit as a fraction of the font size:
 /// the front end's item-size "em" is narrower than the full font size.
@@ -25673,6 +26676,11 @@ fn text_display_width(content: &Expr, size: f64) -> f64 {
         .sum::<f64>()
         * size
     }
+    // Several lines are as wide as the widest of them.
+    Expr::String(s) => s
+      .split('\n')
+      .map(|line| text_display_width(&Expr::String(line.to_string()), size))
+      .fold(0.0, f64::max),
     _ => estimate_display_width(content) * SANS_ADVANCE * size,
   }
 }
@@ -25737,6 +26745,25 @@ pub(crate) fn in_text_face(content: &Expr) -> Expr {
       call("Pane", new_args.to_vec())
     }
     _ => call("Style", vec![content.clone(), family]),
+  }
+}
+
+/// `content` set the way `Text[content]` displays it outside a `Graphics`:
+/// in the proportional text face ([`in_text_face`]), a `Row` broken into
+/// lines also carrying the paragraph alignment a `Text` gives it (see
+/// [`text_display_directives`]).
+pub(crate) fn text_display_face(content: &Expr) -> Expr {
+  let styled = in_text_face(content);
+  let extra = text_display_directives(content).split_off(1);
+  match &styled {
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !extra.is_empty() =>
+    {
+      let mut new_args = args.to_vec();
+      new_args.extend(extra);
+      call("Style", new_args)
+    }
+    _ => styled,
   }
 }
 
@@ -26124,7 +27151,7 @@ fn is_italic_greek_letter(c: char) -> bool {
 /// without depending on the codepoint's glyph coverage.
 pub(crate) fn letter_for_double_struck_glyph(c: char) -> Option<char> {
   match c {
-    '\u{2146}' => Some('d'),              // \[DifferentialD]
+    '\u{2146}' | '\u{F74C}' => Some('d'), // \[DifferentialD]
     '\u{2147}' | '\u{F74D}' => Some('e'), // \[ExponentialE]
     '\u{2148}' | '\u{F74E}' => Some('i'), // \[ImaginaryI]
     '\u{2149}' => Some('j'),              // \[ImaginaryJ]
@@ -26139,6 +27166,118 @@ fn double_struck_tspan(letter: char) -> String {
     "<tspan font-style=\"normal\" font-weight=\"800\" fill=\"none\" \
      stroke=\"currentColor\" stroke-width=\"0.035em\">{letter}</tspan>"
   )
+}
+
+/// `svg` with the `color` of every text run holding an outlined letter
+/// ([`double_struck_tspan`]) set to the run's `fill`. The outline is stroked
+/// in `currentColor`, which follows `color` rather than `fill`: without it
+/// the `ⅇ` of a red label is drawn in black. Letters a label still spells
+/// with their own codepoint, which the embedded fonts lack, are outlined
+/// first ([`outline_letterlike_glyphs`]).
+pub(crate) fn pin_outlined_letter_colors(
+  svg: &str,
+) -> std::borrow::Cow<'_, str> {
+  use std::borrow::Cow;
+  if svg.contains(|c| letter_for_double_struck_glyph(c).is_some()) {
+    let outlined = outline_letterlike_glyphs(svg);
+    return Cow::Owned(pin_outlined_run_colors(&outlined).into_owned());
+  }
+  pin_outlined_run_colors(svg)
+}
+
+/// `svg` with every differential/exponential/imaginary-unit glyph inside a
+/// `<text>` drawn as its double-struck letter
+/// ([`render_math_letterlike_glyphs`]).
+fn outline_letterlike_glyphs(svg: &str) -> String {
+  let mut out = String::with_capacity(svg.len() + 128);
+  let mut rest = svg;
+  while let Some(start) = rest.find("<text") {
+    let end = rest[start..]
+      .find("</text>")
+      .map_or(rest.len(), |at| start + at);
+    out.push_str(&rest[..start]);
+    let mut run = &rest[start..end];
+    // Only the character data is rewritten, never an attribute.
+    while let Some(tag_end) = run.find('>') {
+      let (tag, tail) = run.split_at(tag_end + 1);
+      out.push_str(tag);
+      let text_end = tail.find('<').unwrap_or(tail.len());
+      out.push_str(&render_math_letterlike_glyphs(&tail[..text_end]));
+      run = &tail[text_end..];
+    }
+    out.push_str(run);
+    rest = &rest[end..];
+  }
+  out.push_str(rest);
+  out
+}
+
+/// The coloring step of [`pin_outlined_letter_colors`].
+fn pin_outlined_run_colors(svg: &str) -> std::borrow::Cow<'_, str> {
+  use std::borrow::Cow;
+  const OUTLINE: &str = "fill=\"none\" stroke=\"currentColor\"";
+  if !svg.contains(OUTLINE) {
+    return Cow::Borrowed(svg);
+  }
+  fn attr<'t>(tag: &'t str, name: &str) -> Option<&'t str> {
+    let marker = format!(" {name}=\"");
+    let start = tag.find(&marker)? + marker.len();
+    let end = tag[start..].find('"')?;
+    Some(&tag[start..start + end])
+  }
+  // Where attributes are added (just before a tag's `>`), and which.
+  let mut additions: Vec<(usize, String)> = Vec::new();
+  // The `<text>`/`<tspan>` elements open around the current position, as the
+  // range of their opening tag.
+  let mut open: Vec<(usize, usize)> = Vec::new();
+  let mut pos = 0;
+  while let Some(start) = svg[pos..].find('<').map(|at| pos + at) {
+    let Some(end) = svg[start..].find('>').map(|at| start + at) else {
+      break;
+    };
+    pos = end + 1;
+    let tag = &svg[start..end];
+    if tag.starts_with("</tspan") || tag.starts_with("</text") {
+      open.pop();
+      continue;
+    }
+    let is_run = tag.starts_with("<tspan") || tag.starts_with("<text");
+    if !is_run || tag.ends_with('/') {
+      continue;
+    }
+    if tag.starts_with("<tspan")
+      && tag.contains(OUTLINE)
+      && attr(tag, "color").is_none()
+    {
+      // The innermost run around the letter that sets a color decides.
+      let colored = open.iter().rev().find_map(|&(from, to)| {
+        attr(&svg[from..to], "fill")
+          .filter(|fill| *fill != "none")
+          .map(|fill| (from, to, fill))
+      });
+      if let Some((from, to, fill)) = colored
+        && fill != "currentColor"
+        && attr(&svg[from..to], "color").is_none()
+        && !additions.iter().any(|(at, _)| *at == to)
+      {
+        additions.push((to, format!(" color=\"{fill}\"")));
+      }
+    }
+    open.push((start, end));
+  }
+  if additions.is_empty() {
+    return Cow::Borrowed(svg);
+  }
+  additions.sort_by_key(|(at, _)| *at);
+  let mut out = String::with_capacity(svg.len() + additions.len() * 32);
+  let mut copied = 0;
+  for (at, added) in additions {
+    out.push_str(&svg[copied..at]);
+    out.push_str(&added);
+    copied = at;
+  }
+  out.push_str(&svg[copied..]);
+  Cow::Owned(out)
 }
 
 /// The set of single-character bracket/bar glyphs that can be vertically
@@ -26185,6 +27324,9 @@ fn operator_space(s: &str) -> f64 {
     "\u{2227}" | "\u{2228}" | "\u{22C5}" | "\u{222A}" | "\u{2229}"
     | "\u{F3D3}" => 0.34,
     "\u{F432}" => 0.2,
+    // Any other operator-only head's character (`a ∼ b`, `a ⊕ b`) is set
+    // off like a sum's sign.
+    _ if crate::syntax::is_inert_infix_glyph(s) => 0.44,
     _ => 0.0,
   }
 }
@@ -27061,6 +28203,13 @@ pub(crate) fn script_template_box(e: &Expr) -> Option<Expr> {
   if name != "TemplateBox" || args.len() < 2 {
     return None;
   }
+  // `TemplateBox[{}, "Reals"]`, a number domain, is its double-struck letter.
+  if let Expr::String(t) = &args[1]
+    && template_box_items(&args[0]).is_some_and(<[Expr]>::is_empty)
+    && let Some(glyph) = number_domain_glyph(t)
+  {
+    return Some(str_expr(glyph));
+  }
   // `TemplateBox[{label, source, input, description}, "Entity"]`, the
   // entity icon: the entity's name in a rounded, tinted frame.
   if matches!(&args[1], Expr::String(t) if t == "Entity") {
@@ -27139,6 +28288,43 @@ fn template_box_items(e: &Expr) -> Option<&[Expr]> {
     Expr::FunctionCall { name, args } if name == "List" => Some(args),
     _ => None,
   }
+}
+
+/// The value a grid box option repeats for every column or row,
+/// `v` in `option -> {…, key -> {{v}}, …}`.
+fn grid_box_cyclic_spec(
+  options: &[Expr],
+  option: &str,
+  key: &str,
+) -> Option<Expr> {
+  options.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == option) => {
+      let Expr::List(specs) = replacement.as_ref() else {
+        return None;
+      };
+      specs.iter().find_map(|spec| match spec {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::String(k) if k == key) => {
+          match replacement.as_ref() {
+            Expr::List(outer) => match outer.first() {
+              Some(Expr::List(inner)) if inner.len() == 1 => {
+                Some(inner[0].clone())
+              }
+              _ => None,
+            },
+            _ => None,
+          }
+        }
+        _ => None,
+      })
+    }
+    _ => None,
+  })
 }
 
 /// The interior dividers a `GridBoxDividers` option rules, as 1-based
@@ -27504,8 +28690,10 @@ fn split_outside_box_escapes(text: &str) -> Vec<&str> {
 }
 
 /// Lines of boxes stacked top to bottom, each centered on the widest; the
-/// block's baseline is its first line's.
-fn stack_box_lines_centered(lines: &[BoxLayout]) -> BoxLayout {
+/// block's baseline is its first line's. A line is followed at the pitch of
+/// text at `font_size`, or further down when it is taller than that.
+fn stack_box_lines_centered(lines: &[BoxLayout], font_size: f64) -> BoxLayout {
+  let pitch = crate::functions::plot_padding::line_pitch(font_size);
   let width = lines.iter().map(|l| l.width).fold(0.0_f64, f64::max);
   let mut elements = String::new();
   let mut y = 0.0;
@@ -27515,7 +28703,11 @@ fn stack_box_lines_centered(lines: &[BoxLayout]) -> BoxLayout {
       baseline = line.baseline;
     }
     elements.push_str(&line.translate((width - line.width) / 2.0, y));
-    y += line.height;
+    y += if i + 1 < lines.len() {
+      line.height.max(pitch)
+    } else {
+      line.height
+    };
   }
   BoxLayout {
     width,
@@ -27554,6 +28746,88 @@ fn auto_multiplication_symbol(font_size: f64) -> BoxLayout {
     .into(),
   };
   layout_box(&symbol, font_size)
+}
+
+/// The pane a `PaneSelectorBox[{v1 -> box1, …}, selector, …]` shows: the
+/// one keyed by the selector's value. A `Dynamic[CurrentValue[…]]` of the
+/// pointer's state (`"MouseOver"`, `"MouseButtonTest"`) is `False` in a
+/// rendering, which has no pointer over it; `None` when no pane matches.
+fn pane_selector_choice(args: &[Expr]) -> Option<&Expr> {
+  let Expr::List(panes) = &args[0] else {
+    return None;
+  };
+  let selector = match &args[1] {
+    Expr::FunctionCall { name, args: d }
+      if name == "Dynamic" && !d.is_empty() =>
+    {
+      &d[0]
+    }
+    other => other,
+  };
+  let value = match selector {
+    Expr::FunctionCall { name, args: c }
+      if name == "CurrentValue"
+        && c.len() == 1
+        && matches!(&c[0], Expr::String(s)
+          if s == "MouseOver" || s == "MouseButtonTest") =>
+    {
+      Expr::Identifier("False".to_string())
+    }
+    other => evaluate_expr_to_expr(other).ok()?,
+  };
+  let shown = crate::syntax::expr_to_input_form(&value);
+  panes.iter().find_map(|p| match p {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if crate::syntax::expr_to_input_form(pattern) == shown => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  })
+}
+
+/// A `ButtonBox[label, opts…]` laid out as its label on a button plate
+/// (the plate `Button` cells draw: light fill, gray rounded border), with
+/// the invisible hit rectangle that lets a live widget press it when it has
+/// a `ButtonFunction`.
+fn button_box_layout(args: &[Expr], font_size: f64) -> BoxLayout {
+  let content = layout_box(&args[0], font_size);
+  let pad_y = ((26.0 - content.height) / 2.0).max(4.0);
+  let w = (content.width + 2.0 * BUTTON_PLATE_PAD_X).max(28.0);
+  let h = content.height + 2.0 * pad_y;
+  let action = args[1..].iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ButtonFunction") => {
+      Some(crate::syntax::expr_to_input_form(replacement))
+    }
+    _ => None,
+  });
+  let mut elements = format!(
+    "<rect x=\"0.5\" y=\"0.5\" width=\"{:.1}\" height=\"{:.1}\" rx=\"4\" ry=\"4\" fill=\"#FDFDFD\" stroke=\"#BFBFBF\" stroke-width=\"1\"/>{}",
+    w - 1.0,
+    h - 1.0,
+    content.translate((w - content.width) / 2.0, pad_y),
+  );
+  if let Some(action) = action {
+    elements.push_str(&button_hit_rect(&action, 0.0, 0.0, w, h));
+  }
+  BoxLayout {
+    width: w,
+    height: h,
+    baseline: pad_y + content.baseline,
+    elements,
+  }
 }
 
 pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
@@ -27604,9 +28878,15 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         layout_box(&boxes, font_size)
       }
     }
+    // A lone lowercase Greek letter in the text of a graphic's label is a
+    // math variable, set in italics between its upright neighbors.
+    Expr::String(s) if let Some(runs) = label_greek_letter_runs(s) => {
+      layout_box(&call1("RowBox", Expr::List(runs.into())), font_size)
+    }
     // A string box is stored as its quoted source but drawn without quotes.
     Expr::String(s) => {
-      let s = strip_precision_marker(s);
+      let shown = strip_precision_marker(s);
+      let s: &str = &shown;
       let unquoted = s
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
@@ -27622,7 +28902,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       }
     }
     Expr::Identifier(s) => {
-      BoxLayout::text(strip_precision_marker(s), font_size)
+      BoxLayout::text(&strip_precision_marker(s), font_size)
     }
     Expr::Integer(n) => {
       BoxLayout::text(&group_digits_str(&n.to_string()), font_size)
@@ -27715,7 +28995,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               })
               .collect()
           });
-          return stack_box_lines_centered(&laid);
+          return stack_box_lines_centered(&laid, font_size);
         }
         let mut children: Vec<BoxLayout> =
           items.iter().map(|e| layout_box(e, font_size)).collect();
@@ -27886,16 +29166,29 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       "FractionBox"
         if crate::functions::graphics::is_fraction_box_args(args) =>
       {
-        let size = if BOX_SCRIPT_LEVEL.with(std::cell::Cell::get) == 0
-          && !BOX_INLINE_TEXT_MATH.with(std::cell::Cell::get)
-        {
+        let display = BOX_SCRIPT_LEVEL.with(std::cell::Cell::get) == 0
+          && !BOX_INLINE_TEXT_MATH.with(std::cell::Cell::get);
+        let size = if display {
           font_size
         } else {
           let floor = 0.75 * BOX_ROOT_FONT_SIZE.with(std::cell::Cell::get);
           (font_size * 0.75).max(floor).min(font_size)
         };
-        let num = layout_box_nested(&args[0], size);
-        let den = layout_box_nested(&args[1], size);
+        // A fraction set inline (in a grid cell, in running text, inside
+        // another fraction or a script) is a script level down, where
+        // Wolfram sets binary operators tight, as in a script: `(s−a)`,
+        // not `(s − a)`. A displayed fraction keeps the medium spaces.
+        let (num, den) = if display {
+          (
+            layout_box_nested(&args[0], size),
+            layout_box_nested(&args[1], size),
+          )
+        } else {
+          (
+            layout_script_box(&args[0], size),
+            layout_script_box(&args[1], size),
+          )
+        };
         let frac_w = num.width.max(den.width) + 4.0;
         // The rule and the space around it grow with large type: a 14 pt
         // (or smaller) fraction has a 0.8 pt rule with 3 pt gaps, an 80 pt
@@ -27912,11 +29205,37 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             (3.0 * em, 3.0 * em)
           };
 
+        // The front end measures a fraction in running text by its ink: the
+        // box ends at the top of the numerator's glyphs and at the baseline
+        // of a denominator without descenders, not at the font's full
+        // ascent and descent. `Pane[Text[Style[Row[{"y = ", 3/2, "x"}],
+        // 20]], {300, 30}, Alignment -> Bottom]` shows the whole fraction;
+        // padded by the font's line box it overflowed the pane and lost
+        // the top of its numerator.
+        let (top_trim, bottom_trim) =
+          if BOX_INLINE_TEXT_MATH.with(std::cell::Cell::get) {
+            let top = match box_plain_text(&args[0]) {
+              Some(t) if !t.is_empty() && t.chars().all(fits_ascender) => {
+                (num.baseline - TEXT_INK_TOP_EM * size).max(0.0)
+              }
+              _ => 0.0,
+            };
+            let bottom = match box_plain_text(&args[1]) {
+              Some(t) if !t.is_empty() && t.chars().all(sits_on_baseline) => {
+                (den.height - den.baseline).max(0.0)
+              }
+              _ => 0.0,
+            };
+            (top, bottom)
+          } else {
+            (0.0, 0.0)
+          };
+
         // Numerator centered above line
         let num_x = (frac_w - num.width) / 2.0;
-        let num_y = 0.0;
+        let num_y = -top_trim;
         // Line below numerator
-        let line_y = num.height + gap_above;
+        let line_y = num.height - top_trim + gap_above;
         // Denominator centered below line
         let den_x = (frac_w - den.width) / 2.0;
         let den_y = line_y + line_thickness + gap_below;
@@ -27924,7 +29243,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         // The fraction line sits on the math axis, 0.26 em above the
         // baseline of the surrounding text (the middle of a `=` or `+`).
         let baseline = line_y + 0.26 * font_size;
-        let total_h = (den_y + den.height).max(baseline);
+        let total_h = (den_y + den.height - bottom_trim).max(baseline);
 
         let elements = format!(
           "{}\
@@ -28423,6 +29742,19 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         }
       }
 
+      // ButtonBox[label, ButtonFunction :> action, …] — the label on a
+      // button plate, which a live widget can press (its hit rectangle
+      // carries the action, see `button_hit_rect`).
+      "ButtonBox" if !args.is_empty() => button_box_layout(args, font_size),
+      // PaneSelectorBox[{v1 -> box1, …}, selector, …] — the pane the
+      // selector picks.
+      "PaneSelectorBox" if args.len() >= 2 => {
+        match pane_selector_choice(args) {
+          Some(pane) => layout_box(pane, font_size),
+          None => BoxLayout::text("", font_size),
+        }
+      }
+
       // TagBox, FormBox, InterpretationBox — delegate to content.
       // TagBox[boxes, tag, opts...] may carry trailing options such as
       // `Editable -> True` (e.g. from TraditionalForm), so accept 2+ args.
@@ -28430,7 +29762,19 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
       // TooltipBox[boxes, label, opts...] — only the content is drawn in
       // place; the label appears on hover.
       "TooltipBox" if !args.is_empty() => layout_box(&args[0], font_size),
-      // FormBox[boxes, TraditionalForm] — the form marker is display-only.
+      // FormBox[boxes, TraditionalForm] is a formula of its own: also in
+      // the running text of a string (`"m = " <> ToString[1/2,
+      // TraditionalForm]`) its outermost fraction keeps the full size.
+      "FormBox"
+        if matches!(
+          args.get(1),
+          Some(Expr::Identifier(form) | Expr::String(form))
+            if form == "TraditionalForm"
+        ) =>
+      {
+        with_inline_text_math_set(false, || layout_box(&args[0], font_size))
+      }
+      // Any other form marker is display-only.
       "FormBox" if !args.is_empty() => layout_box(&args[0], font_size),
       // InterpretationBox[boxes, expr, opts...] — render the boxes; the
       // interpretation expression and any trailing options (e.g.
@@ -28454,6 +29798,11 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         // Whether the box sets a weight of its own, bold or plain; otherwise
         // its text keeps the weight around it.
         let mut weight_set = false;
+        // A named style is the base the box's own directives refine: an
+        // explicit size or color wins over the style's, written before or
+        // after it (`Directive[24, "Label"]` is set at 24 points).
+        let mut size_set = false;
+        let mut color_set = false;
         // Scan style options (Rule expressions) in args[1..]. A directive can
         // also be bare rather than a `Rule` — `Style[expr, Red]`/`StyleBox[b,
         // Red]` — the short form Wolfram itself expands to `FontColor->Red`
@@ -28476,6 +29825,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             Expr::Integer(_) | Expr::Real(_) => {
               if let Some(sz) = expr_to_f64(opt).filter(|s| *s > 0.0) {
                 effective_font_size = sz;
+                size_set = true;
               }
               continue;
             }
@@ -28499,8 +29849,10 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             // boxes it.
             Expr::String(s) if named_style_appearance(s).is_some() => {
               let (size, rgb) = named_style_appearance(s).unwrap();
-              effective_font_size = size;
-              if let Some((r, g, b)) = rgb {
+              if !size_set {
+                effective_font_size = size;
+              }
+              if let Some((r, g, b)) = rgb.filter(|_| !color_set) {
                 font_color = Some(Color::new(
                   f64::from(r) / 255.0,
                   f64::from(g) / 255.0,
@@ -28516,6 +29868,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             {
               effective_font_size =
                 named_font_size(n, effective_font_size).unwrap();
+              size_set = true;
               continue;
             }
             _ => {
@@ -28523,6 +29876,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
                 opacity = Some(a);
               } else if let Some(color) = parse_color(opt) {
                 font_color = Some(color);
+                color_set = true;
               }
               continue;
             }
@@ -28543,14 +29897,17 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               "FontSize" => {
                 if let Some(sz) = expr_to_f64(val) {
                   effective_font_size = sz;
+                  size_set = true;
                 } else if let Expr::Identifier(n) = val
                   && let Some(sz) = named_font_size(n, effective_font_size)
                 {
                   effective_font_size = sz;
+                  size_set = true;
                 }
               }
               "FontColor" => {
                 font_color = parse_color(val);
+                color_set = true;
               }
               "FontFamily" => {
                 if let Expr::String(ff) = val {
@@ -28709,8 +30066,29 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
                   })
             })
           };
-          let left_aligned = aligned("Left");
-          let right_aligned = aligned("Right");
+          // `GridBoxAlignment -> {"Columns" -> {{Left}}}` (a `Column`'s
+          // box) does the same.
+          let column_alignment =
+            grid_box_cyclic_spec(&args[1..], "GridBoxAlignment", "Columns");
+          let aligned_by_spec = |side: &str| matches!(&column_alignment, Some(Expr::Identifier(l)) if l == side);
+          let left_aligned = aligned("Left") || aligned_by_spec("Left");
+          let right_aligned = aligned("Right") || aligned_by_spec("Right");
+          // `GridBoxSpacings -> {"Rows" -> {{s}}}` scales the row gap.
+          let gap_y =
+            grid_box_cyclic_spec(&args[1..], "GridBoxSpacings", "Rows")
+              .and_then(|s| expr_to_f64(&s))
+              .map_or(gap_y, |s| gap_y * s.max(0.0));
+          // `GridBoxItemStyle -> {"Columns" -> {{style}}, …}` styles every
+          // item.
+          let item_style =
+            grid_box_cyclic_spec(&args[1..], "GridBoxItemStyle", "Columns");
+          let styled_cell = |c: &Expr| match &item_style {
+            Some(style) => Expr::FunctionCall {
+              name: "StyleBox".into(),
+              args: vec![c.clone(), style.clone()].into(),
+            },
+            None => c.clone(),
+          };
           let n_cols = rows
             .iter()
             .map(|r| match r {
@@ -28723,11 +30101,15 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           // wrapping to it.
           let fixed_widths =
             legacy_grid_box_column_widths(&args[1..], n_cols, font_size);
-          let lay_cell = |ci: usize, c: &Expr| match fixed_widths[ci] {
-            Some(w) => {
-              layout_box_nested(&wrap_grid_box_cell(c, w, font_size), font_size)
+          let lay_cell = |ci: usize, c: &Expr| {
+            let c = &styled_cell(c);
+            match fixed_widths[ci] {
+              Some(w) => layout_box_nested(
+                &wrap_grid_box_cell(c, w, font_size),
+                font_size,
+              ),
+              None => layout_box_nested(c, font_size),
             }
-            None => layout_box_nested(c, font_size),
           };
           let laid_out: Vec<Vec<BoxLayout>> = rows
             .iter()
@@ -29454,7 +30836,7 @@ fn quantity_unit_abbrev(unit: &Expr, markup: bool) -> String {
 /// A Quantity as a graphics label shows it: the magnitude and the
 /// abbreviated unit (`286 K`, `13 °C`, `9.8 m/s²`), as the notebook
 /// typesets it, not the spelled-out `ToString` form (`286 kelvins`).
-fn quantity_label_text(args: &[Expr]) -> Option<String> {
+pub(crate) fn quantity_label_text(args: &[Expr]) -> Option<String> {
   let [magnitude, unit] = args else {
     return None;
   };
@@ -29663,6 +31045,13 @@ fn style_directives_to_svg_attrs(directives: &[Expr]) -> String {
         pattern,
         replacement,
       } => match option_name(pattern) {
+        // `FontSize -> Inherited` takes the size of the enclosing text,
+        // undoing the one a named style before it set.
+        Some("FontSize") if matches!(replacement.as_ref(), Expr::Identifier(s) if s == "Inherited") =>
+        {
+          // An empty value marks the attribute unset; see below.
+          set("font-size", String::new());
+        }
         Some("FontSize") => {
           if let Some(size) = expr_to_f64(replacement) {
             set("font-size", format!("{size:.0}"));
@@ -29716,10 +31105,13 @@ fn style_directives_to_svg_attrs(directives: &[Expr]) -> String {
     }
   }
   use std::fmt::Write;
-  attrs.iter().fold(String::new(), |mut out, (name, value)| {
-    let _ = write!(out, " {name}=\"{value}\"");
-    out
-  })
+  attrs.iter().filter(|(_, value)| !value.is_empty()).fold(
+    String::new(),
+    |mut out, (name, value)| {
+      let _ = write!(out, " {name}=\"{value}\"");
+      out
+    },
+  )
 }
 
 /// The root index `n` when `exp` is the unit fraction `1/n` — the shape a
@@ -30563,6 +31955,19 @@ fn merge_tspan_attrs(outer: &str, inner: &str) -> String {
   {
     merged.push_str(&format!(" {name}=\"{value}\""));
   }
+  // An outlined run ([`double_struck_tspan`]) is stroked in `currentColor`
+  // and has no fill of its own, so the outer fill becomes its color.
+  let has = |name: &str, value: &str| {
+    inner.iter().any(|(n, v)| n == name && v == value)
+  };
+  if has("fill", "none")
+    && has("stroke", "currentColor")
+    && !merged.contains(" color=\"")
+    && let Some((_, fill)) = outer.iter().find(|(n, _)| n == "fill")
+    && fill != "none"
+  {
+    merged.push_str(&format!(" color=\"{fill}\""));
+  }
   merged
 }
 
@@ -30725,6 +32130,11 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
   if let Some(text) = input_form_display_text(expr) {
     return svg_escape(&text);
   }
+  // An entity whose name is known (a country of `CountryData[]`) is set as
+  // that name, as in its notebook icon, also inside a `Style` or `Row`.
+  if let Some((label, _)) = crate::functions::entity_ast::entity_label(expr) {
+    return svg_escape(&label);
+  }
   // `StringForm["template", args…]` substitutes its placeholders wherever
   // it is *typeset* — a graphic's label is exactly that (unlike
   // `Print`/OutputForm in a script, which show the literal wrapper because
@@ -30861,10 +32271,13 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
     // A mathematical constant is set as its glyph wherever an expression is
     // typeset — `π`, not the word — the same way a `Text` label sets it.
     // Arithmetic leaves a constant as either spelling, so both are matched.
+    // The glyph goes through `svg_escape` like any other text, so `ⅈ` and
+    // `ⅇ` (which the embedded fonts lack) are drawn double-struck instead
+    // of switching the whole run to a fallback face.
     Expr::Identifier(name) | Expr::Constant(name)
       if typeset_constant_glyph(name).is_some() =>
     {
-      typeset_constant_glyph(name).unwrap().to_string()
+      svg_escape(typeset_constant_glyph(name).unwrap())
     }
     Expr::Identifier(s) => svg_escape(s),
     Expr::BigFloat(digits, prec) => {
@@ -31481,7 +32894,9 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
         {
           svg_escape(&graphics_text_content(expr))
         }
-        "HoldForm" if args.len() == 1 => expr_to_svg_markup(&args[0]),
+        "HoldForm" | "HoldCompleteForm" if args.len() == 1 => {
+          expr_to_svg_markup(&args[0])
+        }
         // `Defer[expr]` is typeset as `expr` alone, exactly like `HoldForm`.
         "Defer" if args.len() == 1 => {
           expr_to_svg_markup(&call1("HoldForm", args[0].clone()))
@@ -31856,7 +33271,10 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
             };
             let sep_markup = if sep_gap.is_none() {
               separator.map(|s| {
-                let markup = expr_to_svg_markup(s);
+                // A relation separator (`"="`) is spaced as an operator,
+                // as the front end sets it (`Row[{θ, 1.5}, "="]` reads
+                // `θ = 1.5`).
+                let markup = expr_to_svg_markup(&spaced_row_separator(s));
                 if is_bare_comma_separator(s) {
                   format!("{markup} ")
                 } else {
@@ -32101,6 +33519,10 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
   if let Some(styled) = normalize_display_style(expr) {
     return estimate_display_width(&styled);
   }
+  // A named entity is as wide as the name it is set as.
+  if let Some((label, _)) = crate::functions::entity_ast::entity_label(expr) {
+    return estimate_display_width(&Expr::String(label));
+  }
   if let Some((base, exp)) = as_power(expr) {
     // `Subscript[x, i]^k` stacks the exponent over the index.
     if let Expr::FunctionCall { name, args } = base
@@ -32169,10 +33591,16 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
     }
     // `ToString[1/3, FormatType -> TraditionalForm]` returns a stacked
     // "1\n-\n3" — the string reads as several display lines, not one
-    // `len()`-long line, so measure the widest line instead.
-    Expr::String(s) if s.contains('\n') => {
-      s.split('\n').map(str::len).max().unwrap_or(0) as f64
-    }
+    // long line, so measure the widest line instead.
+    Expr::String(s) if s.contains('\n') => s
+      .split('\n')
+      .map(|line| {
+        line
+          .chars()
+          .map(crate::functions::plot_padding::display_char_units)
+          .sum()
+      })
+      .fold(0.0, f64::max),
     Expr::String(s) => s
       .chars()
       .map(crate::functions::plot_padding::display_char_units)
@@ -32471,7 +33899,7 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
               }
               // A bare comma is followed by the front end's comma space.
               other if is_bare_comma_separator(other) => 2.0,
-              other => estimate_display_width(other),
+              other => estimate_display_width(&spaced_row_separator(other)),
             });
           // A line break inside a part (`Row[{"a\n", "b"}]`) starts a new
           // line: the row is as wide as its widest line, not as all of its
@@ -32705,10 +34133,6 @@ fn is_typeset_box_head(name: &str) -> bool {
   )
 }
 
-/// A box atom holding a machine-precision real carries the `` ` `` precision
-/// marker — `ToBoxes[1.5]` is the box string ``"1.5`"``. The marker is
-/// notation, not a glyph: the FrontEnd never draws it, so strip it before
-/// the number reaches a picture.
 /// The display text (`2.5×10⁷`) of a number token written in scientific
 /// input notation (`2.5\`*^7`, `-1.*^-12`); `None` for any other string.
 fn scientific_number_token_text(s: &str) -> Option<String> {
@@ -32727,17 +34151,27 @@ fn scientific_number_token_text(s: &str) -> Option<String> {
   })
 }
 
-fn strip_precision_marker(s: &str) -> &str {
-  match s.strip_suffix('`') {
-    Some(head)
-      if !head.is_empty()
-        && head
-          .chars()
-          .all(|c| c.is_ascii_digit() || c == '.' || c == '-') =>
-    {
-      head
-    }
-    _ => s,
+/// A box atom holding a real carries its precision marker — `ToBoxes[1.5]`
+/// is the box string ``"1.5`"`` and an arbitrary-precision real's is
+/// ``"1.50`3."``. The marker is notation, not a glyph: the FrontEnd never
+/// draws it, and it shows the number at its display precision, a machine
+/// real at 6 significant digits (`198.341` for ``198.34112531005047` ``).
+fn strip_precision_marker(s: &str) -> std::borrow::Cow<'_, str> {
+  use std::borrow::Cow;
+  let (sign, magnitude) = match s.strip_prefix('-') {
+    Some(rest) => ("-", rest),
+    None => ("", s),
+  };
+  let is_number_token = magnitude.contains('`')
+    && magnitude
+      .chars()
+      .all(|c| c.is_ascii_digit() || c == '.' || c == '`');
+  match is_number_token
+    .then(|| crate::precision_number_display(magnitude))
+    .flatten()
+  {
+    Some(display) => Cow::Owned(format!("{sign}{display}")),
+    None => Cow::Borrowed(s),
   }
 }
 
@@ -32926,25 +34360,98 @@ fn is_lowercase_greek_letter(c: char) -> bool {
 /// snapshots show the `π` of a `"total: π"` label in italics), whereas a
 /// `Text[…]` display keeps it upright.
 fn svg_escape_label_greek_italics(text: &str, include_pi: bool) -> String {
+  split_lone_greek_letters(text, include_pi)
+    .into_iter()
+    .map(|(run, lone)| {
+      if lone {
+        format!("<tspan font-style=\"italic\">{run}</tspan>")
+      } else {
+        svg_escape(&run)
+      }
+    })
+    .collect()
+}
+
+/// `text` cut into runs, each lowercase Greek letter that stands alone as a
+/// word (and, with `include_pi`, a lone `π`) being a run of its own, marked
+/// `true`.
+fn split_lone_greek_letters(
+  text: &str,
+  include_pi: bool,
+) -> Vec<(String, bool)> {
   let chars: Vec<char> = text.chars().collect();
   let is_word_char =
     |i: usize| chars.get(i).is_some_and(|c| c.is_alphanumeric());
-  let mut out = String::new();
+  let mut runs = Vec::new();
   let mut plain = String::new();
   for (i, &c) in chars.iter().enumerate() {
     let lone = (is_lowercase_greek_letter(c) || (include_pi && c == '\u{3C0}'))
       && !(i > 0 && is_word_char(i - 1))
       && !is_word_char(i + 1);
     if lone {
-      out.push_str(&svg_escape(&plain));
-      plain.clear();
-      out.push_str(&format!("<tspan font-style=\"italic\">{c}</tspan>"));
+      if !plain.is_empty() {
+        runs.push((std::mem::take(&mut plain), false));
+      }
+      runs.push((c.to_string(), true));
     } else {
       plain.push(c);
     }
   }
-  out.push_str(&svg_escape(&plain));
-  out
+  if !plain.is_empty() {
+    runs.push((plain, false));
+  }
+  runs
+}
+
+/// The boxes of a label's text box `s` (`"\" = γ \""`) with its lone Greek
+/// letters slanted, for the box layout: what
+/// [`svg_escape_label_greek_italics`] is for a line of text. `None` outside
+/// a graphic's label ([`LABEL_GREEK_ITALICS`]) and for text without such a
+/// letter. An unquoted one-letter box is a symbol, not text, and has its own
+/// slant.
+fn label_greek_letter_runs(s: &str) -> Option<Vec<Expr>> {
+  if !LABEL_GREEK_ITALICS.with(std::cell::Cell::get) || export_upright_letters()
+  {
+    return None;
+  }
+  let quoted = s.strip_prefix('"').and_then(|rest| rest.strip_suffix('"'));
+  let text = quoted.unwrap_or(s);
+  if text.contains('\n') || (quoted.is_none() && text.chars().count() < 2) {
+    return None;
+  }
+  let runs = split_lone_greek_letters(text, true);
+  runs.iter().any(|(_, lone)| *lone).then(|| {
+    runs
+      .into_iter()
+      .map(|(run, lone)| {
+        if lone {
+          call(
+            "StyleBox",
+            vec![
+              str_expr(&run),
+              Expr::Rule {
+                pattern: Box::new(Expr::Identifier("FontSlant".to_string())),
+                replacement: Box::new(Expr::Identifier("Italic".to_string())),
+              },
+            ],
+          )
+        } else {
+          str_expr(&format!("\"{run}\""))
+        }
+      })
+      .collect()
+  })
+}
+
+/// Run `f`, which lays out a `PlotLabel` as boxes, with the lone Greek
+/// letters of its text in italics — unless the label is a `Text[…]`, whose
+/// letters stay upright.
+fn with_title_greek_italics<R>(f: impl FnOnce() -> R) -> R {
+  if BOX_UPRIGHT_TEXT.with(std::cell::Cell::get) {
+    f()
+  } else {
+    with_label_greek_italics(f)
+  }
 }
 
 /// Run `f` with [`SINGLE_LETTER_ITALICS`] on, restoring it afterwards.
@@ -33018,7 +34525,8 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
     // A string box is stored as its quoted source (`"\"A\""`) but is drawn
     // without the quotes, as the front end does.
     Expr::String(s) => {
-      let s = strip_precision_marker(s);
+      let shown = strip_precision_marker(s);
+      let s: &str = &shown;
       let unquoted = s
         .strip_prefix('"')
         .and_then(|rest| rest.strip_suffix('"'))
@@ -33050,7 +34558,7 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       svg_escape(unquoted)
     }
     // Identifiers can appear for fallback cases
-    Expr::Identifier(s) => svg_escape(strip_precision_marker(s)),
+    Expr::Identifier(s) => svg_escape(&strip_precision_marker(s)),
     Expr::Integer(n) => group_digits_svg(&n.to_string()),
     Expr::BigInteger(n) => group_digits_svg(&n.to_string()),
 
@@ -33086,6 +34594,11 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
           // Single non-list arg: just render it
           boxes_to_svg(&args[0])
         }
+      }
+
+      // A derivative's primes stay inline (see `is_prime_mark_box`).
+      "SuperscriptBox" if args.len() == 2 && is_prime_mark_box(&args[1]) => {
+        format!("{}{}", boxes_to_svg(&args[0]), boxes_to_svg(&args[1]))
       }
 
       // SuperscriptBox[base, exp]
@@ -33214,6 +34727,10 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
 
       // TagBox[boxes, tag, opts...] → render boxes, ignore tag and options
       "TagBox" if args.len() >= 2 => boxes_to_svg(&args[0]),
+      "ButtonBox" if !args.is_empty() => boxes_to_svg(&args[0]),
+      "PaneSelectorBox" if args.len() >= 2 => {
+        pane_selector_choice(args).map_or_else(String::new, boxes_to_svg)
+      }
 
       // TooltipBox[boxes, label, opts...] → render boxes; the label is only
       // shown on hover
@@ -33834,7 +35351,7 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
               && cs.get(i + 3) == Some(&'(')
               && let Some(close) = find_box_group_close(cs, i + 4)
             {
-              (parse_box_to_expr(&cs[i + 4..close]), close + 2)
+              (parse_box_group(&cs[i + 4..close]), close + 2)
             } else {
               let mut j = i + 2;
               while j < cs.len() && (cs[j].is_alphanumeric() || cs[j] == '.') {
@@ -34008,14 +35525,20 @@ fn linear_text_tokens(s: &str) -> Vec<String> {
 /// A `\(…\)` group's code with each run of bare spaces outside string
 /// literals cut to one: the front end reads the group as input, where the
 /// gap between two tokens (`\(4  R\)`) is a single space however many
-/// were typed. An escape (`\ `, `\(`) passes through untouched.
+/// were typed. Beside an infix operator (`\(n = 1\)`) the bare spaces mean
+/// nothing and go entirely: the renderers set the operator's own spacing.
+/// An escape (`\ `, `\(`) passes through untouched.
 fn collapse_box_group_spaces(cs: &[char]) -> Vec<char> {
   let mut out: Vec<char> = Vec::with_capacity(cs.len());
   let mut in_string = false;
+  let mut in_escaped_string = false;
   let mut i = 0;
   while i < cs.len() {
     let c = cs[i];
     if c == '\\' && i + 1 < cs.len() {
+      if cs[i + 1] == '"' {
+        in_escaped_string = !in_escaped_string;
+      }
       out.push(c);
       out.push(cs[i + 1]);
       i += 2;
@@ -34023,18 +35546,48 @@ fn collapse_box_group_spaces(cs: &[char]) -> Vec<char> {
     }
     if c == '"' {
       in_string = !in_string;
-    } else if c == ' '
-      && !in_string
-      && out.last() == Some(&' ')
-      && !(out.len() >= 2 && out[out.len() - 2] == '\\')
-    {
-      i += 1;
+    } else if c == ' ' && !in_string && !in_escaped_string {
+      let start = i;
+      while i < cs.len() && cs[i] == ' ' {
+        i += 1;
+      }
+      // An escaped space already emitted (`\ `) stays apart from the run.
+      if !(start > 0 && is_infix_operator_at(cs, start - 1)
+        || is_infix_operator_at(cs, i))
+      {
+        out.push(' ');
+      }
       continue;
     }
     out.push(c);
     i += 1;
   }
   out
+}
+
+/// Whether the character at `i` of a linear-syntax group is an infix
+/// operator that every box renderer sets its own space around: it has
+/// something on both sides and is not part of a longer operator (`==`,
+/// `->`) or an escape (`\+`). A bar is left out, as it may be a delimiter.
+fn is_infix_operator_at(cs: &[char], i: usize) -> bool {
+  let is_operator = |c: char| {
+    let token = c.to_string();
+    c != '|'
+      && is_spaced_infix_box_token(&token)
+      && operator_space(&token) > 0.0
+  };
+  let part_of_longer = |c: Option<&char>| {
+    c.is_some_and(|c| {
+      is_operator(*c) || matches!(c, '\\' | ':' | '*' | '/' | '^' | '|' | '!')
+    })
+  };
+  cs.get(i).is_some_and(|c| is_operator(*c))
+    && !part_of_longer(i.checked_sub(1).and_then(|k| cs.get(k)))
+    && !cs
+      .get(i + 1)
+      .is_some_and(|c| *c != '\\' && part_of_longer(Some(c)))
+    && cs[..i].iter().any(|c| *c != ' ')
+    && cs[i + 1..].iter().any(|c| *c != ' ')
 }
 
 /// Parse box-notation content into a single box Expr (wrapping multiple units
@@ -34393,12 +35946,14 @@ pub(crate) fn plot_label_inline_box_string_svg(
   if !has_stacked_inline_box(s) {
     return None;
   }
-  stacked_label_picture(
-    expr,
-    crate::functions::plot_padding::TITLE_FONT,
-    "sans-serif",
-    "currentColor",
-  )
+  with_title_greek_italics(|| {
+    stacked_label_picture(
+      expr,
+      crate::functions::plot_padding::TITLE_FONT,
+      "sans-serif",
+      "currentColor",
+    )
+  })
 }
 
 /// A `PlotLabel` running text around inline pictures — a `Row` that leads
@@ -34614,20 +36169,33 @@ fn inline_frame_layout(expr: &Expr) -> Option<(String, f64, f64)> {
 /// down, with fractions tight around their rule, the same as for a label
 /// that is a `Text[…]` as a whole.
 fn nested_text_as_style(expr: &Expr) -> Expr {
+  nested_text_with_directives(expr, &[Expr::String("Text".into())])
+}
+
+/// Every one-argument `Text[x]` inside `expr` rewritten as `Style[x,
+/// directives…]`.
+fn nested_text_with_directives(expr: &Expr, directives: &[Expr]) -> Expr {
+  let rewrite = |e: &Expr| nested_text_with_directives(e, directives);
   match expr {
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
-      call(
-        "Style",
-        vec![nested_text_as_style(&args[0]), Expr::String("Text".into())],
-      )
+      let mut styled = vec![rewrite(&args[0])];
+      styled.extend_from_slice(directives);
+      call("Style", styled)
     }
     Expr::FunctionCall { name, args } => Expr::FunctionCall {
       name: name.clone(),
-      args: args.iter().map(nested_text_as_style).collect(),
+      args: args.iter().map(rewrite).collect(),
     },
-    Expr::List(items) => {
-      Expr::List(items.iter().map(nested_text_as_style).collect())
-    }
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(rewrite(left)),
+      right: Box::new(rewrite(right)),
+    },
+    Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+      op: *op,
+      operand: Box::new(rewrite(operand)),
+    },
+    Expr::List(items) => Expr::List(items.iter().map(rewrite).collect()),
     other => other.clone(),
   }
 }
@@ -34728,7 +36296,7 @@ fn plot_label_layout_svg(expr: &Expr) -> Option<(String, f64, f64)> {
 /// widest). `Spacings -> w` (or `{w, h}`) sets the column gap to `w` ems.
 pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   use crate::functions::plot_padding::{
-    ascent, line_pitch, markup_font_size, text_width,
+    ascent, drawn_text_width, line_pitch, markup_font_size, text_width,
   };
   // `Text[…]` and `Style[…, directives]` wrappers around the grid: the
   // directives of every `Style` apply to each cell, so they are pushed
@@ -34945,12 +36513,20 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   // block: its lines are aligned among themselves by the `Column`'s own
   // `Alignment` (`Left` by default), and the block as a whole is placed
   // in its column like any other cell.
+  // A cell that is a table of its own is set as one, its columns lined up,
+  // instead of running each of its rows together into a line of text.
+  let nested: Vec<Vec<Option<(String, f64, f64)>>> = rows
+    .iter()
+    .map(|r| r.iter().map(plot_label_grid_svg).collect())
+    .collect();
   let cell_lines: Vec<Vec<Vec<String>>> = rows
     .iter()
-    .map(|r| {
+    .zip(&nested)
+    .map(|(r, tables)| {
       r.iter()
-        .map(|c| {
-          if is_placeholder(c) {
+        .zip(tables)
+        .map(|(c, table)| {
+          if is_placeholder(c) || table.is_some() {
             return Vec::new();
           }
           let lines = expr_to_svg_markup_lines(c);
@@ -34988,12 +36564,13 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   // A cell set in its own size (`Style[title, 18]`) is measured, and its
   // row spaced, at that size instead of the title's.
   let font_of = |markup: &str| markup_font_size(markup).unwrap_or(size);
-  let block_width = |lines: &[String]| {
-    lines
-      .iter()
-      .map(|l| text_width(l, font_of(l)))
-      .fold(0.0, f64::max)
+  // A cell is at least as wide as the face the picture is drawn in sets it
+  // (its zeros are wider than Arial's), so its text stays inside the grid.
+  let cell_width = |line: &str| {
+    text_width(line, font_of(line)).max(drawn_text_width(line, size))
   };
+  let block_width =
+    |lines: &[String]| lines.iter().map(|l| cell_width(l)).fold(0.0, f64::max);
   // The single-line text of a cell, or `""` for a stacked block, which
   // is measured line by line instead.
   let markup: Vec<Vec<String>> = cell_lines
@@ -35045,10 +36622,12 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
     }
     None => vec![0.0; num_cols],
   };
+  let table_width =
+    |i: usize, j: usize| nested[i][j].as_ref().map_or(0.0, |(_, w, _)| *w);
   for (i, row) in cell_lines.iter().enumerate() {
     for (j, lines) in row.iter().enumerate() {
       if span_of(i, j) == 1 {
-        col_w[j] = col_w[j].max(block_width(lines));
+        col_w[j] = col_w[j].max(block_width(lines)).max(table_width(i, j));
       }
     }
   }
@@ -35056,10 +36635,10 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   for (i, row) in markup.iter().enumerate() {
     for (j, cell) in row.iter().enumerate() {
       let span = span_of(i, j);
-      if span > 1 && !cell.is_empty() {
+      if span > 1 && (!cell.is_empty() || nested[i][j].is_some()) {
         let have =
           col_w[j..j + span].iter().sum::<f64>() + gap * (span - 1) as f64;
-        let need = text_width(cell, font_of(cell));
+        let need = cell_width(cell).max(table_width(i, j));
         if need > have {
           col_w[j + span - 1] += need - have;
         }
@@ -35085,9 +36664,21 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
     .map(|r| r.iter().flatten().map(|l| font_of(l)).fold(size, f64::max))
     .collect();
   let row_pitch: Vec<f64> = row_font.iter().map(|&f| line_pitch(f)).collect();
+  let row_height: Vec<f64> = row_lines
+    .iter()
+    .zip(&row_pitch)
+    .zip(&nested)
+    .map(|((&n, &p), tables)| {
+      tables
+        .iter()
+        .flatten()
+        .map(|(_, _, h)| *h)
+        .fold(n as f64 * p, f64::max)
+    })
+    .collect();
   let row_tops: Vec<f64> = std::iter::once(0.0)
-    .chain(row_lines.iter().zip(&row_pitch).scan(0.0, |y, (&n, &p)| {
-      *y += n as f64 * p;
+    .chain(row_height.iter().scan(0.0, |y, h| {
+      *y += h;
       Some(*y)
     }))
     .collect();
@@ -35151,7 +36742,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
         _ => (left, "start"),
       };
       let pitch = row_pitch[i];
-      let spare = (row_lines[i] - lines.len()) as f64 * pitch;
+      let spare = row_height[i] - lines.len() as f64 * pitch;
       let top = row_tops[i]
         + match v_align {
           "Top" => 0.0,
@@ -35172,8 +36763,33 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       }
     }
   }
+  for (i, tables) in nested.iter().enumerate() {
+    for (j, table) in tables.iter().enumerate() {
+      let Some((svg, table_w, table_h)) = table else {
+        continue;
+      };
+      let span = span_of(i, j);
+      let w = col_w[j..j + span].iter().sum::<f64>() + gap * (span - 1) as f64;
+      let x = col_x[j]
+        + match aligns[j % aligns.len()] {
+          "Left" => 0.0,
+          "Right" => w - table_w,
+          _ => (w - table_w) / 2.0,
+        };
+      let spare = row_height[i] - table_h;
+      let y = row_tops[i]
+        + match v_align {
+          "Top" => 0.0,
+          "Bottom" => spare,
+          _ => spare / 2.0,
+        };
+      body.push_str(&format!(
+        "<g transform=\"translate({x:.2},{y:.2})\">{svg}</g>\n"
+      ));
+    }
+  }
   for (i, row) in markup.iter().enumerate() {
-    let spare = (row_lines[i] - 1) as f64 * row_pitch[i];
+    let spare = row_height[i] - row_pitch[i];
     let y = row_tops[i]
       + match v_align {
         "Top" => 0.0,
@@ -35271,11 +36887,13 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       }
     }
   }
+  // The columns are as wide as their text is estimated to be; a font that
+  // runs wider must not lose the ends of the outer cells.
   let svg = format!(
     "<svg width=\"{width:.2}\" height=\"{height:.2}\" \
      viewBox=\"0 0 {width:.2} {height:.2}\" \
-     xmlns=\"http://www.w3.org/2000/svg\" font-family=\"sans-serif\" \
-     font-size=\"{size}\">\n{body}</svg>"
+     overflow=\"visible\" xmlns=\"http://www.w3.org/2000/svg\" \
+     font-family=\"sans-serif\" font-size=\"{size}\">\n{body}</svg>"
   );
   (width > 0.0).then_some((svg, width, height))
 }
@@ -35403,11 +37021,12 @@ fn layout_box_at_script_level_one(expr: &Expr, font_size: f64) -> BoxLayout {
 /// set line by line (see `row_box_lines`), so a fraction standing in one of
 /// its lines stacks just as it does in a one-line title. A multi-line `Row`
 /// of plain text parts stays a block of text lines.
-/// Whether a (non-string) label part's `TraditionalForm` boxes stack
-/// material: a fraction, a radical, an over- or underscript.
+/// Whether a label part's `TraditionalForm` boxes (for a string, the inline
+/// box notation it carries) stack material: a fraction, a radical, an over-
+/// or underscript.
 fn label_part_stacks(part: &Expr) -> bool {
-  if matches!(part, Expr::String(_)) {
-    return false;
+  if let Expr::String(s) = part {
+    return has_stacked_inline_box(s);
   }
   let boxes = crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional_quoted(part);
   let source = crate::syntax::expr_to_string(&boxes);
@@ -35429,7 +37048,8 @@ fn label_part_stacks(part: &Expr) -> bool {
 /// Wolfram sets it in `TraditionalForm`, so the fraction stacks on its own
 /// line instead of being flattened to `C/(2 r)` in a line of text. A
 /// `Style[Column[…], 17]` title is the same column, typeset whole with its
-/// styling (the size and face carry into the picture).
+/// styling (the size and face carry into the picture), and a `Grid` of a
+/// single column stacks its lines the same way.
 pub(crate) fn plot_label_formula_column_svg(
   expr: &Expr,
 ) -> Option<(String, f64, f64)> {
@@ -35446,19 +37066,27 @@ pub(crate) fn plot_label_formula_column_svg(
   let Expr::FunctionCall { name, args } = peel_style(expr) else {
     return None;
   };
-  if name != "Column" {
-    return None;
-  }
   let Some(Expr::List(items)) = args.first() else {
     return None;
   };
-  if !items
+  let lines: Vec<&Expr> = match name.as_str() {
+    "Column" => items.iter().collect(),
+    "Grid" => items
+      .iter()
+      .map(|row| match row {
+        Expr::List(cells) if cells.len() == 1 => Some(&cells[0]),
+        _ => None,
+      })
+      .collect::<Option<_>>()?,
+    _ => return None,
+  };
+  if !lines
     .iter()
-    .any(|item| label_part_stacks(item) || label_line_holds_matrix(item))
+    .any(|line| label_part_stacks(line) || label_line_holds_matrix(line))
   {
     return None;
   }
-  inline_frame_layout(expr)
+  title_boxes_picture(expr)
 }
 
 /// Whether a line of a `Column` title shows a matrix: a rectangular list of
@@ -35535,10 +37163,18 @@ pub(crate) fn plot_label_structured_svg(
   {
     return None;
   }
-  let svg = structured_label_svg_sized(
-    &in_text_face(&nested_text_as_style(expr)),
-    TITLE_FONT,
-  )?;
+  title_boxes_picture(expr)
+}
+
+/// A title typeset from its `TraditionalForm` boxes in the graphic's text
+/// face, at the title size.
+fn title_boxes_picture(expr: &Expr) -> Option<(String, f64, f64)> {
+  let svg = with_title_greek_italics(|| {
+    structured_label_svg_sized(
+      &in_text_face(&nested_text_as_style(expr)),
+      TITLE_FONT,
+    )
+  })?;
   let (w, h) = svg_natural_size(&svg)?;
   (w > 0.0 && h > 0.0).then_some((svg, w, h))
 }
@@ -36260,7 +37896,28 @@ pub fn box_string_to_svg(s: &str) -> String {
   }
   let norm = normalize_box_markers(s);
   let cs: Vec<char> = norm.chars().collect();
-  parse_box_units(&cs).iter().map(boxes_to_svg).collect()
+  parse_displayed_box_units(&cs)
+    .iter()
+    .map(|(unit, _)| boxes_to_svg(unit))
+    .collect()
+}
+
+/// The units of a string with inline box notation, as
+/// [`parse_box_units_tagged`] reads them, with the numbers of its box code
+/// spelled the way a front end shows them: a machine real to six digits
+/// (`1.23457` for `` 1.23456789` ``) and an arbitrary-precision one to its
+/// precision. The string's own text runs keep the digits written there.
+fn parse_displayed_box_units(cs: &[char]) -> Vec<(Expr, bool)> {
+  parse_box_units_tagged(cs)
+    .into_iter()
+    .map(|(unit, is_box_code)| {
+      if is_box_code {
+        (crate::strip_number_precision_markers(&unit), true)
+      } else {
+        (unit, false)
+      }
+    })
+    .collect()
 }
 
 /// [`box_string_to_svg`] for a label typeset in `TraditionalForm`, as plot
@@ -36273,7 +37930,7 @@ pub fn traditional_box_string_to_svg(s: &str) -> String {
   }
   let norm = normalize_box_markers(s);
   let cs: Vec<char> = norm.chars().collect();
-  parse_box_units_tagged(&cs)
+  parse_displayed_box_units(&cs)
     .iter()
     .map(|(unit, is_box_code)| {
       if *is_box_code {
@@ -36317,9 +37974,25 @@ pub fn inline_box_string_to_box_expr(s: &str) -> Option<Expr> {
   let cs: Vec<char> = norm.chars().collect();
   // Its numbers are typeset as a front end shows them (`0.796781` for a
   // machine real's `0.7967806891350713\``).
+  // A plain text run that is a lone bracket or bar (the `(` of
+  // `"(\!\(…\)+b) (1-\!\(\*FractionBox[…]\))"`) is a character of the
+  // string, not a token of a formula: it is set as a literal string box, so
+  // the row never pairs it with another run's delimiter and stretches both
+  // around the boxes between them.
+  let units: Vec<Expr> = parse_box_units_tagged(&cs)
+    .into_iter()
+    .map(|(unit, is_box_code)| match &unit {
+      Expr::String(run)
+        if !is_box_code && stretchy_delim_kind(run).is_some() =>
+      {
+        Expr::String(format!("\"{run}\""))
+      }
+      _ => unit,
+    })
+    .collect();
   Some(crate::strip_number_precision_markers(&call1(
     "RowBox",
-    Expr::List(parse_box_units(&cs).into()),
+    Expr::List(units.into()),
   )))
 }
 
@@ -36723,7 +38396,7 @@ fn box_expr_to_plain_in(e: &Expr, spaced: bool) -> String {
       s[1..s.len() - 1].to_string()
     }
     Expr::String(s) | Expr::Identifier(s) => {
-      strip_precision_marker(s).to_string()
+      strip_precision_marker(s).into_owned()
     }
     Expr::Integer(n) => n.to_string(),
     Expr::BigInteger(n) => n.to_string(),
@@ -36764,6 +38437,16 @@ fn box_expr_to_plain_in(e: &Expr, spaced: bool) -> String {
                 | "\u{2264}"
                 | "\u{2265}"
             ) =>
+        {
+          format!(" {op} ")
+        }
+        // A binary sign or an arrow between two operands, as `boxes_to_svg`
+        // draws it.
+        Expr::String(op)
+          if spaced
+            && i > 0
+            && i + 1 < items.len()
+            && is_spaced_infix_box_token(op) =>
         {
           format!(" {op} ")
         }
@@ -36965,12 +38648,7 @@ fn text_label_range_width(
     }
   };
   let base_bold = style.font_weight == "bold";
-  let line_width = |line: &str| {
-    label_line_width_em(line).max(label_line_width(
-      line,
-      crate::functions::plot_padding::atkinson_width_em,
-    ))
-  };
+  let line_width = label_line_drawn_width_em;
   let has_boxes = text.contains(crate::functions::string_ast::BOX_START)
     || text.contains("\\!\\(");
   if has_boxes {
@@ -36987,39 +38665,131 @@ fn text_label_range_width(
       * fs
       * bold_scale(base_bold);
   }
-  // A run styled in its own size or weight (`Row[{Style[a, 24, Bold], b}]`)
-  // is as wide as that face draws it, so a line is measured run by run.
+  styled_text_width(text, styled_ranges, fs, line_width, |i| {
+    bold_scale(
+      base_bold
+        || styled_ranges
+          .iter()
+          .any(|r| r.bold && r.start <= i && i < r.end),
+    )
+  })
+}
+
+/// The width of the longest line of a label, in points. A run styled in its
+/// own size or weight (`Row[{Style[a, 24, Bold], b}]`) is as wide as that
+/// face draws it, so a line is measured run by run: `line_width` gives the
+/// width of a run in ems and `face_scale` how much wider than the regular
+/// face the character at an index of `text` is set.
+fn styled_text_width(
+  text: &str,
+  styled_ranges: &[StyledRange],
+  fs: f64,
+  line_width: impl Fn(&str) -> f64,
+  face_scale: impl Fn(usize) -> f64,
+) -> f64 {
   let mut offset = 0;
   text
     .split('\n')
     .map(|line| {
       let chars: Vec<char> = line.chars().collect();
-      let ranges =
-        line_styled_ranges(styled_ranges, offset, offset + chars.len());
+      let line_start = offset;
       offset += chars.len() + 1;
       let face = |i: usize| {
-        ranges
-          .iter()
-          .filter(|r| r.start <= i && i < r.end)
-          .fold((fs, base_bold), |(size, bold), r| {
-            (r.size.unwrap_or(size), bold || r.bold)
-          })
+        let i = line_start + i;
+        (styled_size_at(styled_ranges, i, fs), face_scale(i))
       };
       let mut width = 0.0;
       let mut start = 0;
       while start < chars.len() {
-        let (size, bold) = face(start);
+        let (size, scale) = face(start);
         let mut end = start + 1;
-        while end < chars.len() && face(end) == (size, bold) {
+        while end < chars.len() && face(end) == (size, scale) {
           end += 1;
         }
         let run: String = chars[start..end].iter().collect();
-        width += line_width(&run) * size * bold_scale(bold);
+        width += line_width(&run) * size * scale;
         start = end;
       }
       width
     })
     .fold(0.0, f64::max)
+}
+
+/// The font size of the character at index `i` of a label's text: the
+/// `Style[…, n]` it falls in, else the label's own size `fs`.
+fn styled_size_at(styled_ranges: &[StyledRange], i: usize, fs: f64) -> f64 {
+  styled_ranges
+    .iter()
+    .filter(|r| r.start <= i && i < r.end)
+    .fold(fs, |size, r| r.size.unwrap_or(size))
+}
+
+/// How far the glyphs of a one-line label with a subscript reach above and
+/// below its baseline, in points. `None` for any other label.
+///
+/// The front end sizes the box of a `SubscriptBox` by the glyphs in it, not
+/// by the line height of its font: the box of a 20-point `w` with a `1`
+/// below it is about 13 points tall, so an offset of `{1.5, 1.5}` moves the
+/// label only 10 points down (measured from the stored snapshots of a
+/// diagram with such labels).
+fn subscripted_label_extent(
+  text: &str,
+  styled_ranges: &[StyledRange],
+  fs: f64,
+) -> Option<(f64, f64)> {
+  if !text.contains(SUBSCRIPT_START)
+    || text.contains([
+      '\n',
+      SUPERSCRIPT_START,
+      crate::functions::string_ast::BOX_START,
+    ])
+  {
+    return None;
+  }
+  let (mut above, mut below) = (0.0f64, 0.0f64);
+  let mut depth = 0i32;
+  for (i, c) in text.chars().enumerate() {
+    match c {
+      SUBSCRIPT_START => depth += 1,
+      SUBSCRIPT_END => depth -= 1,
+      c if c.is_whitespace() => {}
+      _ => {
+        // Scripts are lowered and scaled by the label's own size, unless a
+        // `Style` inside the script gives them another one.
+        let (size, drop) = if depth > 0 {
+          let script_size = floored_script_size(fs, 1.0);
+          let size = styled_size_at(styled_ranges, i, script_size);
+          (size, SCRIPT_SHIFT_EM * fs)
+        } else {
+          (styled_size_at(styled_ranges, i, fs), 0.0)
+        };
+        let (up, down) = glyph_reach_em(c);
+        above = above.max(up * size - drop);
+        below = below.max(down * size + drop);
+      }
+    }
+  }
+  Some((above, below))
+}
+
+/// How far a glyph of the label face reaches above and below the baseline,
+/// in ems: x-height or cap height, and a descender where it has one.
+fn glyph_reach_em(c: char) -> (f64, f64) {
+  const X_HEIGHT: f64 = 0.52;
+  const CAP_HEIGHT: f64 = 0.72;
+  const DESCENDER: f64 = 0.21;
+  let up = if "acegmnopqrsuvwxyzαγεηικμνοπρςστυχωϵ".contains(c)
+  {
+    X_HEIGHT
+  } else {
+    CAP_HEIGHT
+  };
+  let down = if "gjpqyβγζημξρςφχψϕ()[]{}|,;Q".contains(c) {
+    DESCENDER
+  } else {
+    0.0
+  };
+  (up, down)
 }
 
 /// The size each line of a label is set in: the largest `Style[…, n]`
@@ -37048,12 +38818,19 @@ fn text_line_sizes(
 
 /// The height of a label's block of lines, from the first line's top to the
 /// last line's bottom: neighboring lines sit a line pitch of their mean size
-/// apart (see [`text_line_sizes`]), so a single line is one em tall.
+/// apart (see [`text_line_sizes`]), so a single line is one em tall. A label
+/// with a subscript is as tall as its glyphs (see
+/// [`subscripted_label_extent`]).
 fn text_block_height(
   text: &str,
   styled_ranges: &[StyledRange],
   fs: f64,
 ) -> f64 {
+  if let Some((above, below)) =
+    subscripted_label_extent(text, styled_ranges, fs)
+  {
+    return above + below;
+  }
   let sizes = text_line_sizes(text, styled_ranges, fs);
   let first = sizes.first().copied().unwrap_or(fs);
   let last = sizes.last().copied().unwrap_or(fs);
@@ -37075,9 +38852,9 @@ pub fn box_string_visible_len(s: &str) -> usize {
   }
   let norm = normalize_box_markers(s);
   let cs: Vec<char> = norm.chars().collect();
-  parse_box_units(&cs)
+  parse_displayed_box_units(&cs)
     .iter()
-    .map(|u| box_expr_to_plain(u).chars().count())
+    .map(|(u, _)| box_expr_to_plain(u).chars().count())
     .sum()
 }
 
@@ -37092,9 +38869,9 @@ pub fn box_string_display_width(s: &str) -> f64 {
   }
   let norm = normalize_box_markers(s);
   let cs: Vec<char> = norm.chars().collect();
-  parse_box_units(&cs)
+  parse_displayed_box_units(&cs)
     .iter()
-    .map(estimate_box_display_width)
+    .map(|(unit, _)| estimate_box_display_width(unit))
     .sum()
 }
 
@@ -37206,6 +38983,12 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
         estimate_box_display_width(&args[0]) + 2.0
       }
       "TagBox" if args.len() >= 2 => estimate_box_display_width(&args[0]),
+      "ButtonBox" if !args.is_empty() => {
+        estimate_box_display_width(&args[0]) + 3.0
+      }
+      "PaneSelectorBox" if args.len() >= 2 => {
+        pane_selector_choice(args).map_or(0.0, estimate_box_display_width)
+      }
       "TooltipBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "FormBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "PaneBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
@@ -38522,6 +40305,7 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
     fill_layer.extend(crate::functions::plot::scatter_stem_primitives(
       &ps.series, si, ps.y_range, 0.3,
     ));
+    let series_start = series_prims.len();
     // Color directive
     series_prims.push(crate::functions::plot::series_color_expr(sd));
     // `Opacity[a]` from `PlotStyle`; once any series is faded, the rest
@@ -38616,6 +40400,7 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
         skip_until = chain_end;
         series_prims
           .extend(continued_run_lines(&ps.series[si..chain_end], clip_y));
+        wrap_series_tooltip(&mut series_prims, series_start, sd);
         continue;
       }
       let segments = crate::functions::plot::split_into_segments(&sd.points);
@@ -38689,10 +40474,29 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
         push_marker_primitives(&mut series_prims, marker, &in_range);
       }
     }
+    wrap_series_tooltip(&mut series_prims, series_start, sd);
   }
   fill_layer.extend(series_prims);
   fill_layer.extend(mesh_mark_primitives(&mesh_marks));
   fill_layer
+}
+
+/// Put the primitives a series added from index `start` on inside
+/// `Tooltip[{…}, label]` when its curve was given a `Tooltip` label. Every
+/// series states its own style, so scoping the directives changes nothing
+/// for the ones after it.
+fn wrap_series_tooltip(
+  prims: &mut Vec<Expr>,
+  start: usize,
+  series: &crate::syntax::PlotSeriesData,
+) {
+  if let Some(label) = &series.tooltip {
+    let own = prims.split_off(start);
+    prims.push(call(
+      "Tooltip",
+      vec![Expr::List(own.into()), Expr::String(label.clone())],
+    ));
+  }
 }
 
 /// A plot's mesh points as the `Point` primitives Wolfram's plot output
@@ -40056,6 +41860,65 @@ fn plot_source_range_padding(ps: &crate::syntax::PlotSource) -> Option<Expr> {
   ))
 }
 
+/// Settle the range of a `Show` led by a histogram. WL gives a histogram
+/// `PlotRange -> {{first edge, last edge}, {All, All}}`, also when it was
+/// asked for `All` or `Automatic`: horizontally the picture keeps the bins,
+/// vertically it spans everything shown, so a density curve rising above
+/// the tallest bar is not cut off. A vertical range the histogram was given
+/// in numbers stands.
+fn settle_leading_histogram_range(
+  plot_sources: &mut [crate::syntax::PlotSource],
+  primitives: &[Expr],
+  options: &mut Vec<Expr>,
+) {
+  let own_range = options.iter().find_map(|o| match option_name_value(o) {
+    Some(("PlotRange", v)) => Some(v.into_owned()),
+    _ => None,
+  });
+  let (pin_x, pin_y) = own_range
+    .as_ref()
+    .map_or((false, false), plot_range_pinned_axes);
+  let Some((first, others)) = plot_sources.split_first_mut() else {
+    return;
+  };
+  let Some((x_data, y_data)) = first.plot_range.filter(|_| !pin_y) else {
+    return;
+  };
+  // Curves are drawn within the range of their own plot only.
+  let curves = others.iter().flat_map(|ps| {
+    let (lo, hi) = plot_source_clip_y_range(ps);
+    ps.series
+      .iter()
+      .flat_map(|s| &s.points)
+      .map(|p| p.1)
+      .filter(move |y| (lo..=hi).contains(y))
+  });
+  let drawn = (!primitives.is_empty())
+    .then(|| primitives_extent(&Expr::List(primitives.to_vec().into())))
+    .flatten()
+    .map(|bb| [bb.y_min, bb.y_max]);
+  let y_data = curves
+    .chain(drawn.into_iter().flatten())
+    .filter(|y| y.is_finite())
+    .fold(y_data, |(lo, hi), y| (lo.min(y), hi.max(y)));
+  first.y_range = crate::functions::plot::histogram_padded_range(
+    y_data,
+    crate::functions::plot::HISTOGRAM_Y_PADDING,
+  );
+  first.plot_range = Some((x_data, y_data));
+
+  options.retain(|o| !matches!(option_name_value(o), Some(("PlotRange", _))));
+  if pin_x
+    && let Some(Expr::List(axes)) = &own_range
+    && let Some(x) = axes.first()
+  {
+    options.push(rule_expr(
+      id_expr("PlotRange"),
+      Expr::List(vec![x.clone(), id_expr("Automatic")].into()),
+    ));
+  }
+}
+
 /// Which of the x and y axes a `PlotRange` value pins to numbers: both for
 /// `n` and `{{x0, x1}, {y0, y1}}`, the y axis alone for a bare `{y0, y1}`
 /// or `{All, {y0, y1}}`, neither for `All` or `Automatic`.
@@ -40475,26 +42338,9 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .push(rule_expr(id_expr("ImageSize"), Expr::Integer(*dw as i128)));
         }
         layers.push(Layer::Prims(merged_primitives.len()));
-        let corner = |x: f64, y: f64| {
-          Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
-        };
-        merged_primitives.push(call(
-          "Raster",
-          vec![
-            expr_ref.clone(),
-            Expr::List(vec![corner(0.0, 0.0), corner(w, h)].into()),
-          ],
-        ));
+        merged_primitives.push(image_pixel_raster(expr_ref, w, h));
         if graphic_count == 1 {
-          let range =
-            |hi: f64| Expr::List(vec![Expr::Integer(0), Expr::Real(hi)].into());
-          merge_option(
-            &mut merged_options,
-            &rule_expr(
-              id_expr("PlotRange"),
-              Expr::List(vec![range(w), range(h)].into()),
-            ),
-          );
+          merge_option(&mut merged_options, &image_pixel_plot_range(w, h));
         }
       }
       _ => {}
@@ -40548,6 +42394,18 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       merged_options.push(opt);
     }
+  }
+
+  if !show_sets_plot_range
+    && !is_3d
+    && first_graphic_is_plot == Some(true)
+    && plot_sources[0].axes_layout == crate::syntax::AxesLayout::Chart
+  {
+    settle_leading_histogram_range(
+      &mut plot_sources,
+      &merged_primitives,
+      &mut merged_options,
+    );
   }
 
   // The result keeps the leading plot's options, its `PlotRangePadding`
@@ -41590,7 +43448,7 @@ fn grid_ast_internal(
   // text: lay the renderings out side by side at their own sizes, the
   // way `GraphicsGrid` does, instead of printing `-Graphics-` per cell.
   if !parens
-    && !has_item_alignment(args)
+    && !has_item_layout(args)
     && let Some(rows) = grid_of_graphics_svgs(args)
   {
     // `expr_to_svg` gives a `Grid` holding pictures its one layout: it
@@ -41624,10 +43482,11 @@ fn grid_ast_internal(
   Ok(crate::graphics_result(svg))
 }
 
-/// Whether a cell of `Grid`'s matrix is an `Item[…, Alignment -> …]`: the
-/// picture layout centers every cell, so such a grid takes the full grid
-/// layout, which places each cell by its own alignment.
-pub fn has_item_alignment(args: &[Expr]) -> bool {
+/// Whether a cell of `Grid`'s matrix is an `Item[…]` with an `Alignment` or
+/// `ItemSize` of its own: the picture layout fits every cell to its content
+/// and centers it, so such a grid takes the full grid layout, which sizes
+/// and places each cell by those.
+pub fn has_item_layout(args: &[Expr]) -> bool {
   let Some(Expr::List(rows)) = args.first() else {
     return false;
   };
@@ -41644,7 +43503,7 @@ pub fn has_item_alignment(args: &[Expr]) -> bool {
             .iter()
             .skip(1)
             .filter_map(option_kv)
-            .any(|(key, _)| key == "Alignment"))
+            .any(|(key, _)| matches!(key, "Alignment" | "ItemSize")))
     })
 }
 
@@ -41832,15 +43691,24 @@ fn is_traditional_form_directive(directive: &Expr) -> bool {
   }
 }
 
-/// Whether `expr` is a style wrapper the display paths do not handle as
-/// spelled: a `StyleForm`, or a `Style` carrying a directive that selects
-/// traditional typesetting.
-fn is_respelled_style(expr: &Expr) -> bool {
+/// Whether `expr` is a `TraditionalForm[e, extra…]` given more than the one
+/// argument it takes: the front end typesets it as `TraditionalForm[e]`,
+/// ignoring the rest.
+fn is_traditional_form_with_extras(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, args }
-    if !args.is_empty()
-      && (name == "StyleForm"
-        || (name == "Style"
-          && args[1..].iter().any(is_traditional_form_directive))))
+    if name == "TraditionalForm" && args.len() > 1)
+}
+
+/// Whether `expr` is a style wrapper the display paths do not handle as
+/// spelled: a `StyleForm`, a `Style` carrying a directive that selects
+/// traditional typesetting, or a `TraditionalForm` with extra arguments.
+fn is_respelled_style(expr: &Expr) -> bool {
+  is_traditional_form_with_extras(expr)
+    || matches!(expr, Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && (name == "StyleForm"
+          || (name == "Style"
+            && args[1..].iter().any(is_traditional_form_directive))))
 }
 
 /// Whether `expr` holds a style wrapper for [`style_forms_as_style`] to
@@ -41870,7 +43738,8 @@ fn holds_respelled_style(expr: &Expr) -> bool {
 /// as, or `None` when it holds none to respell: a `StyleForm[…]` becomes
 /// the `Style[…]` it is an older spelling of, and a `Style` whose
 /// directives select traditional typesetting becomes a `Style` of
-/// `TraditionalForm[…]` (see [`style_form_name_as_wrapper`]). The display
+/// `TraditionalForm[…]` (see [`style_form_name_as_wrapper`]), and a
+/// `TraditionalForm[e, extra…]` becomes `TraditionalForm[e]`. The display
 /// entry points run this once so that no layout path needs its own case
 /// for either.
 pub(crate) fn style_forms_as_style(expr: &Expr) -> Option<Expr> {
@@ -41880,6 +43749,12 @@ pub(crate) fn style_forms_as_style(expr: &Expr) -> Option<Expr> {
     };
     if !is_respelled_style(e) {
       return None;
+    }
+    if is_traditional_form_with_extras(e) {
+      return Some(call1(
+        "TraditionalForm",
+        crate::functions::string_ast::map_expr_tree(&args[0], &respell),
+      ));
     }
     let styled = Expr::FunctionCall {
       name: "Style".to_string(),
@@ -42483,8 +44358,8 @@ pub fn parse_grid_style(directives: &[Expr]) -> GridStyle {
 }
 
 /// Whether a string's inline box notation stacks material vertically
-/// (a fraction, root, or over/underscript). Such a string cannot be set as
-/// a line of text with sub/superscript runs, so it goes through the box
+/// (a fraction, root, over/underscript, or the rows of a matrix or grid).
+/// Such a string cannot be set as a line of text with sub/superscript runs, so it goes through the box
 /// layout; scripts and other inline-only boxes keep the text path.
 fn has_stacked_inline_box(s: &str) -> bool {
   inline_box_string_to_box_expr(s).is_some()
@@ -42495,6 +44370,7 @@ fn has_stacked_inline_box(s: &str) -> bool {
       "OverscriptBox",
       "UnderscriptBox",
       "UnderoverscriptBox",
+      "GridBox",
     ]
     .iter()
     .any(|head| s.contains(head))
@@ -42542,6 +44418,9 @@ fn formula_has_graphics_operand(expr: &Expr) -> bool {
 }
 
 pub(crate) fn label_typesets_fraction(expr: &Expr) -> bool {
+  if user_format_lays_out(expr) {
+    return true;
+  }
   match expr {
     // A string whose inline box notation stacks material (a fraction, a
     // root) is typeset as those boxes wherever it sits in the label.
@@ -42581,13 +44460,27 @@ pub(crate) fn label_typesets_fraction(expr: &Expr) -> bool {
       label_typesets_fraction(&args[0])
     }
     // A form wrapper (`TraditionalForm[b/8]`) typesets its content, so a
-    // quotient inside it stacks just as it does on its own.
+    // quotient inside it stacks just as it does on its own — wherever it
+    // sits in the formula (`TraditionalForm[Sin[x/2]]`).
     Expr::FunctionCall { name, args }
       if matches!(name.as_str(), "TraditionalForm" | "StandardForm")
         && args.len() == 1 =>
     {
       label_typesets_fraction(&args[0])
+        || (name == "TraditionalForm"
+          && !matches!(&args[0], Expr::String(_))
+          && !matches!(&args[0], Expr::FunctionCall { name, .. }
+            if name == "Rational")
+          && !is_traditional_layout(&args[0])
+          && box_has_stacked_math(
+            &crate::evaluator::dispatch::complex_and_special::
+              expr_to_box_form_traditional(&args[0]),
+          ))
     }
+    // A list label (`{5/4, 2}`, the coordinates written beside a point)
+    // sets each element in its own place between the braces, so a rational
+    // element stacks like one in a `Row`.
+    Expr::List(items) => items.iter().any(row_item_typesets_fraction),
     // A held formula (`HoldForm[y = 1/x]`), an equation or a relation
     // (`y == 1/x`, `a -> 1/x`) typesets its sides in place, so a quotient
     // on either side stacks just as it does on its own. A held quotient is
@@ -42707,6 +44600,20 @@ fn is_relation_head(name: &str) -> bool {
       | "Rule"
       | "RuleDelayed"
   )
+}
+
+/// Whether a user's `Format[…]` rule turns `expr`, or a part of it, into
+/// a layout a line of text cannot show — a framed card, a column — so the
+/// label is typeset from its boxes rather than spelled as its source.
+fn user_format_lays_out(expr: &Expr) -> bool {
+  use crate::evaluator::dispatch::complex_and_special as forms;
+  if !forms::has_format_rules()
+    || !matches!(expr, Expr::FunctionCall { .. } | Expr::BinaryOp { .. })
+  {
+    return false;
+  }
+  let boxes = forms::expr_to_box_form(expr);
+  box_is_two_dimensional(&boxes) || box_has_frame(&boxes)
 }
 
 /// Whether an arithmetic expression (`Times`, `Power` or `Plus`, strings
@@ -43056,6 +44963,13 @@ fn traditional_inline_box_content_svg(
   {
     return standard_fraction_cell_svg(styled.unwrap_or(content), size);
   }
+  // A column in StandardForm is laid out as the column it is, each item
+  // typeset on its own, not as the one grid box its boxes make.
+  if name == "StandardForm"
+    && matches!(&args[0], Expr::FunctionCall { name: c, .. } if c == "Column")
+  {
+    return None;
+  }
   // The style wrappers around the form (`Style[TraditionalForm[1], Blue,
   // Bold]`) are typeset with it, so their color and weight reach the text.
   let body = match styled {
@@ -43178,24 +45092,19 @@ fn style_directive_opacity_color(directive: &Expr) -> Option<Color> {
 /// it, rather than drawn as the one-line `1/2` text. `None` for a cell
 /// without one.
 fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
+  // `StandardForm[a/b]`, bare or under a style, is typeset as `a/b` is.
+  let unwrapped = without_standard_form(cell);
+  let cell = unwrapped.as_ref().unwrap_or(cell);
   // Only an arithmetic value is typeset here; a wrapper (`Panel[…]`,
   // `Framed[…]`, `Row[…]`) has a drawing of its own.
   // A held value (`HoldForm[1/(a + 1/(b + …))]`, a continued fraction a
   // `Fold` builds unevaluated) is typeset as the arithmetic it holds.
-  let held = match cell {
-    Expr::FunctionCall { name, args }
-      if name == "HoldForm" && args.len() == 1 =>
-    {
-      &args[0]
-    }
-    _ => cell,
-  };
   // `Style[31/10, Bold, 20]` is still a stacked fraction, set in the
   // styled font: typeset the whole `StyleBox` so its size, weight, slant
   // and color reach the numerator and denominator.
   // An `Invisible` among the wrappers (`Style[Invisible[a/b], 20]`) is
   // typeset with them: its `ShowContents -> False` keeps the room.
-  let mut held = held;
+  let mut held = cell;
   loop {
     match held {
       Expr::FunctionCall { name, args }
@@ -43204,18 +45113,27 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
         held = &args[0];
       }
       Expr::FunctionCall { name, args }
-        if name == "Invisible" && args.len() == 1 =>
+        if matches!(name.as_str(), "Invisible" | "HoldForm")
+          && args.len() == 1 =>
       {
         held = &args[0];
       }
       _ => break,
     }
   }
-  if !typesets_as_standard_formula(held) {
+  // A value a user's `Format` draws as a layout (a framed card) is typeset
+  // from its boxes too.
+  let user_formatted = user_format_lays_out(held);
+  if !typesets_as_standard_formula(held) && !user_formatted {
     return None;
   }
-  let boxes =
-    crate::evaluator::dispatch::complex_and_special::expr_to_box_form(cell);
+  // `Text["pressure"]/Text["volume"]` sets its operands as running text.
+  let boxes = crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
+    &nested_text_with_directives(
+      cell,
+      &[Expr::String("Text".into()), text_face_family()],
+    ),
+  );
   // A list of `TraditionalForm` formulas is typeset even without anything
   // stacked in it: as one line of plain text it would lose the spaced
   // operators and italic letters of its items (`{-1 - ⅈ, -1 + ⅈ}`).
@@ -43223,6 +45141,7 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
     if items.iter().any(|i| matches!(i, Expr::FunctionCall { name, .. }
       if name == "TraditionalForm")));
   if !holds_traditional_form
+    && !user_formatted
     && !box_needs_typesetting(&boxes)
     && !crate::syntax::expr_to_string(&boxes).contains("SqrtBox[")
     && !crate::syntax::expr_to_string(&boxes).contains("RadicalBox[")
@@ -43236,6 +45155,27 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
     return None;
   }
   Some(layout_to_svg(&layout, theme().text_primary))
+}
+
+/// `cell` without the `StandardForm[…]` wrappers around its content, inside
+/// or outside any style wrappers (`Style[StandardForm[a/b], 18]` is
+/// `Style[a/b, 18]`). `None` when there are none to take off.
+fn without_standard_form(cell: &Expr) -> Option<Expr> {
+  match cell {
+    Expr::FunctionCall { name, args }
+      if name == "StandardForm" && args.len() == 1 =>
+    {
+      Some(without_standard_form(&args[0]).unwrap_or_else(|| args[0].clone()))
+    }
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name) && !args.is_empty() =>
+    {
+      let mut styled = args.to_vec();
+      styled[0] = without_standard_form(&args[0])?;
+      Some(call(name, styled))
+    }
+    _ => None,
+  }
 }
 
 /// Whether a `Row[items, …]` (possibly styled) holds an item it typesets
@@ -43253,6 +45193,9 @@ fn row_holds_stacked_formula(row: &Expr) -> bool {
     Expr::FunctionCall { name, args } if name == "Row" => {
       matches!(args.first(), Some(Expr::List(items)) if items.iter().any(|item| {
         standard_fraction_cell_svg(item, 14.0).is_some()
+          // A formula in `TraditionalForm` (`TraditionalForm[Sin[t]/t]`)
+          // laid out in two dimensions stacks the same way.
+          || traditional_form_two_dimensional_boxes(item).is_some()
           || row_holds_stacked_formula(item)
       }))
     }
@@ -43311,8 +45254,20 @@ fn typesets_as_standard_formula(expr: &Expr) -> bool {
     {
       true
     }
-    Expr::FunctionCall { name, args } if is_relation_head(name) => {
+    // An inert infix operator (`Tilde[a, b]`, shown `a ∼ b`) sets its
+    // operands in place between its signs, like a relation.
+    Expr::FunctionCall { name, args }
+      if is_relation_head(name)
+        || (args.len() >= 2
+          && crate::syntax::inert_infix_char(name).is_some()) =>
+    {
       !args.is_empty() && args.iter().all(operand)
+    }
+    // A held formula (`HoldForm[1/(1 + x)]`) is typeset as what it holds.
+    Expr::FunctionCall { name, args }
+      if name == "HoldForm" && args.len() == 1 =>
+    {
+      operand(&args[0])
     }
     // A held assignment (`HoldForm["d" = "1"/"p"]`) reads as written, its
     // sides typeset in place like those of a relation; a string side shows
@@ -43421,6 +45376,14 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
     return grid_cell_graphic(&call1("Text", call("Grid", args.to_vec())));
   }
   if let Some(svg) = traditional_inline_box_cell_svg(cell) {
+    return parse_svg_dimensions(&svg).map(|d| (svg, d.nat_w, d.nat_h));
+  }
+  // `Rotate[text, θ]` is drawn turned, as it is on its own, rather than
+  // being set upright by the text pass.
+  if let Expr::FunctionCall { name, args } = cell
+    && crate::evaluator::dispatch::io_functions::is_display_rotate(name, args)
+  {
+    let svg = crate::evaluator::expr_to_svg(cell);
     return parse_svg_dimensions(&svg).map(|d| (svg, d.nat_w, d.nat_h));
   }
   // A list holding buttons (or other controls) draws them as pressable
@@ -43740,13 +45703,19 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
 /// Whether a `Row`'s items include a nested `Grid` or `Column` (possibly
 /// styled), a block the one-line text pass cannot set: `Row[{"(",
 /// Grid[{{n}, {k}}], ")"}]` stacks `n` over `k` between the parentheses.
-/// So is a `Framed`/`Panel` item, whose box the text pass would drop.
+/// So is a `Framed`/`Panel` item, whose box the text pass would drop, and a
+/// string whose inline box notation spells the rows of a matrix
+/// (`ToString[MatrixForm[m], TraditionalForm]`).
 fn row_holds_block_layout(items: &Expr) -> bool {
   let Expr::List(items) = items else {
     return false;
   };
   fn is_block(e: &Expr) -> bool {
     match e {
+      Expr::String(s) => {
+        s.contains("GridBox[")
+          && inline_box_string_to_box_expr(s).is_some_and(|b| box_has_grid(&b))
+      }
       Expr::FunctionCall { name, args }
         if (name == "Grid" || name == "Column")
           && matches!(args.first(), Some(Expr::List(_))) =>
@@ -43969,6 +45938,37 @@ fn alignment_to_anchor(expr: &Expr) -> &'static str {
   }
 }
 
+/// An alignment spec with every string that names a position (`"Left"`,
+/// `"Center"`, `"Top"`, …) turned into that symbol: Wolfram reads
+/// `Alignment -> "Left"` as `Alignment -> Left`. One-character strings
+/// (`"."`) stay, as they name the character to align on.
+fn named_alignment_strings_to_symbols(expr: &Expr) -> Expr {
+  match expr {
+    Expr::String(s)
+      if matches!(
+        s.as_str(),
+        "Left" | "Right" | "Center" | "Top" | "Bottom" | "Baseline" | "Axis"
+      ) =>
+    {
+      Expr::Identifier(s.clone())
+    }
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(named_alignment_strings_to_symbols)
+        .collect(),
+    ),
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => Expr::Rule {
+      pattern: pattern.clone(),
+      replacement: Box::new(named_alignment_strings_to_symbols(replacement)),
+    },
+    other => other.clone(),
+  }
+}
+
 /// The character a one-character string alignment (`"."`, `":"`, …) lines
 /// a column's entries up on; `Decimal` is the decimal point.
 fn alignment_char(expr: &Expr) -> Option<char> {
@@ -44039,6 +46039,15 @@ fn decimal_split_width(cell: &Expr, ch: char) -> Option<(f64, f64)> {
     && args[1..].iter().all(|d| parse_color(d).is_some())
   {
     cell = &args[0];
+  }
+  // A picture (graphic, image, nested grid) or a `Spacer` is not a line of
+  // text: it has no characters to line up and keeps its own width, even
+  // when the markup standing in for it has no tags.
+  if matches!(cell, Expr::FunctionCall { name, .. } if name == "Spacer")
+    || grid_cell_graphic(cell).is_some()
+    || grid_image_shown_size(cell).is_some()
+  {
+    return None;
   }
   let s = expr_to_svg_markup(cell);
   if s.contains('<') {
@@ -44818,9 +46827,10 @@ fn pane_cell_in_grid_style(pane_args: &[Expr], style: &GridStyle) -> Expr {
 
 /// A `Column[…]` that is a cell of a `Grid` is set like the rest of the
 /// grid's text: in the grid's face and size, not as a free-standing column
-/// (which defaults to monospace at the base size). A column of plain text
-/// takes the grid's style directives, with the sans face as the default
-/// family. Other cells are returned unchanged.
+/// (which defaults to monospace at the base size). A column of plain text,
+/// bare or with a horizontal alignment, takes the grid's style directives,
+/// with the sans face as the default family. Other cells are returned
+/// unchanged.
 fn column_cell_in_grid_style(cell: &Expr, style: &GridStyle) -> Expr {
   // `Style[Column[…], 15]` is the same column with directives of its own:
   // the column underneath takes the grid's style, and the cell's
@@ -44882,12 +46892,26 @@ fn column_cell_in_grid_style(cell: &Expr, style: &GridStyle) -> Expr {
     id_expr("FontFamily"),
     Expr::String(grid_text_family(style)),
   ));
+  // `Column[items, Center]` aligns its lines the way the second argument
+  // says; any other second argument keeps the column's own layout.
+  let Expr::FunctionCall { args, .. } = cell else {
+    return cell.clone();
+  };
+  let alignment = match args.get(1) {
+    None => Some("Left"),
+    Some(Expr::Identifier(a))
+      if args.len() == 2
+        && matches!(a.as_str(), "Left" | "Center" | "Right") =>
+    {
+      Some(a.as_str())
+    }
+    Some(_) => None,
+  };
   // A column of plain text lines sets as one text run, the way a `Row` cell
   // does: a line break between the items, with no per-item boxes whose
   // widths are only estimated.
-  if let Expr::FunctionCall { args, .. } = cell
-    && let Some(Expr::List(items)) = args.first()
-    && args.len() == 1
+  if let Some(Expr::List(items)) = args.first()
+    && let Some(alignment) = alignment
     && !items.is_empty()
     && items.iter().all(is_plain_text_item)
   {
@@ -44901,7 +46925,7 @@ fn column_cell_in_grid_style(cell: &Expr, style: &GridStyle) -> Expr {
     let row = call("Row", vec![Expr::List(parts.into())]);
     // A `Column` aligns its items on the left by default; the block as a
     // whole is still placed by the grid's alignment.
-    directives.push(rule_expr(id_expr("TextAlignment"), id_expr("Left")));
+    directives.push(rule_expr(id_expr("TextAlignment"), id_expr(alignment)));
     return call(
       "Style",
       std::iter::once(row).chain(directives).collect::<Vec<_>>(),
@@ -44952,6 +46976,42 @@ pub fn with_text_display_grids<T>(f: impl FnOnce() -> T) -> T {
   }
   let _restore = Restore(TEXT_DISPLAY_GRID.with(|t| t.replace(true)));
   f()
+}
+
+/// A number format around a styled value (`NumberForm[Style[x, 12], 4]`)
+/// with the style on the outside (`Style[NumberForm[x, 4], 12]`), which
+/// shows the same: a grid cell is measured and aligned by the size and
+/// weight its outermost `Style` sets. `None` for any other cell.
+fn style_outside_number_form(cell: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = cell else {
+    return None;
+  };
+  if !matches!(
+    name.as_str(),
+    "NumberForm"
+      | "PaddedForm"
+      | "ScientificForm"
+      | "EngineeringForm"
+      | "AccountingForm"
+  ) {
+    return None;
+  }
+  let Some(Expr::FunctionCall {
+    name: style,
+    args: style_args,
+  }) = args.first()
+  else {
+    return None;
+  };
+  if !is_style_wrapper(style) || style_args.len() < 2 {
+    return None;
+  }
+  let mut form_args = args.to_vec();
+  form_args[0] = style_args[0].clone();
+  let formatted = call(name, form_args);
+  let mut styled = style_args.to_vec();
+  styled[0] = style_outside_number_form(&formatted).unwrap_or(formatted);
+  Some(call(style, styled))
 }
 
 /// How wide a grid cell of plain text (a string or a number, possibly under
@@ -45129,7 +47189,7 @@ fn text_cell_runs(
         if k > 0
           && let Some(sep) = args.get(1)
         {
-          text_cell_runs(sep, bold, runs)?;
+          text_cell_runs(&spaced_row_separator(sep), bold, runs)?;
         }
         // An item at its own size would need its own scale; the cell's
         // scale only covers a size set around the whole cell.
@@ -45932,12 +47992,23 @@ fn grid_svg_styled_internal_reporting(
   // literal `Dynamic[…]` expression), which is how a Demonstration's
   // readout panel used to render. `resolve_display_item` already does this
   // for `Row`/`Column` cells; `Grid` cells need the same treatment.
+  // A `Tooltip[content, tip]` cell shows its content; note its tip before
+  // the wrapper comes off, so the drawn cell can be marked as a hover
+  // region.
+  let cell_tips: Vec<Vec<Option<String>>> = rows
+    .iter()
+    .map(|row| row.iter().map(grid_cell_tooltip).collect())
+    .collect();
   // `Item[content, opts…]` sets one cell's own `Alignment`, `Background`
   // and `Frame`, over the grid's; note them before the wrapper comes off.
   let mut item_aligns: Vec<((usize, usize), &'static str)> = Vec::new();
   let mut item_v_aligns: Vec<((usize, usize), VAlign)> = Vec::new();
   let mut item_backgrounds: Vec<((usize, usize), Color)> = Vec::new();
   let mut item_frames: Vec<GridCellFrame> = Vec::new();
+  // `ItemSize -> w` or `{w, h}`: the cell's column is at least `w` ems wide
+  // and its row at least `h` lines tall.
+  let mut item_sizes: Vec<((usize, usize), Option<f64>, Option<f64>)> =
+    Vec::new();
   for (i, row) in rows.iter().enumerate() {
     for (j, cell) in row.iter().enumerate() {
       let Expr::FunctionCall { name, args } = cell else {
@@ -45953,6 +48024,7 @@ fn grid_svg_styled_internal_reporting(
       for (key, value) in args[1..].iter().filter_map(option_kv) {
         match key {
           "Alignment" => {
+            let value = &named_alignment_strings_to_symbols(value);
             let h = match value {
               Expr::List(pair) if !pair.is_empty() => &pair[0],
               other => other,
@@ -45965,6 +48037,14 @@ fn grid_svg_styled_internal_reporting(
             {
               item_v_aligns.push(((i, j), v));
             }
+          }
+          "ItemSize" => {
+            let (w, h) = item_size_dims(value);
+            item_sizes.push((
+              (i, j),
+              item_size_entry_at(Some(w), 0, 1),
+              item_size_entry_at(h, 0, 1),
+            ));
           }
           "Background" => {
             if let Some(c) = parse_bg_color(value) {
@@ -46014,6 +48094,17 @@ fn grid_svg_styled_internal_reporting(
   }
   for row in &mut rows {
     for cell in row.iter_mut() {
+      if let Some(shown) = pane_selector_item(cell, |pane| {
+        match &pane_cell_in_grid_style(
+          std::slice::from_ref(pane),
+          default_style,
+        ) {
+          Expr::FunctionCall { args, .. } => args[0].clone(),
+          other => other.clone(),
+        }
+      }) {
+        *cell = shown;
+      }
       *cell = labeled_cell_in_grid_family(cell, default_style);
       // A `Pane[content, {w, h}]` cell reserves exactly that box (clipping
       // what overflows it), so it is drawn by the `Pane` renderer as a
@@ -46039,10 +48130,37 @@ fn grid_svg_styled_internal_reporting(
           continue;
         }
       }
+      // A `Text[Grid[…]]` item (a framed table of values beside a picture)
+      // is set exactly as the same `Text` display is on its own: in the
+      // text face, with math one script level down and a lone lowercase
+      // Greek letter of its strings in italics. Resolving the item takes
+      // the `Text` off, so the table is drawn here, inside that scope.
+      let text_grid = !BOX_INLINE_TEXT_MATH.with(std::cell::Cell::get)
+        && text_layout_face(cell).is_some_and(|(layout, _)| {
+          matches!(layout, Expr::FunctionCall { name, .. } if name == "Grid")
+        });
       *cell = resolve_display_item(cell);
+      if let Some(styled) = style_outside_number_form(cell) {
+        *cell = styled;
+      }
       *cell = framed_cell_in_grid_style(cell, default_style);
       *cell = column_cell_in_grid_style(cell, default_style);
       *cell = nested_grid_cell_in_grid_style(cell, default_style);
+      if text_grid {
+        let svg = with_inline_text_math(|| {
+          with_text_display_grids(|| crate::evaluator::expr_to_svg(cell))
+        });
+        if svg.starts_with("<svg") {
+          *cell = Expr::Graphics {
+            svg,
+            is_3d: false,
+            source: None,
+            head: None,
+            structure: None,
+          };
+          continue;
+        }
+      }
       // A string with inline box notation, or an arithmetic cell that
       // typesets as a built-up fraction (`"ab"/"cd"`), is typeset at the
       // grid's size, like the plain text cells around it.
@@ -46201,8 +48319,16 @@ fn grid_svg_styled_internal_reporting(
   let mut col_align_chars_repeating: Vec<char> = Vec::new();
   let char_of = |e: &Expr| alignment_char(e).unwrap_or('.');
   for raw_opt in &args[1..] {
-    let opt =
+    let mut opt =
       evaluate_expr_to_expr(raw_opt).unwrap_or_else(|_| raw_opt.clone());
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    } = &mut opt
+      && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Alignment")
+    {
+      **replacement = named_alignment_strings_to_symbols(replacement);
+    }
     if let Expr::Rule {
       pattern,
       replacement,
@@ -46655,7 +48781,10 @@ fn grid_svg_styled_internal_reporting(
             }
             _ => None,
           };
-          // Spacings -> {h, v} or Spacings -> n
+          // Spacings -> {h, v}, or a lone `Spacings -> h`. A lone number
+          // (like `ItemSize -> w` and `Alignment -> a`) is the horizontal
+          // spec only, `{h, Automatic}`: the rows keep their default
+          // spacing. A lone `Offset`/`Scaled` gap applies to both axes.
           match replacement.as_ref() {
             offset if offset_points(offset).is_some() => {
               spacing_points_h = offset_points(offset);
@@ -46667,11 +48796,9 @@ fn grid_svg_styled_internal_reporting(
             }
             Expr::Integer(n) => {
               spacings_h = Some(*n as f64);
-              spacings_v = Some(*n as f64);
             }
             Expr::Real(f) => {
               spacings_h = Some(*f);
-              spacings_v = Some(*f);
             }
             Expr::List(items) => {
               if !items.is_empty() {
@@ -46939,8 +49066,10 @@ fn grid_svg_styled_internal_reporting(
     } else {
       pad_x / 2.0
     };
+    // A negative spacing overlaps neighboring columns, but never pushes
+    // the outer columns past the grid's own edges.
     let edge_gap =
-      |position: usize| spacing_at(position).unwrap_or(edge_default);
+      |position: usize| spacing_at(position).unwrap_or(edge_default).max(0.0);
     let mut left = Vec::with_capacity(num_cols);
     let mut right = Vec::with_capacity(num_cols);
     for j in 0..num_cols {
@@ -46965,8 +49094,35 @@ fn grid_svg_styled_internal_reporting(
 
   // A cell's own `Style[…, size]` sets its text larger or smaller than the
   // grid's font; its column and row grow or shrink with it.
+  // So does a `Row` whose items all set their own size
+  // (`Row[{Style["× ", 36], Style[6, 36]}]`): its line is as tall and its
+  // glyphs as wide as those items' size.
   let cell_text_scale = |cell: &Expr| -> f64 {
-    extract_cell_style(cell).size_in(font_size) / font_size
+    let style = extract_cell_style(cell);
+    let own = style.size_in(font_size);
+    let row_items = match strip_style_wrappers(cell) {
+      Expr::FunctionCall { name, args } if name == "Row" => {
+        match args.first() {
+          Some(Expr::List(items)) if !items.is_empty() => Some(items),
+          _ => None,
+        }
+      }
+      _ => None,
+    };
+    let items_size = row_items.and_then(|items| {
+      items
+        .iter()
+        .map(|item| {
+          let item_style = extract_cell_style(item);
+          item_style
+            .font_size
+            .is_some()
+            .then(|| item_style.size_in(own))
+        })
+        .collect::<Option<Vec<f64>>>()
+        .map(|sizes| sizes.into_iter().fold(f64::INFINITY, f64::min))
+    });
+    items_size.unwrap_or(own) / font_size
   };
 
   // The fixed size `ItemSize` gives position `pos` (0-based) of `n`: a
@@ -47075,12 +49231,21 @@ fn grid_svg_styled_internal_reporting(
       }
     }
   }
-  if item_size_w.is_some() {
+  // The width, in ems, a cell's own `Item[…, ItemSize -> w]` gives it.
+  let own_item_width = |i: usize, j: usize| {
+    item_sizes
+      .iter()
+      .find(|(pos, ..)| *pos == (i, j))
+      .and_then(|&(_, w, _)| w)
+  };
+  if item_size_w.is_some() || !item_sizes.is_empty() {
     for (i, row) in rows.iter_mut().enumerate() {
       for j in 0..row.len() {
-        let span_w: Option<f64> = (j..j + span_width(row, j))
-          .map(|k| item_size_at(&item_size_w, k, num_cols))
-          .sum();
+        let span_w: Option<f64> = own_item_width(i, j).or_else(|| {
+          (j..j + span_width(row, j))
+            .map(|k| item_size_at(&item_size_w, k, num_cols))
+            .sum()
+        });
         let cell = &mut row[j];
         if let Some(w) = span_w
           && let Expr::String(text) = &*cell
@@ -47133,6 +49298,11 @@ fn grid_svg_styled_internal_reporting(
   // wraps to a fixed `ItemSize` width, but a picture cannot, so such a
   // column still grows to hold it.
   let mut rigid_widths: Vec<f64> = vec![0.0; num_cols];
+  // Each single-column cell's measured width, by position, so a column
+  // aligned on a character still holds the items that have no characters
+  // to align (pictures, spacers), which keep their own width.
+  let mut cell_widths: std::collections::HashMap<(usize, usize), f64> =
+    std::collections::HashMap::new();
   // A `BaseForm` cell shows its digits in the fixed-width face, unless a
   // `Text[…]` wrapper (on it, or on the whole grid) sets it in the
   // proportional text face as it does any other text.
@@ -47172,9 +49342,19 @@ fn grid_svg_styled_internal_reporting(
       };
       let cols = span_width(row, j);
       if cols > 1 {
+        // A spanning cell sits between the outer pads of its run of
+        // columns: the left one of its first and the right one of its
+        // last column, not both pads of its first column.
+        let last = (j + cols).min(num_cols) - 1;
+        let w = w - col_pad(j)
+          + col_pad_left.get(j).copied().unwrap_or(pad_x / 2.0)
+          + col_pad_right.get(last).copied().unwrap_or(pad_x / 2.0);
         spans.push((j, cols, w));
-      } else if w > col_widths[j] {
-        col_widths[j] = w;
+      } else {
+        cell_widths.insert((i, j), w);
+        if w > col_widths[j] {
+          col_widths[j] = w;
+        }
       }
     }
   }
@@ -47220,7 +49400,20 @@ fn grid_svg_styled_internal_reporting(
     .collect();
   for (j, dims) in col_decimal_dims.iter().enumerate() {
     if let Some((max_int, max_frac)) = dims {
-      col_widths[j] = (max_int + max_frac) * char_width + col_pad(j);
+      // The items without characters to align are centered in the column
+      // (see the render pass), so it is at least as wide as the widest.
+      let unaligned_w = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| {
+          row.get(j).is_some_and(|cell| {
+            decimal_split_width(cell, col_char(j)).is_none()
+          })
+        })
+        .filter_map(|(i, _)| cell_widths.get(&(i, j)).copied())
+        .fold(0.0_f64, f64::max);
+      col_widths[j] =
+        ((max_int + max_frac) * char_width + col_pad(j)).max(unaligned_w);
     }
   }
   // `ItemSize` fixes a column's width at `w` of the front end's item-size
@@ -47265,6 +49458,19 @@ fn grid_svg_styled_internal_reporting(
     {
       *width = base_w[j] + extra_w[j] * share;
     }
+  }
+  // A cell's own `ItemSize` widens the columns it covers to its width.
+  for &((i, j), w, _) in &item_sizes {
+    let (Some(w), Some(row)) = (w, rows.get(i)) else {
+      continue;
+    };
+    let end = (j + span_width(row, j)).min(num_cols);
+    if end <= j {
+      continue;
+    }
+    let want = w * item_em * font_size + col_pad(j);
+    let have: f64 = col_widths[j..end].iter().sum();
+    col_widths[end - 1] += (want - have).max(0.0);
   }
   // A graphic wider than the column its `ItemSize` fixes is shrunk to the
   // column's width, keeping its shape, as the front end resizes graphics to
@@ -47329,7 +49535,9 @@ fn grid_svg_styled_internal_reporting(
         let base = style.size_in(font_size);
         if markup.contains('\n') {
           let lines = markup.split('\n').count() as f64;
-          cell_h = cell_h.max(pad_y + lines * markup_line_height(markup, base));
+          let line_h = markup_line_height(markup, base);
+          let pitch = line_spacing_pitch(cell).unwrap_or(line_h);
+          cell_h = cell_h.max(pad_y + line_h + (lines - 1.0) * pitch);
         } else {
           // A raised (or lowered) script may reach past the line's own
           // glyphs; the row grows just enough to keep it inside.
@@ -47450,6 +49658,13 @@ fn grid_svg_styled_internal_reporting(
       *height = height.max(h * font_size + pad_y);
     }
   }
+  // So does a cell's own `ItemSize`. One that spans further rows
+  // (`SpanFromAbove`) makes the row it starts in that tall, as in Wolfram.
+  for &((i, _), _, h) in &item_sizes {
+    if let (Some(h), Some(height)) = (h, row_heights.get_mut(i)) {
+      *height = height.max(h * font_size + pad_y);
+    }
+  }
 
   let grid_width: f64 = col_widths.iter().sum();
   let total_gap: f64 = group_gaps.len() as f64 * group_gap;
@@ -47470,7 +49685,10 @@ fn grid_svg_styled_internal_reporting(
       0.0
     }
   } else if num_rows > 1 && !is_table_form {
-    row_gap
+    // A negative `Spacings` pulls the rows over each other, but the
+    // margins above the first and below the last row stay non-negative:
+    // the grid never pushes its cells outside its own box.
+    row_gap.max(0.0)
   } else {
     0.0
   };
@@ -47543,10 +49761,18 @@ fn grid_svg_styled_internal_reporting(
     }
   }
 
-  for (rules, dividers, n) in [
-    (&col_div_rules, &mut col_dividers, num_cols + 1),
-    (&row_div_rules, &mut row_dividers, num_rows + 1),
+  // The line positions the `Dividers` spec of an axis says nothing about.
+  // Those keep the line `Frame -> All` (or a leading `All`) gives them, while
+  // an explicit `False` leaves an inner line out.
+  let mut col_div_unset = vec![true; num_cols + 1];
+  let mut row_div_unset = vec![true; num_rows + 1];
+  for (rules, dividers, unset) in [
+    (&col_div_rules, &mut col_dividers, &mut col_div_unset),
+    (&row_div_rules, &mut row_dividers, &mut row_div_unset),
   ] {
+    let n = unset.len();
+    let listed = dividers.len().min(n);
+    unset[..listed].fill(false);
     if rules.is_empty() {
       continue;
     }
@@ -47555,6 +49781,7 @@ fn grid_svg_styled_internal_reporting(
       let index = if pos > 0 { pos - 1 } else { n as i64 + pos };
       if (0..n as i64).contains(&index) {
         dividers[index as usize] = color;
+        unset[index as usize] = false;
       }
     }
   }
@@ -47622,8 +49849,6 @@ fn grid_svg_styled_internal_reporting(
   let draw_outer_v = (draw_outer && !dividers_col_off) || dividers_col_border;
   let draw_inner_h = (frame_all && !dividers_row_off) || dividers_row;
   let draw_inner_v = (frame_all && !dividers_col_off) || dividers_col;
-  let has_row_div = !row_dividers.is_empty();
-  let has_col_div = !col_dividers.is_empty();
 
   // Precompute per-row visual bounds for backgrounds and text centering.
   // Compute content y-start and divider y for each row position.
@@ -47722,6 +49947,10 @@ fn grid_svg_styled_internal_reporting(
         x_offset += col_widths[j];
         continue;
       }
+      // Where this cell's drawing starts, so a `Tooltip` cell can be
+      // marked as a hover region once it is drawn.
+      let cell_start = svg.len();
+      let cell_tip = cell_tips.get(i).and_then(|r| r.get(j)).cloned().flatten();
       let col_w: f64 = {
         let end = (j + span_width(row, j)).min(num_cols);
         col_widths[j..end].iter().sum()
@@ -47730,7 +49959,10 @@ fn grid_svg_styled_internal_reporting(
       let last_row = (i + span_height(&rows, i, j)).min(num_rows) - 1;
       // A TableForm has no margin outside its first and last row, so a cell
       // is centered on its own rows rather than on the gaps around them.
-      let (cell_top, cell_bottom) = if is_table_form {
+      // Rows that a negative `Spacings` pulls over each other share their
+      // overlap, so a cell is centered on its own rows as well rather than
+      // on bands that the overlap has cut off on one side.
+      let (cell_top, cell_bottom) = if is_table_form || row_gap < 0.0 {
         (
           content_y_starts[i],
           content_y_starts[last_row] + row_heights[last_row],
@@ -47875,10 +50107,22 @@ fn grid_svg_styled_internal_reporting(
               a - graphic_content_anchor(cell, nat_h)
             })
         });
+        // As in a `Column`, a line of typeset text whose glyphs run wider
+        // than measured spills into the gap instead of losing its edge.
+        // Pictures stay clipped to their own frame.
+        let overflow = if matches!(strip_style_wrappers(cell),
+          Expr::FunctionCall { name, .. } if name == "Row")
+          && !crate::evaluator::lays_out_a_graphic(cell)
+        {
+          " overflow=\"visible\""
+        } else {
+          ""
+        };
         svg.push_str(&format!(
-          "<svg x=\"{gx:.1}\" y=\"{gy:.1}\" width=\"{nat_w:.1}\" height=\"{nat_h:.1}\" viewBox=\"{}\" preserveAspectRatio=\"xMidYMid meet\">\n{}</svg>\n",
+          "<svg x=\"{gx:.1}\" y=\"{gy:.1}\" width=\"{nat_w:.1}\" height=\"{nat_h:.1}\" viewBox=\"{}\" preserveAspectRatio=\"xMidYMid meet\"{overflow}>\n{}</svg>\n",
           parsed.view_box, parsed.inner_content
         ));
+        mark_tooltip_region(&mut svg, cell_start, cell_tip.as_deref());
         x_offset += col_widths[j];
         continue;
       }
@@ -48070,21 +50314,22 @@ fn grid_svg_styled_internal_reporting(
         };
         let (text_y, markup) = if multiline {
           let lh = markup_line_height(&markup, fs);
+          let pitch = line_spacing_pitch(cell).unwrap_or(lh);
           let lines = split_markup_lines(&markup);
-          let block_h = lines.len() as f64 * lh;
+          let block_h = lh + (lines.len() as f64 - 1.0) * pitch;
           let top = if first_line_on_axis {
             // Kept inside the cell when the lines below run past its foot.
             cy.min(cell_bottom - pad_y / 2.0 - block_h + lh / 2.0)
               .max(cell_top + pad_y / 2.0 + lh / 2.0)
           } else {
             aligned_top(block_h)
-              .map_or(cy - (lines.len() as f64 - 1.0) / 2.0 * lh, |t| {
+              .map_or(cy - (lines.len() as f64 - 1.0) / 2.0 * pitch, |t| {
                 first_line_center(t, lh)
               })
           };
           let mut body = String::new();
           for (k, line) in lines.iter().enumerate() {
-            let dy = if k == 0 { 0.0 } else { lh };
+            let dy = if k == 0 { 0.0 } else { pitch };
             body.push_str(&stacked_line_tspan(
               &format!("x=\"{cx:.1}\" dy=\"{dy:.1}\""),
               "central",
@@ -48151,6 +50396,7 @@ fn grid_svg_styled_internal_reporting(
           svg.push_str(&text_elem);
         }
       }
+      mark_tooltip_region(&mut svg, cell_start, cell_tip.as_deref());
       // Only this column's width: the placeholders of a spanned cell add
       // their own columns as the loop reaches them.
       x_offset += col_widths[j];
@@ -48163,6 +50409,16 @@ fn grid_svg_styled_internal_reporting(
     .as_ref()
     .or(default_style.color.as_ref())
     .map_or_else(|| theme().stroke_default.to_string(), |c| c.to_svg_rgb());
+  // The stroke of a line with its own divider spec, or of a plain frame line.
+  let divider_stroke = |line: Option<DividerLine>| {
+    let line = line.unwrap_or(frame_line);
+    (
+      line
+        .color
+        .map_or_else(|| default_stroke.clone(), Color::to_svg_rgb),
+      line.stroke_attrs(grid_width, &frame_line),
+    )
+  };
 
   {
     // Horizontal lines (row dividers)
@@ -48170,27 +50426,14 @@ fn grid_svg_styled_internal_reporting(
     // Frame borders (i=0 / i=num_rows) are drawn at the grid edges (0 / total_height).
     for i in 0..=num_rows {
       let is_border = i == 0 || i == num_rows;
-      // Check per-position divider spec first, then fall back to boolean flags
-      let plain = frame_line.stroke_attrs(grid_width, &frame_line);
-      let (should_draw, stroke, line_attrs) = if has_row_div {
-        if let Some(Some(line)) = row_dividers.get(i) {
-          (
-            true,
-            line
-              .color
-              .map_or_else(|| default_stroke.clone(), Color::to_svg_rgb),
-            line.stroke_attrs(grid_width, &frame_line),
-          )
-        } else if is_border && draw_outer_h {
-          (true, default_stroke.clone(), plain)
-        } else {
-          (false, String::new(), plain)
-        }
-      } else if (is_border && draw_outer_h) || (!is_border && draw_inner_h) {
-        (true, default_stroke.clone(), plain)
+      let line = row_dividers.get(i).copied().flatten();
+      let framed = if is_border {
+        draw_outer_h
       } else {
-        (false, String::new(), plain)
+        draw_inner_h && row_div_unset[i]
       };
+      let should_draw = line.is_some() || framed;
+      let (stroke, line_attrs) = divider_stroke(line);
       if should_draw {
         // Frame borders at 0 / total_height; inner dividers at visual row boundaries
         let draw_y = if i == 0 {
@@ -48236,26 +50479,14 @@ fn grid_svg_styled_internal_reporting(
     let mut x_offset: f64 = paren_margin;
     for j in 0..=num_cols {
       let is_border = j == 0 || j == num_cols;
-      let plain = frame_line.stroke_attrs(grid_width, &frame_line);
-      let (should_draw, stroke, line_attrs) = if has_col_div {
-        if let Some(Some(line)) = col_dividers.get(j) {
-          (
-            true,
-            line
-              .color
-              .map_or_else(|| default_stroke.clone(), Color::to_svg_rgb),
-            line.stroke_attrs(grid_width, &frame_line),
-          )
-        } else if is_border && draw_outer_v {
-          (true, default_stroke.clone(), plain)
-        } else {
-          (false, String::new(), plain)
-        }
-      } else if (is_border && draw_outer_v) || (!is_border && draw_inner_v) {
-        (true, default_stroke.clone(), plain)
+      let line = col_dividers.get(j).copied().flatten();
+      let framed = if is_border {
+        draw_outer_v
       } else {
-        (false, String::new(), plain)
+        draw_inner_v && col_div_unset[j]
       };
+      let should_draw = line.is_some() || framed;
+      let (stroke, line_attrs) = divider_stroke(line);
       if should_draw {
         // A divider is interrupted wherever it would cut through a cell
         // that spans across it (`SpanFromLeft`), so it is drawn per row and
@@ -49213,9 +51444,13 @@ pub(crate) fn embed_svg_centered(
   let view_box = parse_svg_dimensions(svg)
     .map_or_else(|| format!("0 0 {w} {h}"), |p| p.view_box);
   format!(
-    "<svg x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{view_box}\" preserveAspectRatio=\"xMidYMid meet\"{}>\n{}</svg>\n",
+    "<svg x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{view_box}\" preserveAspectRatio=\"xMidYMid meet\"{}{}>\n{}</svg>\n",
     cx - w / 2.0,
     cy - h / 2.0,
+    // A picture that may draw past its own size still may once nested.
+    svg_root_header(svg)
+      .and_then(|header| find_svg_attr(header, "overflow"))
+      .map_or_default(|v| format!(" overflow=\"{v}\"")),
     root_text_attrs(svg),
     strip_svg_wrapper(svg),
   )
@@ -49690,7 +51925,79 @@ pub fn combine_layout_svgs(
       opts.spacings_explicit = true;
     }
   }
+  // Without a gap the pictures touch: none keeps the empty point on its
+  // right and bottom, which would show as a seam between them.
+  let butted = |spec: SpacingSpec| spec.to_px(1.0) <= 0.0;
+  if (rows.len() > 1 && butted(opts.v_spacing))
+    || (rows.iter().any(|row| row.len() > 1) && butted(opts.h_spacing))
+  {
+    let filled: Vec<Vec<String>> = rows
+      .iter()
+      .map(|row| row.iter().map(|svg| fill_bare_picture(svg)).collect())
+      .collect();
+    return combine_svgs_grid(&filled, &opts);
+  }
   combine_svgs_grid(rows, &opts)
+}
+
+/// A bare picture (no axes, frame or label) keeps one empty point on its
+/// right and bottom. Stretch its drawing over that point, so it fills the
+/// whole size the picture is shown at; anything else is returned as it is.
+fn fill_bare_picture(svg: &str) -> String {
+  let scale = || -> Option<(f64, f64)> {
+    let clip = svg.find("<clipPath id=\"plotClip_")?;
+    // The clip of the picture itself comes before anything it draws: only
+    // the `<svg>` tags it is nested in and its `<defs>` precede it.
+    let head = &svg[..clip];
+    let wrappers_only = head
+      .split('<')
+      .skip(1)
+      .all(|tag| tag.starts_with("svg ") || tag.starts_with("defs>"));
+    if !wrappers_only {
+      return None;
+    }
+    let root = &head[head.rfind("<svg ")?..];
+    let area = &svg[clip..];
+    let area = &area[area.find("<rect ")?..];
+    let number = |attr: Option<&str>| attr?.parse::<f64>().ok();
+    // The clip is in the picture's own units, which a magnified one is not
+    // shown at.
+    let mut view_box = find_svg_attr(root, "viewBox")?.split_whitespace();
+    let (w, h) = (number(view_box.nth(2))?, number(view_box.next())?);
+    let area = &area[..area.find('>')?];
+    // A clip may reach past the drawing area by the same amount on both
+    // sides (room for the outer half of a line along an explicit range's
+    // edge); the drawing area is what lies between.
+    let (x, y) = (
+      number(find_svg_attr(area, " x"))?,
+      number(find_svg_attr(area, " y"))?,
+    );
+    if x > 0.0 || y > 0.0 {
+      return None;
+    }
+    let area_w = number(find_svg_attr(area, " width"))? + 2.0 * x;
+    let area_h = number(find_svg_attr(area, " height"))? + 2.0 * y;
+    // The height of a picture is rounded to whole points, so its margin is
+    // only one point up to that rounding.
+    let is_bare =
+      |full: f64, area: f64| area > 0.0 && (0.5..=1.5).contains(&(full - area));
+    (is_bare(w, area_w) && is_bare(h, area_h))
+      .then_some((w / area_w, h / area_h))
+  };
+  let Some((sx, sy)) = scale() else {
+    return svg.to_string();
+  };
+  let (Some(start), Some(end)) =
+    (svg.find('>').map(|i| i + 1), svg.rfind("</svg>"))
+  else {
+    return svg.to_string();
+  };
+  format!(
+    "{}\n<g transform=\"scale({sx:.5} {sy:.5})\">{}</g>\n{}",
+    &svg[..start],
+    &svg[start..end],
+    &svg[end..]
+  )
 }
 
 // ── GraphicsRow / GraphicsColumn / GraphicsGrid ────────────────────────
@@ -49918,6 +52225,59 @@ struct LayoutOptions {
   /// `Dividers -> {columns, rows}` of a `GraphicsGrid`: the column and row
   /// specs of the lines drawn between (and around) its cells.
   dividers: Option<(Expr, Expr)>,
+  /// `ItemAspectRatio -> r`: every item of a `GraphicsGrid` gets a region
+  /// `r` times as tall as it is wide, its picture fitted inside.
+  item_aspect: Option<f64>,
+  /// `Alignment -> {horizontal, vertical}` of a graphics layout: where a
+  /// picture sits in the spare room of its region, by column and by row.
+  h_align: AxisAlignment,
+  v_align: AxisAlignment,
+}
+
+/// One direction of a graphics layout's `Alignment`, as fractions of the
+/// spare room (0 left/top, 1/2 centered, 1 right/bottom).
+#[derive(Clone)]
+enum AxisAlignment {
+  /// The same for every position.
+  All(f64),
+  /// By position; positions past the end are centered.
+  Each(Vec<f64>),
+}
+
+impl AxisAlignment {
+  const CENTER: Self = Self::All(0.5);
+
+  fn at(&self, index: usize) -> f64 {
+    match self {
+      Self::All(frac) => *frac,
+      Self::Each(fracs) => fracs.get(index).copied().unwrap_or(0.5),
+    }
+  }
+
+  /// Parse one direction of the spec: a side, a number from -1 (left,
+  /// bottom) to 1 (right, top), or a list of these by position.
+  fn parse(spec: &Expr, horizontal: bool) -> Self {
+    match spec {
+      Expr::List(items) => Self::Each(
+        items
+          .iter()
+          .map(|item| Self::side(item, horizontal).unwrap_or(0.5))
+          .collect(),
+      ),
+      other => Self::side(other, horizontal).map_or(Self::CENTER, Self::All),
+    }
+  }
+
+  fn side(spec: &Expr, horizontal: bool) -> Option<f64> {
+    match spec {
+      Expr::Identifier(name) if name == "Automatic" => None,
+      Expr::Identifier(_) => alignment_axis_fraction(spec, horizontal),
+      _ => {
+        let pos = try_eval_to_f64(spec)?.clamp(-1.0, 1.0);
+        Some(f64::midpoint(1.0, if horizontal { pos } else { -pos }))
+      }
+    }
+  }
 }
 
 /// How a layout treats an explicit `ImageSize -> {w, h}`.
@@ -49940,23 +52300,51 @@ fn parse_graphics_layout_options(args: &[Expr]) -> LayoutOptions {
   }
   opts.v_spacing = opts.v_spacing.for_graphics_layout();
   opts.image_size_fit = ImageSizeFit::Exact;
-  // `Dividers -> spec` rules both directions alike; `{columns, rows}` each
-  // on its own.
   for arg in args {
-    if let Expr::Rule {
+    let (Expr::Rule {
       pattern,
       replacement,
-    } = arg
-      && matches!(pattern.as_ref(), Expr::Identifier(k) if k == "Dividers")
-    {
-      let spec = evaluate_expr_to_expr(replacement)
-        .unwrap_or_else(|_| replacement.as_ref().clone());
-      opts.dividers = Some(match &spec {
-        Expr::List(pair) if pair.len() == 2 => {
-          (pair[0].clone(), pair[1].clone())
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = arg
+    else {
+      continue;
+    };
+    let Expr::Identifier(name) = pattern.as_ref() else {
+      continue;
+    };
+    if !matches!(name.as_str(), "Dividers" | "ItemAspectRatio" | "Alignment") {
+      continue;
+    }
+    let spec = evaluate_expr_to_expr(replacement)
+      .unwrap_or_else(|_| replacement.as_ref().clone());
+    match (name.as_str(), &spec) {
+      // `Dividers -> spec` rules both directions alike; `{columns, rows}`
+      // each on its own.
+      ("Dividers", Expr::List(pair)) if pair.len() == 2 => {
+        opts.dividers = Some((pair[0].clone(), pair[1].clone()));
+      }
+      ("Dividers", _) => opts.dividers = Some((spec.clone(), spec)),
+      ("ItemAspectRatio", _) => {
+        opts.item_aspect =
+          try_eval_to_f64(&spec).filter(|r| r.is_finite() && *r > 0.0);
+      }
+      // `Alignment -> {horizontal, vertical}`; a single side sets the
+      // direction it belongs to.
+      (_, Expr::List(pair)) => {
+        if let Some(h) = pair.first() {
+          opts.h_align = AxisAlignment::parse(h, true);
         }
-        other => (other.clone(), other.clone()),
-      });
+        if let Some(v) = pair.get(1) {
+          opts.v_align = AxisAlignment::parse(v, false);
+        }
+      }
+      (_, Expr::Identifier(side)) if side == "Top" || side == "Bottom" => {
+        opts.v_align = AxisAlignment::parse(&spec, false);
+      }
+      _ => opts.h_align = AxisAlignment::parse(&spec, true),
     }
   }
   opts
@@ -50584,8 +52972,12 @@ fn compute_grid_layout(
         (*cw, *ch)
       };
       let (cw, ch) = (&cw, &ch);
-      let y_off = ((covered_h - ch) / 2.0).max(0.0);
-      let frac = opts.row_align.get(i).copied().unwrap_or(0.5);
+      let y_off = ((covered_h - ch) * opts.v_align.at(i)).max(0.0);
+      let frac = opts
+        .row_align
+        .get(i)
+        .copied()
+        .unwrap_or_else(|| opts.h_align.at(j));
       let x = col_x[j] + (span_w - cw) * frac;
       cells.push(LayoutCell {
         x,
@@ -50894,6 +53286,9 @@ fn default_layout_options() -> LayoutOptions {
     image_size_fit: ImageSizeFit::Within,
     width_share: 1.0,
     dividers: None,
+    item_aspect: None,
+    h_align: AxisAlignment::CENTER,
+    v_align: AxisAlignment::CENTER,
   }
 }
 
@@ -50985,6 +53380,9 @@ pub(crate) fn is_graphics_producing_head(name: &str) -> bool {
       | "LogLinearPlot"
       | "ParametricPlot"
       | "ParametricPlot3D"
+      | "RevolutionPlot3D"
+      | "SphericalPlot3D"
+      | "ReImPlot"
       | "PolarPlot"
       | "ContourPlot"
       | "ContourPlot3D"
@@ -50995,8 +53393,15 @@ pub(crate) fn is_graphics_producing_head(name: &str) -> bool {
       | "DiscretePlot"
       | "DiscretePlot3D"
       | "StreamPlot"
+      | "StreamPlot3D"
+      | "StreamDensityPlot"
       | "VectorPlot"
       | "VectorPlot3D"
+      | "VectorDensityPlot"
+      | "LineIntegralConvolutionPlot"
+      | "SliceContourPlot3D"
+      | "SliceDensityPlot3D"
+      | "JuliaSetPlot"
       | "NumberLinePlot"
       | "TimelinePlot"
       | "Dendrogram"
@@ -51023,14 +53428,22 @@ pub(crate) fn is_graphics_producing_head(name: &str) -> bool {
       | "TernaryListPlot"
       | "ListStreamPlot"
       | "ListVectorPlot"
+      | "ListFitPlot"
+      | "QuantilePlot"
+      | "ProbabilityPlot"
+      | "ProbabilityScalePlot"
       | "ListPlot3D"
       | "ListLinePlot3D"
+      | "ListPointPlot3D"
+      | "ListSurfacePlot3D"
+      | "ListContourPlot3D"
       | "ListDensityPlot3D"
       | "ListSliceDensityPlot3D"
       | "ListSliceContourPlot3D"
       | "DateListPlot"
       | "DateListLogPlot"
       | "DateListStepPlot"
+      | "StackedDateListPlot"
       // Charts
       | "BarChart"
       | "BarChart3D"
@@ -51041,6 +53454,13 @@ pub(crate) fn is_graphics_producing_head(name: &str) -> bool {
       | "DensityHistogram"
       | "SmoothDensityHistogram"
       | "DateHistogram"
+      | "SmoothHistogram"
+      | "SmoothHistogram3D"
+      | "PairedHistogram"
+      | "PairedSmoothHistogram"
+      | "PairedBarChart"
+      | "RectangleChart"
+      | "RectangleChart3D"
       | "BubbleChart"
       | "BubbleChart3D"
       | "BubbleHistogram"
@@ -51193,7 +53613,17 @@ fn with_cell_image_size_shaped(
     };
     let scaled = args.iter().find_map(|a| match a {
       Expr::Rule { replacement, .. } if is_size_rule(a) => {
-        match replacement.as_ref() {
+        // A plot holds its options, so a size computed in place
+        // (`ImageSize -> 2 {100, 50}`, or a variable holding the size)
+        // arrives unevaluated; evaluate it so it is recognized like the
+        // literal `{200, 100}` it stands for.
+        let evaluated = match replacement.as_ref() {
+          Expr::BinaryOp { .. }
+          | Expr::FunctionCall { .. }
+          | Expr::Identifier(_) => evaluate_expr_to_expr(replacement).ok(),
+          _ => None,
+        };
+        match evaluated.as_ref().unwrap_or(replacement.as_ref()) {
           // A 3D picture with an automatic `AspectRatio` draws its
           // projected content inside the fixed `{w, h}` box; a layout cell
           // takes the shape of that content, not of the box (a tall
@@ -51367,6 +53797,89 @@ pub(crate) fn button_hit_rect(
 /// plain text of the label (see [`tooltip_label_text`]). A live widget (Woxi
 /// Studio) shows that text while the pointer is over the group.
 pub const TOOLTIP_HIT_ID_PREFIX: &str = "woxi-tip-";
+
+/// The hover text of a `Grid` cell `Tooltip[content, label, …]`, looking
+/// through `Item[…]` and `Style[…]` around it, or `None` for a cell without
+/// a tooltip or with an empty label.
+fn grid_cell_tooltip(cell: &Expr) -> Option<String> {
+  let Expr::FunctionCall { name, args } = cell else {
+    return None;
+  };
+  match name.as_str() {
+    "Tooltip" if args.len() >= 2 => {
+      let text = tooltip_label_text(&args[1]);
+      (!text.trim().is_empty()).then_some(text)
+    }
+    "Item" | "Style" if !args.is_empty() => grid_cell_tooltip(&args[0]),
+    _ => None,
+  }
+}
+
+/// Group what was drawn into `svg` since `start` under a
+/// [`TOOLTIP_HIT_ID_PREFIX`] id carrying `tip`, so a live widget shows the
+/// text while the pointer is over it. Nothing drawn, or no tip, leaves `svg`
+/// as it is.
+fn mark_tooltip_region(svg: &mut String, start: usize, tip: Option<&str>) {
+  let Some(tip) = tip else {
+    return;
+  };
+  if svg.len() <= start {
+    return;
+  }
+  svg.insert_str(
+    start,
+    &format!("<g id=\"{TOOLTIP_HIT_ID_PREFIX}{}\">\n", hex_encode(tip)),
+  );
+  svg.push_str("</g>\n");
+}
+
+/// Prefix of the `id` on the group holding the shapes of a
+/// `Mouseover[g, over]` primitive; the rest of the id is the hex-encoded
+/// InputForm of the whole `Mouseover` (see [`mouseover_hit_id`]). A live
+/// widget (Woxi Studio) draws the picture again with that `Mouseover`
+/// showing `over` while the pointer is over the group.
+pub const MOUSEOVER_HIT_ID_PREFIX: &str = "woxi-mo-";
+
+/// The [`MOUSEOVER_HIT_ID_PREFIX`] id of the group around the shapes of
+/// `mouseover`, a `Mouseover[g, over]` expression.
+pub fn mouseover_hit_id(mouseover: &Expr) -> String {
+  format!(
+    "{MOUSEOVER_HIT_ID_PREFIX}{}",
+    hex_encode(&crate::syntax::expr_to_input_form(mouseover))
+  )
+}
+
+/// `expr` with the first `Mouseover[g, over]` whose [`mouseover_hit_id`]
+/// is `id` showing its hover appearance `over`, or `None` when no
+/// `Mouseover` in `expr` has that id.
+pub fn show_mouseover_hover(expr: &Expr, id: &str) -> Option<Expr> {
+  fn walk(expr: &Expr, id: &str, done: &mut bool) -> Expr {
+    if *done {
+      return expr.clone();
+    }
+    match expr {
+      Expr::FunctionCall { name, args }
+        if name == "Mouseover"
+          && args.len() > 1
+          && mouseover_hit_id(expr) == id =>
+      {
+        *done = true;
+        args[1].clone()
+      }
+      Expr::FunctionCall { name, args } => Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(|a| walk(a, id, done)).collect(),
+      },
+      Expr::List(items) => {
+        Expr::List(items.iter().map(|a| walk(a, id, done)).collect())
+      }
+      _ => expr.clone(),
+    }
+  }
+  let mut done = false;
+  let shown = walk(expr, id, &mut done);
+  done.then_some(shown)
+}
 
 /// Decode the label text of a [`TOOLTIP_HIT_ID_PREFIX`] id.
 pub fn tooltip_text_from_hit_id(id: &str) -> Option<String> {
@@ -52224,8 +54737,10 @@ pub fn with_mouse_events_marker(
   out
 }
 
-/// Prefix of the `id` on the group around the marker of a
-/// `Locator[Dynamic[pos, setter], …]` drawn in a `Graphics`. The rest of the
+/// Prefix of the `id` on the group around the marker (or the transparent
+/// grab area, when it is invisible) of a `Locator[Dynamic[pos, setter], …]`
+/// drawn in a `Graphics`; a plain `Dynamic[pos]` gets a setter that assigns
+/// `pos`. The rest of the
 /// id is the hex-encoded text `setter`, `pos` and `a b c d` on three lines:
 /// the InputForm of the setter function and of the `Dynamic`'s first
 /// argument, and the map `x = a + b gx`, `y = c + d gy` from graphics to the
@@ -52356,11 +54871,27 @@ impl CellPlaceholder {
   }
 }
 
+/// What a `Tooltip[content, tip]` cell draws; the tip only shows on hover.
+fn tooltip_content(item: &Expr) -> Option<&Expr> {
+  match item {
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && !args.is_empty() =>
+    {
+      Some(tooltip_content(&args[0]).unwrap_or(&args[0]))
+    }
+    _ => None,
+  }
+}
+
 /// The value a layout cell shows: a bare variable resolves to the picture
 /// it holds, and a user function returning a `Dynamic[…]` (a
 /// `DynamicModule` holding a clickable square) to the picture or `Button`
 /// inside it now.
 fn resolve_layout_cell(item: &Expr) -> Expr {
+  // `Tooltip[picture, tip]` takes up its cell like the picture itself.
+  if let Some(content) = tooltip_content(item) {
+    return resolve_layout_cell(content);
+  }
   // An inline call (`GraphicsGrid[{{Plot[…], Plot[…]}}]`) gets its
   // `ImageSize` injected before it ever evaluates. A bare variable
   // holding an already-rendered picture (`g1 = Graphics[…];
@@ -52452,22 +54983,134 @@ fn render_items_at_size(
   per_cell_h: Option<i128>,
   golden_cells: bool,
 ) -> Vec<String> {
-  // A cell followed by `SpanFromLeft` markers is laid out across the
-  // columns they occupy, so it is rendered that many cells wide.
-  let widths: Vec<i128> = (0..items.len())
-    .map(|i| {
-      if CellPlaceholder::of_cell(&items[i]).is_some() {
-        return per_cell_w;
-      }
-      let span = 1
-        + items[i + 1..]
-          .iter()
-          .take_while(|c| is_span_from_left(c))
-          .count() as i128;
-      per_cell_w * span
-    })
-    .collect();
+  let widths = spanned_cell_widths(items, per_cell_w);
   render_items_at_widths(items, &widths, per_cell_h, golden_cells)
+}
+
+/// How many columns item `i` of a layout row covers: itself and the
+/// `SpanFromLeft` markers after it.
+fn column_span(items: &[Expr], i: usize) -> usize {
+  if CellPlaceholder::of_cell(&items[i]).is_some() {
+    return 1;
+  }
+  1 + items[i + 1..]
+    .iter()
+    .take_while(|c| is_span_from_left(c))
+    .count()
+}
+
+/// The width each item of a layout row is rendered at: a cell followed by
+/// `SpanFromLeft` markers is laid out across the columns they occupy, so it
+/// is that many cells wide.
+fn spanned_cell_widths(items: &[Expr], per_cell_w: i128) -> Vec<i128> {
+  (0..items.len())
+    .map(|i| per_cell_w * column_span(items, i) as i128)
+    .collect()
+}
+
+/// Render row `row` of a `GraphicsGrid` with item `j` drawn `widths[j]`
+/// wide. With an `ItemAspectRatio` every item becomes a region of that
+/// shape, its picture drawn as large as fits and placed by `Alignment`.
+fn render_grid_row(
+  grid: &[Vec<Expr>],
+  row: usize,
+  widths: &[i128],
+  per_cell_h: Option<i128>,
+  opts: &LayoutOptions,
+) -> Vec<String> {
+  let items = &grid[row];
+  let svgs = render_items_at_widths(items, widths, per_cell_h, false);
+  let (Some(aspect), None) = (opts.item_aspect, per_cell_h) else {
+    return svgs;
+  };
+  if svgs.len() != items.len() {
+    return svgs;
+  }
+  svgs
+    .into_iter()
+    .enumerate()
+    .map(|(j, svg)| {
+      let placeholder = CellPlaceholder::of_cell(&items[j]);
+      if matches!(
+        placeholder,
+        Some(CellPlaceholder::Left | CellPlaceholder::Above)
+      ) {
+        return svg;
+      }
+      let region_w = widths[j] as f64;
+      let rows_covered = 1 + grid[row + 1..]
+        .iter()
+        .take_while(|below| below.get(j).is_some_and(is_span_from_above))
+        .count();
+      let region_h =
+        region_w / column_span(items, j) as f64 * aspect * rows_covered as f64;
+      let fit_of = |svg: &str| {
+        let (w, h) = parse_svg_wh(svg);
+        (region_w / w.max(1e-6))
+          .min(region_h / h.max(1e-6))
+          .min(1.0)
+      };
+      let mut svg = svg;
+      if placeholder.is_none() {
+        // Drawn again at the size it is shown at, so its labels and lines
+        // keep their own sizes.
+        let fit = fit_of(&svg);
+        if fit < 0.98 {
+          let shown = ((parse_svg_wh(&svg).0 * fit).round() as i128).max(1);
+          if let Some(redrawn) = render_items_at_widths(
+            std::slice::from_ref(&items[j]),
+            &[shown],
+            None,
+            false,
+          )
+          .pop()
+          {
+            svg = redrawn;
+          }
+        }
+      }
+      let picture = parse_svg_dimensions(&svg)
+        .filter(|p| !p.inner_content.trim().is_empty())
+        .map_or_else(String::new, |p| {
+          let fit = fit_of(&svg);
+          let (w, h) = (p.nat_w * fit, p.nat_h * fit);
+          format!(
+            "<svg x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" \
+             height=\"{h:.2}\" viewBox=\"{}\" overflow=\"visible\">\n{}</svg>\n",
+            (region_w - w) * opts.h_align.at(j),
+            (region_h - h) * opts.v_align.at(row),
+            p.view_box,
+            p.inner_content,
+          )
+        });
+      format!(
+        "<svg width=\"{region_w}\" height=\"{region_h}\" \
+         viewBox=\"0 0 {region_w} {region_h}\" \
+         xmlns=\"http://www.w3.org/2000/svg\">\n{picture}</svg>"
+      )
+    })
+    .collect()
+}
+
+/// A finished plot's data set to be drawn again at `size`. The plot's own
+/// `ImageSize` option goes with it, since it would otherwise win over the
+/// cell size (`p = Plot[…, ImageSize -> {200, 100}]` in a grid is drawn as
+/// large as its neighbors, not at its standalone 200 points).
+fn plot_source_resized(
+  source: &crate::syntax::PlotSource,
+  size: (u32, u32),
+) -> crate::syntax::PlotSource {
+  let options = source
+    .options
+    .iter()
+    .filter(|o| !matches!(option_name_value(o), Some(("ImageSize", _))))
+    .cloned()
+    .collect();
+  crate::syntax::PlotSource {
+    image_size: size,
+    options,
+    ..source.clone()
+  }
 }
 
 /// Like `render_items_at_size`, with the width each item is drawn at
@@ -52513,10 +55156,10 @@ fn render_items_at_widths(
         },
       ) = (per_cell_h, &target)
       {
-        let resized = crate::syntax::PlotSource {
-          image_size: (widths[item_idx].max(1) as u32, h.max(1) as u32),
-          ..source.as_ref().clone()
-        };
+        let resized = plot_source_resized(
+          source,
+          (widths[item_idx].max(1) as u32, h.max(1) as u32),
+        );
         return crate::functions::plot::render_merged_plot_source(&resized)
           .ok()
           .map(|svg| transparent_layout_cell(&target, svg));
@@ -52539,10 +55182,7 @@ fn render_items_at_widths(
         let (w0, h0) = source.image_size;
         let w = widths[item_idx].max(1) as u32;
         let h = ((w as f64 * h0 as f64 / w0 as f64).round() as u32).max(1);
-        let resized = crate::syntax::PlotSource {
-          image_size: (w, h),
-          ..source.as_ref().clone()
-        };
+        let resized = plot_source_resized(source, (w, h));
         if let Ok(svg) =
           crate::functions::plot::render_merged_plot_source(&resized)
         {
@@ -52592,7 +55232,11 @@ fn render_items_at_widths(
           with_cell_image_size_shaped(&target, widths[item_idx], golden_cells)
         }
       };
-      let evaluated = evaluate_expr_to_expr(&rewritten).ok()?;
+      let evaluated =
+        crate::functions::plot3d::with_graphics_inset_cells(|| {
+          evaluate_expr_to_expr(&rewritten)
+        })
+        .ok()?;
       let mut svg = layout_cell_svg(&evaluated);
       if svg.is_empty() {
         return None;
@@ -52878,15 +55522,17 @@ fn own_sized_row(
 }
 
 /// The width an inline graphics call (`Plot[…, ImageSize -> {w, h}]`,
-/// `Show[…, ImageSize -> w]`) asks for through a positive numeric
-/// `ImageSize` of its own; `None` for anything else.
+/// `Show[…, ImageSize -> w]`), or the picture one evaluated to, asks for
+/// through a positive numeric `ImageSize` of its own; `None` for anything
+/// else.
 fn own_image_width(item: &Expr) -> Option<f64> {
-  let Expr::FunctionCall { name, args } = item else {
-    return None;
+  let args: Vec<Expr> = match item {
+    Expr::FunctionCall { name, args } if is_graphics_producing_head(name) => {
+      args.to_vec()
+    }
+    Expr::Graphics { .. } => graphics_options(item)?,
+    _ => return None,
   };
-  if !is_graphics_producing_head(name) {
-    return None;
-  }
   // The first of several `ImageSize` options is the one in effect.
   let size = args.iter().find_map(|a| match a {
     Expr::Rule {
@@ -52896,7 +55542,25 @@ fn own_image_width(item: &Expr) -> Option<f64> {
       Some(replacement.as_ref())
     }
     _ => None,
-  })?;
+  });
+  let Some(size) = size else {
+    // A `Show` that sets none keeps the options of its first graphic.
+    return match item {
+      Expr::FunctionCall { name, args } if name == "Show" => {
+        let first = match args.first()? {
+          Expr::List(items) => items.first()?,
+          first => first,
+        };
+        match first {
+          Expr::Identifier(_) => {
+            own_image_width(&evaluate_expr_to_expr(first).ok()?)
+          }
+          _ => own_image_width(first),
+        }
+      }
+      _ => None,
+    };
+  };
   let width = match size {
     Expr::List(dims) if dims.len() == 2 || dims.len() == 1 => {
       if dims.len() == 2 {
@@ -52961,6 +55625,9 @@ pub fn graphics_column_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string(),
       ));
     }
+    if let Some(svgs) = natural_width_column_svgs(items, &opts) {
+      return Ok(finish_graphics_column(svgs, &opts));
+    }
     let (per_cell_w, per_cell_h) = layout_cell_size(&opts, 1, items.len(), 1);
     match own_width_column_widths(items, &opts) {
       Some(widths) => {
@@ -52973,7 +55640,10 @@ pub fn graphics_column_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           })
           .collect()
       }
-      None => render_items_at_size(items, per_cell_w, per_cell_h, false),
+      None => aligned_column_plots(items, per_cell_w, per_cell_h)
+        .unwrap_or_else(|| {
+          render_items_at_size(items, per_cell_w, per_cell_h, false)
+        }),
     }
   } else {
     let list_expr = evaluate_expr_to_expr(&args[0])?;
@@ -52989,24 +55659,193 @@ pub fn graphics_column_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     extract_svgs_from_list(&items)
   };
+  Ok(finish_graphics_column(svgs, &opts))
+}
 
-  if svgs.is_empty() {
-    return Ok(crate::graphics_result(
-      "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string(),
-    ));
-  }
-
+/// Lay the rendered cells of a `GraphicsColumn` out below each other.
+fn finish_graphics_column(svgs: Vec<String>, opts: &LayoutOptions) -> Expr {
   // Each SVG becomes its own row (single-column layout)
   let rows: Vec<Vec<String>> = svgs.into_iter().map(|s| vec![s]).collect();
-  match combine_svgs_grid(&rows, &opts) {
+  let combined = if rows.is_empty() {
+    None
+  } else {
+    combine_svgs_grid(&rows, opts)
+  };
+  match combined {
     Some(combined) => {
       crate::clear_captured_graphics();
-      Ok(crate::graphics_result(combined))
+      crate::graphics_result(combined)
     }
-    None => Ok(crate::graphics_result(
+    None => crate::graphics_result(
       "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string(),
-    )),
+    ),
   }
+}
+
+/// The cells of a `GraphicsColumn` of 2D plots drawn with their plotting
+/// areas lined up, the way Wolfram stacks them: every plot gets the widest
+/// left and right `ImagePadding` of the column, so a plot whose `AxesLabel`
+/// or tick labels need less room is not shifted against the others.
+/// `None` when the column holds anything other than plots that pad
+/// themselves automatically, or when their paddings already agree.
+fn aligned_column_plots(
+  items: &[Expr],
+  per_cell_w: i128,
+  per_cell_h: Option<i128>,
+) -> Option<Vec<String>> {
+  if items.len() < 2 {
+    return None;
+  }
+  let mut plots = Vec::with_capacity(items.len());
+  for item in items {
+    let target = resolve_layout_cell(item);
+    let rewritten = match per_cell_h {
+      Some(h) => with_fixed_image_size(&target, per_cell_w, h),
+      None => with_cell_image_size_shaped(&target, per_cell_w, false),
+    };
+    let evaluated = evaluate_expr_to_expr(&rewritten).ok()?;
+    let Expr::Graphics {
+      source: Some(source),
+      ..
+    } = &evaluated
+    else {
+      return None;
+    };
+    let pads_itself = source.options.iter().any(|o| {
+      matches!(option_name_value(o), Some(("ImagePadding", v))
+        if !matches!(v.as_ref(), Expr::Identifier(n) if n == "Automatic"))
+    });
+    if pads_itself {
+      return None;
+    }
+    let padding = crate::functions::plot::plot_source_image_padding(source)?;
+    plots.push((evaluated.clone(), source.as_ref().clone(), padding));
+  }
+  let widest =
+    |side: usize| plots.iter().map(|(_, _, p)| p[side]).fold(0.0, f64::max);
+  let (left, right) = (widest(0), widest(1));
+  if plots
+    .iter()
+    .all(|(_, _, p)| (p[0] - left).abs() < 1e-6 && (p[1] - right).abs() < 1e-6)
+  {
+    return None;
+  }
+  let all = || id_expr("All");
+  let padding = rule_expr(
+    id_expr("ImagePadding"),
+    Expr::List(
+      vec![
+        Expr::List(vec![Expr::Real(left), Expr::Real(right)].into()),
+        Expr::List(vec![all(), all()].into()),
+      ]
+      .into(),
+    ),
+  );
+  plots
+    .into_iter()
+    .map(|(evaluated, mut source, [l, r, _, _])| {
+      // A plot that already takes the widest room is drawn as it is.
+      if (l - left).abs() < 1e-6 && (r - right).abs() < 1e-6 {
+        return Some(layout_cell_svg(&evaluated));
+      }
+      source.options.push(padding.clone());
+      crate::functions::plot::render_merged_plot_source(&source)
+        .ok()
+        .map(|svg| transparent_layout_cell(&evaluated, svg))
+    })
+    .collect()
+}
+
+/// The cells of a `GraphicsColumn` without an `ImageSize` in which some
+/// picture sets a width of its own; `None` for any other column.
+///
+/// Wolfram draws such a column in the units of those sizes, a picture
+/// without one counting as the default width: three plots of
+/// `ImageSize -> {240, 148}` make a column 240 wide, and one of them above
+/// an unsized `Graphics` stays 240/360 as wide as it. How a cell comes by
+/// its picture (a plot call, a variable, `If[cond, Plot[…], …]`) makes no
+/// difference, so computed cells are evaluated first.
+fn natural_width_column_svgs(
+  items: &[Expr],
+  opts: &LayoutOptions,
+) -> Option<Vec<String>> {
+  if opts.target_width.is_some()
+    || opts.target_height.is_some()
+    || opts.frame != FrameSetting::None
+    || opts.aspect_full
+  {
+    return None;
+  }
+  let is_picture_call = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if is_graphics_producing_head(name))
+  };
+  // A column whose calls all draw pictures of the default width needs no
+  // evaluation to tell.
+  if items
+    .iter()
+    .all(|e| is_picture_call(e) && own_image_width(e).is_none())
+  {
+    return None;
+  }
+  let cells: Vec<Expr> = items
+    .iter()
+    .map(|item| {
+      if is_picture_call(item) {
+        return item.clone();
+      }
+      match evaluate_expr_to_expr(item) {
+        Ok(value)
+          if matches!(value, Expr::Graphics { .. })
+            || is_picture_call(&value) =>
+        {
+          value
+        }
+        _ => item.clone(),
+      }
+    })
+    .collect();
+  let own: Vec<Option<f64>> = cells.iter().map(own_image_width).collect();
+  if own.iter().all(Option::is_none) {
+    return None;
+  }
+  let default_width = DEFAULT_WIDTH as f64;
+  let widths: Vec<Option<f64>> = cells
+    .iter()
+    .zip(&own)
+    .map(|(cell, own)| {
+      own.or_else(|| {
+        (is_picture_call(cell) || matches!(cell, Expr::Graphics { .. }))
+          .then_some(default_width)
+      })
+    })
+    .collect();
+  // Cells that are no pictures (captions) do not set the column's width.
+  let widest = widths.iter().flatten().copied().fold(0.0, f64::max);
+  Some(
+    cells
+      .iter()
+      .zip(&widths)
+      .flat_map(|(cell, width)| {
+        let width = width.unwrap_or(widest);
+        // A finished picture is at its natural size already.
+        if matches!(cell, Expr::Graphics { .. }) {
+          let svg = layout_cell_svg(cell);
+          if svg_natural_size(&svg)
+            .is_some_and(|(w, _)| (w - width).abs() < 1.0)
+          {
+            return vec![svg];
+          }
+        }
+        render_items_at_size(
+          std::slice::from_ref(cell),
+          (width.round() as i128).max(1),
+          None,
+          false,
+        )
+      })
+      .collect(),
+  )
 }
 
 /// The share of a `GraphicsColumn`'s `ImageSize` width its widest picture
@@ -53300,6 +56139,7 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let auto_size = opts.target_width.is_none() && !opts.aspect_full;
   if auto_size {
     let natural_width = |item: &Expr| -> Option<f64> {
+      let item = tooltip_content(item).unwrap_or(item);
       // A pressable picture (`Button[Graphics[…], …]`, possibly behind a
       // `Dynamic`) is as wide as the button draws it.
       if let Some(w) = button_picture_cell_width(item) {
@@ -53353,6 +56193,13 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let widest = outer_items.iter().map(row_width).fold(0.0_f64, f64::max);
     opts.target_width = Some(widest.clamp(1.0, 600.0));
   }
+  let grid: Vec<Vec<Expr>> = outer_items
+    .iter()
+    .map(|item| match item {
+      Expr::List(cells) => cells.to_vec(),
+      other => vec![other.clone()],
+    })
+    .collect();
   let render_rows = |opts: &LayoutOptions| -> Vec<Vec<String>> {
     let (mut per_cell_w, per_cell_h) =
       layout_cell_size(opts, max_cols, outer_items.len(), max_cols);
@@ -53368,18 +56215,12 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       per_cell_w = (w.round() as i128).max(1);
     }
-    outer_items
+    grid
       .iter()
-      .map(|item| match item {
-        Expr::List(row_items) => {
-          render_items_at_size(row_items, per_cell_w, per_cell_h, false)
-        }
-        other => render_items_at_size(
-          std::slice::from_ref(other),
-          per_cell_w,
-          per_cell_h,
-          false,
-        ),
+      .enumerate()
+      .map(|(i, items)| {
+        let widths = spanned_cell_widths(items, per_cell_w);
+        render_grid_row(&grid, i, &widths, per_cell_h, opts)
       })
       .collect()
   };
@@ -53397,7 +56238,7 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // height) is drawn again at the size it is shown at, so its labels and
   // tick marks keep their point sizes instead of being scaled with it.
   if !opts.aspect_full
-    && let Some(resized) = redraw_at_layout_size(outer_items, &rows, &opts)
+    && let Some(resized) = redraw_at_layout_size(&grid, &rows, &opts)
   {
     rows = resized;
   }
@@ -53424,21 +56265,14 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// shows them at, or `None` when no cell is shown smaller than drawn (or the
 /// rendered cells cannot be matched up with the items).
 fn redraw_at_layout_size(
-  outer_items: &[Expr],
+  grid: &[Vec<Expr>],
   rows: &[Vec<String>],
   opts: &LayoutOptions,
 ) -> Option<Vec<Vec<String>>> {
   let layout = compute_grid_layout(rows, opts)?;
-  let row_items = |item: &Expr| -> Vec<Expr> {
-    match item {
-      Expr::List(cells) => cells.to_vec(),
-      other => vec![other.clone()],
-    }
-  };
   let mut widths: Vec<Vec<i128>> = Vec::with_capacity(rows.len());
   let mut changed = false;
-  for ((item, svgs), row) in outer_items.iter().zip(rows).zip(&layout.rows) {
-    let items = row_items(item);
+  for ((items, svgs), row) in grid.iter().zip(rows).zip(&layout.rows) {
     if items.len() != svgs.len() || svgs.len() != row.cells.len() {
       return None;
     }
@@ -53456,13 +56290,13 @@ fn redraw_at_layout_size(
     }
     widths.push(row_widths);
   }
-  if !changed || outer_items.len() != rows.len() {
+  if !changed || grid.len() != rows.len() {
     return None;
   }
-  let resized: Vec<Vec<String>> = outer_items
+  let resized: Vec<Vec<String>> = widths
     .iter()
-    .zip(&widths)
-    .map(|(item, w)| render_items_at_widths(&row_items(item), w, None, false))
+    .enumerate()
+    .map(|(i, w)| render_grid_row(grid, i, w, None, opts))
     .collect();
   // Keep the first drawing if a cell drops out of the second.
   resized
@@ -54033,10 +56867,12 @@ pub fn unwrap_display_wrappers_with(expr: &Expr, peel_tabview: bool) -> Expr {
   while let Expr::FunctionCall { name, args } = &current {
     // `Text[Row[…]]` sets the layout in the proportional text face: it
     // comes off as the `Style` that face is, for the layout renderers.
-    if let Some((layout, family)) = text_layout_face(&current)
+    if let Some((layout, directives)) = text_layout_face(&current)
       && !matches!(layout, Expr::String(_))
     {
-      current = call("Style", vec![layout.clone(), family]);
+      let mut styled = vec![layout.clone()];
+      styled.extend(directives);
+      current = call("Style", styled);
       break;
     }
     // `Text[Pane[Column[…], size]]`: the face of a `Text` peeled further
@@ -54090,6 +56926,12 @@ pub fn unwrap_display_wrappers_with(expr: &Expr, peel_tabview: bool) -> Expr {
       // call's source text.
       "PaneSelector" if args.len() >= 2 => {
         current = selected_pane_content(args);
+        continue;
+      }
+      // `Style[PaneSelector[…], directives]` styles the pane it shows.
+      "Style" | "StyleForm" if styled_pane_selector(&current).is_some() => {
+        let (selector, directives) = styled_pane_selector(&current).unwrap();
+        current = styled_with(selected_pane_content(selector), &directives);
         continue;
       }
       // `TabView[{label -> pane, …}, sel]` nested in a layout is drawn as
@@ -54189,6 +57031,9 @@ pub fn unwrap_display_wrappers_with(expr: &Expr, peel_tabview: bool) -> Expr {
     && !matches!(&current, Expr::String(_))
     && !crate::evaluator::lays_out_a_graphic(&current)
     && !styles_a_layout
+    // A column is drawn by the layout renderer, its items typeset there,
+    // though its own boxes are a grid box.
+    && !matches!(&current, Expr::FunctionCall { name, .. } if name == "Column")
   {
     let boxes =
       crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
@@ -54416,6 +57261,27 @@ pub(crate) fn traditionalize_layout_items(expr: &Expr) -> Expr {
         args: new_args,
       }
     }
+    // A matrix or table keeps its own layout and typesets each of its
+    // entries traditionally (`-2 a = 1`, not `-2 a == 1`).
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "MatrixForm" | "TableForm")
+        && matches!(args.first(), Some(Expr::List(_))) =>
+    {
+      fn map_entries(e: &Expr) -> Expr {
+        match e {
+          Expr::List(items) => {
+            Expr::List(items.iter().map(map_entries).collect())
+          }
+          other => traditionalize_layout_items(other),
+        }
+      }
+      let mut new_args = args.clone();
+      new_args[0] = map_entries(&args[0]);
+      Expr::FunctionCall {
+        name: name.clone(),
+        args: new_args,
+      }
+    }
     // A `Spacer` is a gap in the layout, not an expression to typeset.
     Expr::FunctionCall { name, .. }
       if matches!(name.as_str(), "Grid" | "TraditionalForm" | "Spacer") =>
@@ -54504,7 +57370,7 @@ fn resolve_display_item_face(expr: &Expr) -> (Expr, bool) {
       || matches!(&args[0], Expr::FunctionCall { name, args }
         if name == "Style" && args.first().is_some_and(is_row)))
   {
-    let in_face = in_text_face(&resolved);
+    let in_face = text_display_face(&resolved);
     // A row or a formula keeps the level its `Text` starts at; the items
     // of a `Column` are raised again by the grid that lays them out.
     let core = match &args[0] {
@@ -54844,9 +57710,9 @@ fn resolve_display_item_content(expr: &Expr) -> (Expr, bool) {
 
 /// A one-argument `Text[…]` around a string or a `Row`/`Column`/`Grid`
 /// sets its text in the proportional text face. Returns what it wraps and
-/// the `FontFamily` directive that face is, for the caller to apply (or
-/// push into a layout's items).
-pub(crate) fn text_layout_face(expr: &Expr) -> Option<(&Expr, Expr)> {
+/// the directives that face is (see [`text_display_directives`]), for the
+/// caller to apply (or push into a layout's items).
+pub(crate) fn text_layout_face(expr: &Expr) -> Option<(&Expr, Vec<Expr>)> {
   let Expr::FunctionCall { name, args } = expr else {
     return None;
   };
@@ -54867,7 +57733,66 @@ pub(crate) fn text_layout_face(expr: &Expr) -> Option<(&Expr, Expr)> {
   if !laid_out {
     return None;
   }
-  Some((&args[0], text_face_family()))
+  Some((&args[0], text_display_directives(&args[0])))
+}
+
+/// The directives a `Text[…]` display sets its `content` with: the
+/// proportional text face and, for a `Row` broken into lines by a `"\n"`,
+/// `TextAlignment -> Left`. A `Text` is an inline cell of its own, whose
+/// lines are a paragraph set flush left, the block as a whole placed by
+/// the layout around it (a `Grid`, say) — except in a `Column`, whose
+/// alignment places the lines of its items.
+pub(crate) fn text_display_directives(content: &Expr) -> Vec<Expr> {
+  let mut directives = vec![text_face_family()];
+  // The items of a `Column` follow its alignment instead, which sets the
+  // text alignment of its items too.
+  if row_breaks_lines(content)
+    && !has_text_alignment(content)
+    && COLUMN_TEXT_ALIGNMENT.with(std::cell::Cell::get).is_none()
+  {
+    directives.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("TextAlignment".to_string())),
+      replacement: Box::new(Expr::Identifier("Left".to_string())),
+    });
+  }
+  directives
+}
+
+/// Whether `e` (under any `Style` wrappers) is a `Row` that a string item
+/// carrying a `"\n"` breaks into several lines.
+fn row_breaks_lines(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name) && !args.is_empty() =>
+    {
+      row_breaks_lines(&args[0])
+    }
+    Expr::FunctionCall { name, args } if name == "Row" && args.len() == 1 => {
+      matches!(&args[0], Expr::List(items) if items.iter().any(|i| {
+        times_flow_factors(i)
+          .unwrap_or_else(|| vec![i.clone()])
+          .iter()
+          .any(|f| newline_text(f).is_some())
+      }))
+    }
+    _ => false,
+  }
+}
+
+/// Whether a `Style` wrapper around `e` (or `e` itself) gives a
+/// `TextAlignment` of its own.
+fn has_text_alignment(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name) && !args.is_empty() =>
+    {
+      args[1..]
+        .iter()
+        .any(|o| option_kv(o).is_some_and(|(k, _)| k == "TextAlignment"))
+        || has_text_alignment(&args[0])
+    }
+    _ => false,
+  }
 }
 
 /// Distribute a `Style[…]`'s directives over the items of the layout it
@@ -54912,9 +57837,17 @@ pub(crate) fn style_pushed_into_layout(
   // `Style[Text[Row[…]], 16]`: the `Text` sets its layout in the
   // proportional text face, nearer the items than the outer directives.
   if let Some(face) = text_layout_face(inner) {
-    let (layout, family) = face;
+    let (layout, face_directives) = face;
     let mut all: Vec<Expr> = directives.to_vec();
-    all.push(family);
+    // A `TextAlignment` among the outer directives still places the lines.
+    let is_alignment =
+      |d: &Expr| option_kv(d).is_some_and(|(k, _)| k == "TextAlignment");
+    let outer_alignment = directives.iter().any(is_alignment);
+    all.extend(
+      face_directives
+        .into_iter()
+        .filter(|d| !(outer_alignment && is_alignment(d))),
+    );
     return style_pushed_into_layout(layout, &all);
   }
   let Expr::FunctionCall { name, args } = inner else {
@@ -55393,6 +58326,49 @@ pub(crate) fn fraction_label_svg(expr: &Expr, size: f64) -> Option<String> {
   Some(layout_to_svg(&layout, theme().text_primary))
 }
 
+/// A `Rotate[label, θ]` label (several nested `Rotate`s add up) typeset at
+/// `size` as a picture (see [`axes_label_picture_size`]) of the label
+/// turned by θ counterclockwise, as large as the turned label's bounding
+/// box. `None` for anything but a `Rotate` with a readable angle.
+pub(crate) fn rotated_label_svg(expr: &Expr, size: f64) -> Option<String> {
+  let mut inner = expr;
+  let mut angle = None;
+  while let Expr::FunctionCall { name, args } = inner
+    && name == "Rotate"
+    && args.len() == 2
+    && let Some(a) = rotation_angle(&args[1])
+  {
+    angle = Some(angle.unwrap_or(0.0) + a);
+    inner = &args[0];
+  }
+  let angle = angle?;
+  let picture = with_box_font_family(Some("sans-serif"), || {
+    fraction_label_svg(inner, size).or_else(|| {
+      let boxes =
+        crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
+          inner,
+        );
+      let boxes = crate::strip_number_precision_markers(&boxes);
+      let layout = layout_box(&boxes, size);
+      (layout.width > 0.0 && layout.height > 0.0)
+        .then(|| layout_to_svg(&layout, theme().text_primary))
+    })
+  })?;
+  let (w, h) = axes_label_picture_size(&picture)?;
+  let (sin, cos) = angle.sin_cos();
+  let turned_w = (w * cos).abs() + (h * sin).abs();
+  let turned_h = (w * sin).abs() + (h * cos).abs();
+  // SVG turns clockwise for a positive angle; Wolfram counterclockwise.
+  Some(format!(
+    "<svg width=\"{turned_w:.2}\" height=\"{turned_h:.2}\" viewBox=\"0 0 {turned_w:.2} {turned_h:.2}\" overflow=\"visible\"><g transform=\"translate({:.2},{:.2}) rotate({:.4}) translate({:.2},{:.2})\">{picture}</g></svg>",
+    turned_w / 2.0,
+    turned_h / 2.0,
+    -angle.to_degrees(),
+    -w / 2.0,
+    -h / 2.0,
+  ))
+}
+
 /// A frame caption typeset as a picture (see [`axes_label_picture_size`])
 /// centered on `(cx, cy)`; a `rotated` one (the left and right edges) is
 /// turned a quarter counterclockwise to read upwards along its edge, the
@@ -55449,7 +58425,7 @@ fn inline_fraction_string_svg_at(
   expr: &Expr,
   default_size: f64,
 ) -> Option<String> {
-  inline_box_svg_where(expr, default_size, box_has_fraction_or_frame)
+  inline_box_svg_where(expr, default_size, box_has_fraction_frame_or_grid)
 }
 
 /// The string `expr` shows, bare or under a `TraditionalForm`/`StandardForm`
@@ -55547,10 +58523,22 @@ fn box_text_runs_tokenized(boxes: &Expr) -> Expr {
   }
 }
 
-/// Whether a box tree holds a fraction or a frame, either of which needs the
-/// box layout (a framed box to have its frame drawn).
-fn box_has_fraction_or_frame(boxes: &Expr) -> bool {
-  box_needs_typesetting(boxes) || box_has_frame(boxes)
+/// Whether a box tree holds a fraction, a frame or a grid, each of which
+/// needs the box layout (a framed box to have its frame drawn, a grid to have
+/// its columns aligned and its delimiters stretched over all of its rows).
+fn box_has_fraction_frame_or_grid(boxes: &Expr) -> bool {
+  box_needs_typesetting(boxes) || box_has_frame(boxes) || box_has_grid(boxes)
+}
+
+/// Whether a box tree holds a `GridBox` — the rows of a matrix or a table.
+fn box_has_grid(boxes: &Expr) -> bool {
+  match boxes {
+    Expr::FunctionCall { name, args } => {
+      name == "GridBox" || args.iter().any(box_has_grid)
+    }
+    Expr::List(items) => items.iter().any(box_has_grid),
+    _ => false,
+  }
 }
 
 /// Whether a box tree holds an over- or underscript that has to be stacked
@@ -56073,12 +59061,12 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
       }
       // `Text[Row[…]]` sets the layout's items in the text face.
       "Text"
-        if text_layout_face(expr).is_some_and(|(layout, family)| {
-          style_pushed_into_layout(layout, &[family]).is_some()
+        if text_layout_face(expr).is_some_and(|(layout, directives)| {
+          style_pushed_into_layout(layout, &directives).is_some()
         }) =>
       {
-        let (layout, family) = text_layout_face(expr)?;
-        let styled = style_pushed_into_layout(layout, &[family])?;
+        let (layout, directives) = text_layout_face(expr)?;
+        let styled = style_pushed_into_layout(layout, &directives)?;
         return nested_layout_svg(&styled);
       }
       // An `Underscript`/`Overscript` over or under a picture or layout
@@ -56328,18 +59316,10 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
         // `Style[Row[{…}], 20]` is pushed inwards), is typeset with its
         // fraction stacked, at the style's size and color, rather than
         // written as the one-line `a/b` text.
-        if name == "Style"
-          && standard_fraction_cell_svg(&args[0], 14.0).is_some()
-        {
-          let boxes =
-            crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
-              expr,
-            );
-          let boxes = crate::strip_number_precision_markers(&boxes);
-          let boxes = typeset_constant_box_tokens(&boxes);
-          let layout = layout_box(&boxes, 14.0);
-          if layout.width > 0.0 && layout.height > 0.0 {
-            return Some(layout_to_svg(&layout, theme().text_primary));
+        if name == "Style" {
+          let quotient = if args.len() == 1 { &args[0] } else { expr };
+          if let Some(svg) = standard_fraction_cell_svg(quotient, 14.0) {
+            return Some(svg);
           }
         }
         // Not a Row/Column/Grid/TextGrid to push the style into — a
@@ -56542,6 +59522,7 @@ fn stacked_boxes_svg(items: Vec<Expr>, align: &str) -> Option<String> {
       text: false,
       text_line: None,
       inset_column: false,
+      plateless_button: false,
     };
     items.len()
   ];
@@ -56568,6 +59549,9 @@ pub fn column_to_svg_with_text_items(
   }
   if let Some(styled) = column_item_style_pushed_args(args) {
     return column_to_svg_with_text_items(&styled, text_items);
+  }
+  if let Some(shown) = pane_selector_items_args(args) {
+    return column_to_svg_with_text_items(&shown, text_items);
   }
   if let Some(grid_args) = column_as_grid_args(args) {
     return grid_svg_with_gaps(&grid_args, &[]).ok();
@@ -57197,6 +60181,9 @@ pub struct ColumnItemKind {
   /// The item was a nested `Column` of text that insets its own lines
   /// (see [`is_inset_text_column`]).
   pub inset_column: bool,
+  /// The item was a plate-less text button (see
+  /// [`is_plateless_text_button`]).
+  pub plateless_button: bool,
 }
 
 /// Whether `expr` (under any `Style`/`Text` wrappers) is a `Row` of plain text
@@ -57248,6 +60235,16 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
         ) && !args.is_empty() =>
       {
         is_text_atom(&args[0])
+      }
+      // A `Tooltip` shows its content on the line.
+      Expr::FunctionCall { name, args }
+        if name == "Tooltip" && !args.is_empty() =>
+      {
+        is_text_atom(&args[0])
+      }
+      // An entity whose name is known is set as that name.
+      Expr::FunctionCall { name, .. } if name == "Entity" => {
+        crate::functions::entity_ast::entity_label(e).is_some()
       }
       // A list of text atoms is written out in braces on the same line.
       Expr::List(items) => items.iter().all(is_text_atom),
@@ -57305,7 +60302,9 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
 pub(crate) fn is_inset_text_column(item: &Expr) -> bool {
   let mut core = item;
   while let Expr::FunctionCall { name, args } = core
-    && (is_style_wrapper(name) || (name == "Text" && args.len() == 1))
+    && (is_style_wrapper(name)
+      || is_hover_wrapper(name)
+      || (name == "Text" && args.len() == 1))
     && let Some(first) = args.first()
   {
     core = first;
@@ -57320,6 +60319,55 @@ pub(crate) fn is_inset_text_column(item: &Expr) -> bool {
       .filter_map(option_kv)
       .any(|(k, _)| k == "ItemSize" || k == "Frame")
     && !crate::evaluator::lays_out_a_graphic(core)
+}
+
+/// The blank margin a `Column` of text leaves at each side of its lines
+/// when it is drawn on its own (half of `column_layout_svg`'s `pad_x`).
+const COLUMN_TEXT_SIDE_MARGIN: f64 = 6.0;
+
+/// `svg`, the picture of `item` drawn on its own, as a cell placed among
+/// pictures in a `Grid`, `Row` or `Column`. A nested `Column` of text is
+/// set flush there, like a plain text cell: the front end spaces it from
+/// its neighbors by the layout's own gap only, so the blank side margins
+/// it keeps on its own are cut off. A `Row[{plot, Spacer[10],
+/// Text@Column[…]}]` used to start its lines 12 points further right than
+/// in the front end, pushing their ends out of a fixed-size `Pane`.
+pub fn flush_layout_cell_svg(item: &Expr, svg: String) -> String {
+  let mut core = item;
+  while let Expr::FunctionCall { name, args } = core
+    && name == "Item"
+    && let Some(first) = args.first()
+  {
+    core = first;
+  }
+  if !is_inset_text_column(core) || layout_has_option(core, "Background") {
+    return svg;
+  }
+  let (w, h) = parse_svg_wh(&svg);
+  let m = COLUMN_TEXT_SIDE_MARGIN;
+  if !svg.starts_with("<svg") || w <= 2.0 * m || h <= 0.0 {
+    return svg;
+  }
+  let inner_w = w - 2.0 * m;
+  format!(
+    "<svg width=\"{inner_w}\" height=\"{h}\" viewBox=\"0 0 {inner_w} {h}\" \
+     xmlns=\"http://www.w3.org/2000/svg\" overflow=\"visible\">\
+     <g transform=\"translate(-{m},0)\">{svg}</g></svg>"
+  )
+}
+
+/// Whether the layout call under the style wrappers of `item` carries the
+/// option `key`.
+fn layout_has_option(item: &Expr, key: &str) -> bool {
+  let mut core = item;
+  while let Expr::FunctionCall { name, args } = core
+    && (is_style_wrapper(name) || (name == "Text" && args.len() == 1))
+    && let Some(first) = args.first()
+  {
+    core = first;
+  }
+  matches!(core, Expr::FunctionCall { args, .. }
+    if args.iter().skip(1).filter_map(option_kv).any(|(k, _)| k == key))
 }
 
 /// Whether a column item is a `TableForm` (or `MatrixForm`) of typeset
@@ -57417,7 +60465,7 @@ fn column_layout_svg(
 
   let char_width: f64 = 14.0 * MONO_ADVANCE;
   let font_size: f64 = 14.0;
-  let pad_x: f64 = 12.0;
+  let pad_x: f64 = 2.0 * COLUMN_TEXT_SIDE_MARGIN;
   let pad_y: f64 = 8.0;
 
   let frame_all = args[1..].iter().filter_map(option_kv).any(|(k, v)| {
@@ -57760,12 +60808,13 @@ fn column_layout_svg(
             .font_family
             .as_deref()
             .map_or(*plain, is_text_face_family);
-          stack_room
-            + if in_text_face {
-              fs * lines as f64 * TEXT_FACE_LINE_PITCH
-            } else {
-              fs * lines as f64 + pad_y
-            }
+          let (line, padding) = if in_text_face {
+            (fs * TEXT_FACE_LINE_PITCH, 0.0)
+          } else {
+            (fs, pad_y)
+          };
+          let pitch = line_spacing_pitch(e).unwrap_or(line);
+          stack_room + line + (lines as f64 - 1.0) * pitch + padding
         }
       };
       item_size_entry_at(item_size_h, i, n_items)
@@ -57785,7 +60834,11 @@ fn column_layout_svg(
     let text = text_items
       .and_then(|t| t.get(i).map(|k| k.text))
       .unwrap_or(!matches!(cells[i], Cell::Svg { picture: true, .. }));
-    if text { text_margin } else { 0.0 }
+    let plateless = text_items.and_then(|t| t.get(i)).map_or_else(
+      || items.get(i).is_some_and(is_plateless_text_button),
+      |k| k.plateless_button,
+    );
+    if text && !plateless { text_margin } else { 0.0 }
   };
   let n = cells.len();
   // Without a stated spacing, two pictures stacked one on the other are
@@ -57947,11 +61000,12 @@ fn column_layout_svg(
         }
         // The lines stack at the pitch the row's height was measured with:
         // the text line pitch in the proportional text face.
-        let pitch = if proportional {
+        // `LineSpacing -> {c, n}` sets a pitch of its own.
+        let pitch = line_spacing_pitch(expr).unwrap_or(if proportional {
           fs * TEXT_FACE_LINE_PITCH
         } else {
           fs
-        };
+        });
         for (k, line) in lines.iter().enumerate() {
           let line_y = cy + (k as f64 - (lines.len() - 1) as f64 / 2.0) * pitch;
           svg.push_str(&format!(
@@ -58622,9 +61676,43 @@ pub(crate) fn spaced_row_separator(separator: &Expr) -> Expr {
   }
 }
 
+/// A laid-out `Row` with the room its `FrameMargins` ask for between the
+/// items and the `Frame -> True` border. A row whose `ImageSize` fixes its
+/// box keeps that outer size, and an unframed one has no margins to set.
+fn row_svg_with_frame_margins(svg: String, opts: &[Expr]) -> String {
+  let framed = matches!(
+    option_value(opts, "Frame"),
+    Some(Expr::Identifier(v)) if v == "True" || v == "All"
+  );
+  if !framed || option_value(opts, "ImageSize").is_some() {
+    return svg;
+  }
+  let (left, right, bottom, top) = framed_margins(opts, 0.0);
+  let (left, right) = (left.max(0.0), right.max(0.0));
+  let (bottom, top) = (bottom.max(0.0), top.max(0.0));
+  let (extra_w, extra_h) = (left + right, top + bottom);
+  if extra_w + extra_h == 0.0 {
+    return svg;
+  }
+  let share =
+    |lead: f64, total: f64| if total > 0.0 { lead / total } else { 0.0 };
+  let (w, h) = parse_svg_wh(&svg);
+  place_in_pane_box(
+    &svg,
+    w,
+    h,
+    w + extra_w,
+    h + extra_h,
+    Some((share(left, extra_w), share(top, extra_h))),
+  )
+}
+
 pub fn row_to_svg(args: &[Expr]) -> Option<String> {
   if let Some(styled) = base_style_pushed_args("Row", args) {
     return row_to_svg(&styled);
+  }
+  if let Some(shown) = pane_selector_items_args(args) {
+    return row_to_svg(&shown);
   }
   // The plots of a row with a `Background` are transparent, so the
   // background shows through behind them.
@@ -58646,7 +61734,10 @@ pub fn row_to_svg(args: &[Expr]) -> Option<String> {
     .cloned()
     .collect();
   if let Some(svg) = sized_text_row_svg(args) {
-    return Some(decorate_layout_svg(svg, &opts));
+    return Some(decorate_layout_svg(
+      row_svg_with_frame_margins(svg, &opts),
+      &opts,
+    ));
   }
   let fitted = row_pictures_fitted_to_box(args);
   let svg = match &fitted {
@@ -58659,7 +61750,10 @@ pub fn row_to_svg(args: &[Expr]) -> Option<String> {
     }
     None => row_layout_svg(args)?,
   };
-  Some(decorate_layout_svg(svg, &opts))
+  Some(decorate_layout_svg(
+    row_svg_with_frame_margins(svg, &opts),
+    &opts,
+  ))
 }
 
 /// A `Row[{text…}, ImageSize -> w]` (or `ImageSize -> {w, h}`) of prose
@@ -59151,6 +62245,9 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
       height: f64,
       fill: String,
       size: f64,
+      /// The distance between the lines of a text with line breaks: its
+      /// font size, unless `LineSpacing` sets another.
+      pitch: f64,
       weight: String,
       slant: String,
       /// The face `FontFamily -> "…"` asked for; empty keeps the default.
@@ -59244,6 +62341,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
     // line's worth of height per line, or the cell is sized for a single
     // line and the rest overflows/overlaps its neighbors.
     let line_count = markup.matches('\n').count() + 1;
+    let pitch = line_spacing_pitch(item).unwrap_or(st.font_size);
     // A single drawn line is as wide as its visible characters: the
     // structural estimate stacks a fraction (`t/2`) that a flat text
     // line spells out in full, which would clip the row's last item.
@@ -59315,7 +62413,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
     Cell::Text {
       markup,
       width,
-      height: line_count as f64 * st.font_size + pad_y,
+      height: st.font_size + (line_count as f64 - 1.0) * pitch + pad_y,
       fill: if hidden {
         "none".to_string()
       } else {
@@ -59323,6 +62421,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
           .map_or_else(|| theme().text_primary.to_string(), Color::to_svg_rgb)
       },
       size: st.font_size,
+      pitch,
       weight: st.font_weight,
       slant: st.font_style,
       family: st.font_family,
@@ -59386,6 +62485,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
                 markup: String::new(),
                 width,
                 height: font_size + pad_y,
+                pitch: font_size,
                 fill: theme().text_primary.to_string(),
                 size: font_size,
                 weight: "normal".to_string(),
@@ -59549,6 +62649,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
         height,
         fill,
         size,
+        pitch,
         weight,
         slant,
         family,
@@ -59598,7 +62699,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
         // newline to whitespace and runs every line together.
         if markup.contains('\n') {
           let lines: Vec<&str> = markup.split('\n').collect();
-          let start_y = cy - (lines.len() as f64 - 1.0) / 2.0 * size;
+          let start_y = cy - (lines.len() as f64 - 1.0) / 2.0 * pitch;
           svg.push_str(&format!(
             "<text x=\"{cx:.1}\" y=\"{start_y:.1}\" font-family=\"{ff}\" font-size=\"{size}\" fill=\"{fill}\"{weight_attr}{slant_attr}{deco_attr} text-anchor=\"middle\" dominant-baseline=\"central\">"
           ));
@@ -59607,7 +62708,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
               svg.push_str(line);
             } else {
               svg.push_str(&stacked_line_tspan(
-                &format!("x=\"{cx:.1}\" dy=\"{size}\""),
+                &format!("x=\"{cx:.1}\" dy=\"{pitch}\""),
                 "central",
                 line,
               ));
@@ -59927,6 +63028,16 @@ fn framed_box_to_svg(
   if let Some(styled) = frame_base_styled_args(args) {
     return framed_box_to_svg(&styled, default_background);
   }
+  // `Framed[EventHandler[content, rules…]]` boxes what the handler shows:
+  // its picture, with the mouse events a live widget can deliver recorded
+  // on it. Resolved here, so that the handler's call is not typeset.
+  if matches!(&args[0], Expr::FunctionCall { name, args: handler }
+    if name == "EventHandler" && !handler.is_empty())
+  {
+    let mut shown = args.to_vec();
+    shown[0] = resolve_display_item(&args[0]);
+    return framed_box_to_svg(&shown, default_background);
+  }
 
   let content = &args[0];
 
@@ -60201,6 +63312,25 @@ fn framed_box_to_svg(
     }
     other => (other, inner_w, inner_h),
   };
+  // A layout wider than the fixed-size `Pane` it sits in (`Panel[Pane[
+  // Column[…], {w, h}]]`) is drawn by the pane's own renderer, which breaks
+  // its text at the pane's width as it does without the box around it.
+  let (inner_svg, inner_w, inner_h) =
+    match (inner_svg, pane_content_size(content)) {
+      (Some(svg), Some((pane_w, _)))
+        if inner_w > pane_w + 0.5
+          && !crate::evaluator::lays_out_a_graphic(content) =>
+      {
+        let drawn = crate::evaluator::expr_to_svg(content);
+        if drawn.starts_with("<svg") {
+          let (w, h) = parse_svg_wh(&drawn);
+          (Some(drawn), w, h)
+        } else {
+          (Some(svg), inner_w, inner_h)
+        }
+      }
+      (other, _) => (other, inner_w, inner_h),
+    };
 
   let (child_svg, content_w, content_h) = if let Some(svg) = inner_svg {
     (svg, inner_w, inner_h)
@@ -60557,17 +63687,13 @@ fn shrink_scalable_svg(
   }
   let scale = (width / natural_w).min(height / natural_h);
   let (new_w, new_h) = (natural_w * scale, natural_h * scale);
-  let new_root = root
-    .replacen(
-      &format!("width=\"{natural_w}\""),
-      &format!("width=\"{new_w:.1}\""),
-      1,
-    )
-    .replacen(
-      &format!("height=\"{natural_h}\""),
-      &format!("height=\"{new_h:.1}\""),
-      1,
-    );
+  // Set by name: a root may spell its size `600` or `600.0`.
+  let mut new_root = root.to_string();
+  for (name, value) in [("width", new_w), ("height", new_h)] {
+    let start = new_root.find(&format!(" {name}=\""))? + name.len() + 3;
+    let end = start + new_root[start..].find('"')?;
+    new_root.replace_range(start..end, &format!("{value:.1}"));
+  }
   Some(format!(
     "{}{}{}",
     &svg[..root_start],
@@ -60980,7 +64106,24 @@ fn wrap_wide_layout_text(
       let mut changed = false;
       let flowed: Vec<Expr> = items
         .iter()
-        .map(|item| {
+        .map(|cell| {
+          // An `Item[content, opts]` only places its content: the content
+          // breaks into lines, and the options stay on the item around it.
+          let (item, item_opts) = match cell {
+            Expr::FunctionCall { name, args }
+              if name == "Item" && !args.is_empty() =>
+            {
+              (&args[0], Some(&args[1..]))
+            }
+            _ => (cell, None),
+          };
+          let rewrapped = |lines: Expr| match item_opts {
+            Some(opts) => call(
+              "Item",
+              std::iter::once(lines).chain(opts.iter().cloned()).collect(),
+            ),
+            None => lines,
+          };
           let styled = if styles.is_empty() {
             item.clone()
           } else {
@@ -61041,9 +64184,9 @@ fn wrap_wide_layout_text(
                 })
           {
             changed = true;
-            lines
+            rewrapped(lines)
           } else {
-            item.clone()
+            cell.clone()
           }
         })
         .collect();
@@ -61438,8 +64581,7 @@ fn wrap_list_text_in(
     // content, so that is what breaks; the tip, never drawn, is left as it
     // is. Breaking the whole call set it as its source text, tip included.
     Expr::FunctionCall { name, args }
-      if matches!(name.as_str(), "Tooltip" | "Mouseover" | "StatusArea")
-        && !args.is_empty() =>
+      if is_hover_wrapper(name) && !args.is_empty() =>
     {
       let content = wrap_list_text_in(
         &args[0],
@@ -61963,8 +65105,21 @@ pub(crate) fn with_grid_background(svg: String, options: &[Expr]) -> String {
 }
 
 /// Whether a `Pane`'s picture takes its size from the pane: a rendered
-/// graphic whose own expression states no `ImageSize`.
+/// graphic whose own expression states no `ImageSize`. Magnifying such a
+/// picture (`Magnify[picture, s]`, `Style[picture, Magnification -> s]`)
+/// scales its automatic size, which still gives way to the pane.
 pub(crate) fn pane_picture_is_auto_sized(content: &Expr) -> bool {
+  if let Expr::FunctionCall { name, args } = content
+    && let Some(picture) = args.first()
+    && (name == "Magnify"
+      || (name == "Style"
+        && args[1..]
+          .iter()
+          .filter_map(option_kv)
+          .any(|(option, _)| option == "Magnification")))
+  {
+    return pane_picture_is_auto_sized(picture);
+  }
   // An image with no `ImageSize` of its own is shown at its pixel size
   // only while it fits; a fixed-size `Pane` shrinks a larger one to fit.
   if let Expr::Image { display_size, .. } = content {
@@ -62020,7 +65175,10 @@ fn fit_auto_sized_picture_to_box(
       let (w, h) = parse_svg_wh(svg);
       (name, args, w, h)
     }
-    Expr::FunctionCall { name, args } => {
+    // (A magnified picture is scaled as a whole, text included, not redrawn.)
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Graphics" | "Graphics3D") =>
+    {
       let captured = crate::captured_graphics_count();
       let (w, h) = parse_svg_wh(&crate::evaluator::expr_to_svg(content));
       crate::truncate_captured_graphics(captured);
@@ -62529,6 +65687,19 @@ pub(crate) fn clip_svg_to_pane_box(
   };
   format!(
     "<svg width=\"{width:.0}\" height=\"{height:.0}\" viewBox=\"0 0 {width:.0} {height:.0}\" xmlns=\"http://www.w3.org/2000/svg\">\n<defs><clipPath id=\"{clip_id}\"><rect x=\"0\" y=\"0\" width=\"{width:.0}\" height=\"{height:.0}\"/></clipPath></defs>\n<g clip-path=\"url(#{clip_id})\">\n{inner}\n</g>\n</svg>"
+  )
+}
+
+/// The drawn `Column` of lines a `Pane` broke its text into, without the
+/// blank inset a column of text keeps at its left and right edges: the
+/// lines are the pane's own text, so they start at its very edge and have
+/// its whole width, as text that fits on one line does.
+pub(crate) fn without_text_column_inset(svg: &str) -> String {
+  let (w, h) = parse_svg_wh(svg);
+  let w = (w - 2.0 * COLUMN_TEXT_SIDE_MARGIN).max(1.0);
+  format!(
+    "<svg width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\">\n<g transform=\"translate(-{COLUMN_TEXT_SIDE_MARGIN} 0)\">\n{}\n</g>\n</svg>",
+    strip_svg_wrapper(svg)
   )
 }
 
@@ -63668,7 +66839,7 @@ pub fn geometric_scene_points(
 /// UI can render `Style["t", Italic]` as an italic `t` while leaving the
 /// rest upright. Italic, bold, underline and color are tracked — the
 /// styling Wolfram labels and Demonstration captions use in practice.
-// Italic, bold, subscript and underline are independent style flags.
+// Italic, bold, the scripts and underline are independent style flags.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LabelRun {
@@ -63689,6 +66860,10 @@ pub struct LabelRun {
   /// "y"]`): its text stays plain and the UI must set it lowered and
   /// smaller, as Wolfram typesets a script.
   pub subscript: bool,
+  /// The run is a superscript with a letter Unicode has no raised form for
+  /// (`Superscript["y", "q"]`): its text stays plain and the UI must set it
+  /// raised and smaller.
+  pub superscript: bool,
   /// The run is underlined (`Style["t", Underlined]`).
   pub underline: bool,
 }
@@ -63846,6 +67021,9 @@ pub enum TriggerElement {
   Direction,
   /// `"ResetButton"`: back to the start of the sweep.
   Reset,
+  /// `"FasterSlowerButtons"`: a pair of buttons that speed the sweep up and
+  /// slow it down.
+  FasterSlower,
 }
 
 /// The buttons a `Trigger` control shows when its spec sets no
@@ -63870,6 +67048,7 @@ fn trigger_appearance_elements(items: &[Expr]) -> Vec<TriggerElement> {
       "PauseButton" => Some(TriggerElement::Pause),
       "DirectionButton" => Some(TriggerElement::Direction),
       "ResetButton" | "ResetPlayButton" => Some(TriggerElement::Reset),
+      "FasterSlowerButtons" => Some(TriggerElement::FasterSlower),
       _ => None,
     },
     _ => None,
@@ -64383,9 +67562,13 @@ pub enum ManipulateControl {
     /// The units per second the sweep moves at when the spec sets no
     /// `AnimationRate`: Wolfram runs a Trigger from `min` to `max` over its
     /// `DefaultDuration` (5 seconds unless set). `None` steps once per
-    /// tick — a sweep with an explicit step and no `DefaultDuration`, or
-    /// one with an infinite end.
+    /// tick — a sweep with an explicit step and no `DefaultDuration`. A
+    /// stepless sweep with an infinite end runs in real time (1 per second).
     default_rate: Option<f64>,
+    /// Source code of `default_rate` when the duration or a bound follows
+    /// another control (`{t, 0, tmax, .01, Trigger, DefaultDuration ->
+    /// tmax}`), re-evaluated against the live bindings while it plays.
+    default_rate_code: Option<String>,
     label: String,
     label_runs: Vec<LabelRun>,
   },
@@ -65296,6 +68479,83 @@ fn definitions_in(code: &Expr, out: &mut Vec<(String, Expr)>) {
   }
 }
 
+/// Whether `def` is an immediate assignment (`Set`) of a bare symbol.
+fn is_own_value_set(def: &Expr) -> bool {
+  matches!(def, Expr::FunctionCall { name, args }
+    if name == "Set" && args.len() == 2
+      && matches!(args[0], Expr::Identifier(_)))
+}
+
+/// Whether `expr` is written out as a value (numbers, strings, symbols and
+/// lists, rules, associations or arithmetic of those) rather than computed
+/// by a call.
+fn is_literal_value(expr: &Expr) -> bool {
+  match expr {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..)
+    | Expr::String(_)
+    | Expr::Identifier(_)
+    | Expr::Constant(_) => true,
+    Expr::List(items) => items.iter().all(is_literal_value),
+    Expr::Association(pairs) => pairs
+      .iter()
+      .all(|(k, v)| is_literal_value(k) && is_literal_value(v)),
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => is_literal_value(pattern) && is_literal_value(replacement),
+    Expr::BinaryOp { op, left, right } => {
+      use crate::syntax::BinaryOperator as B;
+      matches!(op, B::Plus | B::Minus | B::Times | B::Divide | B::Power)
+        && is_literal_value(left)
+        && is_literal_value(right)
+    }
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      operand,
+    } => is_literal_value(operand),
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Rational" | "Complex" | "Plus" | "Times" | "Power" | "List"
+      ) && args.iter().all(is_literal_value)
+    }
+    _ => false,
+  }
+}
+
+/// The symbols that `code` (notebook cell source) gives an own value
+/// computed by a call (`table = f[…]`), as opposed to one written out as a
+/// literal (`scale = 2`). A widget's saved initialization restores the
+/// result the author's session computed for such a symbol; a literal the
+/// cell writes out is the newer source, edited after the copy was saved.
+pub fn computed_own_value_symbols(code: &str) -> Vec<String> {
+  let mut out = Vec::new();
+  for stmt in crate::split_into_statements(code) {
+    let Ok(parsed) = crate::parse_to_expr(&stmt) else {
+      continue;
+    };
+    let mut defs = Vec::new();
+    definitions_in(&parsed, &mut defs);
+    for (sym, def) in defs {
+      if is_own_value_set(&def)
+        && let Expr::FunctionCall { args, .. } = &def
+        && !is_literal_value(&args[1])
+        && !out.contains(&sym)
+      {
+        out.push(sym);
+      }
+    }
+  }
+  out
+}
+
 /// Whether the session already holds definitions (own, down, sub or up
 /// values) for `sym`.
 pub fn symbol_has_definitions(sym: &str) -> bool {
@@ -65344,8 +68604,14 @@ fn session_has_down_value_for(sym: &str, lhs: &Expr) -> bool {
 /// session had beside the ones the notebook's cells define, and those
 /// would otherwise be missing. Any other definition (an own value, an
 /// up value, options, …) counts as made once the symbol has definitions.
+///
+/// An own value of a symbol in `recomputed` never counts as made: the
+/// notebook's cell computed it afresh (`table = f[…]`), and the saved copy
+/// holds the result the author's Wolfram session got, which is what the
+/// widget showed (see [`computed_own_value_symbols`]).
 pub fn saved_definitions_already_made(
   definitions: &[(String, Expr)],
+  recomputed: &[String],
 ) -> Vec<Expr> {
   let mut defined: Vec<(String, bool)> = Vec::new();
   let mut made: Vec<Expr> = Vec::new();
@@ -65364,6 +68630,9 @@ pub fn saved_definitions_already_made(
     let already = match definition_lhs(def) {
       Some(lhs @ Expr::FunctionCall { name, .. }) if name == sym => {
         session_has_down_value_for(sym, lhs)
+      }
+      Some(Expr::Identifier(_)) if is_own_value_set(def) => {
+        !recomputed.iter().any(|r| r == sym)
       }
       _ => true,
     };
@@ -65419,14 +68688,24 @@ fn without_definitions(code: &Expr, skip: &[Expr]) -> Expr {
 /// can hold a stale or damaged version of it (e.g. a pure-function slot
 /// saved as a string) that would replace the working one. Saved rules for
 /// left-hand sides the cells never define are still added.
-pub fn run_saved_initialization_keeping_session_definitions(init: &str) {
+///
+/// An own value one of the cells computed (`recomputed`, see
+/// [`computed_own_value_symbols`]) is the exception: the saved copy holds
+/// the value the author's session computed, which Wolfram restores when the
+/// widget is displayed, and recomputing it can give a different result
+/// under another version (a quartic's `Solve` roots, once radicals, are now
+/// `Root` objects).
+pub fn run_saved_initialization_keeping_session_definitions(
+  init: &str,
+  recomputed: &[String],
+) {
   let Ok(stored) = crate::parse_to_expr(init) else {
     let _ = crate::interpret(init);
     return;
   };
   let mut saved = Vec::new();
   definitions_in(&stored, &mut saved);
-  let already = saved_definitions_already_made(&saved);
+  let already = saved_definitions_already_made(&saved, recomputed);
   if already.is_empty() {
     let _ = crate::interpret(init);
   } else {
@@ -66161,6 +69440,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   }
   if let Expr::FunctionCall { name, args } = expr
     && name == "Manipulate"
+    && let Some(new_args) = lay_out_labeled_controls(args)
+  {
+    return extract_manipulate_spec(&call("Manipulate", new_args));
+  }
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Manipulate"
     && let Some(new_args) =
       hoist_nested_animate(args).or_else(|| place_numbered_controls(args))
   {
@@ -66813,7 +70098,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       // Wolfram shows with the output, so it is an extra display element.
       if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "FrameLabel") {
         for label in manipulate_frame_labels(replacement) {
-          displays.push(crate::syntax::expr_to_source_form(label));
+          displays.push(display_source_form(label));
         }
       }
       // The list forms label the edges of the content area.
@@ -66972,7 +70257,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
             || annotation_stacks_scripts(spec)) =>
       {
         push_panel_display(
-          crate::syntax::expr_to_source_form(spec),
+          display_source_form(spec),
           controls.len(),
           &mut displays,
           &mut panel_displays,
@@ -67013,7 +70298,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
             || annotation_contains_action_menu(spec)) =>
       {
         push_panel_display(
-          crate::syntax::expr_to_source_form(spec),
+          display_source_form(spec),
           controls.len(),
           &mut displays,
           &mut panel_displays,
@@ -67036,7 +70321,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           && annotation_contains_dynamic(&args[0]) =>
       {
         panel_displays.push((displays.len(), controls.len()));
-        displays.push(crate::syntax::expr_to_source_form(&args[0]));
+        displays.push(display_source_form(&args[0]));
         continue;
       }
       // `Button[label, action, opts…]`: a pressable control row whose
@@ -67047,7 +70332,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         let label_runs = manipulate_label_runs(&args[0], false);
         let label_code = dynamic_button_label_code(&args[0]);
         let enabled = extract_enabled_condition(&args[2..])
-          .map(crate::syntax::expr_to_source_form);
+          .map(|cond| crate::syntax::expr_to_source_form(&cond));
         let background = extract_button_background(&args[2..]);
         let label = flatten_label_runs(&label_runs);
         let action = crate::syntax::expr_to_source_form(&args[1]);
@@ -67062,19 +70347,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         {
           continue;
         }
-        let joins_previous = controls.last().is_some_and(|prev| {
-          row_joined_buttons.iter().any(|(l, a, after)| {
-            *l == label
-              && *a == action
-              && match after {
-                None => matches!(prev, ManipulateControl::Button { .. }),
-                Some(var) => {
-                  !matches!(prev, ManipulateControl::Button { .. })
-                    && prev.name() == var
-                }
-              }
-          })
-        });
+        let joins_previous = button_joins_previous_item(
+          &controls,
+          &row_joined_buttons,
+          &label,
+          &action,
+        );
         controls.push(ManipulateControl::Button {
           label,
           label_runs,
@@ -67094,6 +70372,10 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       Expr::FunctionCall { name, args }
         if name == "ButtonBar" && !args.is_empty() =>
       {
+        // `ButtonBar[…, Enabled -> cond]` gates every button of the bar.
+        let enabled = extract_enabled_condition(&args[1..])
+          .as_ref()
+          .map(crate::syntax::expr_to_source_form);
         // `Dynamic[ButtonBar[Which[n == 2, {…}, n == 3, {…}]]]`: the set of
         // buttons follows another control. Every branch's buttons join the
         // panel, each shown only while a branch that offers it is selected.
@@ -67135,7 +70417,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
                     label,
                     label_runs,
                     action,
-                    enabled: None,
+                    enabled: enabled.clone(),
                     label_code: dynamic_button_label_code(pattern),
                     joins_previous,
                     background: None,
@@ -67168,6 +70450,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         .unwrap_or_else(|_| args[0].clone());
         if let Expr::List(items) = &entries {
           let mut any = false;
+          // `Appearance -> "Vertical"` stacks the buttons one below the
+          // other inside one item of the panel line.
+          let vertical = args[1..].iter().filter_map(option_kv).any(|(k, v)| {
+            k == "Appearance"
+              && matches!(v, Expr::String(s) | Expr::Identifier(s) if s == "Vertical")
+          });
           for item in items {
             let (Expr::Rule {
               pattern,
@@ -67181,14 +70469,30 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
               continue;
             };
             let label_runs = manipulate_label_runs(pattern, false);
+            let label = flatten_label_runs(&label_runs);
+            let action = crate::syntax::expr_to_source_form(replacement);
+            // A `ButtonBar` is one line of buttons (or one stack of them);
+            // its first button joins whatever its `Row` places it after.
+            let joins_previous = if !any {
+              button_joins_previous_item(
+                &controls,
+                &row_joined_buttons,
+                &label,
+                &action,
+              )
+            } else if vertical {
+              column_stacked_controls.push(column_button_key(&label, &action));
+              false
+            } else {
+              true
+            };
             controls.push(ManipulateControl::Button {
-              label: flatten_label_runs(&label_runs),
+              label,
               label_runs,
-              action: crate::syntax::expr_to_source_form(replacement),
-              enabled: None,
+              action,
+              enabled: enabled.clone(),
               label_code: dynamic_button_label_code(pattern),
-              // A `ButtonBar` is one line of buttons.
-              joins_previous: any,
+              joins_previous,
               background: extract_button_background(&args[1..]),
               label_svg: button_label_svg(pattern),
             });
@@ -67224,7 +70528,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     // Left` panel, not above the output).
     if !matches!(spec, Expr::List(_)) {
       push_panel_display(
-        crate::syntax::expr_to_source_form(spec),
+        display_source_form(spec),
         controls.len(),
         &mut displays,
         &mut panel_displays,
@@ -67319,11 +70623,20 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           animated = true;
           animation_running = running;
           animation_var = Some(c.name().to_string());
-          animation_rate = control_spec_animation_rate(&spec).or(match &c {
-            ManipulateControl::Trigger { default_rate, .. } => *default_rate,
-            _ => None,
-          });
-          animation_rate_code = control_spec_animation_rate_code(&spec);
+          let own_rate = control_spec_animation_rate(&spec);
+          let (default_rate, default_rate_code) = match &c {
+            ManipulateControl::Trigger {
+              default_rate,
+              default_rate_code,
+              ..
+            } => (*default_rate, default_rate_code.clone()),
+            _ => (None, None),
+          };
+          // The code wins over the number, so a default one must not
+          // override a numeric `AnimationRate`.
+          animation_rate_code = control_spec_animation_rate_code(&spec)
+            .or(default_rate_code.filter(|_| own_rate.is_none()));
+          animation_rate = own_rate.or(default_rate);
           animation_direction =
             control_spec_animation_direction(&spec).unwrap_or_default();
         }
@@ -67457,10 +70770,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         {
           control_pictures.push(displays.len());
           panel_displays.push((displays.len(), controls.len()));
-          displays.push(crate::syntax::expr_to_source_form(&call(
-            "LocatorPane",
-            pane,
-          )));
+          displays.push(display_source_form(&call("LocatorPane", pane)));
         }
         controls.push(c);
       }
@@ -68641,13 +71951,20 @@ fn spec_marks_locator(items: &[Expr]) -> bool {
   })
 }
 
-/// A visible `Locator` control of a `Manipulate` (see
+/// The marker graphic of an `Appearance -> None` Locator control: a fully
+/// transparent disk as large as the default crosshair, so nothing shows but
+/// there is an area to grab.
+const INVISIBLE_LOCATOR_APPEARANCE: &str =
+  "Graphics[{Opacity[0], Disk[]}, ImageSize -> 16]";
+
+/// A `Locator` control of a `Manipulate` (see
 /// [`manipulate_locator_markers`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ManipulateLocatorMarker {
   /// The control's variable, holding one point or a list of points.
   pub var: String,
-  /// InputForm of its `Appearance -> …` graphic, when it gives one.
+  /// InputForm of its `Appearance -> …` graphic, when it gives one (a
+  /// transparent one for `Appearance -> None`).
   pub appearance: Option<String>,
   /// InputForm of its `{xmin, ymin}` and `{xmax, ymax}` corners, when the
   /// spec gives them (`{{p, init}, pmin, pmax, Locator}`): a drag keeps the
@@ -68655,15 +71972,15 @@ pub struct ManipulateLocatorMarker {
   pub bounds: Option<(String, String)>,
 }
 
-/// The visible `Locator` controls of a `Manipulate`: every spec declaring
+/// The `Locator` controls of a `Manipulate`: every spec declaring
 /// `Locator` (bare or as `ControlType -> Locator`) without a custom
 /// `LocatorPane` control function, with the InputForm of its
 /// `Appearance -> …` graphic when it gives one and its corners when it has
 /// a range.
 /// Wolfram draws these points over the first graphic the body displays; an
-/// `Appearance -> None` Locator draws nothing and is left out. Specs are
-/// found at top level and inside layout wrappers (`Control`, `Row`,
-/// `Column`, …). A body that places Locators itself (`LocatorPane`,
+/// `Appearance -> None` Locator shows nothing but is dragged all the same
+/// (the body usually draws its own point there). Specs are found at top
+/// level and inside layout wrappers (`Control`, `Row`, `Column`, …). A body that places Locators itself (`LocatorPane`,
 /// `Locator[…]`) already draws them, so it yields none.
 pub fn manipulate_locator_markers(expr: &Expr) -> Vec<ManipulateLocatorMarker> {
   fn collect(spec: &Expr, out: &mut Vec<ManipulateLocatorMarker>) {
@@ -68701,7 +72018,9 @@ pub fn manipulate_locator_markers(expr: &Expr) -> Vec<ManipulateLocatorMarker> {
               _ => None,
             });
             match appearance {
-              Some(Expr::Identifier(s)) if s == "None" => {}
+              Some(Expr::Identifier(s)) if s == "None" => {
+                out.push(marker(Some(INVISIBLE_LOCATOR_APPEARANCE.into())));
+              }
               Some(Expr::Identifier(s)) if s == "Automatic" => {
                 out.push(marker(None));
               }
@@ -69475,7 +72794,7 @@ fn body_locator_pane_enabled(body: &Expr, var: &str) -> Option<String> {
       if name == "LocatorPane" && args.len() >= 2 && drives(&args[0], var) =>
     {
       extract_enabled_condition(&args[2..])
-        .map(crate::syntax::expr_to_source_form)
+        .map(|cond| crate::syntax::expr_to_source_form(&cond))
     }
     Expr::FunctionCall { args, .. } => args
       .iter()
@@ -70099,8 +73418,7 @@ fn collect_body_popup_menus(expr: &Expr) -> Vec<BodyPopupMenu> {
           let enabled_code =
             extract_enabled_condition(&args[2..]).map(|cond| {
               crate::syntax::expr_to_source_form(&rewrap_in_popup_scopes(
-                cond.clone(),
-                scopes,
+                cond, scopes,
               ))
             });
           found.push(BodyPopupMenu {
@@ -70655,6 +73973,21 @@ fn contains_stacked_traditional_string(expr: &Expr) -> bool {
   }
 }
 
+/// Whether the `Row[{items…}, …]` given by `args` sets a `Button` side by
+/// side with at least one other item that is not a control (a caption, a
+/// readout, a spacer).
+fn row_lays_out_button_among_items(args: &[Expr]) -> bool {
+  let Some(Expr::List(items)) = args.first() else {
+    return false;
+  };
+  let is_button = |e: &Expr| {
+    matches!(strip_style_wrappers(e),
+      Expr::FunctionCall { name, args } if name == "Button" && args.len() >= 2)
+  };
+  items.iter().any(is_button)
+    && items.iter().any(|item| !holds_control_item(item))
+}
+
 /// Whether `expr` has a `Button[label, action, …]` anywhere inside it.
 fn contains_body_button(expr: &Expr) -> bool {
   match expr {
@@ -70702,7 +74035,7 @@ fn extract_body_togglerbars_in(
               && matches!(dargs.first(), Some(Expr::Identifier(_)))
         ) =>
     {
-      displays.push(crate::syntax::expr_to_source_form(expr));
+      displays.push(display_source_form(expr));
       id_expr("Nothing")
     }
     // `Inset[Button[…], pos]` inside a graphic is drawn by the picture
@@ -70745,7 +74078,7 @@ fn extract_body_togglerbars_in(
               && matches!(dargs.first(), Some(Expr::Identifier(_)))
         ) =>
     {
-      displays.push(crate::syntax::expr_to_source_form(expr));
+      displays.push(display_source_form(expr));
       id_expr("Nothing")
     }
     // A bare `Button[label, action, opts…]` drawn directly by the body (a
@@ -70757,7 +74090,7 @@ fn extract_body_togglerbars_in(
     Expr::FunctionCall { name, args }
       if name == "Button" && args.len() >= 2 && !in_grid =>
     {
-      displays.push(crate::syntax::expr_to_source_form(expr));
+      displays.push(display_source_form(expr));
       id_expr("Nothing")
     }
     Expr::FunctionCall { name, args }
@@ -70812,7 +74145,12 @@ fn extract_body_togglerbars_in(
       expr.clone()
     }
     Expr::FunctionCall { name, args } => {
-      let in_grid = in_grid || matches!(name.as_str(), "Grid" | "GraphicsGrid");
+      // A `Row` lays its buttons out among its other items (a "start
+      // timer" button beside the clock it starts) like a grid does: lifting
+      // one out would tear it from its place beside them.
+      let in_grid = in_grid
+        || matches!(name.as_str(), "Grid" | "GraphicsGrid")
+        || (name == "Row" && row_lays_out_button_among_items(args));
       call(
         name.as_str(),
         args
@@ -71790,13 +75128,59 @@ fn split_implicit_product(e: &Expr) -> Vec<Expr> {
 }
 
 /// The `(label, action)` of a button sharing a panel line with the item
-/// before it in its `Row`: another button (`None`), or the `Control[…]` of
+/// before it in its `Row` or `Grid` row: another button (`None`), or the `Control[…]` of
 /// the named variable.
 type RowJoinedButton = (String, String, Option<String>);
 
+/// Whether the button `(label, action)` about to be added after `controls`
+/// shares a panel line with the item before it, because its `Row` places
+/// it right after that button or control (see `collect_row_joined_buttons`).
+fn button_joins_previous_item(
+  controls: &[ManipulateControl],
+  row_joined_buttons: &[RowJoinedButton],
+  label: &str,
+  action: &str,
+) -> bool {
+  controls.last().is_some_and(|prev| {
+    row_joined_buttons.iter().any(|(l, a, after)| {
+      l == label
+        && a == action
+        && match after {
+          None => matches!(prev, ManipulateControl::Button { .. }),
+          Some(var) => {
+            !matches!(prev, ManipulateControl::Button { .. })
+              && prev.name() == var
+          }
+        }
+    })
+  })
+}
+
+/// The `(label, action)` of the first button of a `ButtonBar[{label :>
+/// action, …}, …]` whose buttons are written out as rules.
+fn first_button_bar_entry(args: &[Expr]) -> Option<(String, String)> {
+  let Some(Expr::List(entries)) = args.first() else {
+    return None;
+  };
+  match entries.first()? {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => Some((
+      flatten_label_runs(&manipulate_label_runs(pattern, false)),
+      crate::syntax::expr_to_source_form(replacement),
+    )),
+    _ => None,
+  }
+}
+
 /// Record the `(label, action)` of each `Button[label, action, …]` that a
-/// `Row[{…}]` places directly after another button or after a
-/// `Control[…]` (a slider with its "new sample" button beside it), so the
+/// `Row[{…}]` or a row of a `Grid` places directly after another button or
+/// after a `Control[…]` (a slider with its "new sample" button beside it), so the
 /// two share one line of the control panel instead of each getting a row
 /// of its own. Layout containers (`Column[{Row[…], Row[…]}]`, …) are
 /// searched for such rows. `Spacer[…]` and string items in between keep
@@ -71804,44 +75188,19 @@ type RowJoinedButton = (String, String, Option<String>);
 fn collect_row_joined_buttons(spec: &Expr, out: &mut Vec<RowJoinedButton>) {
   match spec {
     Expr::FunctionCall { name, args } if name == "Row" => {
-      let Some(Expr::List(items)) = args.first() else {
+      if let Some(Expr::List(items)) = args.first() {
+        joined_line_buttons(items, out);
+      }
+    }
+    // Each row of a `Grid` lays its cells out side by side like a `Row`.
+    Expr::FunctionCall { name, args } if name == "Grid" => {
+      let Some(Expr::List(rows)) = args.first() else {
         return;
       };
-      // What the next button would sit beside: `Some(None)` for a button,
-      // `Some(Some(var))` for the control of `var`.
-      let mut after: Option<Option<String>> = None;
-      for item in items {
-        let item = match item {
-          Expr::FunctionCall { name, args: inner }
-            if name == "Item" && !inner.is_empty() =>
-          {
-            &inner[0]
-          }
-          _ => item,
-        };
-        match item {
-          Expr::FunctionCall { name, args: b }
-            if name == "Button" && b.len() >= 2 =>
-          {
-            if let Some(beside) = after.take() {
-              let label =
-                flatten_label_runs(&manipulate_label_runs(&b[0], false));
-              let action = crate::syntax::expr_to_source_form(&b[1]);
-              out.push((label, action, beside));
-            }
-            after = Some(None);
-          }
-          Expr::FunctionCall { name, args: c }
-            if name == "Control" && !c.is_empty() =>
-          {
-            after = control_spec_variable(&c[0]).map(Some);
-          }
-          Expr::FunctionCall { name, .. } if name == "Spacer" => {}
-          Expr::String(_) => {}
-          other => {
-            after = None;
-            collect_row_joined_buttons(other, out);
-          }
+      for row in rows {
+        match row {
+          Expr::List(cells) => joined_line_buttons(cells, out),
+          other => collect_row_joined_buttons(other, out),
         }
       }
     }
@@ -71856,6 +75215,62 @@ fn collect_row_joined_buttons(spec: &Expr, out: &mut Vec<RowJoinedButton>) {
       }
     }
     _ => {}
+  }
+}
+
+/// The `collect_row_joined_buttons` walk over the items of one layout line
+/// (a `Row`'s items or a `Grid` row's cells).
+fn joined_line_buttons(items: &[Expr], out: &mut Vec<RowJoinedButton>) {
+  // What the next button would sit beside: `Some(None)` for a button,
+  // `Some(Some(var))` for the control of `var`.
+  let mut after: Option<Option<String>> = None;
+  for item in items {
+    let item = match item {
+      Expr::FunctionCall { name, args: inner }
+        if name == "Item" && !inner.is_empty() =>
+      {
+        &inner[0]
+      }
+      _ => item,
+    };
+    match item {
+      Expr::FunctionCall { name, args: b }
+        if name == "Button" && b.len() >= 2 =>
+      {
+        if let Some(beside) = after.take() {
+          let label = flatten_label_runs(&manipulate_label_runs(&b[0], false));
+          let action = crate::syntax::expr_to_source_form(&b[1]);
+          out.push((label, action, beside));
+        }
+        after = Some(None);
+      }
+      // A `ButtonBar` is a run of buttons: its first one sits beside
+      // the item before it, and the next item beside its last one.
+      Expr::FunctionCall { name, args: b }
+        if name == "ButtonBar" && !b.is_empty() =>
+      {
+        if let Some(beside) = after.take()
+          && let Some((label, action)) = first_button_bar_entry(b)
+        {
+          out.push((label, action, beside));
+        }
+        after = Some(None);
+      }
+      Expr::FunctionCall { name, args: c }
+        if name == "Control" && !c.is_empty() =>
+      {
+        after = control_spec_variable(&c[0]).map(Some);
+      }
+      Expr::FunctionCall { name, .. } if name == "Spacer" => {}
+      Expr::String(_) => {}
+      // The cells a span covers, and empty ones, only pad a `Grid` row.
+      other if is_span_marker(other) => {}
+      Expr::Identifier(name) if name == "Null" => {}
+      other => {
+        after = None;
+        collect_row_joined_buttons(other, out);
+      }
+    }
   }
 }
 
@@ -72199,9 +75614,11 @@ fn joined_line_controls(
         after_control = true;
         caption.clear();
       }
-      // A button is a panel row of its own that the control after it joins.
+      // A button (or a `ButtonBar` of them) is a panel row of its own that
+      // the control after it joins.
       Expr::FunctionCall { name, args: b }
-        if name == "Button" && b.len() >= 2 =>
+        if (name == "Button" && b.len() >= 2)
+          || (name == "ButtonBar" && !b.is_empty()) =>
       {
         after_control = true;
         record_joined_caption(&caption, caption_joins, out);
@@ -72527,6 +75944,116 @@ fn resolve_layout_button_symbols(spec: &Expr) -> Expr {
     }
     _ => spec.clone(),
   }
+}
+
+/// The arguments of a `Manipulate` with every `Labeled[controls, label,
+/// position]` of its control layouts written as the `Column`/`Row` it draws:
+/// the label above, below or beside the controls. A lone control without a
+/// label of its own takes the label instead. The layout code below then
+/// only has to know `Row` and `Column`. `None` when no control is labeled
+/// this way.
+fn lay_out_labeled_controls(args: &[Expr]) -> Option<Vec<Expr>> {
+  fn holds_labeled_control(e: &Expr) -> bool {
+    if !contains_control_call(e) {
+      return false;
+    }
+    match e {
+      Expr::FunctionCall { name, .. } if name == "Control" => false,
+      Expr::FunctionCall { name, args } => {
+        (name == "Labeled"
+          && args.len() >= 2
+          && contains_control_call(&args[0]))
+          || args.iter().any(holds_labeled_control)
+      }
+      Expr::List(items) => items.iter().any(holds_labeled_control),
+      Expr::Rule { replacement, .. }
+      | Expr::RuleDelayed { replacement, .. } => {
+        holds_labeled_control(replacement)
+      }
+      _ => false,
+    }
+  }
+  fn lay_out(e: &Expr) -> Expr {
+    if !holds_labeled_control(e) {
+      return e.clone();
+    }
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Labeled"
+          && args.len() >= 2
+          && contains_control_call(&args[0]) =>
+      {
+        labeled_controls_layout(lay_out(&args[0]), args)
+      }
+      _ => crate::syntax::map_children(e, &lay_out),
+    }
+  }
+  if !args.iter().skip(1).any(holds_labeled_control) {
+    return None;
+  }
+  let mut out = args.to_vec();
+  for spec in &mut out[1..] {
+    *spec = lay_out(spec);
+  }
+  Some(out)
+}
+
+/// `Labeled[content, …]` (`args` are its arguments) around controls as a
+/// `Column`/`Row` of its labels and the already laid out `content`.
+fn labeled_controls_layout(content: Expr, args: &[Expr]) -> Expr {
+  let styled = labeled_label_style_pushed(args);
+  let args = match &styled {
+    Some(Expr::FunctionCall { args, .. }) => args.as_slice(),
+    _ => args,
+  };
+  let position = args.get(2).filter(|p| option_kv(p).is_none());
+  // Several labels come paired with as many positions.
+  let labels: Vec<(&Expr, usize)> = match (&args[1], position) {
+    (Expr::List(labels), Some(Expr::List(positions)))
+      if labels.len() == positions.len() =>
+    {
+      labels
+        .iter()
+        .zip(positions.iter())
+        .map(|(l, p)| (l, labeled_position(p).0))
+        .collect()
+    }
+    (label, Some(p)) => {
+      vec![(label, labeled_position(p).0)]
+    }
+    (label, None) => vec![(label, 3)],
+  };
+  let labels: Vec<(&Expr, usize)> = labels
+    .into_iter()
+    .filter(|(l, _)| {
+      !matches!(l, Expr::String(s) if s.trim().is_empty())
+        && !matches!(l, Expr::Identifier(s) if s == "None" || s == "Null")
+    })
+    .collect();
+  if let [(label, _)] = labels.as_slice()
+    && let Some(labeled) = relabel_unlabeled_controls(&content, label)
+  {
+    return labeled;
+  }
+  let on = |side: usize| {
+    labels
+      .iter()
+      .filter(move |(_, s)| *s == side)
+      .map(|(l, _)| (*l).clone())
+  };
+  let stack = |head: &str, before: usize, content: Expr, after: usize| {
+    let mut items: Vec<Expr> = on(before).collect();
+    items.push(content);
+    items.extend(on(after));
+    if items.len() == 1 {
+      items.remove(0)
+    } else {
+      call1(head, Expr::List(items.into()))
+    }
+  };
+  // `labeled_position`'s sides: top, left, right, bottom.
+  let line = stack("Row", 1, content, 2);
+  stack("Column", 0, line, 3)
 }
 
 /// The flattened control items of a `Row[…]`/`Column[…]`/`Grid[…]`
@@ -72986,8 +76513,183 @@ pub(crate) fn selected_pane_content(args: &[Expr]) -> Expr {
     _ => None,
   };
   matched
-    .or_else(|| args.get(2).cloned())
+    .or_else(|| args.get(2).filter(|a| option_kv(a).is_none()).cloned())
     .unwrap_or_else(|| Expr::String(String::new()))
+}
+
+/// The `PaneSelector[…]` call an item shows, looking through the `Style`
+/// wrappers around it, with their directives (the outer ones first).
+fn styled_pane_selector(item: &Expr) -> Option<(&[Expr], Vec<Expr>)> {
+  let mut directives: Vec<Expr> = Vec::new();
+  let mut inner = item;
+  while let Expr::FunctionCall { name, args } = inner
+    && is_style_wrapper(name)
+    && !args.is_empty()
+  {
+    directives.extend(args[1..].iter().cloned());
+    inner = &args[0];
+  }
+  match inner {
+    Expr::FunctionCall { name, args }
+      if name == "PaneSelector" && args.len() >= 2 =>
+    {
+      Some((args.as_slice(), directives))
+    }
+    _ => None,
+  }
+}
+
+/// `content` set in `directives`, or as it is without any.
+fn styled_with(content: Expr, directives: &[Expr]) -> Expr {
+  if directives.is_empty() {
+    return content;
+  }
+  call(
+    "Style",
+    std::iter::once(content)
+      .chain(directives.iter().cloned())
+      .collect(),
+  )
+}
+
+/// A pane of a `PaneSelector` drawn on its own, without the blank margin a
+/// `Column` keeps beside its lines of text: its picture, width and height.
+/// Lines of text are aligned by `align` (0 for left, 0.5 for centered and 1
+/// for right).
+fn drawn_pane(pane: &Expr, align: f64) -> (String, f64, f64) {
+  const TEXT_INSET: f64 = 6.0;
+  let resolved = resolve_display_item(pane);
+  if grid_cell_graphic(&resolved).is_none() {
+    let side = match align {
+      a if a <= 0.0 => "Left",
+      a if a >= 1.0 => "Right",
+      _ => "Center",
+    };
+    let column = [Expr::List(vec![resolved].into()), id_expr(side)];
+    if let Some(svg) = column_to_svg(&column) {
+      let (w, h) = parse_svg_wh(&svg);
+      let w = (w - 2.0 * TEXT_INSET).max(0.0);
+      let inner = format!(
+        "<g transform=\"translate(-{TEXT_INSET} 0)\">\n{}</g>\n",
+        strip_svg_wrapper(&svg)
+      );
+      return (inner, w, h);
+    }
+  }
+  let svg = crate::evaluator::expr_to_svg(pane);
+  let (w, h) = parse_svg_wh(&svg);
+  let view_box = parse_svg_dimensions(&svg)
+    .map_or_else(|| format!("0 0 {w} {h}"), |p| p.view_box);
+  let inner = format!(
+    "<svg width=\"{w}\" height=\"{h}\" viewBox=\"{view_box}\" overflow=\"visible\">\n{}</svg>\n",
+    strip_svg_wrapper(&svg)
+  );
+  (inner, w, h)
+}
+
+/// What a `PaneSelector[{v1 -> e1, …}, sel]` item of a layout (possibly
+/// under `Style` wrappers) is drawn as: the selected pane, in a box as
+/// large as the largest of all the panes. That is the default `ImageSize ->
+/// All`, which keeps the items around a selector in place while it switches;
+/// `ImageSize -> Automatic` takes the size of the shown pane alone, and
+/// `ImageSize -> {w, h}` sets the box. `dress` sets a pane the way the
+/// layout sets its items, so it is measured at the size it is drawn at.
+/// `None` for any other item.
+fn pane_selector_item(
+  item: &Expr,
+  dress: impl Fn(&Expr) -> Expr,
+) -> Option<Expr> {
+  use crate::evaluator::dispatch::io_functions::{
+    pane_alignment, pane_size_component,
+  };
+  let (args, directives) = styled_pane_selector(item)?;
+  let shown = styled_with(selected_pane_content(args), &directives);
+  let Expr::List(panes) = &args[0] else {
+    return Some(shown);
+  };
+  let image_size = args[2..]
+    .iter()
+    .filter_map(option_kv)
+    .find(|(k, _)| *k == "ImageSize")
+    .map(|(_, v)| v);
+  let fixed = match image_size {
+    None => None,
+    Some(Expr::Identifier(s)) if s == "All" => None,
+    Some(Expr::List(size)) if size.len() == 2 => {
+      match (pane_size_component(&size[0]), pane_size_component(&size[1])) {
+        (Some(w), Some(h)) => Some((w, h)),
+        _ => return Some(shown),
+      }
+    }
+    Some(_) => return Some(shown),
+  };
+  // Controls and live pictures stay items of the layout itself: drawn as
+  // part of a sized box they would no longer react to the pointer.
+  let live = expr_contains_call(
+    &args[0],
+    &[
+      "Dynamic",
+      "Control",
+      "Button",
+      "EventHandler",
+      "ClickPane",
+      "LocatorPane",
+      "Locator",
+    ],
+  );
+  if live || (panes.len() < 2 && fixed.is_none()) {
+    return Some(shown);
+  }
+  let (h_align, v_align) = pane_alignment(&args[2..]).unwrap_or((0.0, 0.0));
+  let (inner, shown_w, shown_h) = drawn_pane(&dress(&shown), h_align);
+  let (width, height) = fixed.unwrap_or_else(|| {
+    panes
+      .iter()
+      .filter_map(|pane| match pane {
+        Expr::Rule { replacement, .. }
+        | Expr::RuleDelayed { replacement, .. } => {
+          let styled = styled_with(replacement.as_ref().clone(), &directives);
+          let (_, w, h) = drawn_pane(&dress(&styled), h_align);
+          Some((w, h))
+        }
+        _ => None,
+      })
+      .fold((shown_w, shown_h), |(w, h), (pw, ph)| {
+        (w.max(pw), h.max(ph))
+      })
+  });
+  let (width, height) = (width.ceil(), height.ceil());
+  Some(Expr::Graphics {
+    svg: format!(
+      "<svg width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\" xmlns=\"http://www.w3.org/2000/svg\">\n\
+       <g transform=\"translate({:.1} {:.1})\">\n{inner}</g>\n</svg>",
+      (width - shown_w) * h_align,
+      (height - shown_h) * v_align,
+    ),
+    is_3d: false,
+    source: None,
+    head: None,
+    structure: None,
+  })
+}
+
+/// The arguments of a `Row`/`Column` with its `PaneSelector` items replaced
+/// by the panes they show (see [`pane_selector_item`]). `None` when it has
+/// no such item.
+pub(crate) fn pane_selector_items_args(args: &[Expr]) -> Option<Vec<Expr>> {
+  let Some(Expr::List(items)) = args.first() else {
+    return None;
+  };
+  if !items.iter().any(|i| styled_pane_selector(i).is_some()) {
+    return None;
+  }
+  let shown: Vec<Expr> = items
+    .iter()
+    .map(|i| pane_selector_item(i, Expr::clone).unwrap_or_else(|| i.clone()))
+    .collect();
+  let mut new_args = args.to_vec();
+  new_args[0] = Expr::List(shown.into());
+  Some(new_args)
 }
 
 /// The characters an SVG text markup fragment draws: `markup` with its
@@ -74889,6 +78591,22 @@ fn resolve_choice_label(label: &Expr) -> Option<Expr> {
   .then_some(evaluated)
 }
 
+/// `expr` as a user's `Format[…]` definitions for StandardForm show it,
+/// `None` when none of them changes it.
+fn user_formatted(expr: &Expr) -> Option<Expr> {
+  if crate::evaluator::assignment::FORMAT_VALUES.with(|m| m.borrow().is_empty())
+  {
+    return None;
+  }
+  let formatted =
+    crate::evaluator::dispatch::complex_and_special::apply_format_top_down(
+      expr,
+      "StandardForm",
+    );
+  (!crate::evaluator::pattern_matching::expr_equal(&formatted, expr))
+    .then_some(formatted)
+}
+
 fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
   let mut values = Vec::with_capacity(items.len());
   let mut labels = Vec::with_capacity(items.len());
@@ -74920,13 +78638,24 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
       let label = released_label.as_ref().unwrap_or(label);
       let resolved_label = resolve_choice_label(label);
       let label = resolved_label.as_ref().unwrap_or(label);
+      // A label with a user `Format[…]` definition shows as what the
+      // definition makes of it, as the FrontEnd typesets the menu.
+      let formatted_label = user_formatted(label);
+      let label = formatted_label.as_ref().unwrap_or(label);
       values.push(crate::syntax::expr_to_source_form(value));
       // A rule label that is itself a graphic (the crosshair icons of
       // the Demonstrations site) renders as an SVG icon; its text column
       // falls back to the bound value so a non-graphical frontend still
       // shows something short and meaningful. A typeset quotient of styled
       // text keeps its own flat spelling (`(a1)/(b2)`) there instead.
-      let svg = discrete_choice_label_svg(label);
+      let svg = discrete_choice_label_svg(label).or_else(|| {
+        // What a `Format` definition makes of a label (a framed card) is
+        // drawn the way the layout is drawn anywhere else.
+        formatted_label
+          .as_ref()
+          .and_then(nested_layout_svg)
+          .filter(|svg| svg.starts_with("<svg"))
+      });
       // A label typeset as a picture only for its lowered subscript is
       // still text, so its text column keeps the label's own runs.
       // So is a phrase with a matrix in it, read on one line by a consumer
@@ -74957,6 +78686,22 @@ fn discrete_choice_columns(items: &[Expr]) -> DiscreteChoiceColumns {
       labels.push(flatten_label_runs(&runs));
       label_runs.push(runs);
       svgs.push(Some(color_swatch_svg(&color)));
+      tooltips.push(None);
+    } else if let Some(formatted) = user_formatted(item) {
+      // A bare choice with a user `Format[…]` definition is listed as what
+      // the definition makes of it, its value staying the choice itself.
+      let svg = discrete_choice_label_svg(&formatted)
+        .or_else(|| nested_layout_svg(&formatted))
+        .filter(|svg| svg.starts_with("<svg"));
+      let runs = discrete_choice_label_runs(if svg.is_some() {
+        item
+      } else {
+        &formatted
+      });
+      values.push(crate::syntax::expr_to_source_form(item));
+      labels.push(flatten_label_runs(&runs));
+      label_runs.push(runs);
+      svgs.push(svg);
       tooltips.push(None);
     } else {
       // An entity is listed under its display name, as its icon shows it.
@@ -77023,7 +80768,7 @@ pub(crate) fn italicize_label_greek(runs: &mut Vec<LabelRun>) {
   }
   let mut out: Vec<LabelRun> = Vec::with_capacity(runs.len());
   for run in runs.drain(..) {
-    if run.italic || run.subscript {
+    if run.italic || run.subscript || run.superscript {
       out.push(run);
       continue;
     }
@@ -77758,7 +81503,7 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
         }]
       }
       "Plus" if contains_presentation_head(expr) => {
-        joined_label_runs(args, " + ", false, italic)
+        sum_label_runs(args, italic)
       }
       // Evaluated arithmetic (`Times[15, Degree]`, a choice list
       // `Manipulate` evaluated) typesets like its held form below.
@@ -77769,7 +81514,9 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       "Cross" if args.len() >= 2 => {
         joined_label_runs(args, "\u{00D7}", true, italic)
       }
-      _ => output_run(italic),
+      _ => {
+        raised_power_runs(expr, italic).unwrap_or_else(|| output_run(italic))
+      }
     },
     Expr::BinaryOp {
       op: BinaryOperator::Power,
@@ -77937,6 +81684,29 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
   }
 }
 
+/// The StandardForm typesetting on one line of an expression with a power
+/// somewhere inside (`f[n^2]`, `x^2 + 1`), whose OutputForm would spell the
+/// exponent with a caret: it reads `f[n²]`, as the notebook shows it. `None`
+/// for an expression without a power, and for one a line of text cannot
+/// show, such as an exponent Unicode has no superscript characters for.
+fn raised_power_runs(expr: &Expr, italic: bool) -> Option<Vec<LabelRun>> {
+  let source = crate::syntax::expr_to_source_form(expr);
+  if !source.contains('^') || source.contains('"') {
+    return None;
+  }
+  let mut runs = traditional_box_runs(
+    &crate::evaluator::dispatch::complex_and_special::expr_to_box_form(expr),
+  )?;
+  let on_one_line = !runs
+    .iter()
+    .any(|run| run.text.contains(['^', SUPERSCRIPT_START, SUBSCRIPT_START]));
+  for run in &mut runs {
+    // StandardForm sets its symbols upright.
+    run.italic = italic;
+  }
+  on_one_line.then_some(runs)
+}
+
 /// A label typeset in StandardForm, which draws the named constants of a
 /// number as their glyphs: an angle choice `15 Degree` reads `15 °` and
 /// `Pi/2` reads `π/2`, not their OutputForm names. Only a label free of
@@ -77949,6 +81719,9 @@ fn standard_form_text_runs(
 ) -> Vec<LabelRun> {
   if crate::syntax::expr_to_source_form(expr).contains('"') {
     return output_run(italic);
+  }
+  if let Some(runs) = raised_power_runs(expr, italic) {
+    return runs;
   }
   // `ToString` spaces a product the way the notebook does (`15 Degree`);
   // a quotient it stacks over several lines keeps the one-line OutputForm
@@ -78192,6 +81965,32 @@ fn joined_label_runs(
     } else {
       runs.extend(manipulate_label_runs(part, italic));
     }
+  }
+  runs
+}
+
+/// Runs for the terms of a sum: a negative term after the first is
+/// subtracted (`t - t₀`) rather than added with its sign (`t + -t₀`).
+fn sum_label_runs(terms: &[Expr], italic: bool) -> Vec<LabelRun> {
+  let mut runs: Vec<LabelRun> = Vec::new();
+  for (i, term) in terms.iter().enumerate() {
+    let mut term_runs = manipulate_label_runs(term, italic);
+    if i > 0 {
+      let unsigned = term_runs
+        .first()
+        .and_then(|r| r.text.strip_prefix('-'))
+        .map(str::to_string);
+      let separator = if unsigned.is_some() { " - " } else { " + " };
+      if let Some(text) = unsigned {
+        term_runs[0].text = text;
+      }
+      runs.push(LabelRun {
+        text: separator.to_string(),
+        italic: false,
+        ..Default::default()
+      });
+    }
+    runs.extend(term_runs.into_iter().filter(|r| !r.text.is_empty()));
   }
   runs
 }
@@ -78791,6 +82590,17 @@ fn inline_box_label_runs(s: &str, italic: bool) -> Option<Vec<LabelRun>> {
         manipulate_label_runs(&source_products(&expr), italic)
       });
     match rendered {
+      // A script box on a typeset bracket (`SuperscriptBox[")", k]`, the
+      // `)ᵏ` closing `f(x)ᵏ`) has no expression form, since `)^k` is no
+      // source; its box tree still raises or lowers the script.
+      None
+        if let Ok(boxes) = crate::parse_to_expr(&seg.text)
+          && matches!(&boxes, Expr::FunctionCall { name, args }
+            if matches!(name.as_str(), "SuperscriptBox" | "SubscriptBox")
+              && args.len() == 2) =>
+      {
+        runs.extend(manipulate_label_runs(&boxes, italic));
+      }
       // A box with no expression form (a `TagBox`/`GridBox` layout of
       // formulas) is drawn as the display text it typesets to.
       None => runs.push(LabelRun {
@@ -78892,6 +82702,16 @@ fn label_line_width_units(line: &str) -> f64 {
 /// [`char_width_em`]: crate::functions::plot_padding::char_width_em
 fn label_line_width_em(line: &str) -> f64 {
   label_line_width(line, crate::functions::plot_padding::char_width_em)
+}
+
+/// The width in ems a one-line picture label takes when drawn: the wider of
+/// [`label_line_width_em`] and its width in the embedded face, whose glyphs
+/// (the digits above all) run a little wider than the layout's metrics.
+fn label_line_drawn_width_em(line: &str) -> f64 {
+  label_line_width_em(line).max(label_line_width(
+    line,
+    crate::functions::plot_padding::atkinson_width_em,
+  ))
 }
 
 /// Sum `char_width` over the drawn characters of a one-line label: the
@@ -79036,6 +82856,7 @@ fn script_runs(
       manipulate_label_runs(a, italic)
     }
   });
+  let base_sized = runs.iter().any(|r| r.size.is_some());
   // Each script keeps its own styled runs, so a `Style["B", Italic]`
   // subscript stays slanted; how the script is set (Unicode script glyphs,
   // a lowered marker, or a caret) is decided from its whole text.
@@ -79071,7 +82892,9 @@ fn script_runs(
     };
     // A script given its own size is drawn at that size as a real script:
     // the already shrunken Unicode script glyphs would undercut it.
-    let sized = script_runs.iter().any(|r| r.size.is_some());
+    // So would they beside a base given its own size (`Subscript[Style[
+    // "w", 20], 1]`): the script is set in the size around the base.
+    let sized = base_sized || script_runs.iter().any(|r| r.size.is_some());
     if mark && (sized || picture_subscript_needs_lowering(&text)) {
       restyle(&mut runs, &|t| {
         format!("{SUBSCRIPT_START}{t}{SUBSCRIPT_END}")
@@ -79086,11 +82909,7 @@ fn script_runs(
       restyle(&mut runs, &|t| {
         format!("{SUPERSCRIPT_START}{t}{SUPERSCRIPT_END}")
       });
-    } else if !superscript
-      && text
-        .chars()
-        .any(|c| unicode_script_char(c, false).is_none())
-    {
+    } else if !superscript && subscript_needs_lowering(&text) {
       // No subscript glyphs for some letter (`Subscript["V", "y"]`): keep
       // the whole script as plain text flagged as a subscript, so the UI
       // sets it lowered and smaller instead of drawing it full size next
@@ -79098,6 +82917,20 @@ fn script_runs(
       runs.extend(script_runs.iter().filter(|r| !r.text.is_empty()).map(|r| {
         LabelRun {
           subscript: true,
+          ..r.clone()
+        }
+      }));
+    } else if superscript
+      && text
+        .chars()
+        .any(|c| c.is_alphanumeric() && unicode_script_char(c, true).is_none())
+    {
+      // Likewise for an exponent (`Superscript["y", "q"]`), which would
+      // otherwise read as a factor: `yq`. A mark such as `*` already sits
+      // raised on the line and stays as it is.
+      runs.extend(script_runs.iter().filter(|r| !r.text.is_empty()).map(|r| {
+        LabelRun {
+          superscript: true,
           ..r.clone()
         }
       }));
@@ -79195,6 +83028,16 @@ fn flatten_label_runs(runs: &[LabelRun]) -> String {
   runs.iter().map(|r| r.text.as_str()).collect()
 }
 
+/// Whether a superscript box holds only prime marks (`′`, `″`, `‴`), the
+/// script `Derivative[n][f]` typesets as. In the text of a label those marks
+/// follow the base inline at full size, the way [`derivative_prime_marks`]
+/// spells them: the prime glyph already sits at the top of the line, so a
+/// raised, shrunken prime would float above the letter.
+pub(crate) fn is_prime_mark_box(script: &Expr) -> bool {
+  matches!(script, Expr::String(s) if !s.is_empty()
+    && s.chars().all(|c| matches!(c, '\u{2032}' | '\u{2033}' | '\u{2034}')))
+}
+
 /// The mark the Wolfram Language typesets `Derivative[n][f]` with: a prime
 /// per order up to three (`y′`, `y″`, `y‴`) and a parenthesized superscript
 /// order beyond that (`y⁽⁴⁾`).
@@ -79285,6 +83128,31 @@ pub(crate) fn to_unicode_script_digits(s: &str, superscript: bool) -> String {
       }
     })
     .collect()
+}
+
+/// Whether a subscript's text has to be set as a real lowered script
+/// rather than folded into Unicode subscript glyphs: some character has no
+/// subscript form (`y`, `q`, a capital), or the script spells a word of two
+/// or more letters. Unicode's subscript letters are a sparse phonetic set
+/// of uneven size, so a word like "hot" would come out unlike its sibling
+/// "cold" (which has no glyph for `c` and `d`) in the same set of labels.
+fn subscript_needs_lowering(text: &str) -> bool {
+  let mut prev_letter = false;
+  for c in text.chars() {
+    if c.is_whitespace() {
+      prev_letter = false;
+      continue;
+    }
+    if unicode_script_char(c, false).is_none() {
+      return true;
+    }
+    let letter = c.is_alphabetic();
+    if letter && prev_letter {
+      return true;
+    }
+    prev_letter = letter;
+  }
+  false
 }
 
 /// Unicode sub-/superscript for a single character, if one exists.
@@ -79506,14 +83374,13 @@ fn parse_manipulate_control(
   }
 
   // Head can be either a plain symbol `u` or `{u, uinit}` / `{u, uinit, ulbl}`.
-  // A control without a caption is labeled with its variable, typeset the
-  // way the FrontEnd sets a symbol in a Manipulate panel: a one-letter
-  // name (`t`, `θ`, `μ`) in italics, a longer one (`m1`, `speed`) upright.
+  // A control without a caption is labeled with its variable, upright like
+  // any plain caption (`k`, `m1`, `speed`). The FrontEnd slants only a lone
+  // lowercase Greek letter (`θ`, `μ`), which `italicize_label_greek` does
+  // for every control label.
   let default_run = |n: &str| {
-    let s = default_control_label(n);
     vec![LabelRun {
-      italic: is_single_letter_symbol(&s),
-      text: s,
+      text: default_control_label(n),
       ..Default::default()
     }]
   };
@@ -79559,7 +83426,7 @@ fn parse_manipulate_control(
   };
   let enabled: Option<String> = extract_enabled_condition(items)
     .or_else(|| extract_enabled_condition(head_options))
-    .map(crate::syntax::expr_to_source_form);
+    .map(|cond| crate::syntax::expr_to_source_form(&cond));
 
   // `TrackingFunction -> f` / `:> f` runs `f[newValue]` whenever this
   // control's value changes, so a Demonstration can reset a companion
@@ -80085,24 +83952,53 @@ fn parse_manipulate_control(
     // `DefaultDuration` (5 seconds by default), so a stepless Trigger
     // moves smoothly rather than a whole unit per tick. An explicit step
     // keeps stepping once per tick unless a duration is given too.
-    let default_duration = items.iter().find_map(|it| match it {
-      Expr::Rule {
-        pattern,
-        replacement,
-      }
-      | Expr::RuleDelayed {
-        pattern,
-        replacement,
-      } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "DefaultDuration") => {
-        crate::functions::math_ast::try_eval_to_f64(replacement)
-          .filter(|d| d.is_finite() && *d > 0.0)
-      }
-      _ => None,
-    });
+    // The duration may name another control's variable, like the bounds.
+    let duration_option = items
+      .iter()
+      .find(|it| rule_option_name(it) == Some("DefaultDuration"))
+      .and_then(|it| match it {
+        Expr::Rule { replacement, .. }
+        | Expr::RuleDelayed { replacement, .. } => Some(replacement.as_ref()),
+        _ => None,
+      })
+      .filter(|d| !matches!(d, Expr::Identifier(s) if s == "Automatic"));
+    let fallback_duration = step.is_none().then_some(5.0);
+    let explicit_duration = duration_option
+      .and_then(eval_manipulate_bound)
+      .filter(|(d, _)| d.is_finite() && *d > 0.0);
+    let duration_dynamic = explicit_duration.is_some_and(|(_, live)| live);
+    let default_duration =
+      explicit_duration.map(|(d, _)| d).or(fallback_duration);
+    // A stepless sweep toward an infinite end has no duration to spread
+    // over: Wolfram runs it in real time, one unit per second (a clock).
+    let real_time = (step.is_none()
+      && explicit_duration.is_none()
+      && min.is_finite()
+      && max.is_infinite())
+    .then_some(1.0);
+    let finite_sweep = min.is_finite() && max.is_finite();
     let default_rate = default_duration
-      .or(step.is_none().then_some(5.0))
-      .filter(|_| min.is_finite() && max.is_finite() && min != max)
-      .map(|duration| (max - min).abs() / duration);
+      .filter(|_| finite_sweep && min != max)
+      .map(|duration| (max - min).abs() / duration)
+      .or(real_time);
+    let default_rate_code = default_duration
+      .filter(|_| {
+        finite_sweep && (duration_dynamic || min_dynamic || max_dynamic)
+      })
+      .map(|duration| {
+        let duration =
+          duration_option.filter(|_| duration_dynamic).map_or_else(
+            || duration.to_string(),
+            |d| {
+              crate::syntax::expr_to_source_form(
+                &manipulate_bound_expr_deep(d).0,
+              )
+            },
+          );
+        let start = min_code.clone().unwrap_or_else(|| min.to_string());
+        let end = max_code.clone().unwrap_or_else(|| max.to_string());
+        format!("Abs[({end}) - ({start})]/({duration})")
+      });
     let step = step.unwrap_or(1.0);
     let initial = explicit_initial
       .as_ref()
@@ -80163,6 +84059,7 @@ fn parse_manipulate_control(
         repetitions,
         elements: trigger_appearance_elements(items),
         default_rate,
+        default_rate_code,
         label,
         label_runs,
       },
@@ -81543,10 +85440,11 @@ fn contains_stacked_box(boxes: &Expr) -> bool {
   }
 }
 
-/// Whether `expr` holds a `TraditionalForm[…]` whose typesetting stacks
-/// (a fraction, a radical, an over/under script), so a text rendering of
-/// the label would flatten it.
-fn holds_stacked_traditional_form(expr: &Expr) -> bool {
+/// Whether `expr` holds a `TraditionalForm[…]` that one line of text cannot
+/// write: its typesetting stacks (a fraction, a radical, an over/under
+/// script), or it raises an exponent inside an operator the text writes as
+/// source (`r^a \[CenterDot] r^b`), which spells the power with a caret.
+fn holds_two_dimensional_traditional_form(expr: &Expr) -> bool {
   match expr {
     Expr::FunctionCall { name, args }
       if name == "TraditionalForm" && args.len() == 1 =>
@@ -81555,7 +85453,8 @@ fn holds_stacked_traditional_form(expr: &Expr) -> bool {
         &crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
           &args[0],
         ),
-      )
+      ) || flatten_label_runs(&manipulate_label_runs(expr, false))
+        .contains('^')
     }
     // Held code and dynamic content are not typeset formulas.
     Expr::FunctionCall { name, .. }
@@ -81564,9 +85463,9 @@ fn holds_stacked_traditional_form(expr: &Expr) -> bool {
       false
     }
     Expr::FunctionCall { args, .. } => {
-      args.iter().any(holds_stacked_traditional_form)
+      args.iter().any(holds_two_dimensional_traditional_form)
     }
-    Expr::List(items) => items.iter().any(holds_stacked_traditional_form),
+    Expr::List(items) => items.iter().any(holds_two_dimensional_traditional_form),
     _ => false,
   }
 }
@@ -81641,6 +85540,52 @@ fn is_styled_arithmetic_label(label: &Expr) -> bool {
     _ => false,
   };
   arithmetic && styled(label)
+}
+
+/// Whether a choice label is a sum, product, quotient or power with a
+/// `TraditionalForm[…]` operand, possibly styled (`TraditionalForm[Sin[x]]^2`,
+/// `2 TraditionalForm[f[x]]`). The FrontEnd typesets the formula within the
+/// arithmetic, italic letters included, which text would set upright.
+fn is_traditional_form_arithmetic_label(label: &Expr) -> bool {
+  use crate::syntax::{BinaryOperator, UnaryOperator};
+  fn operand(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "TraditionalForm" && args.len() == 1 =>
+      {
+        true
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Style" && !args.is_empty() =>
+      {
+        operand(&args[0])
+      }
+      _ => is_traditional_form_arithmetic_label(e),
+    }
+  }
+  match label {
+    Expr::BinaryOp {
+      op:
+        BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide
+        | BinaryOperator::Power,
+      left,
+      right,
+    } => operand(left) || operand(right),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand: e,
+    } => operand(e),
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Times" | "Plus" | "Power" | "Sqrt" | "Divide" | "Subtract" | "Minus"
+      ) && args.iter().any(operand)
+    }
+    _ => false,
+  }
 }
 
 /// Whether a choice label is written as arithmetic (`-Pi/4`, `x + 1`,
@@ -81733,9 +85678,7 @@ fn has_unmapped_subscript(expr: &Expr) -> bool {
     Expr::FunctionCall { name, args } if name == "Subscript" => {
       args.iter().skip(1).any(|script| {
         let runs = manipulate_label_runs(&unquote_box_string(script), false);
-        flatten_label_runs(&runs).chars().any(|c| {
-          !c.is_whitespace() && unicode_script_char(c, false).is_none()
-        })
+        subscript_needs_lowering(&flatten_label_runs(&runs))
       }) || args.first().is_some_and(has_unmapped_subscript)
     }
     // Held code and dynamic content are not typeset text.
@@ -81910,9 +85853,16 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     // be written on one line of text without losing that structure, so it
     // is typeset as a picture, the way the FrontEnd draws it.
     Expr::FunctionCall { name, args }
-      if name == "HoldForm" && args.len() == 1 =>
+      if matches!(name.as_str(), "HoldForm" | "Defer") && args.len() == 1 =>
     {
       stacked_standard_form_svg(label)
+    }
+    // Arithmetic around a formula in `TraditionalForm`
+    // (`TraditionalForm[Log[x]]^2`) is typeset like the bare formula, so
+    // its letters stay italic next to `TraditionalForm[…]` choices.
+    _ if is_traditional_form_arithmetic_label(label) => {
+      let evaluated = crate::evaluator::evaluate_expr_to_expr(label).ok()?;
+      standard_form_box_svg(&evaluated)
     }
     // A product, quotient or power of styled text (`Style["k", Italic]^-1`,
     // `1/Row[{Style["k", Italic], "!"}]`) is typeset in StandardForm as
@@ -81965,12 +85915,13 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     // Nor one setting a `TraditionalForm` formula that stacks (`Row[{
     // TraditionalForm[1/n], "  "}]`): the FrontEnd shows the stacked
     // fraction or radical, as it does for a bare `TraditionalForm` choice,
-    // where text would flatten it to `n⁻¹`.
+    // where text would flatten it to `n⁻¹`. The same goes for one raising an
+    // exponent that text can only spell with a caret (`e^(a + b)`).
     Expr::FunctionCall { name, .. } if is_text_layout_head(name) => {
       if label_typesets_matrix(label) {
         Some(crate::evaluator::expr_to_svg(label))
           .filter(|svg| svg.starts_with("<svg"))
-      } else if holds_stacked_traditional_form(label) {
+      } else if holds_two_dimensional_traditional_form(label) {
         form_box_svg(label)
       } else if flatten_label_runs(&manipulate_label_runs(label, false))
         .trim()
@@ -82582,6 +86533,14 @@ pub fn apply_manipulate_mutations(
   // change a state variable.
   let statements: Vec<String> =
     mutations.iter().flat_map(|m| split_statements(m)).collect();
+  // A `Dynamic[lval, f]` write-back calls `f`, which may assign any of the
+  // variables: it runs like a button action, reporting what it changed.
+  if statements.iter().any(|m| m.starts_with('(')) {
+    return changed_values(
+      bindings,
+      &apply_manipulate_button_action(bindings, &statements.join("; ")),
+    );
+  }
   let mut vars: Vec<String> = Vec::new();
   for m in &statements {
     for v in mutation_target_symbols_of(m) {
@@ -82752,8 +86711,11 @@ pub fn read_manipulate_state(names: &[String]) -> Vec<(String, String)> {
       if matches!(&value, Expr::Identifier(s) if s == name) {
         return None;
       }
-      let source = crate::freeze_graphic(name, &value)
-        .unwrap_or_else(|| crate::syntax::expr_to_source_form(&value));
+      let source = crate::freeze_graphic(name, &value).unwrap_or_else(|| {
+        let source = crate::syntax::expr_to_source_form(&value);
+        crate::remember_binding_value(&source, &value);
+        source
+      });
       Some((name.clone(), source))
     })
     .collect()
@@ -83209,6 +87171,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
         repetitions,
         elements: _,
         default_rate: _,
+        default_rate_code: _,
         is_real: _,
         exact_initial: _,
         label,
@@ -83438,8 +87401,8 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
   )
 }
 
-/// The layout a display `Grid`'s options set: `ItemSize` column widths and
-/// the `Dividers` lines. All empty when the grid gives no such options, in
+/// The layout a display `Grid`'s options set: `ItemSize` column widths,
+/// the `Dividers` lines and the columns' `Alignment`. All empty when the grid gives no such options, in
 /// which case each column is as wide as its widest cell.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DisplayGridLayout {
@@ -83451,10 +87414,85 @@ pub struct DisplayGridLayout {
   /// For each of the `rows + 1` horizontal line positions (the top edge
   /// first), whether a divider is drawn there.
   pub row_dividers: Vec<bool>,
+  /// Each column's horizontal `Alignment` (empty when the grid gives none,
+  /// in which case every column is centered).
+  pub column_alignments: Vec<GridColumnAlign>,
+}
+
+/// How a display grid lines up the cells of one column (the horizontal
+/// part of a `Grid`'s `Alignment`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum GridColumnAlign {
+  Left,
+  #[default]
+  Center,
+  Right,
+  /// On a character of the cells' text (`"."` or `Decimal` lines numbers
+  /// up on their decimal points); a cell without it aligns with the
+  /// character at its right edge.
+  Char(char),
+}
+
+impl GridColumnAlign {
+  /// The column alignment one horizontal `Alignment` value names, or
+  /// `None` for a value that is not a horizontal alignment.
+  fn from_expr(expr: &Expr) -> Option<Self> {
+    if let Some(c) = alignment_char(expr) {
+      return Some(GridColumnAlign::Char(c));
+    }
+    match expr {
+      Expr::Identifier(s) => match s.as_str() {
+        "Left" => Some(GridColumnAlign::Left),
+        "Right" => Some(GridColumnAlign::Right),
+        "Center" => Some(GridColumnAlign::Center),
+        _ => None,
+      },
+      _ => None,
+    }
+  }
+
+  /// The per-column alignments the horizontal part of an `Alignment`
+  /// spec gives `n_cols` columns: one value for every column, or a list by
+  /// position (a nested list cycling over the columns). Columns the spec
+  /// leaves out are centered. `None` when the spec sets no horizontal
+  /// alignment (a lone vertical value like `Top`).
+  fn columns(spec: &Expr, n_cols: usize) -> Option<Vec<Self>> {
+    let horizontal = match spec {
+      Expr::List(items) => items.first()?,
+      other => other,
+    };
+    match horizontal {
+      Expr::List(items) => Some(
+        (0..n_cols)
+          .map(|j| {
+            grid_spec_entry_at(items, j + 1, n_cols)
+              .and_then(Self::from_expr)
+              .unwrap_or_default()
+          })
+          .collect(),
+      ),
+      single => Self::from_expr(single).map(|a| vec![a; n_cols]),
+    }
+  }
 }
 
 impl DisplayGridLayout {
-  /// Read `ItemSize` and `Dividers` from a `Grid`'s options for a grid of
+  /// Whether any divider line is drawn.
+  pub fn has_dividers(&self) -> bool {
+    self
+      .column_dividers
+      .iter()
+      .chain(&self.row_dividers)
+      .any(|&on| on)
+  }
+
+  /// The horizontal alignment of (0-based) column `j`.
+  pub fn column_alignment(&self, j: usize) -> GridColumnAlign {
+    self.column_alignments.get(j).copied().unwrap_or_default()
+  }
+
+  /// Read `ItemSize`, `Dividers` and `Alignment` from a `Grid`'s options
+  /// for a grid of
   /// `n_rows` × `n_cols` cells.
   pub fn from_options(options: &[Expr], n_rows: usize, n_cols: usize) -> Self {
     let mut layout = DisplayGridLayout::default();
@@ -83489,6 +87527,12 @@ impl DisplayGridLayout {
           };
           layout.column_dividers = divider_positions(cols, n_cols + 1);
           layout.row_dividers = divider_positions(rows, n_rows + 1);
+        }
+        // `Alignment -> h` or `{h, v}`, of which the columns use `h`.
+        "Alignment" => {
+          if let Some(aligns) = GridColumnAlign::columns(replacement, n_cols) {
+            layout.column_alignments = aligns;
+          }
         }
         _ => {}
       }
@@ -83774,6 +87818,13 @@ pub fn build_manipulate_display(
       text: String::new(),
     };
   };
+  let expr = if code.contains(STORED_PICTURE) {
+    restore_drawn_pictures(&expr, &|key| {
+      DISPLAY_PICTURES.with(|m| m.borrow().get(key).cloned())
+    })
+  } else {
+    expr
+  };
   OPENER_SCOPE.with(|scope| {
     scope.set((stable_text_hash(display_code), 0));
   });
@@ -83810,7 +87861,105 @@ fn eval_display_in_scope(
   expr: &Expr,
   bindings: &[(String, String)],
 ) -> Option<Expr> {
-  eval_display_in_scope_str(&crate::syntax::expr_to_source_form(expr), bindings)
+  if !holds_drawn_picture(expr) {
+    return eval_display_in_scope_str(
+      &crate::syntax::expr_to_source_form(expr),
+      bindings,
+    );
+  }
+  let pictures = std::cell::RefCell::new(Vec::<Expr>::new());
+  let marked = replace_drawn_pictures(expr, &|picture| {
+    let mut pictures = pictures.borrow_mut();
+    pictures.push(picture.clone());
+    format!("#{}", pictures.len() - 1)
+  });
+  let value = eval_display_in_scope_str(
+    &crate::syntax::expr_to_source_form(&marked),
+    bindings,
+  )?;
+  let pictures = pictures.into_inner();
+  Some(restore_drawn_pictures(&value, &|key| {
+    pictures
+      .get(key.strip_prefix('#')?.parse::<usize>().ok()?)
+      .cloned()
+  }))
+}
+
+/// Inert head standing for a drawn picture in the source of a display
+/// element: `woxiStoredPicture$[key]`.
+const STORED_PICTURE: &str = "woxiStoredPicture$";
+
+thread_local! {
+  /// The drawn pictures of the display elements of built Manipulates, by the
+  /// key their source names them with. A picture that is already drawn
+  /// (`Evaluate@With[…]` around the controls draws the `Plot[…]` labels of a
+  /// `RadioButtonBar`) has no source to keep in the element's code.
+  static DISPLAY_PICTURES: std::cell::RefCell<
+    std::collections::HashMap<String, Expr>,
+  > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Forget the pictures [`display_source_form`] stored.
+pub(crate) fn clear_display_pictures() {
+  DISPLAY_PICTURES.with(|m| m.borrow_mut().clear());
+}
+
+/// Whether `expr` is or contains a drawn picture.
+fn holds_drawn_picture(expr: &Expr) -> bool {
+  matches!(expr, Expr::Graphics { .. } | Expr::Image { .. })
+    || crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(holds_drawn_picture)
+}
+
+/// `expr` with every drawn picture replaced by the stand-in naming the key
+/// `store` files it under.
+fn replace_drawn_pictures(
+  expr: &Expr,
+  store: &dyn Fn(&Expr) -> String,
+) -> Expr {
+  match expr {
+    Expr::Graphics { .. } | Expr::Image { .. } => {
+      call1(STORED_PICTURE, Expr::String(store(expr)))
+    }
+    _ => crate::syntax::map_children(expr, &|child| {
+      replace_drawn_pictures(child, store)
+    }),
+  }
+}
+
+/// `expr` with every stand-in of [`replace_drawn_pictures`] that `find`
+/// knows the key of turned back into its picture.
+fn restore_drawn_pictures(
+  expr: &Expr,
+  find: &dyn Fn(&str) -> Option<Expr>,
+) -> Expr {
+  if let Expr::FunctionCall { name, args } = expr
+    && name == STORED_PICTURE
+    && let [Expr::String(key)] = args.as_slice()
+  {
+    return find(key).unwrap_or_else(|| expr.clone());
+  }
+  crate::syntax::map_children(expr, &|child| {
+    restore_drawn_pictures(child, find)
+  })
+}
+
+/// The source a display element is stored as until it is drawn. The
+/// pictures in it are kept aside for [`build_manipulate_display`].
+fn display_source_form(expr: &Expr) -> String {
+  if !holds_drawn_picture(expr) {
+    return crate::syntax::expr_to_source_form(expr);
+  }
+  crate::syntax::expr_to_source_form(&replace_drawn_pictures(
+    expr,
+    &|picture| {
+      let key = format!("{:x}", stable_text_hash(&format!("{picture:?}")));
+      DISPLAY_PICTURES
+        .with(|m| m.borrow_mut().insert(key.clone(), picture.clone()));
+      key
+    },
+  ))
 }
 
 /// Like `eval_display_in_scope` but takes the InputForm code directly (used
@@ -84216,7 +88365,28 @@ fn display_expr_to_node(
         DisplayNode::Column(list_children(&args[0], bindings, probes, ons))
       }
       "Row" if !args.is_empty() => {
-        DisplayNode::Row(list_children(&args[0], bindings, probes, ons))
+        let children = list_children(&args[0], bindings, probes, ons);
+        // `Row[{a, b, c}, s]` draws the separator `s` between neighbors.
+        match args.get(1) {
+          Some(sep)
+            if children.len() > 1
+              && !matches!(
+                sep,
+                Expr::Rule { .. } | Expr::RuleDelayed { .. }
+              ) =>
+          {
+            let sep = display_expr_to_node(sep, bindings, probes, ons);
+            let mut spaced = Vec::with_capacity(2 * children.len() - 1);
+            for (i, child) in children.into_iter().enumerate() {
+              if i > 0 {
+                spaced.push(sep.clone());
+              }
+              spaced.push(child);
+            }
+            DisplayNode::Row(spaced)
+          }
+          _ => DisplayNode::Row(children),
+        }
       }
       "Checkbox" => checkbox_node(args, probes, ons),
       "RadioButton"
@@ -85368,6 +89538,7 @@ fn setterbar_node(
     .ok()
     .map(|e| crate::syntax::expr_to_source_form(&e));
   let enabled = display_option_enabled(&args[2..]);
+  let setter = dynamic_setter_code(args.first());
   let mut buttons = Vec::with_capacity(choices.len());
   for choice in choices {
     let (value, label) = match choice {
@@ -85383,7 +89554,8 @@ fn setterbar_node(
     };
     let value_code = crate::syntax::expr_to_source_form(value);
     let selected = current.as_deref() == Some(value_code.as_str());
-    let mutation = format!("{var} = {value_code}");
+    let mutation =
+      dynamic_write_back_code(&var, setter.as_deref(), &value_code);
     buttons.push(DisplayNode::Toggler {
       label: Box::new(display_expr_to_node(label, bindings, probes, ons)),
       mutation,
@@ -85816,7 +89988,13 @@ fn backdrop_css_color((r, g, b): (f64, f64, f64)) -> String {
 /// enabled. Shared by top-level control specs (`parse_manipulate_control`),
 /// an embedded `PopupMenu[…, Enabled -> …]` (`popup_node`), and one such
 /// `PopupMenu` promoted out of a Manipulate body (`collect_body_popup_menus`).
-fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
+///
+/// A `Dynamic[x]` nested inside the condition (`Enabled -> Dynamic[x] ===
+/// "a"`, which Manipulate stores as `Dynamic[Dynamic[x] === "a"]`) stands
+/// for the live value of `x`, as it does in the front end: it is unwrapped
+/// too, so the comparison sees `x` rather than an inert `Dynamic` head that
+/// would never equal `"a"`.
+fn extract_enabled_condition(items: &[Expr]) -> Option<Expr> {
   items.iter().find_map(|it| match it {
     Expr::Rule {
       pattern,
@@ -85837,11 +90015,25 @@ fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
       if matches!(cond, Expr::Identifier(s) if s == "True") {
         None
       } else {
-        Some(cond)
+        Some(unwrap_nested_dynamic(cond))
       }
     }
     _ => None,
   })
+}
+
+/// Replace every `Dynamic[expr, …]` inside `expr` by its tracked `expr`, so
+/// a condition evaluated against the live bindings reads the values the
+/// `Dynamic` wrappers would display.
+fn unwrap_nested_dynamic(expr: &Expr) -> Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && !args.is_empty() =>
+    {
+      unwrap_nested_dynamic(&args[0])
+    }
+    _ => crate::syntax::map_children(expr, &unwrap_nested_dynamic),
+  }
 }
 
 /// Whether a display element's trailing options leave it enabled: its
@@ -85851,7 +90043,7 @@ fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
 /// default for top-level controls.
 pub(crate) fn display_option_enabled(options: &[Expr]) -> bool {
   extract_enabled_condition(options).is_none_or(|cond| {
-    !crate::evaluator::evaluate_expr_to_expr(cond)
+    !crate::evaluator::evaluate_expr_to_expr(&cond)
       .is_ok_and(|r| enabled_result_disables(&r))
   })
 }
@@ -86053,13 +90245,31 @@ fn toggler_node(
       probes,
       ons,
     )),
-    action: format!(
-      "{} = {}",
-      crate::syntax::expr_to_source_form(lval),
-      crate::syntax::expr_to_source_form(next)
+    action: dynamic_write_back_code(
+      &crate::syntax::expr_to_source_form(lval),
+      dynamic_setter_code(args.first()).as_deref(),
+      &crate::syntax::expr_to_source_form(next),
     ),
     background: None,
   })
+}
+
+/// The line of text a formula label (`TraditionalForm[HoldForm[a Sin[b t]]]`,
+/// possibly inside `Style` or `Text`) reads as; `None` for any other label.
+fn traditional_form_label_text(label: &Expr) -> Option<String> {
+  let mut formula = label;
+  while let Expr::FunctionCall { name, args } = formula
+    && matches!(name.as_str(), "Style" | "Text")
+    && !args.is_empty()
+  {
+    formula = &args[0];
+  }
+  if !matches!(formula, Expr::FunctionCall { name, .. } if name == "TraditionalForm")
+  {
+    return None;
+  }
+  let text = flatten_label_runs(&manipulate_label_runs(formula, false));
+  (!text.trim().is_empty()).then_some(text)
 }
 
 fn popup_node(args: &[Expr]) -> Option<DisplayNode> {
@@ -86083,7 +90293,19 @@ fn popup_node(args: &[Expr]) -> Option<DisplayNode> {
   if items.is_empty() {
     return None;
   }
-  let (values, labels, ..) = discrete_choice_columns(items);
+  let (values, mut labels, ..) = discrete_choice_columns(items);
+  // The menu lists text only, so a formula typeset as a picture reads as
+  // its line of text (`a sin(b t)`) here, not as the value it stands for.
+  let entries = items
+    .iter()
+    .filter(|i| !matches!(i, Expr::Identifier(s) if s == "Delimiter"));
+  for (item, text) in entries.zip(&mut labels) {
+    if let Some(formula) = discrete_choice_rule(item)
+      .and_then(|(_, label)| traditional_form_label_text(label))
+    {
+      *text = formula;
+    }
+  }
   // The value currently held at `lval`, to preselect its choice.
   let current = crate::evaluator::evaluate_expr_to_expr(lval).map_or_else(
     |_| target.clone(),
@@ -86411,6 +90633,13 @@ fn add_table_headings(
 /// typeset context (a control panel caption, not a terminal), so it gets
 /// the same treatment before falling back to the plain OutputForm text.
 fn static_leaf_node(expr: &Expr, bindings: &[(String, String)]) -> DisplayNode {
+  // An already drawn picture has no source to evaluate.
+  if matches!(expr, Expr::Graphics { .. } | Expr::Image { .. }) {
+    return DisplayNode::Static {
+      svg: discrete_choice_label_svg(expr),
+      text: String::new(),
+    };
+  }
   // `Text[TraditionalForm[…]]` / `TraditionalForm[…]` is a typeset
   // expression (an equation caption), not a value to print: draw it through
   // the same cell renderer a `Grid` cell uses.
@@ -87003,13 +91232,13 @@ fn space_filling_curve(
 fn curve_order(name: &str, args: &[Expr], max_n: i128) -> Option<i128> {
   match args.first() {
     Some(Expr::Integer(n)) if *n >= 1 && *n <= max_n => Some(*n),
-    Some(other) => {
+    Some(_) => {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         &format!(
-          "{name}::intpm: Positive machine-sized integer expected at position 1 in {name}["
+          "{name}::intpm: Positive machine-sized integer expected at position 1 in "
         ),
-        other,
-        "].",
+        &unevaluated(name, args),
+        ".",
       ));
       None
     }
@@ -87017,40 +91246,104 @@ fn curve_order(name: &str, args: &[Expr], max_n: i128) -> Option<i128> {
   }
 }
 
+/// The cells of the order `n` Hilbert curve in `d` dimensions, in order:
+/// the binary reflected Gray code walks the corners of each cube, and an
+/// entry corner and a direction turn the walk of each sub-cube. (Hamilton
+/// and Rau-Chaplin, "Compact Hilbert indices".)
+fn hilbert_points(n: u32, d: u32) -> impl Iterator<Item = Vec<i128>> {
+  let mask = (1u64 << d) - 1;
+  let rotate = move |x: u64, k: u32| {
+    let k = k % d;
+    ((x << k) | (x >> (d - k))) & mask
+  };
+  let gray = |i: u64| i ^ (i >> 1);
+  // In the plane the walk starts along the second axis, else the first.
+  let start = if d == 2 { 0 } else { d - 1 };
+  (0..1u64 << (n * d)).map(move |index| {
+    let (mut entry, mut direction) = (0u64, start);
+    let mut point = vec![0i128; d as usize];
+    for level in (0..n).rev() {
+      let w = (index >> (level * d)) & mask;
+      let corner = rotate(gray(w), direction + 1) ^ entry;
+      for (axis, coordinate) in point.iter_mut().enumerate() {
+        *coordinate |= (((corner >> axis) & 1) as i128) << level;
+      }
+      let (sub_entry, turn) = match w {
+        0 => (0, 0),
+        _ if w.is_multiple_of(2) => {
+          (gray(2 * ((w - 1) / 2)), (w - 1).trailing_ones() % d)
+        }
+        _ => (gray(2 * ((w - 1) / 2)), w.trailing_ones() % d),
+      };
+      entry ^= rotate(sub_entry, direction + 1);
+      direction = (direction + turn + 1) % d;
+    }
+    point
+  })
+}
+
 /// HilbertCurve[n] — one Line through all 4^n cells of the 2^n × 2^n grid
-/// in Hilbert order (the classic table-driven index-to-coordinate walk,
-/// which reproduces wolframscript's orientation exactly: order 1 runs
-/// (0,0) → (0,1) → (1,1) → (1,0)).
+/// in Hilbert order (order 1 runs (0,0) → (0,1) → (1,1) → (1,0));
+/// HilbertCurve[n, d] is the curve in d dimensions.
 pub fn hilbert_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("HilbertCurve", args));
-  let Some(n) = curve_order("HilbertCurve", args, 10) else {
+  let Some(n) = curve_order("HilbertCurve", args, i64::MAX as i128) else {
     return unevaluated();
   };
-  let n = n as u32;
-  let side = 1i64 << n;
-  let total = 1u64 << (2 * n);
-  let mut points = Vec::with_capacity(total as usize);
-  for d in 0..total {
-    let (mut x, mut y) = (0i64, 0i64);
-    let mut t = d;
-    let mut s = 1i64;
-    while s < side {
-      let rx = (1 & (t / 2)) as i64;
-      let ry = (1 & (t ^ (rx as u64))) as i64;
-      if ry == 0 {
-        if rx == 1 {
-          x = s - 1 - x;
-          y = s - 1 - y;
-        }
-        std::mem::swap(&mut x, &mut y);
-      }
-      x += s * rx;
-      y += s * ry;
-      t /= 4;
-      s *= 2;
+  // The dimension, 2 unless given.
+  let dimension = match args.get(1) {
+    None | Some(Expr::Rule { .. }) => 2,
+    Some(Expr::Integer(d)) if (1..=32).contains(d) => *d as u32,
+    Some(other) => {
+      use crate::syntax::MessagePiece;
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text("HilbertCurve::inv: The argument ".to_string()),
+        MessagePiece::Expr(other),
+        MessagePiece::Text(" in ".to_string()),
+        MessagePiece::Expr(&call("HilbertCurve", args.to_vec())),
+        MessagePiece::Text(" is not a valid parameter.".to_string()),
+      ]));
+      return unevaluated();
     }
-    points.push((x, y));
+  };
+  // The range of the data holds one interval for each dimension.
+  if let Some(
+    option @ Expr::Rule {
+      pattern,
+      replacement,
+    },
+  ) = args[1..].iter().find(|a| matches!(a, Expr::Rule { .. }))
+    && matches!(pattern.as_ref(), Expr::Identifier(o) if o == "DataRange")
+    && !matches!(replacement.as_ref(), Expr::Identifier(_))
+    && !matches!(replacement.as_ref(), Expr::List(ranges)
+      if ranges.len() == dimension as usize)
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "HilbertCurve::inv: The argument {} in {} is not a valid parameter.",
+      &[option, &call("HilbertCurve", args.to_vec())],
+    ));
+    return unevaluated();
   }
+  if n.saturating_mul(i128::from(dimension)) >= 64 {
+    crate::emit_message(
+      "HilbertCurve::oflow: Machine overflow encountered during computations.",
+    );
+    return unevaluated();
+  }
+  let n = n as u32;
+  if n * dimension > 24 {
+    return unevaluated();
+  }
+  let side = 1i64 << n;
+  if dimension != 2 {
+    let points = hilbert_points(n, dimension)
+      .map(|p| Expr::List(p.into_iter().map(Expr::Integer).collect()))
+      .collect::<Vec<_>>();
+    return Ok(call1("Line", Expr::List(points.into())));
+  }
+  let points: Vec<(i64, i64)> = hilbert_points(n, 2)
+    .map(|p| (p[0] as i64, p[1] as i64))
+    .collect();
   Ok(space_filling_curve("HilbertCurve", args, side, &points))
 }
 
@@ -87371,6 +91664,26 @@ mod manipulate_label_tests {
     assert_eq!(to_unicode_script("ABCS", true), "\u{1D2C}\u{1D2E}CS");
   }
 
+  /// An exponent letter with no Unicode superscript glyph (`q`, `C`) is
+  /// flagged as a superscript so the UI raises it. Regression:
+  /// `Superscript["y", "q"]` read as the product `yq` in a control heading.
+  #[test]
+  fn unmappable_superscript_is_flagged() {
+    let raised = |t: &str| LabelRun {
+      superscript: true,
+      ..run(t, false)
+    };
+    for script in ["q", "C", "aq"] {
+      let sup = call("Superscript", vec![str_expr("y"), str_expr(script)]);
+      assert_eq!(runs(&sup), vec![run("y", false), raised(script)]);
+    }
+    // A mappable exponent keeps its glyph, and an operator mark its place.
+    let sup = call("Superscript", vec![str_expr("y"), str_expr("n")]);
+    assert_eq!(runs(&sup), vec![run("y", false), run("\u{207F}", false)]);
+    let star = call("Superscript", vec![str_expr("y"), str_expr("*")]);
+    assert_eq!(runs(&star), vec![run("y", false), run("*", false)]);
+  }
+
   #[test]
   fn greek_superscript_and_subscript_use_unicode_letters() {
     let sup = call("Superscript", vec![id_expr("x"), str_expr("\u{03B2}")]);
@@ -87410,6 +91723,32 @@ mod manipulate_label_tests {
         "{label}"
       );
     }
+  }
+
+  /// A word subscript is set as a lowered script even when every letter
+  /// has a Unicode subscript glyph, so `Subscript["u", "hot"]` matches
+  /// `Subscript["u", "cold"]` next to it; single letters and digits still
+  /// fold into glyphs.
+  #[test]
+  fn word_subscript_is_a_subscript_run() {
+    let sub_run = |t: &str| LabelRun {
+      subscript: true,
+      ..run(t, false)
+    };
+    for word in ["hot", "cold", "max", "in out"] {
+      let label = call("Subscript", vec![str_expr("u"), str_expr(word)]);
+      assert_eq!(runs(&label), vec![run("u", false), sub_run(word)], "{word}");
+    }
+    let label = call("Subscript", vec![str_expr("x"), str_expr("12")]);
+    assert_eq!(
+      runs(&label),
+      vec![run("x", false), run("\u{2081}\u{2082}", false)]
+    );
+    let label = call("Subscript", vec![str_expr("x"), str_expr("i+1")]);
+    assert_eq!(
+      runs(&label),
+      vec![run("x", false), run("\u{1D62}\u{208A}\u{2081}", false)]
+    );
   }
 
   #[test]
@@ -87553,6 +91892,41 @@ baseline-shift=\"sub\" font-size=\"90%\">eq</tspan> = 3"
     );
   }
 
+  /// A `Style`d subscript inside a `Text` row (`Row[{Style[Subscript[e,
+  /// G], Bold, Red], " = ", NumberForm[x, {4, 3}]}]`) keeps the graphic's
+  /// traditional italics for its one-letter symbols, as an unstyled one
+  /// does, with the style laid over both base and script; a number-display
+  /// form beside it does not turn them upright either.
+  #[test]
+  fn styled_subscript_in_text_row_keeps_italic_symbols() {
+    let svg = crate::interpret(
+      "ExportString[Graphics[Text[Row[{Style[Subscript[e, G], Bold, Red], \
+\" = \", NumberForm[1.5, {4, 3}]}]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      svg.contains(
+        "<tspan font-style=\"italic\" font-weight=\"bold\" \
+fill=\"rgb(255,0,0)\">e</tspan><tspan font-style=\"italic\" \
+font-weight=\"bold\" fill=\"rgb(255,0,0)\" baseline-shift=\"sub\" \
+font-size=\"90%\">G</tspan> = 1.500"
+      ),
+      "{svg}"
+    );
+    let svg = crate::interpret(
+      "ExportString[Graphics[Text[Row[{\"a\", Subscript[e, G], \" = \", \
+NumberForm[2.25, {4, 3}]}]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      svg.contains(
+        "a<tspan font-style=\"italic\">e</tspan><tspan font-style=\"italic\" \
+baseline-shift=\"sub\" font-size=\"90%\">G</tspan> = 2.250"
+      ),
+      "{svg}"
+    );
+  }
+
   /// A `Text` string whose box notation carries a letter script
   /// (`"f(\!\(\*SubscriptBox[\(a\), \(m\)]\))"`) sets its one-letter
   /// symbols in italics, base and script alike, the way a digit script
@@ -87584,6 +91958,58 @@ baseline-shift=\"sub\" font-size=\"90%\">m</tspan>)"
       text_markup(r#""\!\(\*SuperscriptBox[\(x\), \(*\)]\)""#),
       "<tspan font-style=\"italic\">x</tspan>\
 <tspan baseline-shift=\"super\" font-size=\"90%\">*</tspan>"
+    );
+  }
+
+  /// A `\(…\)` group is read as input, so the bare spaces around its infix
+  /// operators mean nothing: `\(k = 2\)` is drawn exactly like `\(k=2\)`.
+  /// Juxtaposition and string literals keep theirs.
+  #[test]
+  fn bare_spaces_around_box_group_operators_are_ignored() {
+    let svg = |label: &str| {
+      crate::interpret(&format!(
+        "ExportString[Graphics[{{}}, PlotLabel -> {label}], \"SVG\"]"
+      ))
+      .unwrap()
+    };
+    for (typed, tight) in [
+      // The limits of a typeset sum.
+      (
+        r#""\!\(\*UnderoverscriptBox[\(\[Sum]\), \(k = 2\), \(m\)]\)""#,
+        r#""\!\(\*UnderoverscriptBox[\(\[Sum]\), \(k=2\), \(m\)]\)""#,
+      ),
+      (
+        r#""\!\(\*FractionBox[\(u  -  v\), \(w\)]\)""#,
+        r#""\!\(\*FractionBox[\(u-v\), \(w\)]\)""#,
+      ),
+      (r#""\!\(u + v\)""#, r#""\!\(u+v\)""#),
+      (r#""\!\(z\^\(j + 3\)\)""#, r#""\!\(z\^\(j+3\)\)""#),
+    ] {
+      assert_eq!(svg(typed), svg(tight), "{typed}");
+    }
+    for (spaced, tight) in [
+      (r#""\!\(4 u\)""#, r#""\!\(4u\)""#),
+      (r#""\!\(\"u + v\"\)""#, r#""\!\(\"u+v\"\)""#),
+    ] {
+      assert_ne!(svg(spaced), svg(tight), "{spaced}");
+    }
+    assert!(svg(r#""\!\(u + v\)""#).contains(
+      "<tspan font-style=\"italic\">u</tspan> + \
+<tspan font-style=\"italic\">v</tspan>"
+    ));
+  }
+
+  /// A script written as a group (`z\^\(j + 3\)`) is read as input like any
+  /// other group: its one-letter symbols are italic.
+  #[test]
+  fn linear_script_group_is_split_into_tokens() {
+    let svg = crate::interpret(
+      r#"ExportString[Graphics[{}, PlotLabel -> "\!\(z\^\(j + 3\)\)"], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(
+      svg.contains("<tspan font-style=\"italic\">j</tspan> + 3"),
+      "{svg}"
     );
   }
 
@@ -88731,6 +93157,68 @@ mod manipulate_dynamic_control_list_tests {
     );
   }
 
+  /// An evaluated difference of styled pieces reads as a subtraction in a
+  /// caption, `a - b2` and not `a + -b2`.
+  #[test]
+  fn styled_difference_in_a_caption_is_a_subtraction() {
+    for (code, text) in [
+      (r#"Row[{Style["a", Italic] - Style["b", Italic]}]"#, "a - b"),
+      (r#"Style["a", Bold] - Style["b", Bold]"#, "a - b"),
+      (r#"Style["a", Bold] + Style["b", Bold]"#, "a + b"),
+    ] {
+      let e = crate::interpret_to_expr(code).unwrap();
+      let runs = manipulate_label_runs(&e, false);
+      assert_eq!(manipulate_label_text(&runs), text, "{code}");
+    }
+  }
+
+  /// `Labeled[controls, label, position]` in a control layout, bare or
+  /// inside `Panel`s: every control is found, the label stands above or
+  /// below a group as a heading and names a lone unlabeled control.
+  #[test]
+  fn labeled_control_layouts_keep_their_controls_and_labels() {
+    let s = spec(
+      r#"Manipulate[{u, v, w, m, c}, \
+         Panel[Labeled[Grid[{{Control[{{u, 1, "u"}, 0, 2}]}, \
+                             {Control[{{v, 1, "v"}, 0, 2}]}}], \
+           Style["above", 9], {{Top, Center}}], FrameMargins -> 1], \
+         Panel[Labeled[Control[{{w, 1, "w"}, 0, 2}], "below"]], \
+         Panel[Labeled[Grid[{ \
+           {Panel[Labeled[Control[{{m, 2, ""}, {1 -> "a", 2 -> "b"}, \
+                    ControlType -> RadioButtonBar}], "mode", Top]], \
+            Labeled[Control[{{c, 2, ""}, {1, 2}, \
+                      ControlType -> Checkbox}], "check", Left]}}], \
+           {"first", "last"}, {Top, Bottom}]], \
+         ControlPlacement -> Left]"#,
+    );
+    let summary: Vec<String> = s
+      .controls
+      .iter()
+      .map(|c| match c {
+        ManipulateControl::Continuous { name, label, .. }
+        | ManipulateControl::Discrete { name, label, .. } => {
+          format!("{name}:{label}")
+        }
+        ManipulateControl::Heading { label, .. } => format!("heading:{label}"),
+        other => format!("other:{}", other.name()),
+      })
+      .collect();
+    assert_eq!(
+      summary,
+      vec![
+        "heading:above",
+        "u:u",
+        "v:v",
+        "w:w",
+        "heading:below",
+        "heading:first",
+        "m:mode",
+        "c:check",
+        "heading:last",
+      ]
+    );
+  }
+
   /// A custom `Grid` control panel captions each control from the cell
   /// beside it (`{"count", Control[{{n, 5, ""}, 1, 9, 1}]}`), and Wolfram
   /// draws that row as one line. Regression: every cell became its own
@@ -89136,6 +93624,44 @@ mod manipulate_display_pane_selector_tests {
     let code = r#"Row[{Style["a"], , Style["b"]}]"#;
     let node = build_manipulate_display(code, &[]);
     match node {
+      DisplayNode::Row(children) => assert_eq!(children.len(), 2),
+      other => panic!("expected a row node, got {other:?}"),
+    }
+  }
+
+  /// `Row[list, s]` draws the separator `s` between neighboring items, as
+  /// a display listing a point's coordinates as `Row[coords, ","]` needs.
+  #[test]
+  fn row_separator_goes_between_items() {
+    let code = r#"Dynamic[Row[Take[v, {2, 4}], ","]]"#;
+    let node =
+      build_manipulate_display(code, &[("v".into(), "{1, 2, 3, 4}".into())]);
+    let DisplayNode::Row(children) = node else {
+      panic!("expected a row node, got {node:?}");
+    };
+    let texts: Vec<String> = children
+      .iter()
+      .map(|c| match c {
+        DisplayNode::Text { runs } => flatten_label_runs(runs),
+        DisplayNode::Static { text, .. } => text.clone(),
+        other => panic!("unexpected row item {other:?}"),
+      })
+      .collect();
+    assert_eq!(texts, ["2", ",", "3", ",", "4"]);
+  }
+
+  /// A one-item row has no neighbors, so the separator does not appear,
+  /// and a trailing option is not mistaken for a separator.
+  #[test]
+  fn row_separator_needs_two_items() {
+    let single = build_manipulate_display(r#"Row[{"a"}, ","]"#, &[]);
+    match single {
+      DisplayNode::Row(children) => assert_eq!(children.len(), 1),
+      other => panic!("expected a row node, got {other:?}"),
+    }
+    let opt =
+      build_manipulate_display(r#"Row[{"a", "b"}, ImageSize -> 50]"#, &[]);
+    match opt {
       DisplayNode::Row(children) => assert_eq!(children.len(), 2),
       other => panic!("expected a row node, got {other:?}"),
     }
@@ -90749,6 +95275,37 @@ mod manipulate_traditional_form_choice_svg_tests {
     assert!(value_label_svgs[2].is_none());
   }
 
+  /// A power inside a choice label's formula shows a raised exponent
+  /// wherever it stands — in the argument of a call, a held sum, an
+  /// equation — and a `Defer`red quotient stacks like a `HoldForm` one.
+  /// Regression: only a power at the top level was raised, so `Defer[f[n^2]]`
+  /// read `f[n^2]` next to a properly set `Defer[f[n]^2]`.
+  #[test]
+  fn nested_powers_in_choice_labels_are_raised() {
+    let ManipulateControl::Discrete {
+      value_labels,
+      value_label_svgs,
+      value_label_runs,
+      ..
+    } = discrete_control(
+      "Manipulate[s, {{s, 1, \"term\"}, \
+       {1 -> Defer[f[n^2]], 2 -> Defer[f[n]^2], 3 -> h[u^2, g[v^3]], \
+        4 -> HoldForm[n^2 + 1], 5 -> Defer[2 n^2], 6 -> Defer[f[n]], \
+        7 -> Defer[f[1/n]]}}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    assert_eq!(
+      value_labels[..6],
+      ["f[n²]", "f[n]²", "h[u², g[v³]]", "n² + 1", "2 n²", "f[n]"]
+    );
+    // StandardForm sets the symbols upright.
+    assert!(value_label_runs[0].iter().all(|r| !r.italic));
+    assert!(value_label_svgs[..6].iter().all(Option::is_none));
+    assert!(value_label_svgs[6].is_some(), "{value_label_svgs:?}");
+  }
+
   /// A choice label written as arithmetic over a quoted parameter name
   /// (`"k"^m y^m`, the string keeping the label from picking up the
   /// parameter's value) is typeset like the FrontEnd shows it — exponents
@@ -90858,6 +95415,34 @@ mod manipulate_traditional_form_choice_svg_tests {
       }
       other => panic!("expected a discrete control, got {other:?}"),
     }
+  }
+
+  /// A `Row` of words around a `TraditionalForm[…]` formula whose powers
+  /// text could only spell with carets (`r^a · r^b = r^(a + b)`) is typeset
+  /// with the exponents raised; a formula one line of text writes faithfully
+  /// stays text.
+  #[test]
+  fn row_labels_with_caret_powers_render_as_svg_icons() {
+    let ManipulateControl::Discrete {
+      value_labels,
+      value_label_svgs,
+      ..
+    } = discrete_control(
+      "Manipulate[g, {{g, 1}, \
+       {1 -> Row[{TraditionalForm[HoldForm[CenterDot[r^a, r^b] = r^(a + b)]], \" (chart)\"}], \
+        2 -> Row[{TraditionalForm[HoldForm[m + n]], \" (chart)\"}]}}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    let svg = value_label_svgs[0]
+      .as_deref()
+      .unwrap_or_else(|| panic!("label must typeset: {value_labels:?}"));
+    assert!(svg.starts_with("<svg"), "{svg}");
+    assert!(!svg.contains('^'), "the exponent must be raised: {svg}");
+    assert!(svg.contains("(chart)"), "the words stay beside it: {svg}");
+    assert!(value_label_svgs[1].is_none(), "{value_label_svgs:?}");
+    assert_eq!(value_labels[1], "m + n (chart)");
   }
 
   /// A `TraditionalForm[…]` choice wrapped in `Pane[…, size, …]` (to give
@@ -91825,6 +96410,47 @@ mod manipulate_button_enabled_tests {
     assert_eq!(joins, expected);
   }
 
+  /// The buttons in a row of a `Grid` share the line of the control or
+  /// button in the cell before them, across blank and spanned cells; the
+  /// first item of the next grid row starts a new line.
+  #[test]
+  fn button_in_grid_row_shares_its_line() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{a, b, k}, \
+       Grid[{{Control[{{a, 3, \"size\"}, 1, 9, 1}]}, \
+       {Control[{{b, 2, \"count\"}, 1, 9, 1}], \
+       Button[\"again\", k = k + 1, ImageSize -> 90]}, \
+       {Button[\"zero\", k = 0], \"\", Button[\"one\", k = 1], \
+       SpanFromLeft, Item[Button[\"two\", k = 2]]}, \
+       {Button[\"last\", k = 9]}}, Alignment -> Right], \
+       {{k, 0}, ControlType -> None}]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    let joins: Vec<(&str, bool)> = spec
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ManipulateControl::Button {
+          label,
+          joins_previous,
+          ..
+        } => Some((label.as_str(), *joins_previous)),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      joins,
+      [
+        ("again", true),
+        ("zero", false),
+        ("one", true),
+        ("two", true),
+        ("last", false),
+      ]
+    );
+  }
+
   /// Controls written side by side in one `Row[{Control[…], Spacer[…],
   /// Control[…]}]` argument share one line of the control panel: every
   /// control after the first of a row is recorded as joining the one
@@ -92300,22 +96926,12 @@ pub fn absolute_plot_range(g: &Expr) -> Option<((f64, f64), (f64, f64))> {
         return Some((x, y));
       }
       let content = evaluate_expr_to_expr(&args[0]).ok()?;
-      let mut style = StyleState::default();
-      let mut primitives = Vec::new();
-      let mut errors = Vec::new();
-      collect_primitives(&content, &mut style, &mut primitives, &mut errors);
-      let mut bb = BBox::empty();
-      for prim in &primitives {
-        bb.merge(&primitive_bbox(prim));
-      }
-      if bb.is_empty() {
-        bb = BBox {
-          x_min: -1.0,
-          x_max: 1.0,
-          y_min: -1.0,
-          y_max: 1.0,
-        };
-      }
+      let bb = primitives_extent(&content).unwrap_or(BBox {
+        x_min: -1.0,
+        x_max: 1.0,
+        y_min: -1.0,
+        y_max: 1.0,
+      });
       let data_x = (bb.x_min, bb.x_max);
       let data_y = (bb.y_min, bb.y_max);
       Some((
@@ -92331,6 +96947,20 @@ pub fn absolute_plot_range(g: &Expr) -> Option<((f64, f64), (f64, f64))> {
     }
     _ => None,
   }
+}
+
+/// The box around the evaluated 2D primitives `content`; `None` when they
+/// take up no room in data coordinates.
+fn primitives_extent(content: &Expr) -> Option<BBox> {
+  let mut style = StyleState::default();
+  let mut primitives = Vec::new();
+  let mut errors = Vec::new();
+  collect_primitives(content, &mut style, &mut primitives, &mut errors);
+  let mut bb = BBox::empty();
+  for prim in &primitives {
+    bb.merge(&primitive_bbox(prim));
+  }
+  (!bb.is_empty()).then_some(bb)
 }
 
 /// `{{xmin, xmax}, {ymin, ymax}}` for [`absolute_plot_range`].
@@ -92464,6 +97094,53 @@ mod animator_display_tests {
 /// followed only by options such as `MultilineFunction -> None`?
 pub(crate) fn is_fraction_box_args(args: &[Expr]) -> bool {
   args.len() >= 2 && args[2..].iter().all(crate::syntax::is_rule_expr)
+}
+
+/// The height, in ems, that no glyph of [`fits_ascender`] text reaches
+/// above its baseline (capitals, digits and ascenders of the text face).
+const TEXT_INK_TOP_EM: f64 = 0.75;
+
+/// Whether `c` stays below [`TEXT_INK_TOP_EM`]: an ASCII letter or digit,
+/// or a sign that is no taller than one.
+fn fits_ascender(c: char) -> bool {
+  c.is_ascii_alphanumeric() || " .,+-=*\u{2212}\u{00D7}".contains(c)
+}
+
+/// Whether `c` has no ink below the baseline: no descender (`g`, `p`, `y`,
+/// …, the tail of a `Q` or `J`), no comma and no bracket.
+fn sits_on_baseline(c: char) -> bool {
+  (c.is_ascii_alphanumeric() && !"gjpqyfQJ".contains(c))
+    || " .+-=*\u{2212}\u{00D7}".contains(c)
+}
+
+/// The text a box spells when it is nothing but text: a string (quoted or
+/// not), a `RowBox` of such strings, or a `StyleBox` of one. `None` for a
+/// box that stacks or draws anything else.
+fn box_plain_text(expr: &Expr) -> Option<String> {
+  match expr {
+    Expr::String(s) => {
+      let s = s
+        .strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .unwrap_or(s);
+      Some(s.to_string())
+    }
+    Expr::Integer(n) => Some(n.to_string()),
+    Expr::FunctionCall { name, args }
+      if name == "RowBox" && args.len() == 1 =>
+    {
+      match &args[0] {
+        Expr::List(items) => items.iter().map(box_plain_text).collect(),
+        _ => None,
+      }
+    }
+    Expr::FunctionCall { name, args }
+      if name == "StyleBox" && !args.is_empty() =>
+    {
+      box_plain_text(&args[0])
+    }
+    _ => None,
+  }
 }
 
 #[cfg(test)]
@@ -92720,6 +97397,48 @@ mod manipulate_display_grid_layout_tests {
     assert_eq!(layout.row_dividers, vec![false, true]);
   }
 
+  /// `Alignment -> {{h1, h2, …}, v}` aligns each column by position, a
+  /// nested list cycling; a single value aligns every column, a
+  /// one-character string (or `Decimal`) on that character, and a lone
+  /// vertical value leaves the columns centered.
+  #[test]
+  fn alignment_sets_column_alignments() {
+    let (_, layout) = grid_of(
+      r#"Grid[{{"a", Dynamic[v], "c"}}, Alignment -> {{Center, "."}}]"#,
+    );
+    assert_eq!(
+      layout.column_alignments,
+      vec![
+        GridColumnAlign::Center,
+        GridColumnAlign::Char('.'),
+        GridColumnAlign::Center
+      ]
+    );
+
+    let (_, layout) = grid_of(
+      r#"Grid[{{"a", Dynamic[v], "c"}}, Alignment -> {{Left, {Right}}, Top}]"#,
+    );
+    assert_eq!(
+      layout.column_alignments,
+      vec![
+        GridColumnAlign::Left,
+        GridColumnAlign::Right,
+        GridColumnAlign::Right
+      ]
+    );
+
+    let (_, layout) =
+      grid_of(r#"Grid[{{"a", Dynamic[v]}}, Alignment -> Decimal]"#);
+    assert_eq!(
+      layout.column_alignments,
+      vec![GridColumnAlign::Char('.'); 2]
+    );
+    assert_eq!(layout.column_alignment(5), GridColumnAlign::Center);
+
+    let (_, layout) = grid_of(r#"Grid[{{"a", Dynamic[v]}}, Alignment -> Top]"#);
+    assert_eq!(layout, DisplayGridLayout::default());
+  }
+
   /// `Style[…, Underlined]` (or `FontVariations -> {"Underline" -> True}`)
   /// underlines a display's text.
   #[test]
@@ -92934,7 +97653,7 @@ mod script_min_size_tests {
     for (size, percent) in [(10.0, "90"), (12.0, "75"), (11.0, "81.82")] {
       let markup = format!("F{SCRIPT}g</tspan>");
       assert_eq!(
-        floor_script_sizes(&markup, Some(size)),
+        floor_script_sizes(&markup, Some(size), 1.0),
         format!(
           "F<tspan baseline-shift=\"sub\" font-size=\"{percent}%\">g</tspan>"
         ),
@@ -92943,10 +97662,13 @@ mod script_min_size_tests {
     }
     for size in [13.0, 14.0, 20.0] {
       let markup = format!("F{SCRIPT}g</tspan>");
-      assert_eq!(floor_script_sizes(&markup, Some(size)), markup);
+      assert_eq!(floor_script_sizes(&markup, Some(size), 1.0), markup);
     }
-    assert_eq!(floored_script_size(10.0), 9.0);
-    assert_eq!(floored_script_size(20.0), 14.0);
+    assert_eq!(floored_script_size(10.0, 1.0), 9.0);
+    assert_eq!(floored_script_size(20.0, 1.0), 14.0);
+    // In render units ten times finer than points.
+    assert_eq!(floored_script_size(100.0, 10.0), 90.0);
+    assert_eq!(floored_script_size(200.0, 10.0), 140.0);
   }
 
   /// Text below the minimum keeps its scripts at its own size, and a
@@ -92955,13 +97677,13 @@ mod script_min_size_tests {
   fn nested_and_tiny_scripts_stop_shrinking() {
     let markup = format!("a{SCRIPT}b{SCRIPT}c</tspan></tspan>");
     assert_eq!(
-      floor_script_sizes(&markup, Some(6.0)),
+      floor_script_sizes(&markup, Some(6.0), 1.0),
       markup.replace("70%", "100%")
     );
     // 20 pt → 14 pt → 9.8 pt → held at 9 pt.
     let deep = format!("a{SCRIPT}b{SCRIPT}c{SCRIPT}d</tspan></tspan></tspan>");
     assert_eq!(
-      floor_script_sizes(&deep, Some(20.0)),
+      floor_script_sizes(&deep, Some(20.0), 1.0),
       format!(
         "a{SCRIPT}b{SCRIPT}c<tspan baseline-shift=\"sub\" \
          font-size=\"91.84%\">d</tspan></tspan></tspan>"
@@ -92980,7 +97702,7 @@ mod script_min_size_tests {
        <tspan font-size=\"1%\">e</tspan>\
        <tspan font-size=\"30\">f{SCRIPT}g</tspan></tspan>h{SCRIPT}i</tspan></text>"
     );
-    let floored = floor_script_sizes(&markup, None);
+    let floored = floor_script_sizes(&markup, None, 1.0);
     assert_eq!(floored.matches("font-size=\"70%\"").count(), 2, "{floored}");
     assert_eq!(floored.matches("font-size=\"90%\"").count(), 2, "{floored}");
     assert!(
@@ -92991,7 +97713,7 @@ mod script_min_size_tests {
     );
     assert!(floored.contains("<tspan font-size=\"1%\">e</tspan>"));
     let unknown = format!("x{SCRIPT}y</tspan>");
-    assert_eq!(floor_script_sizes(&unknown, None), unknown);
+    assert_eq!(floor_script_sizes(&unknown, None, 1.0), unknown);
   }
 }
 

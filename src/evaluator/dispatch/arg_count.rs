@@ -1,6 +1,11 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Whether `count` arguments are more than the function `name` takes.
+pub fn too_many_arguments(name: &str, count: usize) -> bool {
+  get_arg_count_range(name).is_some_and(|(_, most)| count > most)
+}
+
 /// Returns the valid argument count range (min, max) for a known built-in function.
 /// Returns None if the function is not in the table.
 /// A max of usize::MAX indicates the function is variadic (no upper limit).
@@ -43,7 +48,13 @@ pub fn distribution_defaults(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
       Some(vec![Expr::Integer(0), Expr::Integer(1), shape.clone()])
     }
     ("TriangularDistribution", []) => Some(vec![unit()]),
-    ("UniformSumDistribution", [n]) => Some(vec![n.clone(), unit()]),
+    // (A count that is none is left as it is.)
+    ("UniformSumDistribution", [n])
+      if matches!(n, Expr::Integer(1..))
+        || !crate::functions::predicate_ast::is_numeric_q(n) =>
+    {
+      Some(vec![n.clone(), unit()])
+    }
     // A dimension stands for the unit cube.
     ("UniformDistribution", [Expr::Integer(n)]) if (1..=1000).contains(n) => {
       Some(vec![Expr::List(vec![unit(); *n as usize].into())])
@@ -516,7 +527,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "InverseErfc" => Some((1, 1)),
     "EuclideanDistance" => Some((2, 2)),
     "DistanceMatrix" => Some((1, 2)),
-    "EulerAngles" => Some((1, 2)),
+    "EulerAngles" | "RollPitchYawAngles" => Some((1, 2)),
     "EulerE" => Some((1, 2)),
     "EulerMatrix" => Some((1, 2)),
     "RollPitchYawMatrix" => Some((1, 2)),
@@ -904,6 +915,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Overflow" | "Underflow" => Some((0, 0)),
     "FormulaLookup" => Some((1, 2)),
     "LinearOptimization" => Some((2, 4)),
+    "KnapsackSolve" => Some((2, 2)),
+    "UnitSimplify" => Some((1, 2)),
     "LinearRecurrence" => Some((3, 3)),
     "LinearSolve" => Some((1, 2)),
     "ListDeconvolve" => Some((2, usize::MAX)),
@@ -1184,6 +1197,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "PolynomialMod" => Some((2, 2)),
     "PolygonalNumber" => Some((1, 2)),
     "PolynomialQ" => Some((1, 2)),
+    "RationalExpressionQ" => Some((2, 2)),
     "PolynomialQuotient" => Some((3, 3)),
     "PolynomialQuotientRemainder" => Some((3, 3)),
     "PolynomialRemainder" => Some((3, 3)),
@@ -1304,7 +1318,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Rest" => Some((1, 1)),
     "Resultant" => Some((3, 3)),
     "Reverse" => Some((1, 2)),
-    "ReverseGraph" => Some((1, 2)),
+    "ReverseGraph" => Some((1, 1)),
     "DirectedGraph" => Some((1, usize::MAX)),
     "UndirectedGraph" => Some((1, usize::MAX)),
     "FindHamiltonianPath" => Some((1, 3)),
@@ -1581,7 +1595,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Surd" => Some((2, 2)),
     "Symbol" => Some((1, 1)),
     "SymbolName" => Some((1, 1)),
-    "SymbolQ" => Some((1, 1)),
     "SymmetricMatrixQ" => Some((1, 1)),
     "SymmetricPolynomial" => Some((2, 2)),
     "SymmetricReduction" => Some((2, 3)),
@@ -1693,7 +1706,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     // Which accepts any even count (Which[] -> Null); an odd count is reported
     // by which_ast itself with the Which::argct/argctu messages, so it is not
     // registered here.
-    "While" => Some((1, 2)),
+    "While" | "Until" => Some((1, 2)),
     "WignerD" => Some((2, 4)),
     "WinsorizedMean" => Some((1, 2)),
     "WinsorizedVariance" => Some((1, 2)),
@@ -1770,6 +1783,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "AiryAiZero" => Some((1, 2)),
     "AiryBiZero" => Some((1, 2)),
     "AlgebraicNumber" => Some((2, 2)),
+    "ToNumberField" => Some((1, 4)),
     "AlphaChannel" => Some((1, 1)),
     "AndersonDarlingTest" => Some((1, 3)),
     "AngleVector" => Some((1, 2)),
@@ -2473,6 +2487,7 @@ static FUNCTIONS_WITH_OPTIONS: std::sync::LazyLock<
 /// Functions without options that still read a surplus argument as a
 /// malformed option (`nonopt`), as wolframscript does.
 const NONOPT_WITHOUT_OPTIONS: &[&str] = &[
+  "MovingMap",
   "SmoothHistogram3D",
   "SubsetPosition",
   "UnixTime",
@@ -2579,6 +2594,12 @@ fn reads_options(name: &str) -> bool {
 /// (found by calling every option-taking function in the table above with
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
+  "EdgeContract",
+  "MeanGraphDistance",
+  "TransitiveClosureGraph",
+  "GraphPower",
+  "VertexContract",
+  "ReverseGraph",
   "Cells",
   "DelaunayMesh",
   "SunPosition",
@@ -2716,6 +2737,17 @@ pub fn is_option_arg(e: &Expr) -> bool {
 
 /// Functions whose valid argument counts are not one range: a region's
 /// measure takes the region alone, or a parametrization and its iterators.
+pub fn takes_arg_count(name: &str, count: usize) -> bool {
+  if let Some(counts) = discrete_arg_counts(name) {
+    return counts.contains(&count);
+  }
+  if ZERO_OR_TWO_PARAMETERS.contains(&name) {
+    return matches!(count, 0 | 2);
+  }
+  get_arg_count_range(name)
+    .is_none_or(|(min, max)| (min..=max).contains(&count))
+}
+
 fn discrete_arg_counts(name: &str) -> Option<&'static [usize]> {
   match name {
     "Area" => Some(&[1, 3, 4]),
@@ -3134,6 +3166,18 @@ pub(crate) fn check_arg_count_with_message(
     if n >= min && (max == usize::MAX || n <= max) {
       return None; // arg count is valid
     }
+    // The forms these evaluate to, looked at again.
+    if name == "MultinormalDistribution"
+      && matches!(args, [covariance]
+        if crate::functions::linear_algebra_ast::expr_to_matrix(covariance)
+          .is_some())
+    {
+      return None;
+    }
+    if name == "BezierFunction" && n == 7 || name == "BSplineFunction" && n == 9
+    {
+      return None;
+    }
     max
   };
 
@@ -3175,9 +3219,14 @@ pub(crate) fn check_arg_count_with_message(
   // Too many arguments to a function that takes options: wolframscript
   // reads the surplus as a malformed option and names the last argument
   // that is not one — `Total[{1}, 1, 2]` is `Total::nonopt`, not
-  // `Total::argt`. A few functions check their count first instead.
+  // `Total::argt`. A few functions check their count first instead, and
+  // `InputForm` says nothing.
+  if name == "InputForm" && n > max {
+    return Some(Ok(unevaluated(name, args)));
+  }
   if n > max
     && reads_options(name)
+    && name != "PrimePowerQ"
     && (!COUNT_BEFORE_OPTIONS.contains(&name) || (name == "Replace" && n == 4))
     && let Some(culprit) = args.iter().rev().find(|a| !is_option_arg(a))
   {
@@ -3201,17 +3250,56 @@ pub(crate) fn check_arg_count_with_message(
         ),
       ]));
     }
+    // Cancel goes to the terms and the bases before it looks at options.
+    if name == "Cancel" {
+      let with = |e: Expr| {
+        let mut inner = args.to_vec();
+        inner[0] = e;
+        call(name, inner)
+      };
+      if let Some((base, exponent)) =
+        crate::functions::symbolic_sums::as_power(&args[0])
+        && !crate::functions::predicate_ast::is_numeric_q(&args[0])
+      {
+        return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+          "Power",
+          vec![with(base), exponent],
+        )));
+      }
+      let terms =
+        crate::functions::polynomial_ast::collect_additive_terms(&args[0]);
+      if terms.len() > 1 {
+        return Some(crate::evaluator::evaluate_expr_to_expr(&call(
+          "Plus",
+          terms.into_iter().map(with).collect(),
+        )));
+      }
+    }
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       MessagePiece::Text(format!(
         "{name}::nonopt: Options expected (instead of "
       )),
       MessagePiece::Expr(culprit),
       MessagePiece::Text(format!(") beyond position {max} in ")),
-      MessagePiece::Expr(&held),
+      // (A tree would show as its drawing.)
+      if name == "Tree" {
+        let shown: Vec<String> =
+          args.iter().map(crate::syntax::expr_to_output).collect();
+        MessagePiece::Text(format!("Tree[{}]", shown.join(", ")))
+      } else {
+        MessagePiece::Expr(&held)
+      },
       MessagePiece::Text(
         ". An option must be a rule or a list of rules.".to_string(),
       ),
     ]));
+    // Roots goes on without what it has complained about.
+    if name == "Roots" {
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        &args[..max],
+      ));
+    }
     return Some(Ok(unevaluated(name, args)));
   }
 
@@ -3450,7 +3538,7 @@ fn machine_int_position(
     ("HankelMatrix", 1) => (1, Positive),
     ("DiagonalMatrix" | "BitShiftLeft" | "BitShiftRight", 2) => (2, Machine),
     ("PadLeft" | "PadRight", 2..=4) => (2, MachineList),
-    ("HilbertMatrix" | "IdentityMatrix", 1) => (1, Dims),
+    ("HilbertMatrix", 1) | ("IdentityMatrix", 1 | 2) => (1, Dims),
     ("FourierDCTMatrix" | "FourierDSTMatrix", 1 | 2) => (1, Arg1),
     ("HighpassFilter" | "LowpassFilter", 3) => (3, Length),
     ("ArrayPad", 2 | 3) => (2, PadAmount),
@@ -3862,7 +3950,10 @@ pub fn check_machine_int_args(
     };
   // A matrix order or a vector length counts from 1.
   let below_one = matches!(name, "ToeplitzMatrix" | "UnitVector")
-    && matches!(arg, Expr::Integer(n) if *n < 1);
+    && matches!(arg, Expr::Integer(n) if *n < 1)
+    || matches!(name, "ToeplitzMatrix" | "HankelMatrix")
+      && !positive(arg)
+      && numeric(arg);
   // A transform matrix size is a positive integer, never a symbol.
   let not_positive = matches!(name, "FourierDCTMatrix" | "FourierDSTMatrix")
     && !matches!(arg, Expr::Integer(n) if *n >= 1);
@@ -4033,6 +4124,13 @@ pub fn check_argument_kind(
       ))
   };
   let call = || unevaluated(name, args);
+  if name == "PrimePowerQ" && args.len() == 3 {
+    crate::emit_message(
+      "PrimePowerQ::argt: PrimePowerQ called with 3 arguments; 1 or 2 \
+       arguments are expected.",
+    );
+    return Some(Ok(call()));
+  }
   // The offending argument, if any.
   let bad: Option<Expr> = match name {
     "PrimeNu" | "PrimeOmega" | "LiouvilleLambda" | "PrimePowerQ"
@@ -4079,11 +4177,16 @@ pub fn check_argument_kind(
     }
     "AngularGauge" | "HorizontalGauge" | "ThermometerGauge"
     | "VerticalGauge"
-      if args.len() == 2 =>
+      if args.len() == 2
+        || args.len() > 2
+          && args[2..].iter().all(is_option_arg) =>
     {
       let a = &args[1];
-      (matches!(a, Expr::Identifier(s) if s != "Automatic") || real_number(a))
-        .then(|| a.clone())
+      (matches!(a, Expr::Identifier(s) if s != "Automatic")
+        || real_number(a)
+        || matches!(a, Expr::List(items) if items.len() != 2
+          && !items.iter().all(is_option_arg)))
+      .then(|| a.clone())
     }
     // The neighbor count is a number, or a pair with a radius.
     "NearestNeighborGraph"
@@ -4104,7 +4207,10 @@ pub fn check_argument_kind(
         s.as_str(),
         "Complexes" | "Reals" | "Algebraics" | "Rationals" | "Integers"
           | "Primes" | "Booleans" | "Automatic"
-      ));
+      ) || (s.starts_with("Positive")
+        || s.starts_with("Negative")
+        || s.starts_with("Non"))
+        && super::polynomial_functions::solve_domain_name(s));
       // (An integer is the number of instances.)
       let count = |e: &Expr| matches!(e, Expr::Integer(n) if *n > 0);
       if domain {
@@ -4115,8 +4221,13 @@ pub fn check_argument_kind(
     }
     "DSolveValue" if args.len() == 3 => {
       let a = &args[2];
-      let number = |e: &Expr| real_number(e) || is_string(e);
-      (number(a) || matches!(a, Expr::List(l) if l.iter().any(number) && !matches!(l.first(), Some(Expr::Identifier(_)))))
+      let number = |e: &Expr| {
+        is_string(e) || crate::functions::predicate_ast::is_numeric_q(e)
+      };
+      (number(a)
+        || matches!(a, Expr::List(l) if l.iter().any(number)
+          && (l.len() == 2
+            || !matches!(l.first(), Some(Expr::Identifier(_))))))
         .then(|| a.clone())
     }
     "SubsetCases" | "SubsetPosition" | "SubsetCount" | "SubsetReplace"
@@ -4136,9 +4247,18 @@ pub fn check_argument_kind(
       (!ok).then(|| a.clone())
     }
     "IntegerName" if !args.is_empty() => {
+      fn nested_numbers(e: &Expr, number: &dyn Fn(&Expr) -> bool) -> bool {
+        match e {
+          Expr::List(l) => l.iter().all(|i| nested_numbers(i, number)),
+          _ => number(e),
+        }
+      }
       let a = &args[0];
-      let ok = real_number(a)
-        || matches!(a, Expr::List(l) if l.iter().all(real_number));
+      let ok = nested_numbers(a, &|e| {
+        real_number(e)
+          || crate::functions::predicate_ast::is_numeric_q(e)
+            && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+      });
       (!ok).then(|| a.clone())
     }
     "RemoveDiacritics" | "WordFrequency" if !args.is_empty() => {
@@ -4159,10 +4279,17 @@ pub fn check_argument_kind(
     // An equation, an inequality, or a list of them (each checked).
     "AddSides" | "SubtractSides" | "MultiplySides" | "DivideSides"
     | "ApplySides"
-      if args.len() == 2 =>
+      if args.len() == 2
+        || args.len() == 1 && matches!(name, "SubtractSides" | "DivideSides")
+        || args.len() == 3 && name != "ApplySides" && is_option_arg(&args[2]) =>
     {
       let pos = if name == "ApplySides" { 2 } else { 1 };
       let a = &args[pos - 1];
+      // (A truth value stays what it is.)
+      if matches!(a, Expr::Identifier(t) if t == "True" || t == "False")
+      {
+        return None;
+      }
 
       match a {
         Expr::List(items) => items.iter().find(|e| !is_relation(e)).cloned(),
@@ -4208,7 +4335,18 @@ pub fn check_argument_kind(
       .then(|| a.clone())
     }
     // A list must hold real numbers only, in a vector or a matrix.
-    "TrimmedMean" | "WinsorizedMean" if !args.is_empty() => {
+    "TrimmedMean" | "WinsorizedMean" | "TrimmedVariance"
+    | "WinsorizedVariance"
+      if !args.is_empty() =>
+    {
+      // (The rows have one length.)
+      let ragged = matches!(&args[0], Expr::List(rows)
+        if rows.iter().any(|r| matches!(r, Expr::List(_)))
+          && rows.windows(2).any(|w| match (&w[0], &w[1]) {
+            (Expr::List(a), Expr::List(b)) => a.len() != b.len(),
+            _ => true,
+          }));
+
       fn real_array(e: &Expr) -> bool {
         match e {
           Expr::List(items) => items.iter().all(real_array),
@@ -4216,7 +4354,11 @@ pub fn check_argument_kind(
         }
       }
       let a = &args[0];
-      (matches!(a, Expr::List(_)) && !real_array(a)).then(|| a.clone())
+      (ragged
+        || name.ends_with("Mean")
+          && matches!(a, Expr::List(_))
+          && !real_array(a))
+      .then(|| a.clone())
     }
     // A location is a position, a list of them, an entity or another Geo
     // object.
@@ -4224,18 +4366,38 @@ pub fn check_argument_kind(
     // none; the others look each element of it up.)
     "Latitude" | "Longitude" | "LatitudeLongitude" if args.len() == 1 => {
       let a = &args[0];
+      let mut shown = a;
       let location = match a {
         Expr::List(items) => {
-          name != "LatitudeLongitude"
-            || items.iter().all(is_list)
-            || !items.iter().any(is_list)
+          // Coordinates are numbers.
+          let unlike_coordinates = |items: &[Expr]| {
+            items.iter().any(|e| {
+              matches!(e, Expr::Identifier(_) | Expr::String(_))
+                && !crate::functions::predicate_ast::is_numeric_q(e)
+            })
+          };
+          if name != "LatitudeLongitude" {
+            let none = items.len() > 1 && unlike_coordinates(items);
+            if none {
+              shown = &items[0];
+            }
+            !none
+              && !matches!(&items[..], [e]
+                if crate::functions::predicate_ast::is_numeric_q(e))
+          } else if items.iter().all(is_list) {
+            !items.iter().any(
+              |e| matches!(e, Expr::List(pair) if unlike_coordinates(pair)),
+            )
+          } else {
+            !items.iter().any(is_list) && !unlike_coordinates(items)
+          }
         }
         Expr::FunctionCall { name, .. } => {
           name.starts_with("Geo") || name.starts_with("Entity")
         }
         _ => false,
       };
-      (!location).then(|| a.clone())
+      (!location).then(|| shown.clone())
     }
     // Dates come as a list or in a temporal data structure (MidDate
     // reports a fraction outside [0, 1] first).
@@ -4268,7 +4430,9 @@ pub fn check_argument_kind(
       if args.len() == 1 =>
     {
       let a = &args[0];
-      (!crate::functions::predicate_ast::is_numeric_q(a)
+      ((!crate::functions::predicate_ast::is_numeric_q(a)
+        || matches!(a, Expr::Constant(c) | Expr::Identifier(c)
+          if matches!(c.as_str(), "Pi" | "E" | "EulerGamma" | "Catalan")))
         && !matches!(a, Expr::FunctionCall { name, .. }
           if matches!(name.as_str(), "AlgebraicNumber" | "Root")))
       .then(|| a.clone())
@@ -4935,9 +5099,30 @@ pub fn check_argument_kind(
     // Positions are an index, a list of them, a span or All.
     "SubsetMap"
       if args.len() == 3
-        && !matches!(&args[2], Expr::Integer(_) | Expr::List(_))
+        && !matches!(&args[2], Expr::List(_))
         && !matches!(&args[2], Expr::Identifier(s) if s == "All")
-        && !matches!(&args[2], Expr::FunctionCall { name, .. } if name == "Span") =>
+        && !matches!(&args[2], Expr::FunctionCall { name, .. } if name == "Span")
+        || args.len() == 3
+          && matches!(&args[2], Expr::List(_))
+          && matches!(&args[1], Expr::Integer(_) | Expr::FunctionCall { .. })
+          && !matches!(&args[1], Expr::FunctionCall { name, .. }
+            if name != "Span")
+        || args.len() == 3
+          && matches!(&args[1], Expr::List(_))
+          && matches!(&args[2], Expr::List(positions) if positions.iter().any(
+            |p| !matches!(p, Expr::Integer(_))
+              && !matches!((p, &args[1]), (Expr::List(place), Expr::List(items))
+                if place.iter().enumerate().all(|(level, i)| match i {
+                  Expr::Integer(i) if level == 0 => {
+                    i.unsigned_abs() <= items.len() as u128
+                  }
+                  Expr::Real(_) => false,
+                  _ => true,
+                }))
+              && !matches!(p, Expr::Identifier(s) if s == "All")
+              && !matches!(p, Expr::FunctionCall { name, .. }
+                if name == "Span" || name == "Key"),
+          )) =>
     {
       return {
         crate::emit_message(&crate::syntax::format_message_pieces(&[
@@ -5246,7 +5431,14 @@ pub fn check_argument_kind(
         .then(|| args[0].clone())
     }
     // A padding is an integer, a pair of them or a list of pairs.
-    "ArrayPad" if args.len() >= 2 => {
+    // (What is no array to pad is reported before the amount.)
+    "ArrayPad"
+      if args.len() >= 2
+        && (matches!(&args[0], Expr::List(_))
+          || crate::functions::list_helpers_ast::is_sparse_array_object(
+            &args[0],
+          )) =>
+    {
       let int = |e: &Expr| matches!(e, Expr::Integer(_));
       let pair = |e: &Expr| {
         matches!(e, Expr::List(p)
@@ -5306,9 +5498,13 @@ pub fn check_argument_kind(
       .then(|| args[0].clone())
     }
     "ComposeSeries" if args.len() >= 2 => {
-      (!matches!(&args[0], Expr::FunctionCall { name, .. }
-        if name == "SeriesData"))
-      .then(|| args[0].clone())
+      args
+        .iter()
+        .find(|a| {
+          !matches!(a, Expr::FunctionCall { name, .. }
+            if name == "SeriesData")
+        })
+        .cloned()
     }
     // ScalingTransform[s, v, p] scales by s along the vector v.
     "ScalingTransform" if args.len() == 3 => {
@@ -5407,6 +5603,17 @@ pub fn check_argument_kind(
         Expr::Identifier(_) | Expr::Constant(_) | Expr::Pattern { .. } => true,
         // An option (`Heads -> True`).
         Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+        Expr::FunctionCall { name, args }
+          if name == "Alternatives"
+            && args.iter().any(|a| {
+              matches!(
+                a,
+                Expr::Integer(_) | Expr::Real(_) | Expr::String(_)
+              )
+            }) =>
+        {
+          false
+        }
         Expr::FunctionCall { name, .. } => matches!(
           name.as_str(),
           "Alternatives"
@@ -5534,7 +5741,7 @@ pub fn check_argument_kind(
     "RotationMatrix" if args.len() == 2 => {
       let axis = &args[1];
       let plane = matches!(axis, Expr::List(p)
-        if p.len() == 2 && p.iter().all(is_list));
+        if p.len() == 2 && p.iter().any(is_list));
       (!plane && matches!(axis, Expr::List(v) if v.len() != 3))
         .then(|| axis.clone())
     }
@@ -5553,8 +5760,9 @@ pub fn check_argument_kind(
           && !is_option_arg(o)
       });
       orientation.cloned().or_else(|| {
-        crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0])
-          .then(|| args[0].clone())
+        (crate::functions::list_helpers_ast::sorting::is_atomic_arg(&args[0])
+          || matches!(&args[0], Expr::List(items) if items.len() < 2))
+        .then(|| args[0].clone())
       })
     }
     "Inpaint" if args.len() == 2 => {
@@ -5723,7 +5931,8 @@ pub fn check_argument_kind(
       let a = &args[0];
       let rectangular = matches!(a, Expr::List(rows) if !rows.is_empty()
         && rows.iter().all(|r| matches!((r, &rows[0]),
-          (Expr::List(c), Expr::List(first)) if c.len() == first.len())));
+          (Expr::List(c), Expr::List(first)) if c.len() == first.len()
+            && !c.iter().any(|e| matches!(e, Expr::List(_))))));
       (!rectangular
         && !matches!(a, Expr::FunctionCall { name, .. }
           if name == "SparseArray" || name == "StructuredArray"))
@@ -5883,9 +6092,12 @@ pub fn check_argument_kind(
       (!matches!(&args[0], Expr::String(_) | Expr::List(_)))
         .then(|| args[0].clone())
     }
-    // The two words compared are strings.
+    // The two words compared are strings (or Null, which equals itself).
     "AlphabeticOrder"
       if args.len() >= 2
+        && !args[..2]
+          .iter()
+          .all(|a| matches!(a, Expr::Identifier(s) if s == "Null"))
         && let Some(word) =
           args[..2].iter().find(|a| !matches!(a, Expr::String(_))) =>
     {
@@ -5979,6 +6191,7 @@ pub fn check_argument_kind(
     // An arity is a count or a list of counts.
     // An arity is a count or a list of positions.
     "Curry" if args.len() == 2 => (!matches!(&args[1], Expr::Integer(_))
+      && !crate::functions::calculus_ast::is_infinity(&args[1])
       && !matches!(&args[1], Expr::List(items)
         if items.iter().all(|i| matches!(i, Expr::Integer(n) if *n > 0))))
     .then(|| args[1].clone()),
@@ -6031,10 +6244,31 @@ pub fn check_argument_kind(
           name == "EmpiricalDistribution" || !items.is_empty()
         }
         // (Weighted data, time series and the like.)
+        Expr::FunctionCall { name: head, .. }
+          if name == "EmpiricalDistribution" =>
+        {
+          matches!(
+            head.as_str(),
+            "WeightedData"
+              | "EventData"
+              | "TemporalData"
+              | "TimeSeries"
+              | "EventSeries"
+              | "SparseArray"
+              | "StructuredArray"
+              | "SymmetrizedArray"
+              | "QuantityArray"
+              | "NumericArray"
+              | "ByteArray"
+              | "Dataset"
+              | "Tabular"
+          )
+        }
         Expr::FunctionCall { name, .. } => {
           crate::evaluator::functions::is_builtin_symbol(name)
         }
-        Expr::Rule { .. } | Expr::Association(_) => true,
+        Expr::Association(_) => name != "EmpiricalDistribution",
+        Expr::Rule { .. } => true,
         _ => false,
       };
       (!data).then(|| args[0].clone())
@@ -6106,12 +6340,12 @@ pub fn check_argument_kind(
         && !crate::functions::predicate_ast::is_numeric_q(a))
       .then(|| a.clone())
     }
-    // A single argument is a matrix, or no vector of five or fewer.
+    // A single argument is a matrix, or no vector of fewer than five.
     "HoeffdingD" if args.len() == 1 => {
       let a = &args[0];
       let short = match a {
         Expr::List(items) => {
-          items.len() <= 5 && !items.iter().any(|i| matches!(i, Expr::List(_)))
+          items.len() < 5 && !items.iter().any(|i| matches!(i, Expr::List(_)))
         }
         _ => true,
       };
@@ -6432,7 +6666,8 @@ pub fn check_argument_kind(
         " is not a valid dataset or list of datasets.".to_string(),
       ),
     ],
-    "TrimmedMean" | "WinsorizedMean" => vec![
+    "TrimmedMean" | "WinsorizedMean" | "TrimmedVariance"
+    | "WinsorizedVariance" => vec![
       MessagePiece::Text(format!("{name}::arg1: The first argument ")),
       MessagePiece::Expr(&bad),
       MessagePiece::Text(

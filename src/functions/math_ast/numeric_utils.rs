@@ -868,7 +868,7 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
         try_eval_to_f64_machine(&args[0]).map(erf_f64)
       }
       "Erfc" if args.len() == 1 => {
-        try_eval_to_f64_machine(&args[0]).map(|v| 1.0 - erf_f64(v))
+        try_eval_to_f64_machine(&args[0]).map(erfc_f64)
       }
       "Erfi" if args.len() == 1 => {
         try_eval_to_f64_machine(&args[0]).map(erfi_f64)
@@ -973,7 +973,12 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
           }
           return Some(result);
         }
-        None
+        // `Pi!` is `Gamma[1 + Pi]`.
+        if matches!(&args[0], Expr::Integer(_)) {
+          return None;
+        }
+        let x = try_eval_to_f64_machine(&args[0])?;
+        try_eval_to_f64_machine(&call1("Gamma", Expr::Real(1.0 + x)))
       }
       // Fallback for a NumericQ special function with no hand-rolled case
       // above (e.g. InverseBetaRegularized, InverseGammaRegularized): the
@@ -1014,7 +1019,10 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
           return None;
         }
         let new_expr = call(other, real_args);
-        match crate::evaluator::evaluate_expr_to_expr(&new_expr) {
+        // (The call has reported what is wrong with it when evaluated.)
+        match crate::quietly(|| {
+          crate::evaluator::evaluate_expr_to_expr(&new_expr)
+        }) {
           Ok(Expr::Real(v)) => Some(v),
           Ok(Expr::Integer(n)) => Some(n as f64),
           Ok(Expr::BigInteger(ref n)) => {
@@ -1312,6 +1320,34 @@ pub fn gcd_bigint(a: &BigInt, b: &BigInt) -> BigInt {
       return BigInt::from(1) << tp.min(tq);
     }
   }
+  // Lehmer's algorithm: the quotients of a run of Euclidean steps follow
+  // from the leading bits of both numbers, and are applied at once.
+  if a < b {
+    std::mem::swap(&mut a, &mut b);
+  }
+  const LEADING: u64 = 62;
+  while b.bits() > LEADING {
+    let shift = a.bits() - LEADING;
+    let leading = |v: &BigInt| i128::try_from(v >> shift).unwrap_or(0);
+    let (mut x, mut y) = (leading(&a), leading(&b));
+    // a' = p a + q b and b' = r a + s b.
+    let (mut p, mut q, mut r, mut s) = (1i128, 0i128, 0i128, 1i128);
+    while y + r != 0 && y + s != 0 {
+      let quotient = (x + p) / (y + r);
+      if quotient != (x + q) / (y + s) {
+        break;
+      }
+      (p, r) = (r, p - quotient * r);
+      (q, s) = (s, q - quotient * s);
+      (x, y) = (y, x - quotient * y);
+    }
+    (a, b) = if q == 0 {
+      let rest = &a % &b;
+      (b, rest)
+    } else {
+      (&a * p + &b * q, &a * r + &b * s)
+    };
+  }
   while !b.is_zero() {
     let r = &a % &b;
     (a, b) = (b, r);
@@ -1335,126 +1371,88 @@ pub fn rat_reduce_bigint(n: &BigInt, d: &BigInt) -> (BigInt, BigInt) {
   if d.is_negative() { (-n, -d) } else { (n, d) }
 }
 
-/// Primes up to here are stripped by trial division before anything more
-/// expensive is tried.
-const SQUARE_FACTOR_TRIAL_BOUND: u64 = 100_000;
+/// Radicands are split by the primes up to here; what is left of them is
+/// only looked at for being a perfect power.
+const RADICAND_TRIAL_BOUND: u32 = 1 << 16;
 
-/// Past this size the leftover cofactor is left inside the radical rather
-/// than handed to the general factorizer: the work Pollard's rho needs grows
-/// as the fourth root of the number, so a bound keeps a stray big radicand
-/// from stalling an evaluation.
-const SQUARE_FACTOR_FACTORIZE_BITS: u64 = 80;
-
-/// Extract the largest perfect-square factor from a positive integer:
-/// returns `(outside, inside)` with `n == outside^2 * inside`, so
-/// `Sqrt[n] = outside * Sqrt[inside]`. Small primes come out by trial
-/// division, and whatever survives is factored properly, so a square factor
-/// too large to reach by trial division (`100003^2 * 115` →
-/// `100003 * Sqrt[115]`) still comes out. Only a cofactor past
-/// [`SQUARE_FACTOR_FACTORIZE_BITS`] stays in `inside` unexamined.
+/// The factors `(b, k)` of a positive integer as far as wolframscript takes
+/// a radicand apart: its primes below [`RADICAND_TRIAL_BOUND`], and a last
+/// one for the rest, written as the highest power it is.
 ///
-/// This is the one place a radical is reduced. Every caller — `Sqrt` of an
-/// integer, of a rational, and the `c * Sqrt[r]` merge in `times_ast` —
-/// goes through it, so they always agree on how far a radical reduces.
-/// While they disagreed the merge rewrote a radical that `Sqrt` promptly
-/// reduced further, and the two rewrote each other forever.
+/// This is the one place a radical is reduced. Every caller goes through it,
+/// so they always agree on how far a radical reduces. While they disagreed
+/// one rewrote a radical that another promptly reduced further, and the two
+/// rewrote each other forever.
+pub fn radicand_factors(n: &BigInt) -> Vec<(BigInt, u32)> {
+  static PRIMES: std::sync::LazyLock<Vec<u32>> =
+    std::sync::LazyLock::new(|| {
+      let bound = RADICAND_TRIAL_BOUND as usize;
+      let mut composite = vec![false; bound + 1];
+      let mut primes = Vec::new();
+      for f in 2..=bound {
+        if composite[f] {
+          continue;
+        }
+        primes.push(f as u32);
+        for multiple in (f * f..=bound).step_by(f) {
+          composite[multiple] = true;
+        }
+      }
+      primes
+    });
+  let mut factors = Vec::new();
+  let mut rest = n.clone();
+  let mut small = rest.to_u64();
+  for &prime in PRIMES.iter() {
+    if small.is_some_and(|r| u64::from(prime) * u64::from(prime) > r) {
+      break;
+    }
+    let mut count = 0;
+    while match small {
+      Some(r) => r % u64::from(prime) == 0,
+      None => (&rest % prime).is_zero(),
+    } {
+      if let Some(r) = &mut small {
+        *r /= u64::from(prime);
+      } else {
+        rest /= prime;
+        small = rest.to_u64();
+      }
+      count += 1;
+    }
+    if count > 0 {
+      factors.push((BigInt::from(prime), count));
+    }
+  }
+  let rest = small.map_or(rest, BigInt::from);
+  if rest > BigInt::from(1) {
+    // No factor below 2^16 is left, so the exponent is below bits/16.
+    let highest = (rest.bits() / 16) as u32;
+    let power = (2..=highest).rev().find_map(|k| {
+      let root = rest.nth_root(k);
+      (root.pow(k) == rest).then_some((root, k))
+    });
+    factors.push(power.unwrap_or((rest, 1)));
+  }
+  factors
+}
+
+/// Extract the perfect-square factor from a positive integer: returns
+/// `(outside, inside)` with `n == outside^2 * inside`, so `Sqrt[n] = outside
+/// * Sqrt[inside]`, as far as [`radicand_factors`] finds it.
 pub fn extract_square_factor_big(n: &BigInt) -> (BigInt, BigInt) {
   let one = BigInt::from(1);
   if n <= &one {
     return (one, n.clone());
   }
-  if let Some(small) = n.to_u64() {
-    let (outside, inside) = extract_square_factor_u64(small);
-    return (BigInt::from(outside), BigInt::from(inside));
-  }
-  let mut outside = BigInt::from(1);
-  let mut inside = BigInt::from(1);
-  let mut rest = n.clone();
-
-  let mut f: u64 = 2;
-  while f <= SQUARE_FACTOR_TRIAL_BOUND {
-    let fb = BigInt::from(f);
-    if &fb * &fb > rest {
-      // No factor up to `sqrt(rest)` is left, so `rest` is 1 or a prime.
-      return (outside, inside * rest);
-    }
-    let mut count: u32 = 0;
-    while (&rest % &fb).is_zero() {
-      rest /= &fb;
-      count += 1;
-    }
+  let mut outside = one.clone();
+  let mut inside = one;
+  for (factor, count) in radicand_factors(n) {
     if count >= 2 {
-      outside *= fb.pow(count / 2);
+      outside *= factor.pow(count / 2);
     }
     if count % 2 == 1 {
-      inside *= &fb;
-    }
-    f += 1;
-  }
-
-  if rest > one {
-    let r = rest.sqrt();
-    if &r * &r == rest {
-      outside *= r;
-    } else if rest.bits() <= SQUARE_FACTOR_FACTORIZE_BITS {
-      let Some(rest_uint) = rest.to_biguint() else {
-        return (outside, inside * rest);
-      };
-      for (prime, exponent) in num_prime::nt_funcs::factorize(rest_uint) {
-        let prime = BigInt::from(prime);
-        if exponent >= 2 {
-          outside *= prime.pow(exponent as u32 / 2);
-        }
-        if exponent % 2 == 1 {
-          inside *= &prime;
-        }
-      }
-    } else {
-      inside *= rest;
-    }
-  }
-  (outside, inside)
-}
-
-/// [`extract_square_factor_big`] for a radicand that fits a `u64`, by
-/// native trial division. Once the trial factor passes `sqrt(rest)` the
-/// cofactor is 1 or a prime, so the general factorizer is only consulted
-/// for a cofactor whose smallest prime factor exceeds the trial bound.
-fn extract_square_factor_u64(n: u64) -> (u64, u64) {
-  let mut outside: u64 = 1;
-  let mut inside: u64 = 1;
-  let mut rest = n;
-  let mut f: u64 = 2;
-  while f <= SQUARE_FACTOR_TRIAL_BOUND {
-    if f * f > rest {
-      return (outside, inside * rest);
-    }
-    let mut count: u32 = 0;
-    while rest.is_multiple_of(f) {
-      rest /= f;
-      count += 1;
-    }
-    if count >= 2 {
-      outside *= f.pow(count / 2);
-    }
-    if count % 2 == 1 {
-      inside *= f;
-    }
-    f += if f == 2 { 1 } else { 2 };
-  }
-  if rest > 1 {
-    let r = rest.isqrt();
-    if r * r == rest {
-      outside *= r;
-    } else {
-      for (prime, exponent) in num_prime::nt_funcs::factorize64(rest) {
-        if exponent >= 2 {
-          outside *= prime.pow(exponent as u32 / 2);
-        }
-        if exponent % 2 == 1 {
-          inside *= prime;
-        }
-      }
+      inside *= factor;
     }
   }
   (outside, inside)
@@ -1897,19 +1895,27 @@ pub fn big_complex_to_expr(c: &BigComplex) -> Expr {
 }
 
 /// Like [`try_eval_to_f64`], but also accepts a machine `Complex[re, im]`
-/// whose imaginary part is exactly zero as the real number `re`. Scoped to
-/// samplers — a plot's per-point evaluator, say — where an expression that
-/// is mathematically real (e.g. a `SphericalHarmonicY` combination whose
-/// imaginary parts cancel) can still evaluate through complex
+/// whose imaginary part is zero, or no more than rounding noise beside the
+/// real part, as the real number `re`. Scoped to samplers — a plot's
+/// per-point evaluator, say — where an expression that is mathematically
+/// real (a `SphericalHarmonicY` combination whose imaginary parts cancel,
+/// `Exp[Log[x]]` at a negative `x`) can still evaluate through complex
 /// intermediates and come out in that shape. `try_eval_to_f64` itself stays
 /// strict: many callers rely on it rejecting a genuine `Complex[…]`.
+///
+/// The noise is measured against the real part alone, so that a complex
+/// value of tiny magnitude (`1.*^-20 (1 + I)`) is not taken for a real one.
 pub fn try_eval_to_f64_lenient(expr: &Expr) -> Option<f64> {
   if let Some(v) = try_eval_to_f64(expr) {
     return Some(v);
   }
   let (re, im) = try_extract_complex_float(expr)?;
-  (im == 0.0).then_some(re)
+  (im.abs() <= IMAGINARY_NOISE * re.abs()).then_some(re)
 }
+
+/// The largest imaginary part, relative to the real one, that
+/// [`try_eval_to_f64_lenient`] takes for rounding noise.
+const IMAGINARY_NOISE: f64 = 1e-10;
 
 /// True when `e` is a machine complex number `re + im*I` with an inexact
 /// imaginary part, including a `0.` one (`-2.2 + 0.*I`), which
@@ -1956,28 +1962,43 @@ pub fn machine_complex_parts(expr: &Expr) -> Option<(f64, f64)> {
   (im != 0.0 || has_inexact_imag_term(expr)).then_some((re, im))
 }
 
-/// A machine complex result: a zero imaginary part stays as `re + 0.*I`.
+/// A machine complex result: both parts stay, so a zero imaginary part shows
+/// as `re + 0.*I` and a unit imaginary number as `0. + 1.*I`, not `I`.
 pub fn machine_complex_result(re: f64, im: f64) -> Expr {
   if re.is_nan() || im.is_nan() {
     return id_expr("Indeterminate");
   }
-  if im == 0.0 {
-    // What `Complex[re, 0.]` evaluates to, built directly: a product of
-    // complex matrices makes one per element.
-    Expr::FunctionCall {
-      name: "Plus".to_string(),
-      args: vec![
-        Expr::Real(re),
-        Expr::FunctionCall {
-          name: "Times".to_string(),
-          args: vec![Expr::Real(0.0), Expr::Identifier("I".to_string())].into(),
-        },
-      ]
-      .into(),
-    }
+  if re.is_finite() && im.is_finite() {
+    machine_complex_expr(re, im)
   } else {
     build_complex_float_expr(re, im)
   }
+}
+
+/// The expression `Complex[re, im]` evaluates to for machine numbers, built
+/// directly rather than through the evaluator: both parts are kept, also
+/// when one is zero (`0. + 1.*I`, `2. + 0.*I`).
+pub fn machine_complex_expr(re: f64, im: f64) -> Expr {
+  // A part that is not finite takes the evaluator's own path.
+  if !(re.is_finite() && im.is_finite()) {
+    return crate::evaluator::evaluate_function_call_ast(
+      "Complex",
+      &[Expr::Real(re), Expr::Real(im)],
+    )
+    .unwrap_or(Expr::Real(f64::NAN));
+  }
+  // A zero imaginary part is written as a plain zero, and so is a zero real
+  // part beside it.
+  let (re, im) = if im == 0.0 {
+    (if re == 0.0 { 0.0 } else { re }, 0.0)
+  } else {
+    (re, im)
+  };
+  let imaginary = crate::helpers::call(
+    "Times",
+    vec![Expr::Real(im), Expr::Identifier("I".to_string())],
+  );
+  crate::helpers::call("Plus", vec![Expr::Real(re), imaginary])
 }
 
 /// Try to extract float complex parts (re, im) from an expression.
@@ -2389,6 +2410,13 @@ pub fn regularized_beta_inc(x: f64, a: f64, b: f64) -> f64 {
 }
 
 /// Check if an expression contains Infinity (used for Abs)
+pub fn contains_complex_infinity(expr: &Expr) -> bool {
+  matches!(expr, Expr::Identifier(s) if s == "ComplexInfinity")
+    || crate::syntax::expr_children(expr)
+      .iter()
+      .any(|c| contains_complex_infinity(c))
+}
+
 pub fn contains_infinity(expr: &Expr) -> bool {
   match expr {
     Expr::Identifier(name)
