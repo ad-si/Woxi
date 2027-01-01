@@ -1005,16 +1005,78 @@ pub fn molecule_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // argument is the (ignored) metadata list.
     [Expr::List(atoms), Expr::List(bonds)]
     | [Expr::List(atoms), Expr::List(bonds), Expr::List(_)] => {
-      match graph_from_lists(atoms, bonds) {
-        Some(graph) => Ok(graph_to_expr(&graph)),
-        None => Ok(unevaluated("Molecule", args)),
+      if let Some(graph) = graph_from_lists(atoms, bonds) {
+        Ok(graph_to_expr(&graph))
+      } else {
+        if !report_invalid_atom(atoms) {
+          report_invalid_bond(atoms, bonds);
+        }
+        Ok(unevaluated("Molecule", args))
       }
+    }
+    // Atoms alone are written with no bonds.
+    [Expr::List(atoms)] => {
+      let none = Expr::List(Vec::new().into());
+      if report_invalid_atom(atoms) {
+        return Ok(unevaluated("Molecule", args));
+      }
+      Ok(call("Molecule", vec![args[0].clone(), none.clone(), none]))
     }
     // Nor does any other lone expression but an entity.
     [spec] if !matches!(spec, Expr::FunctionCall { name, .. } if name == "Entity") => {
       Ok(not_interpretable(args))
     }
     _ => Ok(unevaluated("Molecule", args)),
+  }
+}
+
+/// The message about the first of `atoms` that is none; whether there is one.
+fn report_invalid_atom(atoms: &[Expr]) -> bool {
+  let invalid = |e: &&Expr| match e {
+    Expr::Integer(_) => false,
+    Expr::String(symbol) => !is_element_abbreviation(symbol),
+    Expr::FunctionCall { name, .. } => name != "Atom",
+    _ => true,
+  };
+  let Some(bad) = atoms.iter().find(invalid) else {
+    return false;
+  };
+  crate::emit_message(&crate::syntax::format_message_slots(
+    "Molecule::atom: {} is not a valid atom specification.",
+    &[bad],
+  ));
+  true
+}
+
+/// The message about the first bond that is none or joins missing atoms.
+fn report_invalid_bond(atoms: &[Expr], bonds: &[Expr]) {
+  use crate::syntax::format_message_slots;
+  for bond in bonds {
+    let Expr::FunctionCall { name, args } = bond else {
+      return;
+    };
+    let (true, [Expr::List(ends), kind @ ..]) =
+      (name == "Bond", args.as_slice())
+    else {
+      return;
+    };
+    if kind.is_empty() {
+      crate::emit_message(&format_message_slots(
+        "Molecule::bond: {} is not a valid bond specification.",
+        &[bond],
+      ));
+      return;
+    }
+    let missing = ends
+      .iter()
+      .find(|end| matches!(end, Expr::Integer(k) if *k > atoms.len() as i128));
+    if let Some(end) = missing {
+      crate::emit_message(&format_message_slots(
+        "Molecule::noatom: Atom {} not found in atoms list.",
+        &[end],
+      ));
+      return;
+    }
   }
 }
 
@@ -1170,6 +1232,7 @@ pub fn atom_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if args.len() == 2
     && let Expr::String(elem) = &args[1]
+    && is_element_abbreviation(elem)
     && let Some(list) = molecule_property_from_expr(&args[0], "AtomList")
     && let Expr::List(atoms) = &list
   {
@@ -1184,7 +1247,71 @@ pub fn atom_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .count();
     return Ok(Expr::Integer(count as i128));
   }
+  if let [molecule, pattern] = args
+    && let Some(Expr::List(atoms)) =
+      molecule_property_from_expr(molecule, "AtomList").as_ref()
+  {
+    if matches!(pattern, Expr::FunctionCall { name, .. } if name == "Atom") {
+      let mut count = 0;
+      for atom in atoms {
+        if matches(atom, pattern)? {
+          count += 1;
+        }
+      }
+      return Ok(Expr::Integer(count));
+    }
+    if !matches!(pattern, Expr::Rule { .. }) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "AtomCount::atmpat: Argument {} is not a valid atom pattern.",
+        &[pattern],
+      ));
+    }
+  }
   Ok(unevaluated("AtomCount", args))
+}
+
+fn matches(e: &Expr, pattern: &Expr) -> Result<bool, InterpreterError> {
+  let found = crate::evaluator::evaluate_function_call_ast(
+    "MatchQ",
+    &[e.clone(), pattern.clone()],
+  )?;
+  Ok(matches!(found, Expr::Identifier(ref b) if b == "True"))
+}
+
+/// Whether the bond `Bond[{i, j}, type]` between two of `atoms` fits a
+/// pattern such as `Bond[{"C", "H"}]`, its ends in either order.
+fn bond_matches(
+  bond: &Expr,
+  atoms: &[Expr],
+  pattern: &Expr,
+) -> Result<bool, InterpreterError> {
+  let Expr::FunctionCall { name, args } = pattern else {
+    return matches(bond, pattern);
+  };
+  let Expr::FunctionCall { args: own, .. } = bond else {
+    return Ok(false);
+  };
+  let (true, [ends, kind @ ..], [Expr::List(indices), own_kind, ..]) =
+    (name == "Bond", &args[..], &own[..])
+  else {
+    return matches(bond, pattern);
+  };
+  if let [kind] = kind
+    && !matches(own_kind, kind)?
+  {
+    return Ok(false);
+  }
+  let element = |i: &Expr| match i {
+    Expr::Integer(i) => match atoms.get(usize::try_from(*i - 1).ok()?)? {
+      Expr::FunctionCall { args, .. } => args.first().cloned(),
+      _ => None,
+    },
+    _ => None,
+  };
+  let mut elements: Vec<Expr> = indices.iter().filter_map(element).collect();
+  let forward = Expr::List(elements.clone().into());
+  elements.reverse();
+  Ok(matches(&forward, ends)? || matches(&Expr::List(elements.into()), ends)?)
 }
 
 /// BondCount[mol] — total number of bonds; BondCount[mol, "Type"] — number of
@@ -1211,11 +1338,99 @@ pub fn bond_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .count();
     return Ok(Expr::Integer(count as i128));
   }
+  if let [molecule, pattern] = args
+    && let (Some(Expr::List(bonds)), Some(Expr::List(atoms))) = (
+      molecule_property_from_expr(molecule, "BondList").as_ref(),
+      molecule_property_from_expr(molecule, "AtomList").as_ref(),
+    )
+  {
+    let mut count = 0;
+    for bond in bonds {
+      if bond_matches(bond, atoms, pattern)? {
+        count += 1;
+      }
+    }
+    return Ok(Expr::Integer(count));
+  }
   Ok(unevaluated("BondCount", args))
+}
+
+/// Whether `e` names no property of a molecule. (The names of properties
+/// begin with a capital letter.)
+fn is_no_property(e: &Expr) -> bool {
+  match e {
+    Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_) => true,
+    Expr::Identifier(s) => s != "All" && s != "Automatic",
+    Expr::String(s) => !s.starts_with(|c: char| c.is_ascii_uppercase()),
+    Expr::FunctionCall { name, .. } => name == "Molecule",
+    _ => false,
+  }
+}
+
+/// Report a modifier or a property that `MoleculeValue` does not have.
+pub(crate) fn report_no_property(args: &[Expr]) -> bool {
+  let quoted = |e: &Expr| match e {
+    Expr::String(s) => format!("\"{s}\""),
+    _ => crate::syntax::expr_to_string(e),
+  };
+  if let [_, _, modifier] = args
+    && (is_no_property(modifier)
+      || matches!(modifier, Expr::String(s) if !matches!(s.as_str(),
+        "PropertyAssociation" | "Dataset" | "MoleculePropertyAssociation")))
+  {
+    crate::emit_message(&format!(
+      "MoleculeValue::elmntavl: {} is not an available modifier. Possible \
+       modifiers include \"PropertyAssociation\", \"Dataset\", and \
+       \"MoleculePropertyAssociation\".",
+      quoted(modifier)
+    ));
+    return true;
+  }
+  let properties = match args {
+    [_, Expr::List(items)] => items.as_slice(),
+    [_, property] => std::slice::from_ref(property),
+    _ => return false,
+  };
+  let mut reported = false;
+  for bad in properties.iter().filter(|p| is_no_property(p)) {
+    if matches!(bad, Expr::FunctionCall { .. }) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "MoleculeValue::elmntav: ",
+        bad,
+        " is not an available property.",
+      ));
+      reported = true;
+      continue;
+    }
+    crate::emit_message(&format!(
+      "MoleculeValue::elmntav: {} is not an available property.",
+      quoted(bad)
+    ));
+    reported = true;
+  }
+  reported
 }
 
 /// MoleculeValue[mol, "prop"] / MoleculeValue[mol, {props…}].
 pub fn molecule_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if report_no_property(args) {
+    return Ok(match args {
+      // Of several properties the others are still found.
+      [mol, Expr::List(properties)] => Expr::List(
+        properties
+          .iter()
+          .map(|p| {
+            if is_no_property(p) {
+              Ok(id_expr("$Failed"))
+            } else {
+              molecule_value_ast(&[mol.clone(), p.clone()])
+            }
+          })
+          .collect::<Result<_, _>>()?,
+      ),
+      _ => unevaluated("MoleculeValue", args),
+    });
+  }
   if args.len() == 2 {
     match &args[1] {
       Expr::String(prop) => {
@@ -1239,6 +1454,12 @@ pub fn molecule_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   Ok(unevaluated("MoleculeValue", args))
+}
+
+/// `Molecule["name"]` for a name that is not known has no atoms or bonds.
+pub(crate) fn is_uninterpreted(mol: &Expr) -> bool {
+  matches!(mol, Expr::FunctionCall { name, args }
+    if name == "Molecule" && args.len() == 1)
 }
 
 /// Property access on a molecule expression. Returns None when the

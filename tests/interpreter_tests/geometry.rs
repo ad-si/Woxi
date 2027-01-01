@@ -768,6 +768,23 @@ mod region_centroid {
     assert_eq!(interpret("RegionCentroid[Disk[]]").unwrap(), "{0, 0}");
   }
 
+  // A regular polygon is symmetric about its center, whatever its radius
+  // or rotation.
+  #[test]
+  fn regular_polygon() {
+    assert_eq!(
+      interpret(
+        "{RegionCentroid[RegularPolygon[5]], RegionCentroid[RegularPolygon[2, 6]], RegionCentroid[RegularPolygon[{2, Pi/3}, 3]], RegionCentroid[RegularPolygon[{1, 2}, 3, 4]], RegionCentroid[RegularPolygon[{1, 2}, {3, Pi}, 7]]}"
+      )
+      .unwrap(),
+      "{{0, 0}, {0, 0}, {0, 0}, {1, 2}, {1, 2}}"
+    );
+    assert_eq!(
+      interpret("RegionCentroid[RegularPolygon[n]]").unwrap(),
+      "RegionCentroid[RegularPolygon[n]]"
+    );
+  }
+
   // Standard n-simplex: centroid is the mean of {0, e1, …, en}, i.e.
   // {1/(n+1), …, 1/(n+1)}.
   #[test]
@@ -6345,7 +6362,7 @@ mod find_shortest_curve {
   fn circle_antipodal_points() {
     assert_eq!(
       interpret("FindShortestCurve[Circle[], {1, 0}, {-1, 0}]").unwrap(),
-      "Circle[{0, 0}, 1, {0, Pi}]"
+      "Circle[{0, 0}, 1, {Pi, 2*Pi}]"
     );
   }
 
@@ -8543,10 +8560,9 @@ mod disk_segment {
       interpret("Perimeter[DiskSegment[{0, 0}, 1, {0, 2*Pi}]]").unwrap(),
       "2*Pi"
     );
-    // Elliptical perimeters need elliptic integrals — unevaluated.
     assert_eq!(
       interpret("Perimeter[DiskSegment[{0, 0}, {3, 2}, {0, Pi}]]").unwrap(),
-      "Perimeter[DiskSegment[{0, 0}, {3, 2}, {0, Pi}]]"
+      "6 + 4*EllipticE[-5/4]"
     );
   }
 
@@ -11383,8 +11399,9 @@ mod boundary_discretize_region {
     assert_eq!(
       interpret("BoundaryDiscretizeRegion[Polygon[{{0,0},{1,0},{1,1},{0,1}}]]")
         .unwrap(),
-      "BoundaryMeshRegion[{{0., 0.}, {1., 0.}, {1., 1.}, {0., 1.}}, \
-       {Line[{{1, 2}, {2, 3}, {3, 4}, {4, 1}}]}]"
+      "BoundaryMeshRegion[{{0., 0.}, {0., 1.}, {1., 0.}, {1., 1.}}, \
+       {Line[{{1, 3}, {3, 4}, {4, 2}, {2, 1}}]}, \
+       Method -> {SeparateBoundaries -> False}]"
     );
   }
 
@@ -11447,8 +11464,9 @@ mod boundary_discretize_region {
   fn rectangle() {
     assert_eq!(
       interpret("BoundaryDiscretizeRegion[Rectangle[{0,0},{2,1}]]").unwrap(),
-      "BoundaryMeshRegion[{{0., 0.}, {2., 0.}, {2., 1.}, {0., 1.}}, \
-       {Line[{{1, 2}, {2, 3}, {3, 4}, {4, 1}}]}]"
+      "BoundaryMeshRegion[{{0., 0.}, {0., 1.}, {2., 0.}, {2., 1.}}, \
+       {Line[{{1, 3}, {3, 4}, {4, 2}, {2, 1}}]}, \
+       Method -> {SeparateBoundaries -> False}]"
     );
   }
 
@@ -11457,7 +11475,7 @@ mod boundary_discretize_region {
     assert_eq!(
       interpret(
         "r = ConvexHullMesh[{{0,0},{1,0},{0,1}}]; \
-         BoundaryDiscretizeRegion[r] === r"
+         MeshCells[BoundaryDiscretizeRegion[r], 1] === MeshCells[r, 1]"
       )
       .unwrap(),
       "True"

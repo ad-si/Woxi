@@ -808,6 +808,16 @@ impl Analysis {
     self.collect(out.terms, out.error)
   }
 
+  /// `ExpIntegralEi[g]` for `g -> ±Infinity`: `E^g/g` at first order.
+  fn exponential_integral(&mut self, g: &Germ) -> Option<Germ> {
+    let size = self.exponential(g)?;
+    let r = self.inverse(g)?;
+    let mut out = self.product(&size, &r)?;
+    let next = self.product(&out, &r)?.lead()?.growth.clone();
+    out.error = self.larger(out.error.clone(), Some(next))?;
+    self.collect(out.terms, out.error)
+  }
+
   /// `LogGamma[x]` for `x -> Infinity` by Stirling's series.
   fn log_gamma(&mut self, x: &Germ) -> Option<Germ> {
     if self.direction(x)? != 1 {
@@ -1155,6 +1165,9 @@ impl Analysis {
       "ArcCot" => {
         let r = self.inverse(g)?;
         self.arc_tangent(&r)
+      }
+      "ExpIntegralEi" if self.direction(g)? != 0 => {
+        self.exponential_integral(g)
       }
       "Erf" | "Erfc" => match self.direction(g)? {
         0 => self.analytic(name, g),

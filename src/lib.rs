@@ -112,8 +112,10 @@ pub enum InterpreterError {
   EmptyInput,
   #[error("Evaluation error: {0}")]
   EvaluationError(String),
+  /// `Return[value, head]`, on its way out to the nearest enclosing `head`.
+  /// (`Return[value]` is no signal: see `evaluator::take_return`.)
   #[error("Return")]
-  ReturnValue(Box<syntax::Expr>),
+  ReturnFrom(Box<syntax::Expr>, String),
   #[error("Break")]
   BreakSignal,
   #[error("Continue")]
@@ -356,6 +358,23 @@ pub fn mouse_position() -> Option<(f64, f64)> {
 }
 
 thread_local! {
+    static CLOCK_TIME: std::cell::Cell<Option<f64>> =
+      const { std::cell::Cell::new(None) };
+}
+
+/// Set (or clear) how many seconds the `Clock[…]`s of a live widget have been
+/// running. A widget sets it while evaluating its body; without it a clock
+/// stands at its starting value.
+pub fn set_clock_time(seconds: Option<f64>) {
+  CLOCK_TIME.with(|c| c.set(seconds));
+}
+
+/// The running time set by [`set_clock_time`].
+pub fn clock_time() -> Option<f64> {
+  CLOCK_TIME.with(std::cell::Cell::get)
+}
+
+thread_local! {
     static TIMED_REFRESH: std::cell::Cell<Option<f64>> =
       const { std::cell::Cell::new(None) };
 }
@@ -425,6 +444,20 @@ pub fn is_dark_mode() -> bool {
 
 pub fn set_dark_mode(enabled: bool) {
   DARK_MODE.with(|d| *d.borrow_mut() = enabled);
+}
+
+/// Run `f` in light mode, whatever the current theme. Bitmaps are painted on
+/// white paper, so what goes on them must not take a dark page's colors.
+pub(crate) fn with_light_mode<T>(f: impl FnOnce() -> T) -> T {
+  struct Restore(bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      set_dark_mode(self.0);
+    }
+  }
+  let _restore = Restore(is_dark_mode());
+  set_dark_mode(false);
+  f()
 }
 
 // Captured graphical output (SVG) from Plot and related functions
@@ -1168,12 +1201,15 @@ pub(crate) fn machine_underflow_is_silent() -> bool {
 /// `Quiet[…]`. For internal, speculative evaluations whose complaints are
 /// bookkeeping no front end should show (a solver probing a candidate, a
 /// held graphic drawn as an inline preview).
+///
+/// `push_quiet` marks the message buffers and `pop_quiet` truncates them back
+/// to that mark: a copy of the buffers saved and restored around the probe
+/// would make every probe cost as much as all the messages raised so far,
+/// which turns a probe per element of a large array quadratic.
 pub(crate) fn quietly<T>(probe: impl FnOnce() -> T) -> T {
-  let snapshot = snapshot_warnings();
   push_quiet();
   let result = probe();
   pop_quiet();
-  restore_warnings(snapshot);
   result
 }
 
@@ -1382,6 +1418,15 @@ fn message_name(msg: &str) -> Option<String> {
 /// Returns whether the message was displayed and the General::stop line
 /// when one was announced, so `emit_message_to_stdout` can mirror both.
 fn emit_message_core(msg: &str) -> (bool, Option<String>) {
+  let as_written = message_of_operator_form(msg);
+  let msg = match &as_written {
+    Some(None) => return (false, None),
+    Some(Some(text)) => text,
+    None => msg,
+  };
+  if message_is_settled(msg) {
+    return (false, None);
+  }
   // Counted even when the message goes nowhere (`Off`, `Quiet`, past
   // `General::stop`): it is generated each time the expression is evaluated.
   epoch::note_side_effect();
@@ -1454,6 +1499,7 @@ fn emit_message_core(msg: &str) -> (bool, Option<String>) {
   if is_quiet() || filtered {
     return (false, None);
   }
+  SHOWN_MESSAGES.with(|log| log.borrow_mut().push(msg.to_string()));
   let to_stdout = MESSAGES_TO_STDOUT.with(|f| *f.borrow());
   let trace = format_stack_trace();
   if to_stdout {
@@ -1480,11 +1526,196 @@ fn emit_message_core(msg: &str) -> (bool, Option<String>) {
   (true, stop_line)
 }
 
+thread_local! {
+  /// The messages shown during the current calculation, in order.
+  static SHOWN_MESSAGES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+  /// The messages that belong to expressions which are already evaluated
+  /// (see [`SettledMessages`]), with the text of these expressions.
+  static SETTLED_MESSAGES: RefCell<Vec<(String, std::rc::Rc<str>)>> =
+    const { RefCell::new(Vec::new()) };
+  /// Is the call being applied not part of such an expression, but one that
+  /// was made since?
+  static CALL_IS_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+thread_local! {
+  /// The operator forms being applied, innermost last: the call each one
+  /// stands for (`Select[3, f]`) and the form as written (`Select[f][3]`).
+  static OPERATOR_FORMS: RefCell<Vec<(syntax::Expr, syntax::Expr)>> =
+    const { RefCell::new(Vec::new()) };
+}
+
+/// While this lives, messages show an operator form as it was written
+/// rather than the call that it stands for.
+pub(crate) struct OperatorFormMessages;
+
+impl OperatorFormMessages {
+  pub(crate) fn new(call: syntax::Expr, written: syntax::Expr) -> Self {
+    OPERATOR_FORMS.with(|f| f.borrow_mut().push((call, written)));
+    Self
+  }
+}
+
+impl Drop for OperatorFormMessages {
+  fn drop(&mut self) {
+    OPERATOR_FORMS.with(|f| f.borrow_mut().pop());
+  }
+}
+
+/// The text of a message about the operator form being applied. `None`
+/// outside of one, `Some(None)` for a message that only the direct call has.
+fn message_of_operator_form(msg: &str) -> Option<Option<String>> {
+  let (call, written) = OPERATOR_FORMS.with(|f| f.borrow().last().cloned())?;
+  let syntax::Expr::FunctionCall { name, .. } = &call else {
+    return None;
+  };
+  let tag = message_name(msg)?;
+  // `ContainsAll[{1}][3]` stays without a message.
+  if name.starts_with("Contains") && tag == format!("{name}::lsa") {
+    return Some(None);
+  }
+  // These name the call itself (wolframscript-verified).
+  if matches!(name.as_str(), "DeleteDuplicatesBy" | "FoldList" | "Fold") {
+    return None;
+  }
+  let mut text = msg.replace(
+    &syntax::format_message_with_expr("", &call, ""),
+    &syntax::format_message_with_expr("", &written, ""),
+  );
+  if let syntax::Expr::CurriedCall { func, .. } = &written
+    && let syntax::Expr::FunctionCall { name: head, .. } = func.as_ref()
+    && head != name
+  {
+    // (A wider tag shifts the lines above and below a fraction.)
+    let (old, new) = (format!("{name}::"), format!("{head}::"));
+    let shift = new.len().saturating_sub(old.len());
+    text = text
+      .lines()
+      .map(|line| match line.strip_prefix(&old) {
+        Some(rest) => format!("{new}{rest}"),
+        None if line.starts_with(' ') => {
+          format!("{}{line}", " ".repeat(shift))
+        }
+        None => line.to_string(),
+      })
+      .collect::<Vec<_>>()
+      .join("\n");
+  }
+  (text != msg).then_some(Some(text))
+}
+
+/// How many messages this calculation has shown so far.
+pub(crate) fn shown_message_count() -> usize {
+  SHOWN_MESSAGES.with(|log| log.borrow().len())
+}
+
+/// The messages shown since [`shown_message_count`] was `start`.
+pub(crate) fn messages_shown_since(start: usize) -> Vec<String> {
+  SHOWN_MESSAGES
+    .with(|log| log.borrow().get(start..).unwrap_or_default().to_vec())
+}
+
+/// While this lives, the given messages are not issued again.
+///
+/// An expression that evaluated to itself is not evaluated again in the
+/// Wolfram Language, so what it had to report is reported once. Woxi does
+/// evaluate the arguments of a call again inside of it (and the value of a
+/// symbol when it is read), which must not repeat their messages.
+pub(crate) struct SettledMessages(usize);
+
+impl SettledMessages {
+  pub(crate) fn new(
+    messages: Vec<String>,
+    evaluated: impl FnOnce() -> String,
+  ) -> Self {
+    let count = messages.len();
+    if count > 0 {
+      let text: std::rc::Rc<str> = evaluated().into();
+      SETTLED_MESSAGES.with(|s| {
+        s.borrow_mut()
+          .extend(messages.into_iter().map(|m| (m, text.clone())));
+      });
+      CALL_IS_NEW.with(|c| c.set(false));
+    }
+    Self(count)
+  }
+
+  /// Settles the messages shown since the count was `start`, which belong to
+  /// the arguments `evaluated`.
+  pub(crate) fn since(start: usize, evaluated: &[syntax::Expr]) -> Self {
+    if shown_message_count() <= start {
+      return Self(0);
+    }
+    Self::new(messages_shown_since(start), || {
+      let texts: Vec<String> =
+        evaluated.iter().map(syntax::expr_to_string).collect();
+      texts.join(", ")
+    })
+  }
+}
+
+impl Drop for SettledMessages {
+  fn drop(&mut self) {
+    if self.0 > 0 {
+      SETTLED_MESSAGES.with(|s| {
+        let mut s = s.borrow_mut();
+        let keep = s.len().saturating_sub(self.0);
+        s.truncate(keep);
+      });
+    }
+  }
+}
+
+/// While this lives, no message counts as settled.
+pub(crate) struct UnsettledMessages(Vec<(String, std::rc::Rc<str>)>);
+
+impl UnsettledMessages {
+  pub(crate) fn new() -> Self {
+    Self(SETTLED_MESSAGES.with(RefCell::take))
+  }
+}
+
+impl Drop for UnsettledMessages {
+  fn drop(&mut self) {
+    SETTLED_MESSAGES.with(|s| *s.borrow_mut() = std::mem::take(&mut self.0));
+  }
+}
+
+fn message_is_settled(msg: &str) -> bool {
+  !CALL_IS_NEW.with(std::cell::Cell::get)
+    && SETTLED_MESSAGES.with(|s| s.borrow().iter().any(|(m, _)| m == msg))
+}
+
+/// While this lives, the given call is applied to its arguments: unless it is
+/// part of an expression with settled messages, it reports its own.
+pub(crate) struct DispatchedCall(bool);
+
+impl DispatchedCall {
+  pub(crate) fn new(name: &str, args: &[syntax::Expr]) -> Self {
+    let is_new = SETTLED_MESSAGES.with(|s| {
+      let settled = s.borrow();
+      if settled.is_empty() {
+        return false;
+      }
+      let call = syntax::expr_to_string(&helpers::unevaluated(name, args));
+      !settled.iter().any(|(_, text)| text.contains(&call))
+    });
+    Self(CALL_IS_NEW.with(|c| c.replace(is_new)))
+  }
+}
+
+impl Drop for DispatchedCall {
+  fn drop(&mut self) {
+    CALL_IS_NEW.with(|c| c.set(self.0));
+  }
+}
+
 /// Reset the per-calculation General::stop counters (a new top-level
 /// evaluation is a new "calculation").
 fn reset_message_stop_counts() {
   MESSAGE_STOP_COUNTS.with(|m| m.borrow_mut().clear());
   MESSAGE_LIST.with(|m| m.borrow_mut().clear());
+  SHOWN_MESSAGES.with(|m| m.borrow_mut().clear());
 }
 
 /// Like [`emit_message`], but also mirrors the message — with wolframscript's
@@ -1521,14 +1752,26 @@ pub fn clear_captured_graphics() {
 /// Stores SVG graphics for capture by the Jupyter kernel
 pub fn capture_graphics(svg: &str) {
   CAPTURED_GRAPHICS.with(|buffer| {
-    buffer.borrow_mut().push(svg.to_string());
+    buffer
+      .borrow_mut()
+      .push(functions::graphics::pin_outlined_letter_colors(svg).into_owned());
   });
+}
+
+/// `svg` with its outlined letters in the color of their text (see
+/// `graphics::pin_outlined_letter_colors`).
+fn letters_in_text_color(svg: String) -> String {
+  match functions::graphics::pin_outlined_letter_colors(&svg) {
+    std::borrow::Cow::Borrowed(_) => svg,
+    std::borrow::Cow::Owned(s) => s,
+  }
 }
 
 /// A 2D graphic's SVG with every label that would run off the canvas in
 /// the exported face pulled back inside (see
 /// `plot_padding::keep_text_in_view`).
 fn text_in_view(svg: String) -> String {
+  let svg = letters_in_text_color(svg);
   match functions::plot_padding::keep_text_in_view(&svg) {
     std::borrow::Cow::Borrowed(_) => svg,
     std::borrow::Cow::Owned(s) => s,
@@ -1582,6 +1825,7 @@ pub fn graphics_result_with_source(
 
 /// Capture SVG and return an Expr::Graphics for 3D graphics.
 pub fn graphics3d_result(svg: String) -> syntax::Expr {
+  let svg = letters_in_text_color(svg);
   capture_graphics(&svg);
   syntax::Expr::Graphics {
     svg,
@@ -1617,6 +1861,7 @@ pub fn graphics3d_result_with_structure(
   svg: String,
   structure: syntax::Expr,
 ) -> syntax::Expr {
+  let svg = letters_in_text_color(svg);
   capture_graphics(&svg);
   syntax::Expr::Graphics {
     svg,
@@ -2065,7 +2310,8 @@ fn clear_captured_output_svg() {
 /// Stores an SVG rendering of the text output
 fn capture_output_svg(svg: &str) {
   CAPTURED_OUTPUT_SVG.with(|buffer| {
-    *buffer.borrow_mut() = Some(svg.to_string());
+    *buffer.borrow_mut() =
+      Some(functions::graphics::pin_outlined_letter_colors(svg).into_owned());
   });
 }
 
@@ -2629,6 +2875,76 @@ pub fn symbol_holds_association(name: &str) -> bool {
   })
 }
 
+/// What became of an entry to set under a path of keys.
+pub enum KeyPath {
+  Set,
+  /// The key that has no value on the way.
+  Missing(syntax::Expr),
+  /// The symbol, or a value on the way, is no association.
+  NoAssociation,
+}
+
+/// Set the entry of the association `name` holds that `keys` lead to through
+/// the associations inside it. Only the last key may be a new one.
+pub fn set_association_path(
+  name: &str,
+  keys: &[syntax::Expr],
+  value: syntax::Expr,
+) -> KeyPath {
+  let Some((first, rest)) = keys.split_first() else {
+    return KeyPath::NoAssociation;
+  };
+  if rest.is_empty() {
+    return if set_association_entry(name, first, value) {
+      KeyPath::Set
+    } else {
+      KeyPath::NoAssociation
+    };
+  }
+  fn set_below(
+    at: &mut syntax::Expr,
+    keys: &[syntax::Expr],
+    value: syntax::Expr,
+  ) -> KeyPath {
+    let syntax::Expr::Association(pairs) = at else {
+      return KeyPath::NoAssociation;
+    };
+    let Some((key, rest)) = keys.split_first() else {
+      return KeyPath::NoAssociation;
+    };
+    let shown = syntax::expr_to_string(key);
+    let entry = pairs
+      .iter_mut()
+      .find(|(k, _)| syntax::expr_to_string(k) == shown);
+    match entry {
+      Some((_, old)) if rest.is_empty() => *old = value,
+      Some((_, inner)) => return set_below(inner, rest, value),
+      None if rest.is_empty() => pairs.push((key.clone(), value)),
+      None => return KeyPath::Missing(key.clone()),
+    }
+    KeyPath::Set
+  }
+  let key_string = syntax::expr_to_string(first);
+  ENV.with(|e| {
+    let mut env = e.borrow_mut();
+    let inner = match env.get_mut(name) {
+      Some(StoredValue::Association(pairs)) => pairs
+        .iter_mut()
+        .find(|(k, _)| *k == key_string)
+        .map(|(_, v)| v),
+      Some(StoredValue::ExprVal(syntax::Expr::Association(pairs))) => pairs
+        .iter_mut()
+        .find(|(k, _)| syntax::expr_to_string(k) == key_string)
+        .map(|(_, v)| v),
+      _ => return KeyPath::NoAssociation,
+    };
+    match inner {
+      Some(inner) => set_below(inner, rest, value),
+      None => KeyPath::Missing(first.clone()),
+    }
+  })
+}
+
 /// Set one entry of the Association bound to `name`, appending it when the
 /// key is new. Returns false when `name` holds no Association.
 pub fn set_association_entry(
@@ -3004,6 +3320,48 @@ thread_local! {
     const { std::cell::Cell::new(0) };
 }
 
+/// Record `value` as the parse of `source`, the text it was just written as.
+///
+/// The state a Manipulate body leaves behind is written to a source string
+/// and installed again for the next frame. A simulation changes it on every
+/// frame, so without this each frame parsed a text it had only just printed
+/// (all particles, and the picture drawn from them), which took longer than
+/// computing the frame. Only values whose text reads back as the same
+/// expression are recorded; anything else is still parsed from its source.
+pub(crate) fn remember_binding_value(source: &str, value: &syntax::Expr) {
+  fn reads_back(e: &syntax::Expr) -> bool {
+    use syntax::Expr;
+    match e {
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::String(_)
+      | Expr::Identifier(_)
+      | Expr::Constant(_) => true,
+      Expr::Real(x) => x.is_finite(),
+      Expr::List(items) => items.iter().all(reads_back),
+      Expr::FunctionCall { args, .. } => args.iter().all(reads_back),
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => reads_back(pattern) && reads_back(replacement),
+      Expr::BinaryOp { left, right, .. } => {
+        reads_back(left) && reads_back(right)
+      }
+      Expr::UnaryOp { operand, .. } => reads_back(operand),
+      _ => false,
+    }
+  }
+  if !reads_back(value) {
+    return;
+  }
+  BINDING_PARSE_CACHE.with(|c| {
+    let mut cache = c.borrow_mut();
+    if !cache.entries.contains_key(source) {
+      cache.insert(source, std::rc::Rc::new(vec![(1, value.clone())]));
+    }
+  });
+}
+
 /// The value a binding's source text evaluates to, reusing an earlier parse
 /// of the same source.
 fn scoped_binding_value(source: &str) -> Option<syntax::Expr> {
@@ -3070,6 +3428,7 @@ fn thaw_graphic(name: &str, value: &str) -> Option<syntax::Expr> {
 pub fn clear_state() {
   ENV.with(|e| e.borrow_mut().clear());
   FROZEN_GRAPHICS.with(|m| m.borrow_mut().clear());
+  functions::graphics::clear_display_pictures();
   FUNC_DEFS.with(|m| m.borrow_mut().clear());
   MEMO_VALUES.with(|m| m.borrow_mut().clear());
   FUNC_ATTRS.with(|m| m.borrow_mut().clear());
@@ -3781,15 +4140,13 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
         let mut result_expr = match evaluator::evaluate_expr_to_expr(
           expr_to_eval,
         ) {
-          Err(InterpreterError::ReturnValue(val)) => {
+          Err(InterpreterError::ReturnFrom(val, _)) => {
             return_short_circuit = true;
             *val
           }
-          Ok(syntax::Expr::FunctionCall { ref name, ref args })
-            if name == "Return" && args.len() == 1 =>
-          {
+          Ok(ref returned) if evaluator::is_literal_return(returned) => {
             return_short_circuit = true;
-            args[0].clone()
+            evaluator::take_return(returned.clone())
           }
           Err(InterpreterError::Abort) => {
             return Ok("$Aborted".to_string());
@@ -3950,8 +4307,11 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
         any_nonempty = true;
       }
       ProgramStmt::TagUnset(node) => {
-        execute_tag_unset(node.clone());
-        last_result = Some(StmtOutcome::Text("\0".to_string()));
+        let _read =
+          evaluator::contexts::ReadContext::install(&line_read_context);
+        last_result = Some(StmtOutcome::Text(
+          execute_tag_unset(node.clone())?.unwrap_or_else(|| "\0".to_string()),
+        ));
         any_nonempty = true;
       }
       ProgramStmt::TrailingSemicolon => {
@@ -6139,6 +6499,16 @@ fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
   {
     return graphics_result(hidden);
   }
+  // An `Item[content, opts]` only sizes and places its cell (the layout
+  // reads its options from the item it was given), so it draws as its
+  // content does: `Item[Text[…], Alignment -> …]` keeps the text face of
+  // the `Text` inside rather than being peeled down to bare monospace text.
+  if let syntax::Expr::FunctionCall { name, args } = expr
+    && name == "Item"
+    && !args.is_empty()
+  {
+    return render_inline_display_wrapper(&args[0]);
+  }
   // `Style[TraditionalForm[Text[…]], 16]` is a text display like a bare
   // `Text[…]`: the text face covers the styled content.
   if let Some(hoisted) = functions::graphics::hoist_text_display(expr) {
@@ -6181,7 +6551,7 @@ fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
     // text of a layout inside (`Text[Row[{"Depth = ", x, " m"}]]`) is
     // proportional too.
     let in_face = functions::graphics::with_text_display_grids(|| {
-      render_inline_display_wrapper(&functions::graphics::in_text_face(
+      render_inline_display_wrapper(&functions::graphics::text_display_face(
         &args[0],
       ))
     });
@@ -6593,6 +6963,10 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
   // Studio).
   let original = expr;
   let pane_box = pane_fixed_size(expr);
+  // Drawing a magnified picture leaves only its finished drawing, so note
+  // now whether its size was automatic.
+  let auto_sized = pane_box.is_some()
+    && functions::graphics::pane_picture_is_auto_sized(pane_content(expr));
   // A `Pane[content, w]` that sets a width alone wraps its text at `w`
   // (its height follows the lines the text takes).
   let pane_width = pane_box.map(|(w, ..)| w).or_else(|| match expr {
@@ -6653,25 +7027,26 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
       }
       _ => false,
     };
-  let expr = pane_width
-    .and_then(|w| {
-      let flowed = if shown_as_text {
-        helpers::call1("Text", expr.clone())
-      } else {
-        expr.clone()
-      };
-      let lines =
-        evaluator::dispatch::io_functions::wrap_pane_text(&flowed, w, 14.0)?;
-      Some(match pane_box {
-        Some((_, _, align, _)) => {
-          evaluator::dispatch::io_functions::align_pane_lines(
-            &expr, lines, align,
-          )
-        }
-        None => lines,
-      })
+  let flowed_lines = pane_width.and_then(|w| {
+    let flowed = if shown_as_text {
+      helpers::call1("Text", expr.clone())
+    } else {
+      expr.clone()
+    };
+    let lines =
+      evaluator::dispatch::io_functions::wrap_pane_text(&flowed, w, 14.0)?;
+    Some(match pane_box {
+      Some((_, _, align, _)) => {
+        evaluator::dispatch::io_functions::align_pane_lines(&expr, lines, align)
+      }
+      None => lines,
     })
-    .unwrap_or(expr);
+  });
+  // The lines start at the pane's very edge, as text on one line does.
+  let flush_lines = flowed_lines.as_ref().is_some_and(|lines| {
+    evaluator::dispatch::io_functions::pane_lines_are_inset(&expr, lines)
+  });
+  let expr = flowed_lines.unwrap_or(expr);
   // A table wider than a width-only pane wraps the text of its widest
   // column to fit (a fixed `{w, h}` box does so in `keep_fixed_pane_box`).
   let expr = pane_width
@@ -6727,7 +7102,7 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
       w,
       h,
       align,
-      functions::graphics::pane_picture_is_auto_sized(&expr),
+      auto_sized || functions::graphics::pane_picture_is_auto_sized(&expr),
       shrink,
     ));
     return helpers::id_expr("-Image-");
@@ -6777,7 +7152,10 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
   let expr = render_captioned_panel_if_needed(expr);
   let expr = render_framed_if_needed(expr);
   let expr = render_rotate_if_needed(expr);
-  let result = render_highlighted_if_needed(expr);
+  let mut result = render_highlighted_if_needed(expr);
+  if flush_lines && let syntax::Expr::Graphics { svg, .. } = &mut result {
+    *svg = functions::graphics::without_text_column_inset(svg);
+  }
   match (pane_box, &result) {
     (Some((w, h, align, shrink)), syntax::Expr::Graphics { svg, .. }) => {
       let clipped = functions::graphics::clip_svg_to_pane_box(
@@ -6785,7 +7163,7 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
         w,
         h,
         align,
-        functions::graphics::pane_picture_is_auto_sized(&result),
+        auto_sized || functions::graphics::pane_picture_is_auto_sized(&result),
         shrink,
       );
       let mut clipped_result = result.clone();
@@ -6950,6 +7328,23 @@ fn pane_fixed_size(
   }
 }
 
+/// What the `Pane` found by [`pane_fixed_size`] holds: `expr` without that
+/// `Pane` and the pass-through wrappers around it.
+fn pane_content(expr: &syntax::Expr) -> &syntax::Expr {
+  let mut current = expr;
+  while let syntax::Expr::FunctionCall { name, args } = current
+    && let Some(first) = args.first()
+  {
+    match name.as_str() {
+      "Text" | "TraditionalForm" | "StandardForm" | "DisplayForm"
+      | "Deploy" | "Item" => current = first,
+      "Pane" => return first,
+      _ => break,
+    }
+  }
+  current
+}
+
 /// If `expr` is `Overlay[{…}]`, composite its items into the one stacked
 /// picture a notebook shows and return `-Graphics-`.
 ///
@@ -7031,6 +7426,9 @@ fn column_svg_with_aligned_items(args: &[syntax::Expr]) -> Option<String> {
   {
     return column_svg_with_rendered_items(&styled);
   }
+  if let Some(shown) = functions::graphics::pane_selector_items_args(args) {
+    return column_svg_with_rendered_items(&shown);
+  }
   // A `Column` that is laid out as a one-column `Grid` (dividers, row
   // backgrounds, lines aligned on a character) leaves its items to the grid
   // renderer, which draws them itself and can still see what they show.
@@ -7074,6 +7472,7 @@ fn column_svg_with_aligned_items(args: &[syntax::Expr]) -> Option<String> {
             && !functions::graphics::is_framed_box(item),
           text_line: functions::graphics::one_line_text_row(item),
           inset_column: functions::graphics::is_inset_text_column(item),
+          plateless_button: functions::graphics::is_plateless_text_button(item),
         })
         .collect(),
     );
@@ -7147,13 +7546,13 @@ fn render_styled_layout_if_needed(expr: syntax::Expr) -> syntax::Expr {
   }
   // `Style[Text[Row[…]], 16]`: the `Text` adds the proportional text face
   // to the directives, nearest the layout.
-  if let Some((layout, family)) =
+  if let Some((layout, directives)) =
     functions::graphics::text_layout_face(&args[0])
     && !matches!(layout, syntax::Expr::String(_))
   {
     let mut styled = vec![layout.clone()];
     styled.extend(args[1..].iter().cloned());
-    styled.push(family);
+    styled.extend(directives);
     return render_styled_layout_if_needed(syntax::Expr::FunctionCall {
       name: name.clone(),
       args: styled.into(),
@@ -7295,6 +7694,9 @@ pub(crate) fn row_svg_with_rendered_items(
   if let Some(styled) = functions::graphics::base_style_pushed_args("Row", args)
   {
     return row_svg_with_rendered_items(&styled);
+  }
+  if let Some(shown) = functions::graphics::pane_selector_items_args(args) {
+    return row_svg_with_rendered_items(&shown);
   }
   // A `Row` is a container of its own: its automatically sized pictures
   // are drawn at the reduced size it gives them, also when it is an item
@@ -10009,7 +10411,8 @@ fn store_function_definition(
   // Likewise a head bound to another symbol or call: with `g = f`,
   // `g[x_] := …` defines `f[x_]`, which `set_delayed_ast` works out.
   if (holds_association
-    || evaluator::assignment::lhs_head_is_rebound(&func_name))
+    || evaluator::assignment::lhs_head_is_rebound(&func_name)
+    || evaluator::assignment::protected_value(&func_name).is_some())
     && let Ok(lhs_expr) = syntax::string_to_expr(&raw_lhs)
     && let Ok(rhs_expr) = syntax::string_to_expr(&raw_rhs)
   {
@@ -10046,9 +10449,14 @@ fn store_function_definition(
     } else {
       ("SetDelayed::wrsym", None)
     };
-    emit_message(&format!(
-      "{tag}: Tag {func_name} in {raw_lhs} is Protected."
-    ));
+    emit_message(&match syntax::string_to_expr(&raw_lhs) {
+      Ok(lhs) => syntax::format_message_with_expr(
+        &format!("{tag}: Tag {func_name} in "),
+        &lhs,
+        " is Protected.",
+      ),
+      Err(_) => format!("{tag}: Tag {func_name} in {raw_lhs} is Protected."),
+    });
     return Ok(ret);
   }
 
@@ -10336,6 +10744,40 @@ fn store_function_definition(
     raw_body_expr
   };
 
+  for (position, name) in params.iter_mut().enumerate() {
+    *name = evaluator::assignment::slot_name(name, position);
+  }
+
+  // The test of an argument (`f[x_, y_ /; y > x]`) sees the variables of
+  // that argument alone. One naming a variable of another argument is
+  // matched on its own, as is one on a repeated variable.
+  if written_args.len() == params.len() {
+    let names: Vec<Vec<String>> = written_args
+      .iter()
+      .map(evaluator::scoping::pattern_variable_names)
+      .collect();
+    for (i, written) in written_args.iter().enumerate() {
+      let syntax::Expr::FunctionCall { name, args } = written else {
+        continue;
+      };
+      let foreign = name == "Condition"
+        && args.len() == 2
+        && names.iter().enumerate().any(|(j, others)| {
+          j != i
+            && others
+              .iter()
+              .any(|v| functions::polynomial_ast::contains_var(&args[1], v))
+        });
+      if foreign {
+        params[i] = format!("__sp{i}");
+        conditions[i] = Some(helpers::call(
+          "__StructuralPattern__",
+          vec![syntax::Expr::Identifier(params[i].clone()), written.clone()],
+        ));
+      }
+    }
+  }
+
   // A pattern variable repeated across the argument list (`f[i_, i_] := …`)
   // constrains the arguments to be identical; lower it before the definition
   // is filed so dispatch enforces it.
@@ -10426,70 +10868,17 @@ fn store_tag_set_delayed(
 }
 
 /// Handle TagUnset: tag /: f[args...] =.  (removes an upvalue)
-fn execute_tag_unset(pair: Pair<Rule>) {
+fn execute_tag_unset(
+  pair: Pair<Rule>,
+) -> Result<Option<String>, InterpreterError> {
   let mut inner = pair.into_inner();
-
-  // First child: tag identifier
-  let tag_name = inner.next().unwrap().as_str().to_owned();
-
-  // Next child: BaseFunctionCall (the LHS pattern)
-  let func_call_pair = inner.next().unwrap();
-  let func_call_expr = syntax::pair_to_expr(func_call_pair);
-
-  // Extract outer function name from the LHS
-  let outer_func = match &func_call_expr {
-    syntax::Expr::FunctionCall { name, .. } => name.clone(),
-    syntax::Expr::CurriedCall { func, .. } => {
-      if let syntax::Expr::FunctionCall { name, .. } = func.as_ref() {
-        name.clone()
-      } else {
-        return;
-      }
-    }
-    _ => return,
-  };
-
-  let lhs_str = syntax::expr_to_string(&func_call_expr);
-
-  // Remove matching entries from UPVALUES
-  let removed = UPVALUES.with(|m| {
-    let mut defs = m.borrow_mut();
-    let mut removed_entries = Vec::new();
-    let mut should_remove_key = false;
-    if let Some(entry) = defs.get_mut(&tag_name) {
-      entry.retain(
-        |(_of, rule_params, _conds, _defaults, _heads, body, orig_lhs, ..)| {
-          let orig_lhs_str = syntax::expr_to_string(orig_lhs);
-          if orig_lhs_str == lhs_str {
-            removed_entries
-              .push((rule_params.clone(), syntax::expr_to_string(body)));
-            false
-          } else {
-            true
-          }
-        },
-      );
-      if entry.is_empty() {
-        should_remove_key = true;
-      }
-    }
-    if should_remove_key {
-      defs.remove(&tag_name);
-    }
-    removed_entries
-  });
-
-  // Also remove from FUNC_DEFS
-  if !removed.is_empty() {
-    FUNC_DEFS.with(|m| {
-      if let Some(entry) = m.borrow_mut().get_mut(&outer_func) {
-        for (params, body_str) in &removed {
-          entry.retain(|rule| {
-            let (p, _, _, _, _, b) = rule.parts();
-            !(p == params && syntax::expr_to_string(b) == *body_str)
-          });
-        }
-      }
-    });
-  }
+  let tag = syntax::Expr::Identifier(inner.next().unwrap().as_str().to_owned());
+  let lhs = syntax::pair_to_expr(inner.next().unwrap());
+  let rewrite = evaluator::contexts::rewrite;
+  let result =
+    evaluator::assignment::tag_unset_ast(&rewrite(&tag), &rewrite(&lhs))?;
+  Ok(
+    (!matches!(&result, syntax::Expr::Identifier(s) if s == "Null"))
+      .then(|| syntax::expr_to_string(&result)),
+  )
 }
