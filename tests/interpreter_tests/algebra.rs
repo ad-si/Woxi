@@ -8078,10 +8078,11 @@ Sign[Round[s[[All, 2]], 0.001]]}}"
       interpret("Solve[y^3 + a b == 0, y]").unwrap(),
       "{{y -> -(a*b)^(1/3)}, {y -> (-1)^(1/3)*(a*b)^(1/3)}, {y -> -((-1)^(2/3)*(a*b)^(1/3))}}"
     );
-    // An even degree keeps the radical of the negated value.
+    // An even degree gives the roots of `a` times odd powers of
+    // `(-1)^(1/4)`, as `Solve[x^4 == -a, x]` does (see fuzz_regressions).
     assert_eq!(
       interpret("Solve[y^4 + a == 0, y]").unwrap(),
-      "{{y -> -(-a)^(1/4)}, {y -> -I*(-a)^(1/4)}, {y -> I*(-a)^(1/4)}, {y -> (-a)^(1/4)}}"
+      "{{y -> -((-1)^(1/4)*a^(1/4))}, {y -> (-1)^(1/4)*a^(1/4)}, {y -> -((-1)^(3/4)*a^(1/4))}, {y -> (-1)^(3/4)*a^(1/4)}}"
     );
     assert_eq!(
       interpret("Roots[y^3 + a == 0, y]").unwrap(),

@@ -20269,7 +20269,18 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
           } else {
             times(radicand_factors)
           };
-          return times_ast(&[coefficient, pow2(radicand, exp.clone())]);
+          let lone_reciprocal = rp == 1
+            && rq == 1
+            && matches!(&radicand, Expr::BinaryOp { op: BinaryOperator::Power, right, .. }
+              if matches!(right.as_ref(), Expr::Integer(-1)));
+          let root = if lone_reciprocal {
+            // `4/Log[2]` leaves `1/Log[2]` under the root, which is the
+            // reciprocal of a root.
+            power_two(&radicand, exp)?
+          } else {
+            pow2(radicand, exp.clone())
+          };
+          return times_ast(&[coefficient, root]);
         }
         let rest_has_nonnumeric =
           rest.iter().any(|f| !is_numeric_like_extended(f));

@@ -13025,7 +13025,22 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
             );
             crate::evaluator::evaluate_expr_to_expr(&raw).unwrap_or(raw)
           };
-          let monomial_root = if negative_val {
+          // A negated power of one symbol is split like any other monomial,
+          // its sign coming out as the `negative` of the split
+          // (Solve[x^3 == -a^2, x] gives -a^(2/3)); a negated product of
+          // several keeps its radical whole (-(a b)^(1/3)).
+          let several_factors = || {
+            crate::functions::polynomial_ast::collect_multiplicative_factors(
+              &val,
+            )
+            .iter()
+            .filter(|f| try_eval_to_f64(f).is_none())
+            .count()
+              > 1
+          };
+          let monomial_root = if negative_val
+            && (try_eval_to_f64(&val).is_some() || several_factors())
+          {
             None
           } else {
             // `(1 + a)^2` came expanded.

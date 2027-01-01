@@ -200,10 +200,10 @@ pub(crate) fn is_zero_width(c: char) -> bool {
 /// (a double-struck letter, an arrow, a wide ideograph) counts as wider.
 /// A zero-width character counts for nothing.
 pub(crate) fn display_char_units(c: char) -> f64 {
-  if c.is_ascii() || atkinson_has_glyph(c) {
-    1.0
-  } else if is_zero_width(c) {
+  if is_zero_width(c) {
     0.0
+  } else if c.is_ascii() || atkinson_has_glyph(c) {
+    1.0
   } else {
     (char_width_em(c) / 0.6).max(1.0)
   }

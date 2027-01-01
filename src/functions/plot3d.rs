@@ -2822,8 +2822,16 @@ fn hide_covered_coincident_faces(
     peeled.iter().map(|&k| triangles[k].projected).collect();
   let mut covers: Vec<Vec<usize>> = vec![Vec::new(); triangles.len()];
   for_each_overlapping_pair(&projected, |i, j| {
-    let (under, over) = (peeled[i.min(j)], peeled[i.max(j)]);
-    if coplanar(&verts[under], &verts[over], 0.0) {
+    let (earlier, later) = (peeled[i.min(j)], peeled[i.max(j)]);
+    if coplanar(&verts[earlier], &verts[later], 0.0) {
+      // The later face lies on top where its corners wind counterclockwise
+      // as the viewer sees them, beneath the earlier one otherwise (see
+      // `depth_order_edges`); the one on top is the one seen.
+      let (under, over) = if faces_viewer(&verts[later], camera) {
+        (earlier, later)
+      } else {
+        (later, earlier)
+      };
       covers[under].push(over);
     }
   });

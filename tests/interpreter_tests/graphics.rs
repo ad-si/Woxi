@@ -17240,12 +17240,14 @@ mod plot3d {
     /// with the default polygon outline, so a solid recombined from them
     /// (as in a Demonstration with `Mesh -> None`) showed a grid of tiny
     /// cube edges. The outlines are now suppressed unless `Mesh -> All`.
+    /// (The solid stays clear of its box, whose faces would cut it along
+    /// an outline of their own.)
     #[test]
     fn first_surface_has_no_voxel_outlines() {
       clear_state();
       let svg = export_svg(
         "Graphics3D[{RGBColor[0.5, 1, 0.9], \
-         First[RegionPlot3D[x^2 + y^2 + z^2 < 1, {x, -1, 1}, {y, -1, 1}, \
+         First[RegionPlot3D[x^2 + y^2 + z^2 < 0.9, {x, -1, 1}, {y, -1, 1}, \
          {z, -1, 1}, Mesh -> None]]}, Boxed -> False]",
       );
       assert!(!svg.contains("rgb(0,0,0)"), "voxel outlines drawn");

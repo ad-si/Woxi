@@ -5444,12 +5444,14 @@ mod smooth_shading {
     assert!(last_red < first_blue, "{colors:?}");
   }
 
-  /// The fill colors of the SVG's polygons, in drawing order.
+  /// The fill colors of the SVG's polygons (and of the paths faces cut
+  /// into pieces are drawn as), in drawing order.
   fn fill_colors(s: &str) -> Vec<(u32, u32, u32)> {
-    s.split("<polygon ")
-      .skip(1)
+    s.split('<')
+      .filter(|tag| tag.starts_with("polygon ") || tag.starts_with("path "))
       .filter_map(|p| {
-        let rgb = p.split("fill=\"rgb(").nth(1)?.split(')').next()?;
+        let tag = p.split('>').next()?;
+        let rgb = tag.split("fill=\"rgb(").nth(1)?.split(')').next()?;
         let v: Vec<u32> =
           rgb.split(',').filter_map(|c| c.parse().ok()).collect();
         Some((v[0], v[1], v[2]))
