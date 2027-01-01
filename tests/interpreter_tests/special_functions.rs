@@ -1422,7 +1422,7 @@ mod piecewise_expand {
   fn clip_custom_bounds() {
     assert_eq!(
       interpret("PiecewiseExpand[Clip[x, {0, 10}]]").unwrap(),
-      "Piecewise[{{0, x < 0}, {10, x > 10}}, x]"
+      "Piecewise[{{10, x > 10}, {x, Inequality[0, LessEqual, x, LessEqual, 10]}}, 0]"
     );
   }
 
@@ -2365,12 +2365,18 @@ mod hypergeometric_pfq_complex {
     );
   }
 
-  // Exact complex input stays symbolic.
+  // Exact complex input stays exact.
   #[test]
-  fn exact_stays_unevaluated() {
+  fn exact_closed_form() {
     assert_eq!(
       interpret("HypergeometricPFQ[{1}, {3/2, 2}, -I/2]").unwrap(),
-      "HypergeometricPFQ[{1}, {3/2, 2}, -1/2*I]"
+      "I*(-1 + Cos[(-1)^(1/4)*Sqrt[2]])"
+    );
+    assert_eq!(
+      interpret("HypergeometricPFQ[{1}, {3/2, 2}, #] & /@ {z, -x, x^2, -2}")
+        .unwrap(),
+      "{(-1 + Cosh[2*Sqrt[z]])/(2*z), (1 - Cos[2*Sqrt[x]])/(2*x), \
+       (-1 + Cosh[2*x])/(2*x^2), (1 - Cos[2*Sqrt[2]])/4}"
     );
   }
 
@@ -3284,9 +3290,10 @@ mod cases {
       r#"JacobiP[2, 3/2, 1/2, x]"#,
       r#"35/8 + (35*(-1 + x))/4 + (15*(-1 + x)^2)/4"#,
     );
-    // A fully symbolic order is left unevaluated (Woxi's Times/Plus ordering
-    // would not match wolframscript there).
-    assert_case(r#"JacobiP[2, a, b, x]"#, r#"JacobiP[2, a, b, x]"#);
+    assert_case(
+      r#"JacobiP[2, a, b, x]"#,
+      r#"((1 + a)*(2 + a))/2 + ((2 + a)*(3 + a + b)*(-1 + x))/2 + ((3 + a + b)*(4 + a + b)*(-1 + x)^2)/8"#,
+    );
   }
 
   #[test]
@@ -4420,12 +4427,15 @@ mod weber_e_anger_j_series {
   // Value at z=0 reduces by the closed form for symbolic ν.
   #[test]
   fn weber_e_at_zero_symbolic() {
-    assert_eq!(interpret("WeberE[v, 0]").unwrap(), "(1 - Cos[Pi*v])/(Pi*v)");
+    assert_eq!(
+      interpret("WeberE[v, 0]").unwrap(),
+      "(Pi*v*Sinc[(Pi*v)/2]^2)/2"
+    );
   }
 
   #[test]
   fn anger_j_at_zero_symbolic() {
-    assert_eq!(interpret("AngerJ[v, 0]").unwrap(), "Sin[Pi*v]/(Pi*v)");
+    assert_eq!(interpret("AngerJ[v, 0]").unwrap(), "Sinc[Pi*v]");
   }
 
   // Rational ν simplifies fully.

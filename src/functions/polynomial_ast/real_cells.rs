@@ -299,6 +299,7 @@ fn real_roots(
   }
   let equation = make_equality(e, &Expr::Integer(0));
   let solve = |condition: Expr| -> Option<Vec<(f64, Expr, bool)>> {
+    let _head = super::solve::IfunHead::new("Reduce");
     crate::push_quiet();
     let solved = crate::evaluator::evaluate_function_call_ast(
       "Solve",

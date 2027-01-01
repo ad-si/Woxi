@@ -681,7 +681,12 @@ pub fn series_pairs_of(expr: &Expr) -> Option<Vec<(Expr, Expr)>> {
       _ => return None,
     }
   }
-  Some(out)
+  // Events run in time order however they were given.
+  if out.iter().all(|(t, _)| try_eval_to_f64(t).is_some()) {
+    let time = |t: &Expr| try_eval_to_f64(t).unwrap_or(0.0);
+    out.sort_by(|a, b| time(&a.0).total_cmp(&time(&b.0)));
+  }
+  Some(uniform_stamps(out))
 }
 
 /// Wrap a path in the same head the source series had, so an EventSeries stays
@@ -1334,7 +1339,21 @@ pub fn time_series_pairs(expr: &Expr) -> Option<Vec<(Expr, Expr)>> {
     }
     return None;
   }
-  Some(out)
+  Some(uniform_stamps(out))
+}
+
+/// The pairs of a path with all time stamps machine numbers if one is.
+fn uniform_stamps(mut pairs: Vec<(Expr, Expr)>) -> Vec<(Expr, Expr)> {
+  if pairs.iter().any(|(t, _)| matches!(t, Expr::Real(_))) {
+    for (stamp, _) in &mut pairs {
+      if crate::functions::predicate_ast::is_numeric_q(stamp)
+        && let Some(t) = crate::functions::math_ast::try_eval_to_f64(stamp)
+      {
+        *stamp = Expr::Real(t);
+      }
+    }
+  }
+  pairs
 }
 
 /// `TemporalData[TimeSeries, {values, {spec}, ...}, ...]` →
@@ -1369,6 +1388,17 @@ pub fn temporal_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(pairs) = build_pairs_from_event_spec(fields)
   {
     return Ok(time_series(pairs));
+  }
+
+  // The pairs of the one path.
+  if let [Expr::List(pairs)] = args
+    && !pairs.is_empty()
+    && pairs.iter().all(|p| {
+      matches!(p, Expr::List(kv)
+        if kv.len() == 2 && to_time(&kv[0]).is_some())
+    })
+  {
+    return time_series_ast(args);
   }
 
   // Constructor form `TemporalData[values, times, …]`.
@@ -1928,6 +1958,18 @@ fn window_bound(e: &Expr) -> Option<f64> {
   to_time(e)
 }
 
+/// The values of a time or event series, or of all paths of a `TemporalData`
+/// one after the other, as one list.
+pub fn pooled_values(expr: &Expr) -> Option<Expr> {
+  if let Some(pairs) = series_pairs_of(expr) {
+    return Some(Expr::List(pairs.into_iter().map(|(_, v)| v).collect()));
+  }
+  let paths = temporal_paths(expr)?;
+  Some(Expr::List(
+    paths.into_iter().flatten().map(|(_, v)| v).collect(),
+  ))
+}
+
 /// If `expr` is a `TimeSeries`, return the list of its values (the value path),
 /// for descriptive statistics such as `Mean`, `Total`, `Min`, `Max`.
 pub fn time_series_values(expr: &Expr) -> Option<Expr> {
@@ -2025,6 +2067,9 @@ fn real_or_int(t: f64) -> Expr {
 pub fn to_time(e: &Expr) -> Option<f64> {
   if let Some(n) = as_f64(e) {
     return Some(n);
+  }
+  if crate::functions::predicate_ast::is_numeric_q(e) {
+    return crate::functions::math_ast::try_eval_to_f64(e);
   }
   let c = pad_components(&extract_date_components(e)?);
   Some(date_to_absolute_seconds(
@@ -2273,8 +2318,25 @@ fn apply_property(
 pub fn event_series_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let is_event_series = matches!(&args[0], Expr::FunctionCall { name, args: a }
     if name == "EventSeries" && a.len() == 1)
-    && series_pairs_of(&args[0]).is_some();
+    && (series_pairs_of(&args[0]).is_some()
+      // One event may be a longer list.
+      || matches!(&args[0], Expr::FunctionCall { args: a, .. }
+        if matches!(&a[0], Expr::List(items)
+          if items.len() == 1
+            && matches!(&items[0], Expr::List(event) if event.len() > 1))));
   Ok(bool_expr(is_event_series))
+}
+
+/// TimeSeriesQ[expr] — whether `expr` is a valid time series.
+pub fn time_series_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let is_time_series = matches!(&args[0], Expr::FunctionCall { name, .. }
+    if name == "TimeSeries")
+    && series_pairs_of(&args[0]).is_some_and(|pairs| {
+      pairs.iter().all(|(time, _)| {
+        crate::functions::math_ast::try_eval_to_f64(time).is_some()
+      })
+    });
+  Ok(bool_expr(is_time_series))
 }
 
 /// EventSeriesLookup[series, t] — the events nearest to `t`, as `{time, value}`

@@ -387,17 +387,16 @@ mod knot_data_tests {
     );
   }
 
-  // The properties a knot lacks stay unevaluated, so code can test for
-  // them, e.g. with Head[r] === KnotData.
+  // The unknot has no planar diagram.
   #[test]
-  fn knot_data_missing_picture_stays_unevaluated() {
+  fn knot_data_missing_picture() {
     assert_eq!(
-      interpret(r#"Head[KnotData["Unknot", "BraidImage"]]"#).unwrap(),
-      "KnotData"
+      interpret(r#"KnotData["Unknot", "KnotDiagram"]"#).unwrap(),
+      "Missing[NotAvailable]"
     );
     assert_eq!(
-      interpret(r#"Head[KnotData["Unknot", "KnotDiagram"]]"#).unwrap(),
-      "KnotData"
+      interpret(r#"Head[KnotData["Unknot", "BraidImage"]]"#).unwrap(),
+      "Graphics3D"
     );
   }
 

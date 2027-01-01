@@ -73,9 +73,45 @@ fn wavelet_phi_psi_ast(args: &[Expr], phi: bool) -> Expr {
   // The pure-function form WaveletPhi[wave] would be an
   // InterpolatingFunction; only the explicit-formula families produce one.
   let Some(x) = positional.get(1) else {
+    let has_formula = !phi && parse_continuous_wavelet(wave).is_some()
+      || matches!(
+        parse_discrete_wavelet(wave),
+        Some(WaveletSpec::Haar | WaveletSpec::Shannon(_))
+      );
+    if has_formula {
+      let mut at_slot = args.to_vec();
+      at_slot.insert(1, Expr::Slot(1));
+      let body = wavelet_phi_psi_ast(&at_slot, phi);
+      if !matches!(&body, Expr::FunctionCall { name, .. } if name == fname) {
+        return Expr::Function {
+          body: Box::new(body),
+        };
+      }
+    }
     return unevaluated(fname, args);
   };
   let dual = matches!(positional.get(2), Some(Expr::String(s)) if s == "Dual");
+  if let Some(property) = positional.get(2)
+    && !matches!(property, Expr::String(s) if s == "Dual" || s == "Primal")
+  {
+    crate::emit_message(&format!(
+      "{fname}::wprop: The third argument must be one of Dual or Primal."
+    ));
+    return unevaluated(fname, args);
+  }
+  if dual
+    && parse_discrete_wavelet(wave).is_some()
+    && !matches!(wave, Expr::FunctionCall { name, .. }
+      if name.contains("Biorthogonal") || name == "CDFWavelet"
+        || name.contains("ReverseBiorthogonal"))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{fname}::invpro: Property Dual is not applicable to "),
+      wave,
+      ".",
+    ));
+    return unevaluated(fname, args);
+  }
 
   // Continuous families: explicit psi, no phi.
   if let Some(cspec) = parse_continuous_wavelet(wave) {
@@ -103,7 +139,17 @@ fn wavelet_phi_psi_ast(args: &[Expr], phi: bool) -> Expr {
 
   let Some(spec) = parse_discrete_wavelet(wave) else {
     // A symbol may still name a wavelet later.
-    if !matches!(wave, Expr::Identifier(_)) {
+    // (A wrong number of arguments has been reported.)
+    let miscounted = matches!(wave, Expr::FunctionCall { name, args }
+    if crate::evaluator::dispatch::arg_count::too_many_arguments(
+      name,
+      args.len(),
+    ));
+    if !matches!(wave, Expr::Identifier(_) | Expr::String(_))
+      && !miscounted
+      && !crate::functions::predicate_ast::is_numeric_q(wave)
+      && !super::data::report_wavelet_order(wave)
+    {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         &format!("{fname}::bbdwave: The specification "),
         wave,
