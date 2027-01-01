@@ -391,7 +391,29 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // `Sqrt[z]` imaginary and expand into a complex Sinh/Cosh product.
       let is_negative_real =
         is_number(z) && try_eval_to_f64(z).is_some_and(|v| v < 0.0);
-      let (radicand, bessel_name) = if is_negative_real {
+      let negated = (!is_number(z)
+        && !crate::functions::predicate_ast::is_numeric_q(z))
+      .then(|| {
+        // (A sum is turned around by its first term.)
+        let terms = crate::functions::polynomial_ast::collect_additive_terms(z);
+        match &terms[..] {
+          [first, _, ..] => {
+            try_extract_negated(first)?;
+            crate::evaluator::evaluate_expr_to_expr(&call1(
+              "Expand",
+              neg(z.clone()),
+            ))
+            .ok()
+          }
+          _ => try_extract_negated(z),
+        }
+      })
+      .flatten();
+      let symbolic =
+        !is_number(z) && !crate::functions::predicate_ast::is_numeric_q(z);
+      let (radicand, bessel_name) = if let Some(positive) = negated {
+        (positive, "BesselJ")
+      } else if is_negative_real {
         (
           crate::evaluator::evaluate_expr_to_expr(&neg(z.clone()))?,
           "BesselJ",
@@ -399,8 +421,22 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         (z.clone(), "BesselI")
       };
-      let two_sqrt_z =
-        times(vec![Expr::Integer(2), call1("Sqrt", radicand.clone())]);
+      // (Roots of symbols are taken apart, `Sqrt[x^2]` is `x`.)
+      let root = if symbolic {
+        crate::functions::dsolve_tools::ev(
+          "PowerExpand$Inner",
+          vec![call1("Sqrt", radicand.clone())],
+        )
+      } else {
+        call1("Sqrt", radicand.clone())
+      };
+      let rooted = |e: &Expr| {
+        crate::functions::symbolic_sums::as_power(e).is_some_and(|(_, e)| {
+          matches!(e, Expr::FunctionCall { ref name, .. } if name == "Rational")
+        })
+      };
+      let plain = symbolic && !rooted(&root);
+      let two_sqrt_z = times(vec![Expr::Integer(2), root.clone()]);
       let bessel = call(
         bessel_name,
         vec![plus(vec![Expr::Integer(-1), b_expr.clone()]), two_sqrt_z],
@@ -411,7 +447,14 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         rational(1, 2),
         times(vec![rational(-1, 2), b_expr.clone()]),
       ]);
-      let z_pow = pow(radicand, exponent);
+      let z_pow = if plain {
+        pow(
+          root.clone(),
+          plus(vec![Expr::Integer(1), neg(b_expr.clone())]),
+        )
+      } else {
+        pow(radicand, exponent)
+      };
       let gamma = call1("Gamma", b_expr.clone());
       // Evaluate each part first and multiply the flattened factor lists: a
       // half-integer b expands BesselI into Sinh/Cosh with its own Sqrt[1/Pi]
@@ -422,7 +465,21 @@ pub fn hypergeometric_pfq_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let v = crate::evaluator::evaluate_expr_to_expr(&part)?;
         flatten_times(&v, &mut factors);
       }
-      return times_ast(&factors);
+      let value = times_ast(&factors)?;
+      // (Waves of squares and circular ones come over one denominator.)
+      let over_one = is_half_integer
+        && symbolic
+        && (bessel_name == "BesselJ"
+          || !crate::functions::polynomial_ast::collect_multiplicative_factors(
+            &root,
+          )
+          .iter()
+          .any(rooted));
+      return if over_one {
+        crate::evaluator::evaluate_expr_to_expr(&call1("Together", value))
+      } else {
+        Ok(value)
+      };
     }
   }
 

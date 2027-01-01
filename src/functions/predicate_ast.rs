@@ -901,6 +901,20 @@ fn is_known_negative(expr: &Expr) -> Option<bool> {
 /// zero and the sign is indeterminate), or `None` when `expr` is not such an
 /// interval. `name` selects Positive / Negative / NonNegative / NonPositive.
 fn interval_sign(expr: &Expr, name: &str) -> Option<Expr> {
+  // What is no interval has no sign: only `NonNegative` is then true.
+  let valid = |piece: &Expr| {
+    matches!(piece, Expr::List(ends) if ends.len() == 2
+    && ends.iter().all(|e| {
+      super::math_ast::try_eval_to_f64_with_infinity(e).is_some()
+    }))
+  };
+  if let Expr::FunctionCall { name: head, args } = expr
+    && head == "Interval"
+    && !args.is_empty()
+    && !args.iter().all(valid)
+  {
+    return Some(bool_expr(name == "NonNegative"));
+  }
   // Every one of the pieces has to answer alike; nothing is in none.
   if let Expr::FunctionCall { name: head, args } = expr
     && head == "Interval"
@@ -3262,7 +3276,20 @@ pub fn leap_year_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     // Accept list format: LeapYearQ[{year}] or LeapYearQ[{year, month, day}]
     Expr::List(items) if !items.is_empty() => {
-      if let Some(y) = extract_year(&items[0]) {
+      // Months and days beyond their range reach into other years.
+      let normalized = (items.len() > 1)
+        .then(|| {
+          crate::quietly(|| {
+            crate::evaluator::evaluate_function_call_ast("DateList", args)
+          })
+          .ok()
+        })
+        .flatten();
+      let year = match &normalized {
+        Some(Expr::List(parts)) => parts.first().and_then(extract_year),
+        _ => None,
+      };
+      if let Some(y) = year.or_else(|| extract_year(&items[0])) {
         y
       } else {
         crate::emit_message(&crate::syntax::format_message_with_expr(

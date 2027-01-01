@@ -2153,6 +2153,69 @@ fn half_range_integral(
   ev(&call1(form, value)).map(Some)
 }
 
+/// `2/Pi` times the integral of `c t^k` with `Sin[n t]` or `Cos[n t]` over
+/// `(0, Pi)`. Integrating by parts leaves at `Pi` every other derivative of
+/// the power, with alternating signs, and at 0 the last one, if the wave does
+/// not vanish there.
+fn power_half_range_coefficient(
+  sine: bool,
+  k: i128,
+  c: Frac,
+  n: &Expr,
+) -> Option<Expr> {
+  let pi = || const_expr("Pi");
+  let alternating = || pow2(Expr::Integer(-1), n.clone());
+  // k!/(k - j)!, the factor of the j-th derivative.
+  let falling =
+    |j: i128| (0..j).try_fold(1i128, |product, i| product.checked_mul(k - i));
+  let first = i128::from(!sine);
+  let lead = falling(first)?;
+  let at_zero = (k - first) % 2 == 0;
+  // In terms of (n Pi)^(k - j), from the last derivative down.
+  let mut terms = Vec::new();
+  let mut constant = None;
+  let mut j = k - (k - first) % 2;
+  while j >= first {
+    let sign = if ((j - first) / 2) % 2 == 0 { 1 } else { -1 };
+    let factor = Expr::Integer(sign * falling(j)? / lead);
+    let degree = k - j;
+    if degree == 0 {
+      constant = Some(factor);
+    } else {
+      let mut factors = vec![factor];
+      if at_zero {
+        factors.push(alternating());
+      }
+      if degree > 1 || !at_zero {
+        let rest = if at_zero { degree } else { degree - 1 };
+        if rest > 0 {
+          factors.push(pow2(n.clone(), Expr::Integer(rest)));
+          factors.push(pow2(pi(), Expr::Integer(rest)));
+        }
+      }
+      terms.push(times(factors));
+    }
+    j -= 2;
+  }
+  if let Some(factor) = constant {
+    terms.insert(0, times2(factor, plus2(Expr::Integer(-1), alternating())));
+  }
+  let scale = frac(2 * if sine { -1 } else { 1 } * lead * c.0, c.1);
+  let mut above =
+    vec![crate::functions::math_ast::make_rational(scale.0, scale.1)];
+  let mut below = vec![];
+  if at_zero {
+    below.push(pow2(n.clone(), Expr::Integer(k + 1)));
+    below.push(pi());
+  } else {
+    above.push(alternating());
+    below.push(pow2(n.clone(), Expr::Integer(k)));
+  }
+  above.push(plus(terms));
+  let value = div2(times(above), times(below));
+  crate::evaluator::evaluate_expr_to_expr(&value).ok()
+}
+
 fn half_range_coefficient(
   args: &[Expr],
   sine: bool,
@@ -2207,13 +2270,10 @@ fn half_range_coefficient(
     ));
   }
 
-  // Single monomial c*t^k with rational c, k <= 3
+  // Single monomial c*t^k with rational c
   let Some(coeffs) = poly_coeffs(&args[0], &t_var) else {
     return Ok(unevaluated(args));
   };
-  if coeffs.len() > 4 {
-    return Ok(unevaluated(args));
-  }
   let nonzero: Vec<(usize, Frac)> = coeffs
     .iter()
     .enumerate()
@@ -2224,6 +2284,14 @@ fn half_range_coefficient(
     return Ok(unevaluated(args));
   }
   let (k, c) = nonzero[0];
+  if k > 3 {
+    return Ok(
+      match power_half_range_coefficient(sine, k as i128, c, &n_arg) {
+        Some(value) if matches!(&n_arg, Expr::Identifier(_)) => value,
+        _ => unevaluated(args),
+      },
+    );
+  }
 
   let pow = |b: Expr, e: i128| pow2(b, Expr::Integer(e));
   let pi = || const_expr("Pi");

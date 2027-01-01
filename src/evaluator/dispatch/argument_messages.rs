@@ -994,6 +994,17 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[matrix],
       ))
     }
+    ("LinearSolve", [matrix @ Expr::List(_), options @ ..])
+      if !options.is_empty()
+        && options.iter().all(crate::syntax::is_rule_expr)
+        && matrix_rows(matrix).is_none() =>
+    {
+      Some(format_message_slots(
+        "LinearSolve::matrix: Argument {} at position 1 is not a nonempty \
+         rectangular matrix.",
+        &[matrix],
+      ))
+    }
     ("LinearSolve", [matrix @ Expr::List(_), _, options @ ..])
       if !options.is_empty()
         && options.iter().all(crate::syntax::is_rule_expr)
@@ -1664,7 +1675,9 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         )
       })
     }
-    ("MusicPitch", [midi @ Expr::Integer(n)]) if *n > 127 => {
+    ("MusicPitch", [midi])
+      if try_eval_to_f64(midi).is_some_and(|n| n > 127.0) =>
+    {
       Some(format_message_slots(
         "MusicPitch::pvinv2: {} is not a valid value for the \
          \"MIDINumber\" property.",
@@ -2121,8 +2134,7 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           && position.iter().zip(&sizes).all(|(p, d)| {
             matches!(p, Expr::Integer(i) if (1..=*d).contains(&i.abs()))
           });
-        let symbolic = position.iter().any(symbol);
-        if !inside && !symbolic {
+        if !inside {
           return Some(format_message_slots(
             "SparseArray::bndstd: The starting position {} for the band {} \
              is not an explicit element position in an array with dimensions \
@@ -4067,6 +4079,28 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
          matrix do not have the same dimensions."
           .to_string(),
       )
+    }
+    ("GraphPower", [Expr::FunctionCall { name: graph, .. }, power])
+      if graph == "Graph"
+        && !matches!(power, Expr::Integer(1..) | Expr::BigInteger(_)) =>
+    {
+      Some(format_message_slots(
+        "GraphPower::intp: Positive integer expected at position 2 in {}.",
+        &[&unevaluated(name, args)],
+      ))
+    }
+    ("Eigenvalues" | "Eigenvectors" | "Eigensystem", [matrix, ..])
+      if let (Some(rows), Expr::List(lines)) =
+        (matrix_rows(matrix), matrix)
+        && matches!(lines.first(), Some(Expr::List(l)) if l.len() != rows) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::matsq: Argument {{}} at position 1 is not a nonempty \
+           square matrix."
+        ),
+        &[matrix],
+      ))
     }
     // Integers beyond the longest type.
     ("NumericArray", [data @ Expr::List(items)])

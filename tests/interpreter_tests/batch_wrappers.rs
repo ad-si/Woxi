@@ -824,7 +824,7 @@ mod batch_unevaluated_wrappers_2 {
   fn moving_map_mean() {
     assert_eq!(
       interpret("MovingMap[Mean, {1, 2, 3, 4, 5}, 3]").unwrap(),
-      "{5/2, 7/2}"
+      "{2.5, 3.5}"
     );
   }
   // Regression: MovingMap must apply pure functions to each window, not just

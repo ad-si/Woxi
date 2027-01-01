@@ -372,6 +372,8 @@ fn table_iterator_failure_message(
     match iter {
       // A bare count `Table[expr, n]`: valid when it resolves.
       _ if !matches!(iter, Expr::List(_))
+        && (bound_vars.is_empty()
+          || !expr_references_any(iter, &bound_vars))
         && resolves_count(iter, &bound_vars) => {}
       Expr::List(items) => {
         if items.is_empty() || items.len() > 4 {

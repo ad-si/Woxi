@@ -2202,10 +2202,21 @@ fn expand_numerator_of_product(product: &Expr) -> Expr {
       }
       continue;
     }
-    let exponent = crate::functions::symbolic_sums::as_power(&factor)
-      .and_then(|(_, e)| crate::functions::math_ast::expr_to_rational(&e));
-    if exponent.is_some_and(|(n, d)| (n < 0) != (d < 0)) {
+    let negative = crate::functions::symbolic_sums::as_power(&factor)
+      .is_some_and(|(_, e)| {
+        crate::functions::math_ast::negate_if_negative(&e).is_some()
+      });
+    if negative {
       below.push(factor);
+    } else if let Some((n, d)) =
+      crate::functions::math_ast::split_exponent_sum(&factor)
+    {
+      if matches!(n, Expr::Integer(1)) {
+        below.push(factor);
+      } else {
+        above.push(n);
+        below.push(pow2(d, Expr::Integer(-1)));
+      }
     } else {
       above.push(factor);
     }

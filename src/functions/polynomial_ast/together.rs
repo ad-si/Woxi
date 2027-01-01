@@ -1347,6 +1347,15 @@ fn split_integer_offset_exponent(
   if !SPLIT_OFFSET_EXPONENTS.with(std::cell::Cell::get) {
     return None;
   }
+  exponent_sum_as_fraction(base, exp)
+}
+
+/// `b^(p - q)` as `(b^p, b^q)`, for an exponent that is a sum with terms of
+/// either sign.
+pub(crate) fn exponent_sum_as_fraction(
+  base: &Expr,
+  exp: &Expr,
+) -> Option<(Expr, Expr)> {
   let terms: Vec<Expr> = match exp {
     Expr::FunctionCall { name, args } if name == "Plus" => args.to_vec(),
     Expr::BinaryOp {

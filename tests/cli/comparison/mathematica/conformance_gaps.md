@@ -18292,3 +18292,30 @@ Found with seeds 1154 and 1155:
   digits it does not guarantee (`-1.0000000000532958` for `E^-x` from
   `Infinity` to 0).
 - `FindDistribution` is not implemented, so its `wrgfmt` message is missing too.
+
+Found with seed 1156:
+
+- `FindIntegerNullVector[{2, 3 I}]` is `{3*I, -2}`; among the associates of a
+  Gaussian relation Woxi picks another unit.
+- `FindMinimum[(x - 3)^4, {x, 0}, MaxIterations -> 3]` reports
+  `FindMinimum::cvmit` and returns the point its quasi-Newton steps reached.
+- `DiscreteAsymptotic[Sin[n], n -> Infinity]` is written with powers of
+  `(Cos[1/2] + I*Sin[1/2])/(Cos[1/2] - I*Sin[1/2])`, and
+  `DiscreteAsymptotic[Zeta[2, n], n -> Infinity]` is `1/n`.
+- `FourierSinCoefficient[t^4, t, n]` is written without a common factor
+  (`(48 - 48*(-1)^n + …)/(n^5*Pi)`), that of `t^6` with one.
+- `Interpolation[{{1, a}, {2, b}, {3, c}}][3/2]` is given in Newton's form
+  (`b + (a - b + (-a + b + (a - c)/2)/2)/2`).
+- `BooleanFunction[7, 2, {a}]` is
+  `BooleanConvert[BooleanFunction["BDD" -> {…}][a]]`.
+- `Sum[k, {k, 1, 3}, k]` is 4 and `Product[k, {k, 1, 3}, k]` is 2; Woxi leaves
+  `Sum[1, 1] + …`.
+- `Sum[1/k!, {k, -1/7, Infinity}]` is `E - (E*Gamma[-1/7, 1])/Gamma[-1/7]`.
+- `Play[Sin[t], {z, 0, 1}]` stays unevaluated with `Sound::ssnm`.
+- `MinValue[{x, x <= I}, x, Reals]` keeps its domain and reports
+  `LessEqual::nord` twice.
+- `MovingMap[Mean, {{1, 2}, {3, 4}, {5, 7}}, 1]` is `{{3, 4.}, {5, 7.}}`.
+- `Series[Sqrt[x, x], {x, 1, 1}]` expands the call with too many arguments.
+- `ArcLength[Disk[1]]` stays unevaluated; Woxi gives `Undefined`.
+- `RankDecomposition[{{6, x}, {3, 11}}, Modulus -> 5]` works for polynomial
+  entries.

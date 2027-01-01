@@ -2609,6 +2609,8 @@ pub fn numerator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if let Some(neg_exp) = get_negative_power_exponent(factor) {
           // Power[base, negative] → skip (denominator factor)
           let _ = neg_exp;
+        } else if let Some((above, _)) = split_exponent_sum(factor) {
+          num_factors.push(above);
         } else if let Some((num_part, _)) = split_rational_power(factor) {
           // Sqrt[3/11] contributes Sqrt[3] to the numerator
           if !matches!(num_part, Expr::Integer(1)) {
@@ -2643,6 +2645,8 @@ pub fn numerator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // pure denominator, so its numerator is 1.
       if get_negative_power_exponent(other).is_some() {
         Ok(Expr::Integer(1))
+      } else if let Some((above, _)) = split_exponent_sum(other) {
+        crate::evaluator::evaluate_expr_to_expr(&above)
       } else if let Some((num_part, _)) = split_rational_power(other) {
         // Numerator[Sqrt[3/11]] → Sqrt[3]
         Ok(num_part)
@@ -2706,6 +2710,8 @@ pub fn denominator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           } else {
             denom_factors.push(pow2(base, neg_exp));
           }
+        } else if let Some((_, below)) = split_exponent_sum(factor) {
+          denom_factors.push(below);
         } else if let Some((_, den_part)) = split_rational_power(factor) {
           // Sqrt[3/11] contributes Sqrt[11] to the denominator
           if !matches!(den_part, Expr::Integer(1)) {
@@ -2740,6 +2746,8 @@ pub fn denominator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else {
           Ok(pow2(base, pos_exp))
         }
+      } else if let Some((_, below)) = split_exponent_sum(other) {
+        crate::evaluator::evaluate_expr_to_expr(&below)
       } else if let Some((_, den_part)) = split_rational_power(other) {
         // Denominator[Sqrt[3/11]] → Sqrt[11]
         Ok(den_part)
@@ -2748,6 +2756,25 @@ pub fn denominator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
   }
+}
+
+/// A power whose exponent is a sum with terms of either sign as what is above
+/// and below the fraction bar: `y^(1 - a)` is `y` over `y^a`.
+pub(crate) fn split_exponent_sum(factor: &Expr) -> Option<(Expr, Expr)> {
+  let (base, exponent) = crate::functions::symbolic_sums::as_power(factor)?;
+  // (With negative terms only, all of it is below.)
+  let terms =
+    crate::functions::polynomial_ast::collect_additive_terms(&exponent);
+  if terms.len() > 1 {
+    let turned: Option<Vec<Expr>> =
+      terms.iter().map(negate_if_negative).collect();
+    if let Some(turned) = turned {
+      return Some((Expr::Integer(1), pow2(base.clone(), plus(turned))));
+    }
+  }
+  crate::functions::polynomial_ast::together::exponent_sum_as_fraction(
+    &base, &exponent,
+  )
 }
 
 /// Match `Trig -> True` (or `Trig :> True`) option.

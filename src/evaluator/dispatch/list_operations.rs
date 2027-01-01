@@ -3244,6 +3244,12 @@ pub fn dispatch_list_operations(
         };
         let f = &args[0];
         let mut results = Vec::new();
+        // Averages over windows of machine integers are machine numbers.
+        let machine = matches!(f, Expr::Identifier(f) if matches!(
+          f.as_str(),
+          "Mean" | "Variance" | "StandardDeviation" | "GeometricMean"
+        )) && args.len() == 3
+          && items.iter().all(|i| matches!(i, Expr::Integer(_)));
         for window in windows {
           let sublist = Expr::List(window.into());
           // Apply f[sublist]; this handles named functions, pure functions
@@ -3251,6 +3257,8 @@ pub fn dispatch_list_operations(
           match crate::evaluator::function_application::apply_function_to_arg(
             f, &sublist,
           ) {
+            Ok(val) if machine => results
+              .push(crate::functions::math_ast::n_eval(&val).unwrap_or(val)),
             Ok(val) => results.push(val),
             Err(e) => return Some(Err(e)),
           }
@@ -11549,6 +11557,13 @@ fn normal_head_spec_names(spec: &Expr) -> Vec<String> {
 /// to its dense/list payload. Other heads are returned unchanged.
 fn normal_shallow(expr: &Expr) -> Expr {
   match expr {
+    Expr::FunctionCall { name, .. } if name == "SeriesData" => {
+      crate::evaluator::evaluate_function_call_ast(
+        "Normal",
+        std::slice::from_ref(expr),
+      )
+      .unwrap_or_else(|_| expr.clone())
+    }
     Expr::Association(pairs) => {
       let rules: Vec<Expr> = pairs
         .iter()

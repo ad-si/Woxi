@@ -7812,6 +7812,32 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
       op: UnaryOperator::Not,
       operand,
     } if is_constant_wrt(operand, var) => Ok(Expr::Integer(0)),
+    // Equations and their combinations go by their parts.
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operators.iter().all(|op| matches!(op, ComparisonOp::Equal))
+      && !is_constant_wrt(expr, var) =>
+    {
+      let operands = operands
+        .iter()
+        .map(|e| differentiate(e, var))
+        .collect::<Result<Vec<_>, _>>()?;
+      crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
+        operands,
+        operators: operators.clone(),
+      })
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "And" | "Or")
+        && !is_constant_wrt(expr, var) =>
+    {
+      let parts = args
+        .iter()
+        .map(|e| differentiate(e, var))
+        .collect::<Result<Vec<_>, _>>()?;
+      crate::evaluator::evaluate_expr_to_expr(&call(name, parts))
+    }
     Expr::FunctionCall { name, args }
       if name == "RootSum"
         && !is_constant_wrt(expr, var)
@@ -28460,6 +28486,116 @@ fn pade_quotient(c: &[Expr], m: usize, n: usize, base: &Expr) -> Option<Expr> {
   crate::evaluator::evaluate_expr_to_expr(&quotient).ok()
 }
 
+/// The approximant of a function with a pole of order `k`: that of
+/// `(x - x0)^k f` with a denominator of `k` degrees less, over `(x - x0)^k`.
+/// A pole of an order beyond `n`, or a zero of one beyond `m`, is reported.
+fn pade_about_pole_or_zero(
+  args: &[Expr],
+  var: &str,
+  x0: &Expr,
+  (m, n): (i128, i128),
+) -> Result<Option<Expr>, InterpreterError> {
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let range = |order: i128| {
+    Expr::List(vec![id_expr(var), x0.clone(), Expr::Integer(order)].into())
+  };
+  let series = crate::quietly(|| series_ast(&[args[0].clone(), range(m + n)]))?;
+  let Expr::FunctionCall { name, args: sd } = &series else {
+    return Ok(None);
+  };
+  let (
+    true,
+    [
+      _,
+      _,
+      Expr::List(coefficients),
+      Expr::Integer(first),
+      _,
+      Expr::Integer(1),
+    ],
+  ) = (name == "SeriesData", &sd[..])
+  else {
+    return Ok(None);
+  };
+  let Some(lead) = coefficients
+    .iter()
+    .position(|c| !crate::functions::series_structural::is_zero(c))
+  else {
+    return Ok(None);
+  };
+  if !coefficients.iter().all(|c| is_constant_wrt(c, var)) {
+    return Ok(None);
+  }
+  let order = first + lead as i128;
+  let refuse = |text: &str, order: i128, part: &str| {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "PadeApproximant::{text} of order {order} at {{}} that is greater \
+         than the requested degree of the {part}."
+      ),
+      &[&args[0], x0],
+    ));
+    Ok(Some(unevaluated("PadeApproximant", args)))
+  };
+  if order > m {
+    return refuse("degnum: The function {} has a zero", order, "numerator");
+  }
+  if -order > n {
+    return refuse("degden: The function {} has a pole", -order, "denominator");
+  }
+  if order >= 0 {
+    return Ok(None);
+  }
+  let pole = -order;
+  let base = ev(&minus2(id_expr(var), x0.clone()))?;
+  let product =
+    times2(pow2(base.clone(), Expr::Integer(pole)), args[0].clone());
+  let c = taylor_coefficients(product, range(m + n), (m + n) as usize)?;
+  // (The powers stay those of `x - x0`.)
+  const AT: &str = "System`Private`at";
+  let Some(quotient) =
+    pade_quotient(&c, m as usize, (n - pole) as usize, &id_expr(AT))
+  else {
+    return Ok(None);
+  };
+  let above = ev(&call1("Numerator", quotient.clone()))?;
+  let below = ev(&call1("Denominator", quotient))?;
+  let factor = pow2(id_expr(AT), Expr::Integer(pole));
+  let below = ev(&call1("Expand", times2(factor, below)))?;
+  let back = |e: &Expr| crate::syntax::substitute_variable(e, AT, &base);
+  ev(&div2(back(&above), back(&below))).map(Some)
+}
+
+/// The coefficients of the power series of `f` over `range`, from the
+/// constant one to that of degree `order`.
+fn taylor_coefficients(
+  f: Expr,
+  range: Expr,
+  order: usize,
+) -> Result<Vec<Expr>, InterpreterError> {
+  let mut c = vec![Expr::Integer(0); order + 1];
+  let series = crate::quietly(|| {
+    crate::evaluator::evaluate_function_call_ast("Series", &[f, range])
+  })?;
+  match &series {
+    Expr::FunctionCall { name, args }
+      if name == "SeriesData"
+        && let [_, _, Expr::List(given), Expr::Integer(first), ..] =
+          &args[..] =>
+    {
+      for (i, value) in given.iter().enumerate() {
+        if let Ok(k) = usize::try_from(first + i as i128)
+          && k <= order
+        {
+          c[k] = value.clone();
+        }
+      }
+    }
+    constant => c[0] = constant.clone(),
+  }
+  Ok(c)
+}
+
 /// PadeApproximant[f, {x, x0, {m, n}}] — the [m/n] Padé approximant of `f`
 /// about `x = x0`: the rational function P(x)/Q(x) with deg P <= m, deg Q <= n,
 /// Q(x0) = 1, whose Taylor series agrees with `f` through order m+n (or as far
@@ -28500,6 +28636,10 @@ pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => return unevaluated(),
     },
   };
+  // A pole is a factor of the denominator, a zero one of the numerator.
+  if let Some(result) = pade_about_pole_or_zero(args, &var, &x0, (m, n))? {
+    return Ok(result);
+  }
   let order = (m + n) as usize;
 
   // Taylor coefficients c_0 .. c_{m+n} (of (x - x0)) via Series.
@@ -29581,6 +29721,24 @@ fn compose_into_series(
     return None;
   }
   u.retain(|_, c| !is_zero(c));
+  // Without terms only the constant one of the outer series is known.
+  if u.is_empty() && nmin >= 0 && order > 0 {
+    let constant = match coeffs.first() {
+      Some(c) if nmin == 0 => vec![c.clone()],
+      _ => vec![],
+    };
+    return Some(call(
+      "SeriesData",
+      vec![
+        inner_var.clone(),
+        inner_center.clone(),
+        Expr::List(constant.into()),
+        Expr::Integer(0),
+        Expr::Integer(order),
+        Expr::Integer(inner_den),
+      ],
+    ));
+  }
   let &m = u.keys().next()?;
   let lead = u[&m].clone();
   // Every exponent below counts units of 1/(inner_den den). The exponents

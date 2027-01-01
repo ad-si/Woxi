@@ -336,7 +336,7 @@ fn solve_symbolic_const_coeff_linear(
   offsets.sort_unstable();
   offsets.dedup();
   let (lo, hi) = (*offsets.first()?, *offsets.last()?);
-  if hi - lo < 1 || hi - lo > 6 {
+  if hi - lo < 1 || hi - lo > 12 {
     return None;
   }
   let at = |k: i128| {

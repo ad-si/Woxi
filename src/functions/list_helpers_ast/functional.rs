@@ -2805,33 +2805,25 @@ fn find_repeat_in_levels(
 }
 
 /// Split the sequence into `(transient_len, period)` for FindTransientRepeat:
-/// `period` is the length of the shortest end-cycle that repeats at least `n`
-/// whole times; the choice minimizes the transient length, tie-breaking on
-/// the smallest period. `period == 0` means no cycle repeats `n` times (the
-/// whole sequence is the transient).
+/// behind the transient the sequence repeats with `period`, at least `n`
+/// whole times and possibly a part of one more; the choice minimizes the
+/// transient length, tie-breaking on the smallest period. `period == 0` means
+/// no cycle repeats `n` times (the whole sequence is the transient).
 fn transient_repeat_split(elems: &RepeatSameTest, n: i128) -> (usize, usize) {
   let len = elems.len();
-  let mut best: Option<(usize, usize)> = None; // (transient_len, period)
-  for p in 1..=len {
-    // Count how many whole copies of the final p-length block tile the end.
-    let mut k = 1usize;
-    while (k + 1) * p <= len {
-      let blk = len - (k + 1) * p;
-      let c = len - p;
-      if (0..p).rev().all(|j| elems.same(blk + j, c + j)) {
-        k += 1;
-      } else {
-        break;
-      }
-    }
-    if k as i128 >= n {
-      let cand = (len - k * p, p);
-      if best.is_none_or(|b| cand < b) {
-        best = Some(cand);
-      }
-    }
-  }
-  best.unwrap_or((len, 0))
+  // (Longer periods do not fit `n` times, and are not compared at all.)
+  let longest = usize::try_from(n).map_or(0, |n| len / n);
+  (1..=longest)
+    .filter_map(|p| {
+      let transient = (0..len - p)
+        .rev()
+        .find(|&i| !elems.same(i, i + p))
+        .map_or(0, |i| i + 1);
+      let whole = (len - transient) / p;
+      (whole as i128 >= n).then_some((transient, p))
+    })
+    .min()
+    .unwrap_or((len, 0))
 }
 
 /// FindTransientRepeat[seq, n] splits `seq` into `{transient, repeat}` where the

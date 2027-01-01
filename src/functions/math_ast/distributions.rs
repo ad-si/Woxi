@@ -1211,6 +1211,24 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(survival);
   }
 
+  // At a number the sum over the rest (and nothing below the range).
+  if let Expr::FunctionCall { name, args: dargs } = &args[0]
+    && name == "LogSeriesDistribution"
+    && let [p] = &dargs[..]
+    && let (Some(x), Some(value)) =
+      (try_eval_to_f64(&args[1]), try_eval_to_f64(p))
+    && (0.0..1.0).contains(&value)
+  {
+    return if x < 1.0 {
+      Ok(int(0))
+    } else {
+      let first = plus2(int(1), call1("Floor", args[1].clone()));
+      let rest = call("Beta", vec![p.clone(), first, int(0)]);
+      let all = call1("Log", minus2(int(1), p.clone()));
+      eval(&neg(div2(rest, all)))
+    };
+  }
+
   let cdf = cdf_ast(args)?;
   if matches!(&cdf, Expr::FunctionCall { name, .. } if name == "CDF") {
     return Ok(unevaluated("SurvivalFunction", args));
@@ -1768,6 +1786,11 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     ("GeometricDistribution", [p]) => {
       return on(p.clone(), "GreaterEqual", int(0));
+    }
+    ("WaringYuleDistribution", [a, rest @ ..]) if rest.len() < 2 => {
+      let b = rest.first().cloned().unwrap_or(int(1));
+      let value = div2(a.clone(), plus(vec![a.clone(), b, x.clone()]));
+      return on(value, "GreaterEqual", int(0));
     }
     ("ZipfDistribution", [n, r]) => {
       let order = eval(&plus2(int(1), r.clone()))?;

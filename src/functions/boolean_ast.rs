@@ -4481,8 +4481,9 @@ pub fn boolean_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   if vars.len() < n {
     crate::emit_message(&format!(
-      "BooleanFunction::argrx: BooleanFunction[<{n}>] called with {} \
+      "BooleanFunction::{}: BooleanFunction[<{n}>] called with {} \
        argument{}; {n} arguments are expected.",
+      if vars.len() == 1 { "argr" } else { "argrx" },
       vars.len(),
       if vars.len() == 1 { "" } else { "s" },
     ));

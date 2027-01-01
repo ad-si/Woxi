@@ -6218,14 +6218,14 @@ mod pade_approximant {
   }
 
   #[test]
-  fn undefined_function_and_pole_stay_unevaluated() {
+  fn undefined_function_stays_unevaluated_but_not_a_pole() {
     assert_eq!(
       interpret("PadeApproximant[f[x], {x, 0, {1, 1}}]").unwrap(),
       "PadeApproximant[f[x], {x, 0, {1, 1}}]"
     );
     assert_eq!(
       interpret("PadeApproximant[1/x + Sin[x], {x, 0, {2, 2}}]").unwrap(),
-      "PadeApproximant[x^(-1) + Sin[x], {x, 0, {2, 2}}]"
+      "(1 + x^2)/x"
     );
   }
 

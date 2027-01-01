@@ -3205,7 +3205,11 @@ body,
       let value = evaluate_function_call_ast(name, &new_args)?;
       // What is refused stays the way it was written.
       let is_distribution = matches!(&func_args[0],
-        Expr::FunctionCall { name, .. } if name.ends_with("Distribution"));
+        Expr::FunctionCall { name, args } if name.ends_with("Distribution")
+          && crate::evaluator::dispatch::arg_count::takes_arg_count(
+            name,
+            args.len(),
+          ));
       if (messages != crate::epoch::side_effect_count() || !is_distribution)
         && matches!(&value, Expr::FunctionCall { name: head, args }
           if head == name && args.len() == new_args.len())

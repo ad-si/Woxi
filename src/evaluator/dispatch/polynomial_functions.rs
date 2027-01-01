@@ -4342,6 +4342,7 @@ fn try_reduce_modulus(expr: &Expr, vars: &Expr, opt: &Expr) -> Option<Expr> {
       let mut v = Vec::with_capacity(items.len());
       for it in items {
         match it {
+          Expr::Identifier(s) if v.contains(s) => {}
           Expr::Identifier(s) => v.push(s.clone()),
           _ => return None,
         }

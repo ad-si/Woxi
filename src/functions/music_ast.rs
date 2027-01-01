@@ -274,6 +274,26 @@ pub fn music_pitch(args: &[Expr]) -> Option<Expr> {
     Expr::Integer(midi) => Some(midi_number_pitch(*midi)),
     // Already canonical (any association form).
     Expr::Association(_) => None,
+    // Between two MIDI numbers the rest is in cents.
+    number
+      if let Some(value) =
+        crate::functions::math_ast::try_eval_to_f64(number)
+        && value <= 127.0
+        && !matches!(number, Expr::FunctionCall { name, .. }
+          if name == "Quantity") =>
+    {
+      Some(music_assoc(
+        "MusicPitch",
+        if value < 0.0 {
+          vec![("CentDeviation", number.clone())]
+        } else {
+          vec![
+            ("CentDeviation", Expr::Real(100.0 * (value - value.floor()))),
+            ("MIDINumber", Expr::Integer(value.floor() as i128)),
+          ]
+        },
+      ))
+    }
     Expr::FunctionCall { name, args: inner } => match name.as_str() {
       // MusicPitch[Quantity[f, "Hertz"]] — a frequency.
       "Quantity" if inner.len() == 2 => {

@@ -1693,6 +1693,10 @@ pub fn dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let (Some(da), Some(db)) = (tensor_dims(&args[0]), tensor_dims(&args[1]))
     && (da.len() > 2 || db.len() > 2)
   {
+    // (What is no list has no shape.)
+    if da.is_empty() || db.is_empty() {
+      return Ok(unevaluated("Dot", args));
+    }
     if da.last() != db.first() {
       return dotsh();
     }
@@ -2206,6 +2210,14 @@ pub fn array_dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let symbolic = |e: &Expr, d: &[usize]| {
     d.is_empty() && !crate::functions::predicate_ast::is_numeric_q(e)
   };
+  let mismatched =
+    k == 1 && matches!((da.last(), db.first()), (Some(m), Some(n)) if m != n);
+  if k == 1 && (da.is_empty() || db.is_empty()) || mismatched {
+    return crate::evaluator::evaluate_expr_to_expr(&call(
+      "Dot",
+      vec![a.clone(), b.clone()],
+    ));
+  }
   if symbolic(a, &da) || symbolic(b, &db) {
     return unevaluated();
   }
@@ -2222,9 +2234,10 @@ pub fn array_dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The contracted dimensions must line up.
   let a_contract = &da[da.len() - k..];
   let b_contract = &db[..k];
-  if let Some((m, _)) = a_contract.iter().zip(b_contract).find(|(m, n)| m != n)
+  if let Some(at) = a_contract.iter().zip(b_contract).position(|(m, n)| m != n)
   {
-    // (WL gives the dimension of the first array twice.)
+    // (WL gives the level in the first array twice.)
+    let m = da.len() - k + at + 1;
     crate::emit_message(&crate::syntax::format_message_slots(
       &format!(
         "ArrayDot::bdims: The dimensions {m} in {{}} and {m} in {{}} do not \
@@ -10235,6 +10248,15 @@ pub fn rank_decomposition_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     },
     _ => return Ok(unevaluated()),
   };
+  if modulus.is_some() && crate::syntax::contains_inexact(&args[0]) {
+    crate::emit_message(
+      "RankDecomposition::lanmod: Nonzero modulus may be specified only for \
+       integer or rational matrices, or for matrices of univariate rational \
+       functions with rational number coefficients. In the latter case, the \
+       modulus needs to be a machine-sized prime number.",
+    );
+    return Ok(unevaluated());
+  }
   let matrix = match expr_to_matrix(&args[0]) {
     Some(m) if !m.is_empty() && !m[0].is_empty() => m,
     _ => {

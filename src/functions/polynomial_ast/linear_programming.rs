@@ -593,6 +593,19 @@ pub fn linear_programming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return call();
   }
   if b_items.len() != k {
+    // (The warning about the numbers comes first.)
+    if args
+      .get(4)
+      .is_some_and(|d| parse_domains(d, n).contains(&true))
+      && !args[..args.len() - 1]
+        .iter()
+        .any(crate::functions::predicate_ast::contains_real_literal)
+    {
+      crate::emit_message(
+        "LinearProgramming::lpip: Warning: integer linear programming will \
+         use a machine-precision approximation of the inputs.",
+      );
+    }
     lpdim();
     return call();
   }
