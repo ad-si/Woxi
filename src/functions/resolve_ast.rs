@@ -111,6 +111,15 @@ fn attained_values(var: &str, cond: &Expr, over_reals: bool) -> Option<Expr> {
     .then_some(range)
 }
 
+/// Whether a power with a fraction for its exponent occurs in `e`.
+fn has_fractional_power(e: &Expr) -> bool {
+  crate::functions::symbolic_sums::as_power(e).is_some_and(|(base, power)| {
+    !crate::functions::predicate_ast::is_numeric_q(&base)
+      && crate::functions::math_ast::expr_to_rational(&power)
+        .is_some_and(|(_, q)| q != 1)
+  }) || crate::syntax::any_child(e, &mut has_fractional_power)
+}
+
 pub fn resolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("Resolve", args);
   if args.is_empty() || args.len() > 2 {
@@ -120,6 +129,33 @@ pub fn resolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // back as it is (`Resolve[x > 0 && x < -1]` stays a conjunction).
   if !has_quantifier(&args[0]) {
     return Ok(args[0].clone());
+  }
+  // Machine numbers are made exact and back.
+  if crate::syntax::contains_inexact(&args[0]) {
+    let mut exact = args.to_vec();
+    exact[0] = crate::evaluator::evaluate_function_call_ast(
+      "Rationalize",
+      &[args[0].clone(), Expr::Integer(0)],
+    )?;
+    if !crate::syntax::contains_inexact(&exact[0]) {
+      let result = crate::quietly(|| resolve_ast(&exact))?;
+      if matches!(&result, Expr::FunctionCall { name, .. } if name == "Resolve")
+      {
+        return Ok(unevaluated(args));
+      }
+      if has_fractional_power(&exact[0]) {
+        crate::emit_message(
+          "Resolve::ratnz: Resolve was unable to eliminate quantifiers from \
+           the system with inexact coefficients. The answer was obtained by \
+           eliminating quantifiers from a corresponding exact system and \
+           numericizing the result.",
+        );
+      }
+      return Ok(
+        crate::functions::polynomial_ast::numericized(result.clone())
+          .unwrap_or(result),
+      );
+    }
   }
   // A condition on the variables is part of the statement.
   if let Expr::FunctionCall { name, args: parts } = &args[0]

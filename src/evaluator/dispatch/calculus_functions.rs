@@ -1037,6 +1037,44 @@ pub fn dispatch_calculus_functions(
       }
       return Some(Ok(f));
     }
+    // A call as the variable is one like a symbol.
+    "SeriesCoefficient"
+      if args.len() == 2
+        && let Expr::List(spec) = &args[1]
+        && let [variable @ Expr::FunctionCall { name: head, .. }, point, order] =
+          spec.as_ref()
+        && !matches!(head.as_str(), "Plus" | "Times" | "Power" | "Rational")
+        && !crate::functions::predicate_ast::is_numeric_q(variable) =>
+    {
+      let symbol = Expr::Identifier("WoxiSeriesVariable".to_string());
+      let f = crate::functions::string_ast::map_expr_tree(
+        &args[0],
+        &|e: &Expr| {
+          crate::evaluator::expr_equal(e, variable).then(|| symbol.clone())
+        },
+      );
+      let own = Expr::List(
+        vec![symbol.clone(), point.clone(), order.clone()].into(),
+      );
+      let result = crate::evaluator::evaluate_function_call_ast(
+        "SeriesCoefficient",
+        &[f, own],
+      );
+      return Some(result.map(|r| {
+        if crate::functions::dsolve_tools::mentions_head(
+          &r,
+          "SeriesCoefficient",
+        ) {
+          unevaluated("SeriesCoefficient", args)
+        } else {
+          crate::syntax::substitute_variable(
+            &r,
+            "WoxiSeriesVariable",
+            variable,
+          )
+        }
+      }));
+    }
     // A series that could not be expanded has no coefficients.
     "SeriesCoefficient"
       if matches!(args.first(), Some(Expr::FunctionCall { name, args: series })
@@ -1421,6 +1459,19 @@ pub fn dispatch_calculus_functions(
     }
     "DSolve" if args.len() == 3 => {
       return Some(crate::functions::ode_ast::dsolve_ast(args));
+    }
+    // What holds no unknown has the same value for every solution.
+    "DSolveValue"
+      if args.len() == 3
+        && (crate::functions::predicate_ast::is_numeric_q(&args[1])
+          || matches!(&args[1], Expr::FunctionCall { name, args: of }
+            if crate::evaluator::get_builtin_attributes(name)
+              .contains(crate::evaluator::Attributes::NumericFunction)
+              && of.iter().all(|a| crate::evaluator::expr_equal(a, &args[2]))))
+        && !crate::functions::polynomial_ast::comparisons_of(&args[0])
+          .is_empty() =>
+    {
+      return Some(Ok(args[1].clone()));
     }
     // Any expression in the unknowns: the solutions as functions, put in.
     "DSolveValue"

@@ -13251,6 +13251,14 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // tighter than the precedence bracketed: `(a + b) ~f~ (c d)`. The
       // printed display (a bare echo, `Print`) keeps the call, as
       // wolframscript's script mode does.
+      // (The text has no `0` for the other cases of a `Piecewise`.)
+      if is_output
+        && IN_TO_STRING_OUTPUT.with(std::cell::Cell::get)
+        && name == "Piecewise"
+        && let [pieces, Expr::Integer(0)] = args.as_ref()
+      {
+        return format_expr_impl(&call1("Piecewise", pieces.clone()), form);
+      }
       if is_output
         && IN_TO_STRING_OUTPUT.with(std::cell::Cell::get)
         && name == "Infix"

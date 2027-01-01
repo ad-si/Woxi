@@ -15,6 +15,9 @@ pub fn trig_factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("TrigFactor", args));
   }
+  if let Some(product) = factor_multiple_angles(&args[0]) {
+    return Ok(product);
+  }
   if let Some(powers) =
     crate::functions::math_ast::trig_powers::trig_sum_as_powers(&args[0], false)
   {
@@ -59,6 +62,208 @@ pub fn trig_factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_function_call_ast("Factor", args);
   }
   Ok(args[0].clone())
+}
+
+/// Products of functions of multiple angles by functions of the angle
+/// itself: `Sin[3 x]` is `(1 + 2*Cos[2*x])*Sin[x]`. `None` when there is no
+/// such angle.
+fn factor_multiple_angles(e: &Expr) -> Option<Expr> {
+  let mut changed = false;
+  let mut factors = Vec::new();
+  let all = crate::functions::polynomial_ast::collect_multiplicative_factors(e);
+  let several = all.len() > 1;
+  for factor in all {
+    let (base, exponent) = crate::functions::symbolic_sums::as_power(&factor)
+      .unwrap_or((factor.clone(), Expr::Integer(1)));
+    if let Some(product) = multiple_angle(&base) {
+      changed = true;
+      factors.extend(
+        product
+          .into_iter()
+          .map(|(f, n)| pow(f, times2(Expr::Integer(n), exponent.clone()))),
+      );
+    } else if several
+      && crate::functions::polynomial_ast::collect_additive_terms(&factor).len()
+        > 1
+    {
+      factors.push(trig_factor_ast(&[factor]).ok()?);
+    } else {
+      factors.push(factor);
+    }
+  }
+  if changed { eval(&times(factors)) } else { None }
+}
+
+/// The factors of `f[n u]`, with their powers. With `w = E^(2 I u)`,
+/// `Sin[n u]/Sin[u]` is the product of the cyclotomic polynomials of the
+/// divisors of `n` but 1, each over the power of `w` in its middle, and
+/// `2 Cos[n u]` that of the divisors of `2 n` which do not divide `n`.
+fn multiple_angle(f: &Expr) -> Option<Vec<(Expr, i128)>> {
+  let Expr::FunctionCall { name, args } = f else {
+    return None;
+  };
+  let [angle] = &args[..] else {
+    return None;
+  };
+  let (circular, hyperbolic) = match name.strip_suffix('h') {
+    Some(short) => (short, true),
+    None => (name.as_str(), false),
+  };
+  let (sine, cosine) = match circular {
+    "Sin" => (1, 0),
+    "Cos" => (0, 1),
+    "Tan" => (1, -1),
+    "Cot" => (-1, 1),
+    "Sec" => (0, -1),
+    "Csc" => (-1, 0),
+    _ => return None,
+  };
+  let number = crate::functions::math_ast::expr_to_rational(angle).is_some();
+  // (Hyperbolic functions of numbers are exponentials.)
+  if number && hyperbolic {
+    return None;
+  }
+  let mut n = 0;
+  for term in crate::functions::polynomial_ast::collect_additive_terms(angle) {
+    let coefficient = eval(&times(
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&term)
+        .into_iter()
+        .filter(|f| crate::functions::math_ast::expr_to_rational(f).is_some())
+        .collect(),
+    ))?;
+    let (top, _) = crate::functions::math_ast::expr_to_rational(&coefficient)?;
+    n = crate::functions::gcd_i128(n, top).abs();
+  }
+  if !(2..=200).contains(&n) {
+    return None;
+  }
+  let unit = eval(&call1("Expand", div2(angle.clone(), Expr::Integer(n))))?;
+  let head = |short: &str| {
+    if hyperbolic {
+      format!("{short}h")
+    } else {
+      short.to_string()
+    }
+  };
+  let wave = |short: &str, k: i128| {
+    call1(&head(short), times2(Expr::Integer(k), unit.clone()))
+  };
+  let mut factors = Vec::new();
+  if sine != 0 {
+    factors.push((wave("Sin", 1), sine));
+    for d in (2..=n).filter(|d| n % d == 0) {
+      cyclotomic_wave(d, &wave, number, hyperbolic, sine, &mut factors)?;
+    }
+  }
+  if cosine != 0 {
+    factors.push((Expr::Integer(2), -cosine));
+    for d in (2..=2 * n).filter(|d| 2 * n % d == 0 && n % d != 0) {
+      cyclotomic_wave(d, &wave, number, hyperbolic, cosine, &mut factors)?;
+    }
+  }
+  Some(factors)
+}
+
+/// The cyclotomic polynomial of `d` at `E^(2 I u)` over the power in its
+/// middle, as factors in `wave(f, k) = f[k u]`.
+fn cyclotomic_wave(
+  d: i128,
+  wave: &impl Fn(&str, i128) -> Expr,
+  number: bool,
+  hyperbolic: bool,
+  power: i128,
+  factors: &mut Vec<(Expr, i128)>,
+) -> Option<()> {
+  if d == 2 {
+    factors.push((Expr::Integer(2), power));
+    factors.push((wave("Cos", 1), power));
+    return Some(());
+  }
+  // Those of multiples of 4 have two factors over the Gaussian integers.
+  let gaussian = d % 4 == 0;
+  let twos = d.trailing_zeros();
+  let (order, scale) = if gaussian {
+    (d >> twos, 1 << (twos - 2))
+  } else {
+    (d, 1)
+  };
+  let imaginary = |sign: i128, e: Expr| {
+    if hyperbolic {
+      times(vec![Expr::Integer(sign), id_expr("I"), e])
+    } else {
+      times2(Expr::Integer(sign), e)
+    }
+  };
+  if order == 1 {
+    factors.push((
+      Expr::Integer(if number || hyperbolic { 2 } else { 4 }),
+      power,
+    ));
+    for sign in [-1, 1] {
+      let factor = if number || hyperbolic {
+        plus2(wave("Cos", scale), imaginary(sign, wave("Sin", scale)))
+      } else {
+        let Expr::FunctionCall { ref args, .. } = wave("Sin", scale) else {
+          return None;
+        };
+        call1(
+          "Sin",
+          plus2(
+            div2(const_expr("Pi"), Expr::Integer(4)),
+            times2(Expr::Integer(sign), args[0].clone()),
+          ),
+        )
+      };
+      factors.push((factor, power));
+    }
+    return Some(());
+  }
+  let variable = id_expr("wave$Factor");
+  let Expr::List(ref coefficients) = eval(&call(
+    "CoefficientList",
+    vec![
+      call("Cyclotomic", vec![Expr::Integer(order), variable.clone()]),
+      variable,
+    ],
+  ))?
+  else {
+    return None;
+  };
+  let middle = coefficients.len() / 2;
+  // `c[k] (w^k + w^-k)`, with `w` turned a quarter for the two factors.
+  for turn in if gaussian { &[-1, 1][..] } else { &[0][..] } {
+    let mut terms = vec![coefficients[middle].clone()];
+    let (mut positive, mut on_sine) = (true, false);
+    for k in 1..=middle {
+      let Expr::Integer(c) = coefficients[middle + k] else {
+        return None;
+      };
+      let quarter = (turn * k as i128).rem_euclid(4);
+      let sign = if matches!(quarter, 1 | 2) { -1 } else { 1 };
+      let at = 2 * scale * k as i128;
+      positive = c * sign > 0;
+      on_sine = quarter % 2 != 0;
+      terms.push(if quarter % 2 == 0 {
+        times2(Expr::Integer(2 * c * sign), wave("Cos", at))
+      } else {
+        imaginary(2 * c * sign, wave("Sin", at))
+      });
+    }
+    let sum = plus(terms);
+    if hyperbolic && on_sine {
+      // `1 - 2 I Sinh[2 u]` is `-I (I + 2 Sinh[2 u])`.
+      let unit = imaginary(if positive { 1 } else { -1 }, Expr::Integer(1));
+      let sum = call1("Expand", times2(neg(unit.clone()), sum));
+      factors.push((unit, power));
+      factors.push((sum, power));
+    } else if gaussian && !positive {
+      factors.push((Expr::Integer(-1), power));
+      factors.push((neg(sum), power));
+    } else {
+      factors.push((sum, power));
+    }
+  }
+  Some(())
 }
 
 /// Whether `e` holds a circular or hyperbolic function of one argument.

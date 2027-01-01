@@ -6242,6 +6242,9 @@ fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
       .filter(|powers| wl_simplify_count(powers) <= wl_simplify_count(&expr))
       .unwrap_or(expr);
   let expr = factored_constant(&expr).unwrap_or(expr);
+  let expr = half_angle_power(&expr)
+    .filter(|power| half_angle_is_simpler(power, &expr))
+    .unwrap_or(expr);
   // A Boolean expression gets minimized when that reduces the leaf count —
   // the same cost model wolframscript uses: Simplify[a && a] -> a,
   // Simplify[(a || b) && (a || !b)] -> a, but Xor/Implies stay because their
@@ -6251,6 +6254,42 @@ fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
       super::condition_sets::combine_conditions(&minimized).unwrap_or(minimized)
     }
     None => expr,
+  }
+}
+
+/// Whether the form with a half angle is no more complex; half a sum counts
+/// as the sum of the halves.
+fn half_angle_is_simpler(power: &Expr, expr: &Expr) -> bool {
+  fn with_halves(e: &Expr) -> Expr {
+    match e {
+      Expr::FunctionCall { name, args }
+        if args.len() == 1
+          && matches!(name.as_str(), "Sin" | "Cos" | "Sinh" | "Cosh") =>
+      {
+        call1(name, expand_and_combine(&args[0]))
+      }
+      _ => crate::syntax::map_children(e, &with_halves),
+    }
+  }
+  wl_simplify_count(&with_halves(power)) <= wl_simplify_count(expr)
+}
+
+/// `c (a - a Cos[u])^n` as a power of `Sin[u/2]`, and the like for `+` and
+/// `Cosh`.
+fn half_angle_power(expr: &Expr) -> Option<Expr> {
+  let factors = collect_multiplicative_factors(expr);
+  let (others, powers): (Vec<Expr>, Vec<Expr>) =
+    factors.into_iter().partition(|f| !contains_trig(f));
+  let [power] = &powers[..] else {
+    return None;
+  };
+  match crate::functions::symbolic_sums::as_power(power) {
+    Some((base, n @ Expr::Integer(2..))) => {
+      let mut product = others;
+      product.push(pow(try_cos_power_reduction(&base)?, n));
+      crate::evaluator::evaluate_expr_to_expr(&times(product)).ok()
+    }
+    _ => try_cos_power_reduction(expr),
   }
 }
 
@@ -12232,7 +12271,7 @@ pub fn simplify_expr(expr: &Expr) -> Expr {
   // wolframscript's Simplify collapses e.g. (1 - Cos[2 x])/2 to Sin[x]^2, so
   // offer the power form as a candidate and keep it when it has fewer leaves.
   if let Some(reduced) = try_cos_power_reduction(expr)
-    && leaf_count(&reduced) < leaf_count(&normal)
+    && half_angle_is_simpler(&reduced, &normal)
   {
     return reduced;
   }
@@ -16498,7 +16537,7 @@ fn contains_trig(expr: &Expr) -> bool {
 /// Parse a term of the form `coeff * Cos[arg]` — a cosine to the first power
 /// with no other trig factors — into `(coeff, arg)`. Returns None when the term
 /// carries a sine, a higher cosine power, or more than one cosine.
-fn match_cos_linear_term(term: &Expr) -> Option<(Expr, Expr)> {
+fn match_cos_linear_term(term: &Expr, cosine: &str) -> Option<(Expr, Expr)> {
   let (neg, inner) = match term {
     Expr::UnaryOp {
       op: UnaryOperator::Minus,
@@ -16517,7 +16556,7 @@ fn match_cos_linear_term(term: &Expr) -> Option<(Expr, Expr)> {
     {
       // Only a single first-power cosine is admissible; anything else
       // (a sine, a cosine power, a second cosine) disqualifies the term.
-      if name != "Cos" || !matches!(exp, Expr::Integer(1)) || cos_arg.is_some()
+      if name != cosine || !matches!(exp, Expr::Integer(1)) || cos_arg.is_some()
       {
         return None;
       }
@@ -16547,7 +16586,8 @@ fn try_cos_power_reduction(expr: &Expr) -> Option<Expr> {
   fn has_cos(e: &Expr) -> bool {
     match e {
       Expr::FunctionCall { name, args } => {
-        (name == "Cos" && args.len() == 1) || args.iter().any(has_cos)
+        (matches!(name.as_str(), "Cos" | "Cosh") && args.len() == 1)
+          || args.iter().any(has_cos)
       }
       Expr::BinaryOp { left, right, .. } => has_cos(left) || has_cos(right),
       Expr::UnaryOp { operand, .. } => has_cos(operand),
@@ -16563,11 +16603,13 @@ fn try_cos_power_reduction(expr: &Expr) -> Option<Expr> {
   if terms.len() < 2 {
     return None;
   }
+  let hyperbolic = crate::functions::dsolve_tools::mentions_head(expr, "Cosh");
+  let cosine = if hyperbolic { "Cosh" } else { "Cos" };
   let mut cos_coeff: Option<Expr> = None;
   let mut cos_arg: Option<Expr> = None;
   let mut const_terms: Vec<Expr> = Vec::new();
   for term in &terms {
-    if let Some((coeff, arg)) = match_cos_linear_term(term) {
+    if let Some((coeff, arg)) = match_cos_linear_term(term, cosine) {
       if cos_arg.is_some() {
         return None; // more than one cosine term
       }
@@ -16590,20 +16632,29 @@ fn try_cos_power_reduction(expr: &Expr) -> Option<Expr> {
   if matches!(alpha, Expr::Integer(0)) {
     return None;
   }
-  let neg_gamma = simplify_expr_inner(&neg1(gamma.clone()));
-  let is_sin = if exprs_equal(&alpha, &neg_gamma) {
+  let vanishes = |e: Expr| {
+    matches!(
+      crate::evaluator::evaluate_expr_to_expr(&call1("Expand", e)),
+      Ok(Expr::Integer(0))
+    )
+  };
+  let is_sin = if vanishes(plus2(alpha.clone(), gamma.clone())) {
     true
-  } else if exprs_equal(&alpha, &gamma) {
+  } else if vanishes(minus2(alpha.clone(), gamma)) {
     false
   } else {
     return None;
   };
   let half_arg = simplify_expr_inner(&div2(arg, Expr::Integer(2)));
-  let two_alpha = simplify_expr_inner(&times2(Expr::Integer(2), alpha));
-  let squared = pow2(
-    call1(if is_sin { "Sin" } else { "Cos" }, half_arg),
-    Expr::Integer(2),
-  );
+  let two = if hyperbolic && is_sin { -2 } else { 2 };
+  let two_alpha = simplify_expr_inner(&times2(Expr::Integer(two), alpha));
+  let head = match (is_sin, hyperbolic) {
+    (true, false) => "Sin",
+    (false, false) => "Cos",
+    (true, true) => "Sinh",
+    (false, true) => "Cosh",
+  };
+  let squared = pow2(call1(head, half_arg), Expr::Integer(2));
   Some(simplify_product(&two_alpha, &squared))
 }
 

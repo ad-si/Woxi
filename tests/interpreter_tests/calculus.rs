@@ -17974,7 +17974,7 @@ mod inverse_laplace_transform {
          {a -> 3, t -> 5} // Simplify"
       )
       .unwrap(),
-      "(1 - Cos[9])/9"
+      "(2*Sin[9/2]^2)/9"
     );
   }
 

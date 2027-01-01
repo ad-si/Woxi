@@ -1517,9 +1517,9 @@ pub fn from_continued_fraction_ast(
         return Ok(unevaluated("FromContinuedFraction", args));
       }
       let eval = crate::evaluator::evaluate_expr_to_expr;
-      let (mut p_prev, mut p) = (Expr::Integer(0), Expr::Integer(1));
-      let (mut q_prev, mut q) = (Expr::Integer(1), Expr::Integer(0));
-      for e in elements {
+      let (mut p_prev, mut p) = (Expr::Integer(1), elements[0].clone());
+      let (mut q_prev, mut q) = (Expr::Integer(0), Expr::Integer(1));
+      for e in &elements[1..] {
         let p_next = eval(&plus2(times2(e.clone(), p.clone()), p_prev))?;
         let q_next = eval(&plus2(times2(e.clone(), q.clone()), q_prev))?;
         p_prev = std::mem::replace(&mut p, p_next);

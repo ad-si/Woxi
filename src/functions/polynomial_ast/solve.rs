@@ -2888,6 +2888,70 @@ fn roots_with_options(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Returns `x == r1 || x == r2 || ...` with all roots (real and complex)
 /// computed numerically via Durand-Kerner iteration on the companion form.
 pub fn nroots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A third argument is the precision of the roots.
+  if let [equation, variable, precision] = args
+    && !crate::syntax::is_rule_expr(precision)
+  {
+    let Some(digits) = try_eval_to_f64(precision) else {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "NRoots::precbd: Requested precision {} is not a machine-sized real \
+         number between $MinPrecision and $MaxPrecision.",
+        &[precision],
+      ));
+      return Ok(unevaluated("NRoots", args));
+    };
+    if digits <= 0.0 {
+      if digits < 0.0 {
+        for _ in 0..2 {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "NRoots::precsm: Requested precision {} is smaller than \
+             $MinPrecision. Using $MinPrecision instead.",
+            &[precision],
+          ));
+        }
+      }
+      return Ok(bool_expr(false));
+    }
+    let roots = crate::evaluator::evaluate_function_call_ast(
+      "Roots",
+      &[equation.clone(), variable.clone()],
+    )?;
+    if matches!(&roots, Expr::FunctionCall { name, .. } if name == "Roots") {
+      return Ok(unevaluated("NRoots", args));
+    }
+    let roots = crate::evaluator::evaluate_function_call_ast(
+      "N",
+      &[roots, precision.clone()],
+    )?;
+    // In the order of the real parts, then of the imaginary ones.
+    let Expr::FunctionCall {
+      name,
+      args: equalities,
+    } = &roots
+    else {
+      return Ok(roots);
+    };
+    if name != "Or" {
+      return Ok(roots);
+    }
+    let key = |e: &Expr| match e {
+      Expr::Comparison { operands, .. } => {
+        crate::functions::math_ast::try_extract_complex_float(&operands[1])
+          .unwrap_or_default()
+      }
+      _ => (0.0, 0.0),
+    };
+    let mut sorted = equalities.to_vec();
+    sorted.sort_by(|a, b| {
+      let ((a, c), (b, d)) = (key(a), key(b));
+      if (a - b).abs() > 1e-12 * (1.0 + a.abs()) {
+        a.total_cmp(&b)
+      } else {
+        c.total_cmp(&d)
+      }
+    });
+    return Ok(call("Or", sorted));
+  }
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
       "NRoots expects exactly 2 arguments".into(),
@@ -4617,6 +4681,42 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if holds(system, x) {
       report_unsolvable_by(solver_head());
       return Ok(unevaluated("Solve", args));
+    }
+  }
+  // An equation between other symbols alone has no generic solution, and
+  // machine numbers in the system need no rounding then.
+  if let [system, variables, ..] = args
+    && crate::syntax::contains_inexact(system)
+    && let Some(names) = match variables {
+      Expr::Identifier(v) => Some(vec![v.as_str()]),
+      Expr::List(items) => items
+        .iter()
+        .map(|i| match i {
+          Expr::Identifier(v) => Some(v.as_str()),
+          _ => None,
+        })
+        .collect(),
+      _ => None,
+    }
+  {
+    let parts: Vec<&Expr> = match system {
+      Expr::FunctionCall { name, args } if name == "And" => {
+        args.iter().collect()
+      }
+      Expr::List(items) => items.iter().collect(),
+      one => vec![one],
+    };
+    let foreign = |e: &Expr| {
+      matches!(e, Expr::Comparison { operators, .. }
+        if operators.iter().all(|o| matches!(o, ComparisonOp::Equal)))
+        && !crate::functions::predicate_ast::is_numeric_q(e)
+        && names.iter().all(|v| !contains_var(e, v))
+        && !crate::syntax::expr_children(e)
+          .into_iter()
+          .all(crate::functions::predicate_ast::is_numeric_q)
+    };
+    if parts.into_iter().any(foreign) {
+      return Ok(Expr::List(Vec::new().into()));
     }
   }
   // `a[Infinity]` is a name like `a[1]`.
@@ -16281,6 +16381,37 @@ fn try_solve_lambert(
         match (split_exp_term(t1)?, split_exp_term(t2)?) {
           (Some(e), None) => (e, t2),
           (None, Some(e)) => (e, t1),
+          // (p x + q) E^(b x + c) = -d. With y = x + q/p:
+          //   y E^(b y) = -d/p E^(b q/p - c)  ⇒  y = W(b …)/b
+          (Some(first), Some(second)) => {
+            let (linear, constant) = if first.1 == 1 {
+              (first, second)
+            } else {
+              (second, first)
+            };
+            if linear.1 != 1
+              || constant.1 != 0
+              || expr_to_string(&linear.2) != expr_to_string(&constant.2)
+            {
+              return Ok(None);
+            }
+            let (p, _, b, c) = linear;
+            // The terms may have the constant of the exponent in them.
+            let q = ev(&times(vec![
+              constant.0,
+              pow(const_expr("E"), minus2(constant.3, c.clone())),
+            ]))?;
+            let shift = ev(&div2(q, p.clone()))?;
+            let z = ev(&times(vec![
+              Expr::Integer(-1),
+              b.clone(),
+              d.clone(),
+              pow(p, Expr::Integer(-1)),
+              pow(const_expr("E"), minus2(times2(b.clone(), shift.clone()), c)),
+            ]))?;
+            roots.push((ev(&pow(b, Expr::Integer(-1)))?, z, ev(&neg(shift))?));
+            return lambert_solutions(g, &x, roots);
+          }
           _ => return Ok(None),
         };
       let (beta, p, b, c) = exp_term;
@@ -16328,7 +16459,17 @@ fn try_solve_lambert(
     }
     _ => return Ok(None),
   }
+  lambert_solutions(g, &x, roots)
+}
 
+/// The solutions `scale W(z) + shift` of `g == 0` for `x`, on both branches
+/// where both are real.
+fn lambert_solutions(
+  g: &Expr,
+  x: &Expr,
+  roots: Vec<(Expr, Expr, Expr)>,
+) -> Result<Option<Expr>, InterpreterError> {
+  let ev = crate::evaluator::evaluate_expr_to_expr;
   let inexact =
     crate::functions::math_ast::numeric_utils::contains_inexact_real(g);
   let inv_e = -1.0 / std::f64::consts::E;
@@ -29090,6 +29231,52 @@ fn find_minimum_inner(
     return Err(InterpreterError::EvaluationError(format!(
       "{func_name} expects at least 2 arguments"
     )));
+  }
+  // `{x, x0, x1, low, high}`: a region between numbers that holds the start.
+  if let Expr::List(spec) = &args[1]
+    && let [Expr::Identifier(_), start, _, low, high] = &spec[..]
+    && let Some(x0) = try_eval_to_f64(start)
+  {
+    let number = |e: &Expr| {
+      crate::functions::predicate_ast::is_numeric_q(e)
+        || crate::functions::math_ast::is_infinite_expr(e)
+    };
+    if let Some(bad) = [low, high].into_iter().find(|e| !number(e)) {
+      for _ in 0..4 {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "{func_name}::bbound: Search region bound {{}} for variable number \
+           1 is not a number or Infinity."
+          ),
+          &[bad],
+        ));
+      }
+      return Ok(unevaluated(func_name, args));
+    }
+    if [low, high].into_iter().any(|e| {
+      number(e)
+        && !crate::functions::math_ast::is_infinite_expr(e)
+        && try_eval_to_f64(e).is_none()
+    }) {
+      let machine = |e: &Expr| {
+        let value =
+          crate::functions::math_ast::n_eval(e).unwrap_or_else(|_| e.clone());
+        Expr::List(vec![value].into())
+      };
+      for _ in 0..4 {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "{func_name}::streg: The starting point {{}} is not in the search \
+           region {{}}."
+          ),
+          &[
+            &Expr::List(vec![Expr::Real(x0)].into()),
+            &Expr::List(vec![machine(low), machine(high)].into()),
+          ],
+        ));
+      }
+      return Ok(unevaluated(func_name, args));
+    }
   }
   // The variables may be named by a symbol holding their list
   // (`vars = {x, y}; FindMinimum[f, vars]`).

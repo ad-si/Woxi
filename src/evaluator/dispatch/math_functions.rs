@@ -619,16 +619,24 @@ pub fn dispatch_math_functions(
       return Some(crate::functions::math_ast::surd_ast(args));
     }
     "Floor" if args.len() == 1 || args.len() == 2 => {
-      return Some(crate::functions::math_ast::floor_ast(args));
+      return Some(crate::functions::math_ast::floor_ast(args).inspect(|r| {
+        report_undecided_rounding(name, args, r);
+      }));
     }
     "Ceiling" if args.len() == 1 || args.len() == 2 => {
-      return Some(crate::functions::math_ast::ceiling_ast(args));
+      return Some(crate::functions::math_ast::ceiling_ast(args).inspect(
+        |r| {
+          report_undecided_rounding(name, args, r);
+        },
+      ));
     }
     "Round" if args.len() == 1 || args.len() == 2 => {
       if let Some(r) = odd_function_rewrite(name, args) {
         return Some(r);
       }
-      return Some(crate::functions::math_ast::round_ast(args));
+      return Some(crate::functions::math_ast::round_ast(args).inspect(|r| {
+        report_undecided_rounding(name, args, r);
+      }));
     }
     "Mod" if args.len() == 2 => {
       // Mod over two compatible quantities returns a quantity in the divisor's
@@ -4182,13 +4190,21 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       if let Some(r) = odd_function_rewrite(name, args) {
         return Some(r);
       }
-      return Some(crate::functions::math_ast::integer_part_ast(args));
+      return Some(crate::functions::math_ast::integer_part_ast(args).inspect(
+        |r| {
+          report_undecided_rounding(name, args, r);
+        },
+      ));
     }
     "FractionalPart" if args.len() == 1 => {
       if let Some(r) = odd_function_rewrite(name, args) {
         return Some(r);
       }
-      return Some(crate::functions::math_ast::fractional_part_ast(args));
+      return Some(
+        crate::functions::math_ast::fractional_part_ast(args).inspect(|r| {
+          report_undecided_rounding(name, args, r);
+        }),
+      );
     }
     "MixedFractionParts" if args.len() == 1 => {
       return Some(crate::functions::math_ast::mixed_fraction_parts_ast(args));
@@ -4415,10 +4431,12 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
         ) =>
     {
-      return Some(crate::functions::math_ast::trig_expand_ast(&args[..1]));
+      return Some(crate::functions::math_ast::trig_expand_with_numbers(
+        &args[..1],
+      ));
     }
     "TrigExpand" if args.len() == 1 => {
-      return Some(crate::functions::math_ast::trig_expand_ast(args));
+      return Some(crate::functions::math_ast::trig_expand_with_numbers(args));
     }
     // ComplexExpand[expr, (vars,) TargetFunctions -> targets]
     "ComplexExpand"
@@ -7237,6 +7255,48 @@ thread_local! {
 
 /// ComplexExpand[expr] — expand complex-valued functions assuming all
 /// variables are real. E.g. Sin[x + I*y] → Sin[x]*Cosh[y] + I*Cos[x]*Sinh[y].
+/// A number that no amount of digits gives (`Round[Sin[1, 2]]`) is reported
+/// with `::meprec`.
+fn report_undecided_rounding(name: &str, args: &[Expr], result: &Expr) {
+  // (Only calls with a wrong number of arguments are such numbers.)
+  fn miscounted(e: &Expr) -> bool {
+    matches!(e, Expr::FunctionCall { name, args }
+    if args.len() > 1
+      && crate::evaluator::dispatch::arg_count::too_many_arguments(
+        name,
+        args.len(),
+      ))
+      || crate::syntax::any_child(e, miscounted)
+  }
+  if !matches!(result, Expr::FunctionCall { name: head, .. } if head == name)
+    || !miscounted(&args[0])
+    || !args
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+  {
+    return;
+  }
+  let shown = match args {
+    [x, unit] => crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&div2(x.clone(), unit.clone()))
+    })
+    .unwrap_or_else(|_| x.clone()),
+    _ => args[0].clone(),
+  };
+  let head = if name == "FractionalPart" {
+    "IntegerPart"
+  } else {
+    name
+  };
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!(
+      "{head}::meprec: Internal precision limit $MaxExtraPrecision = 50. \
+       reached while evaluating {{}}."
+    ),
+    &[&call1(head, shown)],
+  ));
+}
+
 fn complex_expand_ast(expr: &Expr) -> Expr {
   // Re-evaluate so arithmetic left by the generic Plus/Times recursion folds
   // (e.g. the `-0` from Re[a + b I] = -Im[b] + Re[a] → -0 + a).
@@ -8344,6 +8404,14 @@ fn as_even_sum(e: &Expr) -> bool {
 }
 
 fn complex_expand_recursive(expr: &Expr) -> Expr {
+  // The arguments of other functions stay as they are: `f[E^(I x)]`.
+  if let Expr::FunctionCall { name, args } = expr
+    && (!crate::evaluator::functions::is_builtin_symbol(name)
+      || args.len() > 1
+        && matches!(name.as_str(), "Re" | "Im" | "Abs" | "Arg" | "Conjugate"))
+  {
+    return expr.clone();
+  }
   match expr {
     // The parts of a complex variable are the atoms of the expansion.
     Expr::FunctionCall { name, args }

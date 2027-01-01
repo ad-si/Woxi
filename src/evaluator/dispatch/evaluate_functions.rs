@@ -3404,7 +3404,18 @@ fn evaluate_function_call_ast_inner(
       | "LogLikelihood"
   ) && let Some(dist @ Expr::FunctionCall { .. }) = args.first()
   {
-    if crate::functions::math_ast::distribution_parameters::reject_bad_distribution_params(dist) {
+    let quiet = matches!(
+      name,
+      "CentralMomentGeneratingFunction" | "FactorialMomentGeneratingFunction"
+    );
+    let reject =
+      crate::functions::math_ast::distribution_parameters::reject_bad_distribution_params;
+    let rejected = if quiet {
+      crate::quietly(|| reject(dist))
+    } else {
+      reject(dist)
+    };
+    if rejected {
       return Ok(crate::helpers::unevaluated(name, args));
     }
     // `UniformDistribution[{1, 2, 3}]` has no range.
@@ -20366,7 +20377,14 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
           }
         )
         || matches!(var, Expr::BinaryOp { op: BinaryOperator::Divide, left, .. }
-          if !matches!(left.as_ref(), Expr::Integer(1))) =>
+          if !matches!(left.as_ref(), Expr::Integer(1)))
+        || crate::functions::symbolic_sums::as_power(var).is_some_and(
+          |(base, _)| {
+            crate::functions::polynomial_ast::collect_additive_terms(&base)
+              .len()
+              > 1
+          },
+        ) =>
     {
       Some(format!(
         "General::ivar: {} is not a valid variable.",
@@ -20628,7 +20646,15 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("NRoots", [_, var, ..])
-      if !matches!(var, Expr::Identifier(_) | Expr::FunctionCall { .. }) =>
+      if (!matches!(var, Expr::Identifier(_) | Expr::FunctionCall { .. })
+        || crate::functions::symbolic_sums::as_power(var).is_some()
+        || crate::functions::polynomial_ast::collect_additive_terms(var)
+          .len()
+          > 1)
+        && args.get(2).is_none_or(|p| {
+          crate::syntax::is_rule_expr(p)
+            || crate::functions::math_ast::try_eval_to_f64(p).is_some()
+        }) =>
     {
       Some(crate::syntax::format_message_with_expr(
         "General::ivar: ",
@@ -21217,6 +21243,156 @@ fn parameter_conditions(
   })
 }
 
+/// `Max[…]` (or `Min[…]`) as a `Piecewise`. A number among the arguments
+/// comes first and the others are compared with it directly: `{{3, x <= 3}}`
+/// with `x` otherwise; next to 0 alone, the other argument has the piece.
+fn extremum_pieces(args: &[Expr], greatest: bool) -> Expr {
+  use crate::functions::predicate_ast::is_numeric_q;
+  let (at_least, above, at_most) = if greatest {
+    (
+      ComparisonOp::GreaterEqual,
+      ComparisonOp::Greater,
+      ComparisonOp::LessEqual,
+    )
+  } else {
+    (
+      ComparisonOp::LessEqual,
+      ComparisonOp::Less,
+      ComparisonOp::GreaterEqual,
+    )
+  };
+  let (numbers, others): (Vec<&Expr>, Vec<&Expr>) =
+    args.iter().partition(|a| is_numeric_q(a));
+  let piecewise = |pieces: Vec<(Expr, Expr)>, default: Expr| {
+    call(
+      "Piecewise",
+      vec![
+        Expr::List(
+          pieces
+            .into_iter()
+            .map(|(value, condition)| Expr::List(vec![value, condition].into()))
+            .collect(),
+        ),
+        default,
+      ],
+    )
+  };
+  if let [zero @ Expr::Integer(0)] = &numbers[..] {
+    let between = |a: &Expr, b: &Expr, op| Expr::Comparison {
+      operands: vec![minus2(a.clone(), b.clone()), Expr::Integer(0)],
+      operators: vec![op],
+    };
+    let pieces = others
+      .iter()
+      .enumerate()
+      .map(|(i, value)| {
+        let mut conditions = vec![bounded(value, above, zero)];
+        for (j, other) in others.iter().enumerate() {
+          match j.cmp(&i) {
+            std::cmp::Ordering::Less => {
+              conditions.push(between(
+                other,
+                value,
+                if greatest {
+                  ComparisonOp::Less
+                } else {
+                  ComparisonOp::Greater
+                },
+              ));
+            }
+            std::cmp::Ordering::Equal => {}
+            std::cmp::Ordering::Greater => {
+              conditions.push(between(value, other, at_least));
+            }
+          }
+        }
+        let condition = match conditions.as_slice() {
+          [one] => one.clone(),
+          _ => call("And", conditions),
+        };
+        ((*value).clone(), condition)
+      })
+      .collect();
+    return piecewise(pieces, (*zero).clone());
+  }
+  let own: Vec<&Expr> = numbers.iter().chain(&others).copied().collect();
+  let pieces = own[..own.len() - 1]
+    .iter()
+    .enumerate()
+    .map(|(i, value)| {
+      let conditions = own
+        .iter()
+        .enumerate()
+        .filter(|(j, _)| *j != i)
+        .map(
+          |(_, other)| match (is_numeric_q(value), is_numeric_q(other)) {
+            (true, false) => bounded(other, at_most, value),
+            (false, true) => bounded(value, above, other),
+            _ => Expr::Comparison {
+              operands: vec![
+                minus2((*value).clone(), (*other).clone()),
+                Expr::Integer(0),
+              ],
+              operators: vec![at_least],
+            },
+          },
+        )
+        .collect::<Vec<_>>();
+      let condition = match conditions.as_slice() {
+        [one] => one.clone(),
+        _ => call("And", conditions),
+      };
+      ((*value).clone(), condition)
+    })
+    .collect();
+  piecewise(pieces, own[own.len() - 1].clone())
+}
+
+/// `e op bound` for a number `bound`, solved for the variable of a polynomial
+/// `e` in one.
+fn bounded(e: &Expr, op: ComparisonOp, bound: &Expr) -> Expr {
+  let whole = Expr::Comparison {
+    operands: vec![e.clone(), bound.clone()],
+    operators: vec![op],
+  };
+  let mut names = std::collections::BTreeSet::new();
+  crate::functions::assumed_sign::parameters(e, &mut names);
+  let Some(var) = names.iter().next().filter(|_| names.len() == 1) else {
+    return whole;
+  };
+  if let Some((slope, start)) = crate::functions::symbolic_sums::linear(e, var)
+    && let Some((p, _)) = crate::functions::math_ast::expr_to_rational(&slope)
+    && p != 0
+  {
+    let op = match op {
+      _ if p > 0 => op,
+      ComparisonOp::Less => ComparisonOp::Greater,
+      ComparisonOp::LessEqual => ComparisonOp::GreaterEqual,
+      ComparisonOp::Greater => ComparisonOp::Less,
+      ComparisonOp::GreaterEqual => ComparisonOp::LessEqual,
+      other => other,
+    };
+    return Expr::Comparison {
+      operands: vec![id_expr(var), div2(minus2(bound.clone(), start), slope)],
+      operators: vec![op],
+    };
+  }
+  if crate::functions::polynomial_ast::is_polynomial(e, var)
+    && !crate::syntax::contains_inexact(&whole)
+    && let Ok(reduced) = crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast(
+        "Reduce",
+        &[whole.clone(), id_expr(var), id_expr("Reals")],
+      )
+    })
+    && !crate::functions::dsolve_tools::mentions_head(&reduced, "Reduce")
+    && !crate::functions::dsolve_tools::mentions_head(&reduced, "Root")
+  {
+    return reduced;
+  }
+  whole
+}
+
 /// `PiecewiseExpand` of `args[0]`, given the assumptions and the domain that
 /// follow it, with the conditions as they come.
 fn piecewise_expand(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -21356,71 +21532,8 @@ fn piecewise_expand(args: &[Expr]) -> Result<Expr, InterpreterError> {
         );
         return refined(evaluate_expr_to_expr(&pw)?);
       }
-      "Min" if fargs.len() >= 2 => {
-        let n = fargs.len();
-        let mut cases = Vec::new();
-        for i in 0..n - 1 {
-          let mut conds = Vec::new();
-          for j in 0..n {
-            if i != j {
-              conds.push(Expr::Comparison {
-                operands: vec![
-                  minus2(fargs[i].clone(), fargs[j].clone()),
-                  Expr::Integer(0),
-                ],
-                operators: vec![ComparisonOp::LessEqual],
-              });
-            }
-          }
-          let cond = if conds.len() == 1 {
-            conds.pop().unwrap()
-          } else {
-            call("And", conds)
-          };
-          cases.push((fargs[i].clone(), cond));
-        }
-        let default = fargs[n - 1].clone();
-        let pw_cases = Expr::List(
-          cases
-            .into_iter()
-            .map(|(val, cond)| Expr::List(vec![val, cond].into()))
-            .collect(),
-        );
-        let pw = call("Piecewise", vec![pw_cases, default]);
-        return evaluate_expr_to_expr(&pw);
-      }
-      "Max" if fargs.len() >= 2 => {
-        let n = fargs.len();
-        let mut cases = Vec::new();
-        for i in 0..n - 1 {
-          let mut conds = Vec::new();
-          for j in 0..n {
-            if i != j {
-              conds.push(Expr::Comparison {
-                operands: vec![
-                  minus2(fargs[i].clone(), fargs[j].clone()),
-                  Expr::Integer(0),
-                ],
-                operators: vec![ComparisonOp::GreaterEqual],
-              });
-            }
-          }
-          let cond = if conds.len() == 1 {
-            conds.pop().unwrap()
-          } else {
-            call("And", conds)
-          };
-          cases.push((fargs[i].clone(), cond));
-        }
-        let default = fargs[n - 1].clone();
-        let pw_cases = Expr::List(
-          cases
-            .into_iter()
-            .map(|(val, cond)| Expr::List(vec![val, cond].into()))
-            .collect(),
-        );
-        let pw = call("Piecewise", vec![pw_cases, default]);
-        return evaluate_expr_to_expr(&pw);
+      "Min" | "Max" if fargs.len() >= 2 => {
+        return evaluate_expr_to_expr(&extremum_pieces(fargs, fname == "Max"));
       }
       // KroneckerDelta[x, y] is 1 exactly when x - y == 0.
       "KroneckerDelta" if fargs.len() == 2 => {

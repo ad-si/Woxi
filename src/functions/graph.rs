@@ -12602,6 +12602,10 @@ pub(crate) fn parse_graph_pairs(
   let vkeys: Vec<String> = vertices.iter().map(expr_to_string).collect();
   let mut pairs = Vec::with_capacity(edge_exprs.len());
   for e in edge_exprs {
+    // (`Graph[{}, {, }]` has no edges.)
+    if vertices.is_empty() && matches!(e, Expr::Identifier(n) if n == "Null") {
+      continue;
+    }
     // Directed and undirected edges both count; the flag records which, so
     // `1 -> 2` and `2 -> 1` are two edges while `1 <-> 2` and `2 <-> 1` are one.
     if let Expr::FunctionCall {

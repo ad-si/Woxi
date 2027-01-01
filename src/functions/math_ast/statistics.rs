@@ -9978,7 +9978,12 @@ pub fn factorial_moment_generating_function_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let uneval = || unevaluated("FactorialMomentGeneratingFunction", args);
-  if args.len() != 2 {
+  // (Impossible parameters are not reported here.)
+  if args.len() != 2
+    || crate::quietly(|| {
+      super::distribution_parameters::reject_bad_distribution_params(&args[0])
+    })
+  {
     return Ok(uneval());
   }
   let log_t = call1("Log", args[1].clone());
@@ -10016,7 +10021,12 @@ pub fn central_moment_generating_function_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let uneval = || unevaluated("CentralMomentGeneratingFunction", args);
-  if args.len() != 2 {
+  // (Impossible parameters are not reported here.)
+  if args.len() != 2
+    || crate::quietly(|| {
+      super::distribution_parameters::reject_bad_distribution_params(&args[0])
+    })
+  {
     return Ok(uneval());
   }
   let mgf = moment_generating_function_ast(args)?;

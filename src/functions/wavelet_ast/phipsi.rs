@@ -139,7 +139,14 @@ fn wavelet_phi_psi_ast(args: &[Expr], phi: bool) -> Expr {
 
   let Some(spec) = parse_discrete_wavelet(wave) else {
     // A symbol may still name a wavelet later.
+    // (A wrong number of arguments has been reported.)
+    let miscounted = matches!(wave, Expr::FunctionCall { name, args }
+    if crate::evaluator::dispatch::arg_count::too_many_arguments(
+      name,
+      args.len(),
+    ));
     if !matches!(wave, Expr::Identifier(_) | Expr::String(_))
+      && !miscounted
       && !crate::functions::predicate_ast::is_numeric_q(wave)
       && !super::data::report_wavelet_order(wave)
     {

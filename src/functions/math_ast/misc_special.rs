@@ -831,6 +831,35 @@ pub fn product_log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(-1));
   }
 
+  // `ProductLog[n Log[n]]` is `Log[n]`.
+  let (mut coefficient, mut logarithm) = (Vec::new(), None);
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&args[0])
+  {
+    match &factor {
+      Expr::FunctionCall { name, args: of }
+        if name == "Log" && of.len() == 1 && logarithm.is_none() =>
+      {
+        logarithm = Some(of[0].clone());
+      }
+      _ => coefficient.push(factor),
+    }
+  }
+  if let Some(n @ Expr::Integer(2..)) = &logarithm
+    && matches!(coefficient.as_slice(), [c] if crate::evaluator::expr_equal(c, n))
+  {
+    return Ok(call1("Log", n.clone()));
+  }
+  // (And that of 1/2 is above -1, still on this branch.)
+  if let Some(Expr::Integer(2)) = &logarithm
+    && matches!(coefficient.as_slice(), [c]
+      if crate::functions::math_ast::expr_to_rational(c) == Some((-1, 2)))
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&neg1(call1(
+      "Log",
+      Expr::Integer(2),
+    )));
+  }
   match &args[0] {
     // ProductLog[0] = 0
     Expr::Integer(0) => return Ok(Expr::Integer(0)),

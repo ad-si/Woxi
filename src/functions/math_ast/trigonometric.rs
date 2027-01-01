@@ -3672,6 +3672,18 @@ pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(id_expr("Indeterminate"));
   }
+  // A quotient of intervals does not complain about its ends.
+  if let [base, value] = args
+    && [base, value].iter().any(
+      |e| matches!(e, Expr::FunctionCall { name, .. } if name == "Interval"),
+    )
+  {
+    let quotient =
+      div2(call1("Log", value.clone()), call1("Log", base.clone()));
+    return crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&quotient)
+    });
+  }
   // Log is monotonic increasing on (0, ∞): map it over each interval span.
   if args.len() == 1
     && let Some(r) =
@@ -7458,6 +7470,68 @@ pub fn arccsc_degrees_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// TrigExpand[expr] — expand trig functions of sums and integer multiples.
 pub fn trig_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   trig_expand(args, false)
+}
+
+/// The value of `TrigExpand[e]`, where hyperbolic functions of rational
+/// numbers are exponentials: `TrigExpand[Sinh[2]]` is
+/// `-1/2*1/E^2 + E^2/2`. (Not next to circular functions of numbers.)
+pub fn trig_expand_with_numbers(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  fn number(e: &Expr) -> bool {
+    !matches!(e, Expr::Integer(0))
+      && crate::functions::math_ast::expr_to_rational(e).is_some()
+  }
+  fn mentions(e: &Expr, heads: &[&str]) -> bool {
+    matches!(e, Expr::FunctionCall { name, args }
+      if heads.contains(&name.as_str()) && args.len() == 1 && number(&args[0]))
+      || crate::syntax::any_child(e, |c| mentions(c, heads))
+  }
+  fn exponentials(e: &Expr) -> Expr {
+    let Expr::FunctionCall { name, args } = e else {
+      return crate::syntax::map_children(e, &exponentials);
+    };
+    let [x] = &args[..] else {
+      return crate::syntax::map_children(e, &exponentials);
+    };
+    if !number(x) {
+      return crate::syntax::map_children(e, &exponentials);
+    }
+    let sum = |sign: i128| {
+      let half = |sign: i128, x: Expr| {
+        times2(
+          crate::functions::math_ast::make_rational(sign, 2),
+          pow2(const_expr("E"), x),
+        )
+      };
+      plus2(half(sign, neg(x.clone())), half(1, x.clone()))
+    };
+    match name.as_str() {
+      "Sinh" => sum(-1),
+      "Cosh" => sum(1),
+      "Tanh" => div2(sum(-1), sum(1)),
+      "Coth" => div2(sum(1), sum(-1)),
+      "Sech" => pow2(sum(1), Expr::Integer(-1)),
+      "Csch" => pow2(sum(-1), Expr::Integer(-1)),
+      _ => crate::syntax::map_children(e, &exponentials),
+    }
+  }
+  let expanded = trig_expand_ast(args)?;
+  const CIRCULAR: &[&str] = &["Sin", "Cos", "Tan", "Cot", "Sec", "Csc"];
+  const HYPERBOLIC: &[&str] = &["Sinh", "Cosh", "Tanh", "Coth", "Sech", "Csch"];
+  let source = args.first().unwrap_or(&expanded);
+  if !mentions(&expanded, HYPERBOLIC) && !mentions(source, HYPERBOLIC)
+    || mentions(source, CIRCULAR)
+  {
+    return Ok(expanded);
+  }
+  // (The functions themselves, not a multiple angle of them.)
+  let from = if mentions(source, HYPERBOLIC) {
+    source
+  } else {
+    &expanded
+  };
+  crate::evaluator::evaluate_expr_to_expr(&call1("Expand", exponentials(from)))
 }
 
 /// TrigExpand for Simplify, which transforms subexpressions too: also expands

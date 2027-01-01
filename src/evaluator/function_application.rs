@@ -1418,7 +1418,12 @@ pub fn apply_function_to_arg(
       }
       // NearestTo[x][data] -> Nearest[data, x] (operator form of Nearest),
       // so `Map[NearestTo[x], lists]` finds the nearest in each list.
-      if name == "NearestTo" && (args.len() == 1 || args.len() == 2) {
+      if name == "NearestTo"
+        && (args.len() == 1 || args.len() == 2)
+        && !crate::evaluator::dispatch::argument_messages::is_invalid_nearest_to(
+          args,
+        )
+      {
         let mut new_args = vec![arg.clone()];
         new_args.extend(args.iter().cloned());
         return apply_operator_form(
@@ -4105,6 +4110,9 @@ body,
       if name == "NearestTo"
         && args.len() == 1
         && (func_args.len() == 1 || func_args.len() == 2)
+        && !crate::evaluator::dispatch::argument_messages::is_invalid_nearest_to(
+          func_args,
+        )
       {
         let mut new_args = args.to_vec();
         new_args.extend(func_args.iter().cloned());

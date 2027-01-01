@@ -989,6 +989,52 @@ fn leading_term_at_infinity(
   None
 }
 
+/// `c (-1)^n` is written with the sign's reciprocal, `c (-1)^(-n)`, and
+/// `(-1)^(k - n)` as `(-1)^(n - k)`. The bare `(-1)^n` stays.
+fn alternating_sign(e: &Expr, var: &str) -> Option<Expr> {
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let mut constants = Vec::new();
+  let mut exponent = None;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(e)
+  {
+    if crate::functions::calculus_ast::is_constant_wrt(&factor, var) {
+      constants.push(factor);
+      continue;
+    }
+    match crate::functions::symbolic_sums::as_power(&factor) {
+      Some((Expr::Integer(-1), power)) if exponent.is_none() => {
+        exponent = Some(power);
+      }
+      _ => return None,
+    }
+  }
+  let (slope, start) =
+    crate::functions::symbolic_sums::linear(&exponent?, var)?;
+  let sign = |e: Expr| pow2(Expr::Integer(-1), e);
+  let n = id_expr(var);
+  match (slope, start) {
+    (Expr::Integer(-1), start) if constants.is_empty() => {
+      let start = match start {
+        Expr::Integer(k) => Expr::Integer(-(k % 2).abs()),
+        other => other,
+      };
+      eval(&sign(minus2(n, start))).ok()
+    }
+    (Expr::Integer(1), Expr::Integer(k)) => {
+      if k % 2 != 0 {
+        constants.push(Expr::Integer(-1));
+      }
+      if constants.is_empty() {
+        return None;
+      }
+      constants.push(sign(neg(n)));
+      eval(&times(constants)).ok()
+    }
+    _ => None,
+  }
+}
+
 /// `DiscreteAsymptotic[expr, n -> Infinity]`,
 /// `DiscreteAsymptotic[expr, n -> Infinity, SeriesTermGoal -> m]` and
 /// `DiscreteAsymptotic[expr, {n, Infinity, m}]`.
@@ -1076,6 +1122,9 @@ pub fn discrete_asymptotic_ast(
       }
       _ => return unevaluated(),
     }
+  }
+  if let Some(sign) = alternating_sign(&args[0], &var) {
+    return Ok(sign);
   }
   // Intermediate Solve/Series steps may warn; the answer does not depend
   // on them.

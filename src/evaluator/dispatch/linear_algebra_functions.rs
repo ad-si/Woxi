@@ -2501,6 +2501,14 @@ pub fn dispatch_linear_algebra_functions(
       let Expr::Rule { replacement, .. } = &args[args.len() - 1] else {
         return None;
       };
+      if is_no_square_matrix(&args[0]) {
+        return Some(Ok(
+          crate::functions::linear_algebra_ast::matsq_unevaluated(
+            "MatrixExp",
+            args,
+          ),
+        ));
+      }
       let scaled = match evaluate_expr_to_expr(&times(vec![
         args[0].clone(),
         replacement.as_ref().clone(),
@@ -2520,6 +2528,14 @@ pub fn dispatch_linear_algebra_functions(
         Expr::List(items)
           if !items.is_empty()
             && items.iter().all(|e| !matches!(e, Expr::List(_))));
+      if is_no_square_matrix(&args[0]) {
+        return Some(Ok(
+          crate::functions::linear_algebra_ast::matsq_unevaluated(
+            "MatrixExp",
+            args,
+          ),
+        ));
+      }
       // A symbolic matrix or vector holds the call silently.
       let concrete = crate::functions::linear_algebra_ast::is_matsq_subject;
       if !is_vector && (!concrete(&args[0]) || !concrete(&args[1])) {
@@ -6665,6 +6681,9 @@ fn lyapunov_solve_common(
     if let Some(r) = lyapunov_symbolic_diagonal(name, args, discrete) {
       return r;
     }
+    if let Some(r) = lyapunov_symbolic_general(args, discrete) {
+      return Ok(r);
+    }
     return unevaluated();
   };
   let n = a.len();
@@ -6700,6 +6719,9 @@ fn lyapunov_solve_common(
     // Numeric diagonal a with a symbolic c also decouples entrywise.
     if let Some(r) = lyapunov_symbolic_diagonal(name, args, discrete) {
       return r;
+    }
+    if let Some(r) = lyapunov_symbolic_general(args, discrete) {
+      return Ok(r);
     }
     return unevaluated();
   };
@@ -6912,6 +6934,113 @@ fn discrete_lyapunov_solve_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   lyapunov_solve_common("DiscreteLyapunovSolve", args, true)
+}
+
+/// Whether a list of rows is given that is no square matrix.
+fn is_no_square_matrix(m: &Expr) -> bool {
+  matches!(m, Expr::List(rows)
+  if !rows.is_empty()
+    && rows.iter().all(|r| matches!(r, Expr::List(_)))
+    && !rows.iter().all(
+      |r| matches!(r, Expr::List(row) if row.len() == rows.len()),
+    ))
+}
+
+/// The Lyapunov equations with symbols in them, as one linear system in the
+/// entries of the unknown matrix.
+fn lyapunov_symbolic_general(args: &[Expr], discrete: bool) -> Option<Expr> {
+  let matrix = |e: &Expr| -> Option<Vec<Vec<Expr>>> {
+    let Expr::List(rows) = e else { return None };
+    let rows = rows
+      .iter()
+      .map(|r| match r {
+        Expr::List(row)
+          if !row.iter().any(|e| {
+            matches!(e, Expr::List(_)) || crate::syntax::contains_inexact(e)
+          }) =>
+        {
+          Some(row.to_vec())
+        }
+        _ => None,
+      })
+      .collect::<Option<Vec<_>>>()?;
+    let width = rows.first()?.len();
+    (width > 0 && rows.iter().all(|r| r.len() == width)).then_some(rows)
+  };
+  let left = matrix(&args[0])?;
+  let target = matrix(args.last()?)?;
+  let right = match args {
+    [_, _] => matrix(
+      &evaluate_expr_to_expr(&call1("ConjugateTranspose", args[0].clone()))
+        .ok()?,
+    )?,
+    [_, right, _] => matrix(right)?,
+    _ => return None,
+  };
+  let (n, m) = (left.len(), right.len());
+  if left[0].len() != n
+    || right[0].len() != m
+    || target.len() != n
+    || target[0].len() != m
+    || n * m > 16
+  {
+    return None;
+  }
+  let mut rows = Vec::with_capacity(n * m);
+  for i in 0..n {
+    for j in 0..m {
+      let mut row = Vec::with_capacity(n * m);
+      for k in 0..n {
+        for l in 0..m {
+          let mut terms = Vec::new();
+          if discrete {
+            terms.push(times2(left[i][k].clone(), right[l][j].clone()));
+            if k == i && l == j {
+              terms.push(Expr::Integer(-1));
+            }
+          } else {
+            if l == j {
+              terms.push(left[i][k].clone());
+            }
+            if k == i {
+              terms.push(right[l][j].clone());
+            }
+          }
+          row.push(plus(terms));
+        }
+      }
+      rows.push(Expr::List(row.into()));
+    }
+  }
+  let system = call(
+    "LinearSolve",
+    vec![
+      Expr::List(rows.into()),
+      Expr::List(target.into_iter().flatten().collect()),
+    ],
+  );
+  let solved = crate::quietly(|| evaluate_expr_to_expr(&system)).ok()?;
+  let Expr::List(ref entries) = solved else {
+    return None;
+  };
+  let entries = entries
+    .iter()
+    .map(|e| evaluate_expr_to_expr(&call1("Together", e.clone())).ok())
+    .collect::<Option<Vec<_>>>()?;
+  // (Quotients of symbols have other forms in wolframscript.)
+  let numeric_denominator = |e: &Expr| {
+    evaluate_expr_to_expr(&call1("Denominator", e.clone()))
+      .is_ok_and(|d| crate::functions::predicate_ast::is_numeric_q(&d))
+  };
+  if !entries.iter().all(numeric_denominator) {
+    return None;
+  }
+  Some(Expr::List(
+    entries
+      .chunks(m)
+      .map(|row| Expr::List(row.to_vec().into()))
+      .collect(),
+  ))
 }
 
 /// The observability / controllability matrix of a

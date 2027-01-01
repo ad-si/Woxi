@@ -1157,13 +1157,18 @@ pub(crate) fn distribution_parameter_q(dist: &Expr) -> Option<bool> {
   let Expr::FunctionCall { name, args } = dist else {
     return None;
   };
-  if !name.ends_with("Distribution") {
-    return Some(false);
+  // (A wrong number of arguments has been reported.)
+  if !is_distribution_name(name)
+    || crate::evaluator::dispatch::arg_count::get_arg_count_range(name)
+      .is_some_and(|(least, most)| !(least..=most).contains(&args.len()))
+  {
+    return None;
   }
   if reject_bad_distribution_params(dist) {
     return Some(false);
   }
-  Some(!matches!(lookup(name, args), Lookup::Mismatch) || is_box(args))
+  (!matches!(lookup(name, args), Lookup::Mismatch) || is_box(args))
+    .then_some(true)
 }
 
 /// The arguments of a uniform distribution on a box or a dimension count.

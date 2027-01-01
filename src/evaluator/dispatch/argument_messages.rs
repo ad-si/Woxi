@@ -1280,18 +1280,66 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[dimension],
       ))
     }
-    ("DSolve", [_, function, _, ..])
-      if matches!(
-        function,
-        Expr::Comparison { .. }
-          | Expr::Integer(_)
-          | Expr::Real(_)
-          | Expr::String(_)
-      ) =>
+    ("DSolve" | "RSolve", [_, function, _, ..])
+      if name == "DSolve"
+        && matches!(function, Expr::Comparison { .. } | Expr::String(_))
+        || crate::functions::predicate_ast::is_numeric_q(function) =>
     {
       Some(format_message_slots(
-        "DSolve::dsfun: {} cannot be used as a function.",
+        &format!("{name}::dsfun: {{}} cannot be used as a function."),
         &[function],
+      ))
+    }
+    // A built-in function is no unknown.
+    ("DSolve", [_, functions, variables, ..])
+      if let Some(bad) = builtin_call_as_unknown(functions, variables) =>
+    {
+      Some(format_message_slots(
+        "DSolve::ivar: {} is not a valid variable.",
+        &[&bad],
+      ))
+    }
+    // The coordinates are given as a list.
+    (
+      "FromPolarCoordinates"
+      | "ToPolarCoordinates"
+      | "FromSphericalCoordinates"
+      | "ToSphericalCoordinates",
+      [coordinates],
+    ) if !matches!(coordinates, Expr::List(_)) => Some(format_message_slots(
+      &format!(
+        "{name}::rectt: Rectangular array expected at position 1 in \
+         ToPolarCoordinates[{{}}]."
+      ),
+      &[coordinates],
+    )),
+    ("HankelMatrix", [column, row])
+      if !super::arg_count::is_option_arg(row)
+        && (crate::functions::predicate_ast::is_numeric_q(column)
+          || matches!(column, Expr::List(c) if c.is_empty())) =>
+    {
+      Some(format_message_slots(
+        "HankelMatrix::vector: Argument {} at position 1 is not a nonempty \
+         vector.",
+        &[column],
+      ))
+    }
+    // A matrix of capacities or costs is square.
+    (
+      "FindMinimumCostFlow" | "FindMaximumFlow",
+      [matrix @ Expr::List(rows), _, _, ..],
+    ) if !rows.is_empty()
+      && !rows
+        .iter()
+        .all(|r| matches!(r, Expr::List(row) if row.len() == rows.len()))
+      && rows.iter().all(|r| matches!(r, Expr::List(_))) =>
+    {
+      let _ = matrix;
+      Some(format_message_slots(
+        &format!(
+          "{name}::graph: A graph object is expected at position 1 in {{}}."
+        ),
+        &[&unevaluated(name, args)],
       ))
     }
     ("Asymptotic" | "DiscreteAsymptotic", [_, middle, last])
@@ -2138,10 +2186,25 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       "GroupOrder" | "GroupElements" | "GroupOrbits" | "GroupGenerators"
       | "GroupStabilizer",
       [group, ..],
-    ) if is_invalid_named_group(group) => Some(format_message_slots(
-      &format!("{name}::grp: {{}} is not a valid group."),
-      &[group],
-    )),
+    ) if is_invalid_named_group(group) => {
+      if name == "GroupOrder"
+        && let Expr::FunctionCall { name: kind, args } = group
+        && matches!(
+          kind.as_str(),
+          "SymmetricGroup" | "AlternatingGroup" | "CyclicGroup"
+        )
+        && let [_, extra] = args.as_slice()
+      {
+        crate::emit_message(&format_message_slots(
+          &format!("{kind}::grep: -- Message text not found -- ({{}})"),
+          &[extra],
+        ));
+      }
+      Some(format_message_slots(
+        &format!("{name}::grp: {{}} is not a valid group."),
+        &[group],
+      ))
+    }
     ("RudinShapiro" | "ThueMorse", [index @ Expr::Constant(_)]) => {
       Some(format_message_slots(
         &format!(
@@ -2209,12 +2272,7 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[system, &Expr::Identifier("ComplexInfinity".to_string())],
       ))
     }
-    ("NearestTo", [_, count])
-      if !matches!(count, Expr::Integer(0..))
-        && !matches!(count, Expr::Identifier(s) if s == "All" || s == "Infinity")
-        && !matches!(count, Expr::List(pair) if pair.len() == 2)
-        && !super::arg_count::is_option_arg(count) =>
-    {
+    ("NearestTo", [_, count]) if is_invalid_nearest_to(args) => {
       Some(format_message_slots(
         "NearestTo::near3: {} is neither a non-negative integer nor a list \
          of the form {n, r} with n a positive integer and r a non-negative \
@@ -4839,6 +4897,40 @@ fn stands_alone(e: &Expr, function: &str) -> bool {
 }
 
 /// The elements of a list, or the one thing given instead.
+/// `NearestTo[x, n]` with an `n` that is no number of neighbors.
+pub(crate) fn is_invalid_nearest_to(args: &[Expr]) -> bool {
+  matches!(args, [_, count]
+    if !matches!(count, Expr::Integer(0..))
+      && !matches!(count, Expr::Identifier(s) if s == "All" || s == "Infinity")
+      && !matches!(count, Expr::List(pair) if pair.len() == 2)
+      && !super::arg_count::is_option_arg(count))
+}
+
+/// A call of a built-in numeric function given as an unknown function: the
+/// call, or its head where it depends on one of the variables.
+fn builtin_call_as_unknown(functions: &Expr, variables: &Expr) -> Option<Expr> {
+  elements(functions).iter().find_map(|f| {
+    let Expr::FunctionCall { name, .. } = f else {
+      return None;
+    };
+    if matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational")
+      || !crate::evaluator::get_builtin_attributes(name)
+        .contains(crate::evaluator::Attributes::NumericFunction)
+    {
+      return None;
+    }
+    let depends = elements(variables).iter().any(|v| {
+      matches!(v, Expr::Identifier(v)
+        if crate::functions::polynomial_ast::contains_var(f, v))
+    });
+    Some(if depends {
+      Expr::Identifier(name.clone())
+    } else {
+      f.clone()
+    })
+  })
+}
+
 fn elements(e: &Expr) -> Vec<Expr> {
   match e {
     Expr::List(items) => items.to_vec(),

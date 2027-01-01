@@ -29877,7 +29877,7 @@ mod solve_linear_machine_small_right_hand_sides {
   fn small_stated_values_stay() {
     assert_eq!(
       solve("Solve[{x == 1.*^-12, y == 1}, {x, y}]"),
-      ("{{x -> 1.*^-12, y -> 1.}}".to_string(), false)
+      ("{{x -> 1.*^-12, y -> 1}}".to_string(), false)
     );
     assert_eq!(
       solve("Solve[{2.*x + y == 1.*^-12, -2.*x + y == -1.*^-12}, {x, y}]"),

@@ -104,7 +104,12 @@ pub(crate) fn normalize_date_components(items: &[Expr]) -> Option<Vec<Expr>> {
   };
   let mut y = as_i64(&items[0])?;
   let mut mo = items.get(1).map_or(Some(1), as_i64)?;
-  let mut d = items.get(2).map_or(Some(1), as_i64)?;
+  let mut d = match items {
+    // A fraction of the last day is dropped.
+    [_, _, day] => crate::functions::math_ast::expr_to_rational(day)
+      .and_then(|(n, d)| i64::try_from(n.div_euclid(d)).ok())?,
+    _ => items.get(2).map_or(Some(1), as_i64)?,
+  };
   let mut h = items.get(3).map_or(Some(0), as_i64)?;
   let mut mi = items.get(4).map_or(Some(0), as_i64)?;
   let (mut s, s_is_real) = match items.get(5) {
@@ -533,6 +538,10 @@ pub(crate) fn extract_date_components(expr: &Expr) -> Option<Vec<f64>> {
           Expr::Integer(n) if n.unsigned_abs() > 1 << 53 => return None,
           Expr::Integer(n) => components.push(*n as f64),
           Expr::Real(f) => components.push(*f),
+          day if components.len() >= 2 => {
+            let (n, d) = crate::functions::math_ast::expr_to_rational(day)?;
+            components.push(n as f64 / d as f64);
+          }
           _ => return None,
         }
       }
@@ -2551,6 +2560,11 @@ fn is_uninterpretable_date_spec(e: &Expr) -> bool {
     // A date list names at least its year.
     Expr::List(items) => {
       items.is_empty()
+        || (items.len() <= 6
+          && items.iter().any(|i| matches!(i, Expr::Integer(_)))
+          && items.iter().any(|i| {
+            matches!(i, Expr::Identifier(n) if n != "Automatic")
+          }))
         || items.iter().any(|i| {
           crate::functions::predicate_ast::is_numeric_q(i)
             && !crate::syntax::contains_inexact(i)

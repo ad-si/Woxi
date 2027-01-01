@@ -5029,6 +5029,44 @@ pub fn dispatch_list_operations(
         crate::emit_message(&message);
         return Some(Ok(unevaluated("SparseArray", args)));
       }
+      // After a rule only rules can follow.
+      if let Expr::List(rules) = &args[0]
+        && let Some(
+          Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. },
+        ) = rules.first()
+        && let Some(at) =
+          rules.iter().position(|r| !crate::syntax::is_rule_expr(r))
+        && let Some(place) = match args.get(1) {
+          None => Some(format!(
+            "depth {}",
+            match pattern.as_ref() {
+              Expr::List(indices) => indices.len(),
+              _ => 1,
+            }
+          )),
+          Some(Expr::Integer(n)) => Some(format!("dimensions {{{n}}}")),
+          Some(dims @ Expr::List(_)) => {
+            Some(format!("dimensions {}", expr_to_string(dims)))
+          }
+          _ => None,
+        }
+      {
+        let before = Expr::List(rules[..at].to_vec().into());
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "SparseArray::rule: {} in {} is not a replacement rule.",
+          &[&rules[at], &before],
+        ));
+        let tag = if args.len() == 1 { "posr" } else { "posd" };
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "SparseArray::{tag}: The left-hand side of {{}} in {{}} is not a \
+             position or a pattern that will match the position of an element \
+             in an array with {place}."
+          ),
+          &[&rules[at], &args[0]],
+        ));
+        return Some(Ok(unevaluated("SparseArray", args)));
+      }
       // A rule whose position cannot lie inside the given dimensions is
       // reported with SparseArray::posd and the call stays unevaluated.
       if args.len() >= 2
@@ -10615,6 +10653,9 @@ pub fn dispatch_list_operations(
           );
           if matches!(&taken, Ok(Expr::FunctionCall { name, .. }) if name == "Part")
             || matches!(&taken, Ok(Expr::Part { .. }))
+            // (So it does for a span that holds nothing.)
+            || matches!(&taken, Ok(Expr::List(none)) if none.is_empty())
+              && !matches!(&args[2], Expr::List(_))
           {
             return Some(Ok(unevaluated("SubsetMap", args)));
           }

@@ -18185,3 +18185,53 @@ Found with seed 1150:
 - `Max[Overflow[], 1]` does not report `Max::nord`.
 - `ToString[HoldForm[(a - b) - c]]` and `ToString[HoldForm[a + (b + c)]]`
   drop the written parentheses.
+
+Found with seed 1151:
+
+- `Range[4][[2, 1]]` reports `Part::partd1` (packed arrays), a plain list `Part::partd`.
+- `Part` of a `SparseArray` with an invalid span keeps the array and reports it once sparse and once dense.
+- Messages show `FullForm[a]`, `InputForm[a]` and `OutputForm[a]` as their content: `Tally[FullForm[a]]`.
+- `TrigFactor` of sums of multiple angles (`Sin[2 x] + Sin[4 x]`, `1 + Sin[3 x]`) and of hyperbolic functions of numbers, in `E`: `TrigFactor[Sinh[2]]`.
+- `Reduce[Exp[2/x] == 1, x]` lists the family with `1 + 2*C[1] != 0` first; the conditions of `Reduce[Exp[-1/x] == 2, x]` and `Reduce[2^(1/x) == 3, x]` are `2*Pi*C[1] + I*Log[2] != 0` and `(2*I)*Pi*C[1] + Log[3] != 0`.
+- `Reduce[Exp[Sqrt[x]] == 2, x]` keeps the condition on the root with `Reduce::useq`.
+- `Integrate` of calls with a wrong number of arguments drops the surplus ones for some functions: `Integrate[SinIntegral[x, x], x]` is `Cos[x] + x*SinIntegral[x]`. The messages are counted differently too.
+- `Integrate[Log[Tan[x]], {x, 0, Pi/3}]` in `PolyLog`.
+- `Integrate[E^(-x^(1/3)), x]` is `(-6 - 6*x^(1/3) - 3*x^(2/3))/E^x^(1/3)`.
+- `Series[Gamma[x + 1], {x, Infinity, 1}]` and that of `Gamma[2 x]/Gamma[x]` as `E^SeriesData[...]*SeriesData[...]`.
+- `Simplify[y + (1 - Cos[x])/2]` is `1/2 + y - Cos[x]/2`; `Simplify[(a + a*Cos[x])/2]` is `a*Cos[x/2]^2`.
+- `FindMinimum[x^2, {x, 1, 2, 4}]` ends just inside its region (`4.000000016717619`).
+- `GraphData` has complete graphs of up to about 30 vertices, and no cycles, paths, stars or wheels of 60.
+- `{1, 2, 3} /. {Longest[], y__} -> {y}` reports `Longest::argt`.
+- `Graph[{}, {, }]` is a graph without edges.
+- `Floor[1 + Sin[1, 2]]` stays whole.
+- `Function::flpar` is repeated for every application of the function.
+- `AssessmentFunction` with surplus arguments gives `Missing["NotAvailable", "AnswerCorrect"]`.
+- `ComplexExpand[BesselJ[0, (x + I*y)^2]]` is split into `Re` and `Im`.
+- `DistributionParameterQ[NormalDistribution[3]]` stays unevaluated.
+- The last digits of `NRoots[x^3 - 2 == 0, x, 20]`; `NRoots[x^2 == 2, y]` reports `NRoots::nnumeq`.
+- A number with a broken exponent, `1.*^(-1)`, is a syntax error.
+
+Found with seed 1152:
+
+- `Product[(k - 1)*(k + Pi)/k^2, {k, 2, n}]` is
+  `Gamma[1 + n + Pi]/(n^2*(1 + Pi)*Gamma[n]*Gamma[1 + Pi])` in Wolfram; Woxi
+  keeps `Gamma[1 + n]^2` and `Gamma[2 + Pi]`.
+- `MeijerG[{{}, {}}, {{a}, {b, b}}, z]` has no form with
+  `HypergeometricPFQRegularized` in Woxi, and
+  `HypergeometricPFQ[{3/2}, {2}, z]` is not written with `BesselI`.
+- `MatrixExp[{{1, 2}, {3, 4}}, Parameter -> t]` has the exponents multiplied
+  out in Wolfram (`E^((5*t)/2 - (Sqrt[33]*t)/2)`).
+- `Solve[Cos[x] == 1/2 && 0 < x < a, x]` gives the families with their
+  conditions in Wolfram and `{}` in Woxi (`Reduce` has them).
+- `Reduce[Cos[x] == b && 0 < x < a, x]` is not solved.
+- `Reduce[x^2 == 1 && y == 2, {y, x}]` is multiplied out to
+  `(y == 2 && x == -1) || (y == 2 && x == 1)` in Wolfram.
+- `Derivative[1][EllipticK]` has the factors `EllipticK[#1]*(1 - #1)` in
+  Wolfram.
+- `NIntegrate` holds its iterator: `NIntegrate[Sin[x], {2^3, -1, 1}]` reports
+  `NIntegrate::write` for `2^3`.
+- `PiecewiseExpand[2 + Max[x, 2]]` takes the sum apart in Wolfram, and
+  `PiecewiseExpand[Max[Abs[x], 1], Element[x, Reals]]` splits `Abs` as well.
+- `Resolve[Exists[x, x^2 == 1.5 a], Reals]` is `-a <= 0` in Wolfram.
+- `Limit[a*Sin[x] + Cos[x^2], x -> Infinity]` is a conditional interval.
+- `Accumulate[Level[{a, b}, x]]` reports the level only once in Wolfram.

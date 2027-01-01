@@ -1,6 +1,11 @@
 #[allow(unused_imports)]
 use super::*;
 
+/// Whether `count` arguments are more than the function `name` takes.
+pub fn too_many_arguments(name: &str, count: usize) -> bool {
+  get_arg_count_range(name).is_some_and(|(_, most)| count > most)
+}
+
 /// Returns the valid argument count range (min, max) for a known built-in function.
 /// Returns None if the function is not in the table.
 /// A max of usize::MAX indicates the function is variadic (no upper limit).
@@ -2589,6 +2594,7 @@ fn reads_options(name: &str) -> bool {
 /// (found by calling every option-taking function in the table above with
 /// one argument too many in wolframscript).
 const COUNT_BEFORE_OPTIONS: &[&str] = &[
+  "EdgeContract",
   "MeanGraphDistance",
   "TransitiveClosureGraph",
   "GraphPower",
@@ -3213,7 +3219,11 @@ pub(crate) fn check_arg_count_with_message(
   // Too many arguments to a function that takes options: wolframscript
   // reads the surplus as a malformed option and names the last argument
   // that is not one — `Total[{1}, 1, 2]` is `Total::nonopt`, not
-  // `Total::argt`. A few functions check their count first instead.
+  // `Total::argt`. A few functions check their count first instead, and
+  // `InputForm` says nothing.
+  if name == "InputForm" && n > max {
+    return Some(Ok(unevaluated(name, args)));
+  }
   if n > max
     && reads_options(name)
     && name != "PrimePowerQ"

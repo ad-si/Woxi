@@ -203,10 +203,22 @@ fn reject_invalid_constraints(
       if let Some(part) = part
         && let Some(number) = nonreal_subexpression(part)
       {
-        crate::emit_message(&crate::syntax::format_message_slots(
-          &format!("{name}::{text} {{}} contains a nonreal constant {{}}."),
-          &[part, &number],
-        ));
+        // (Reported twice for numbers inside a function.)
+        fn inside_function(e: &Expr) -> bool {
+          matches!(e, Expr::FunctionCall { name, .. }
+            if !matches!(
+              name.as_str(),
+              "Plus" | "Times" | "Power" | "Rational" | "Complex"
+            ) && nonreal_subexpression(e).is_some())
+            || crate::syntax::any_child(e, inside_function)
+        }
+        let inside = inside_function(part);
+        for _ in 0..if inside { 2 } else { 1 } {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            &format!("{name}::{text} {{}} contains a nonreal constant {{}}."),
+            &[part, &number],
+          ));
+        }
         return Some(Ok(unevaluated(name, args)));
       }
     }
@@ -675,6 +687,150 @@ fn report_if_unsolvable(args: &[Expr], solved: &Expr, before: usize) {
   }
 }
 
+/// `Solve` of equations of which some hold machine numbers and others, in
+/// other variables, do not: the exact ones have exact solutions
+/// (`{x == 5, y == 1.5}`). `None` where the equations do not fall apart so.
+fn solve_exact_part_apart(args: &[Expr]) -> Option<Expr> {
+  let [system, Expr::List(variables)] = args else {
+    return None;
+  };
+  if variables.len() < 2 || !crate::syntax::contains_inexact(system) {
+    return None;
+  }
+  let names = variables
+    .iter()
+    .map(|v| match v {
+      Expr::Identifier(n) => Some(n.clone()),
+      _ => None,
+    })
+    .collect::<Option<Vec<_>>>()?;
+  // The equations, those between lists element by element.
+  let mut equations: Vec<Expr> = Vec::new();
+  let mut open = vec![system.clone()];
+  while let Some(e) = open.pop() {
+    match &e {
+      Expr::List(items) => open.extend(items.iter().cloned()),
+      Expr::FunctionCall { name, args } if name == "And" => {
+        open.extend(args.iter().cloned());
+      }
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::And,
+        left,
+        right,
+      } => open.extend([(**left).clone(), (**right).clone()]),
+      Expr::Comparison {
+        operands,
+        operators,
+      } if matches!(operators[..], [crate::syntax::ComparisonOp::Equal]) => {
+        match (&operands[0], &operands[1]) {
+          (Expr::List(a), Expr::List(b)) if a.len() == b.len() => {
+            open.extend(a.iter().zip(b.iter()).map(|(l, r)| {
+              Expr::Comparison {
+                operands: vec![l.clone(), r.clone()],
+                operators: operators.clone(),
+              }
+            }));
+          }
+          (Expr::List(_), _) | (_, Expr::List(_)) => return None,
+          _ => equations.push(e.clone()),
+        }
+      }
+      _ => return None,
+    }
+  }
+  // The groups of variables that equations connect.
+  let mut groups: Vec<(Vec<String>, Vec<Expr>)> = Vec::new();
+  for equation in equations {
+    let mut own: Vec<String> = names
+      .iter()
+      .filter(|n| crate::functions::polynomial_ast::contains_var(&equation, n))
+      .cloned()
+      .collect();
+    let mut symbols = std::collections::BTreeSet::new();
+    crate::functions::assumed_sign::parameters(&equation, &mut symbols);
+    if own.is_empty() || symbols.iter().any(|s| !names.contains(s)) {
+      return None;
+    }
+    let mut members = vec![equation];
+    let (joined, apart): (Vec<_>, Vec<_>) = groups
+      .into_iter()
+      .partition(|(v, _)| v.iter().any(|n| own.contains(n)));
+    groups = apart;
+    for (v, e) in joined {
+      own.extend(v);
+      members.extend(e);
+    }
+    groups.push((own, members));
+  }
+  let inexact =
+    |equations: &[Expr]| equations.iter().any(crate::syntax::contains_inexact);
+  if groups.len() < 2
+    || groups.iter().all(|(_, e)| inexact(e))
+    || names
+      .iter()
+      .any(|n| !groups.iter().any(|(v, _)| v.contains(n)))
+  {
+    return None;
+  }
+  // (In the order of the variables; every solution of one group goes with
+  // every one of the others.)
+  groups.sort_by_key(|(own, _)| names.iter().position(|n| own.contains(n)));
+  let mut whole: Vec<Vec<Expr>> = vec![Vec::new()];
+  for (own, members) in groups {
+    let wanted: Vec<Expr> = names
+      .iter()
+      .filter(|n| own.contains(n))
+      .map(|n| Expr::Identifier(n.clone()))
+      .collect();
+    let solved = crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast(
+        "Solve",
+        &[
+          Expr::List(members.into()),
+          Expr::List(wanted.clone().into()),
+        ],
+      )
+    })
+    .ok()?;
+    let Expr::List(ref solutions) = solved else {
+      return None;
+    };
+    let mut next = Vec::new();
+    for rules in &whole {
+      for solution in solutions {
+        let Expr::List(found) = solution else {
+          return None;
+        };
+        if found.len() != wanted.len() {
+          return None;
+        }
+        let mut rules = rules.clone();
+        rules.extend(found.iter().cloned());
+        next.push(rules);
+      }
+    }
+    whole = next;
+  }
+  let place = |rule: &Expr| {
+    crate::functions::expr_form::rule_parts(rule)
+      .and_then(|(key, ..)| {
+        variables
+          .iter()
+          .position(|v| crate::evaluator::expr_equal(v, key))
+      })
+      .unwrap_or(usize::MAX)
+  };
+  Some(Expr::List(
+    whole
+      .into_iter()
+      .map(|mut rules| {
+        rules.sort_by_key(place);
+        Expr::List(rules.into())
+      })
+      .collect(),
+  ))
+}
+
 /// The constraints of `FindMinimum[{f, cons…}, specs…]` that hold a symbol
 /// other than the variables.
 fn holds_foreign_constraint(args: &[Expr]) -> bool {
@@ -1069,6 +1225,12 @@ fn find_search_spec_message(
         " is not a valid variable.",
       ));
     }
+    // The bounds of `{x, x0, x1, low, high}` are checked with the search.
+    let starts = if !root && items.len() == 5 {
+      &starts[..2]
+    } else {
+      starts
+    };
     if checked && let Some(bad) = starts.iter().find(|v| !numeric(v)) {
       *repeats = if no_variable { 1 } else { 4 };
       return Some(crate::syntax::format_message_pieces(&[
@@ -1667,6 +1829,17 @@ pub fn dispatch_polynomial_functions(
     {
       return Some(result);
     }
+    "Solve" if let Some(result) = solve_exact_part_apart(args) => {
+      return Some(Ok(result));
+    }
+    "Solve"
+      if let [equation @ Expr::Comparison { .. }, Expr::Identifier(var), Expr::Identifier(d)] = args
+        && d == "Reals"
+        && let Some(result) =
+          crate::functions::polynomial_ast::solve_periodic::solve_real_nonlinear_exponential(equation, var) =>
+    {
+      return Some(Ok(result));
+    }
     "Reduce" | "Solve"
       if args.len() == 3
         && let Some(message) = modulus_message(name, &args[0], &args[2]) =>
@@ -1810,6 +1983,35 @@ pub fn dispatch_polynomial_functions(
         return Some(Ok(unevaluated(name, args)));
       }
       return Some(trig_rational_transform(name, &rest[0]));
+    }
+    // A rational number extends nothing.
+    "Factor"
+      if let [expr, Expr::Rule {
+        pattern,
+        replacement,
+      }] = args
+        && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Extension")
+        && let generators = match replacement.as_ref() {
+          Expr::List(items) => items.to_vec(),
+          one => vec![one.clone()],
+        }
+        && let left = generators
+          .iter()
+          .filter(|g| {
+            crate::functions::math_ast::expr_to_rational(g).is_none()
+          })
+          .cloned()
+          .collect::<Vec<_>>()
+        && left.len() < generators.len() =>
+    {
+      let mut rest = vec![expr.clone()];
+      match left.len() {
+        0 => {}
+        1 => rest.push(rule_expr(id_expr("Extension"), left[0].clone())),
+        _ => rest
+          .push(rule_expr(id_expr("Extension"), Expr::List(left.into()))),
+      }
+      return Some(crate::evaluator::evaluate_function_call_ast(name, &rest));
     }
     // Rational operations over a quadratic field: [expr, Extension -> …].
     "Together"
@@ -2364,6 +2566,12 @@ pub fn dispatch_polynomial_functions(
         return Some(Ok(solutions));
       }
       // (Not for the equations other solvers build up.)
+      if let [equation @ Expr::Comparison { .. }, Expr::Identifier(var)] = args
+        && let Some(families) =
+          crate::functions::polynomial_ast::solve_periodic::solve_nonlinear_exponential(equation, var)
+      {
+        return Some(Ok(families));
+      }
       let solved = match crate::functions::polynomial_ast::solve::solve_inexact_parametric_polynomial(args) {
         Ok(Some(solved)) => Ok(solved),
         Ok(None) => crate::functions::polynomial_ast::solve_ast(args),
@@ -2476,7 +2684,7 @@ pub fn dispatch_polynomial_functions(
     "Roots" if args.len() >= 2 => {
       return Some(crate::functions::polynomial_ast::roots_ast(args));
     }
-    "NRoots" if args.len() == 2 => {
+    "NRoots" if matches!(args.len(), 2 | 3) => {
       return Some(crate::functions::polynomial_ast::nroots_ast(args));
     }
     // `Root[Function[x, f], k]` is `Root[f /. x -> #1 &, k]`.

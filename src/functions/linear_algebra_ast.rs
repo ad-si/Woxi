@@ -8035,7 +8035,12 @@ fn eigenvectors_impl(
   args: &[Expr],
   wanted: Option<usize>,
 ) -> Result<Expr, InterpreterError> {
-  let result = eigenvectors_direct(args, wanted)?;
+  let result = match eigenvectors_direct(args, wanted)? {
+    Expr::List(ref vectors) => {
+      Expr::List(vectors.iter().map(with_positive_radicals).collect())
+    }
+    other => other,
+  };
   let unresolved = |r: &Expr| matches!(r, Expr::FunctionCall { name, .. } if name == "Eigenvectors");
   if !unresolved(&result) || args.len() != 1 {
     return Ok(result);
@@ -8248,6 +8253,54 @@ fn eigenvectors_direct(
 /// distinct eigenvalue `l` the null space of `A - l I`, zero-padded up to the
 /// eigenvalue's multiplicity (defective eigenvalues get zero vectors, as in
 /// the Wolfram Language). `None` when the eigenvalues stay unresolved.
+/// Entries that are a complex multiple of `a - Sqrt[b]` have the sign in
+/// front: `(-I/2)*(3 + Sqrt[13])` for `(I/2)*(-3 - Sqrt[13])`.
+fn with_positive_radicals(vector: &Expr) -> Expr {
+  let Expr::List(entries) = vector else {
+    return vector.clone();
+  };
+  Expr::List(
+    entries
+      .iter()
+      .map(|entry| {
+        let (sums, constants): (Vec<Expr>, Vec<Expr>) =
+          crate::functions::polynomial_ast::collect_multiplicative_factors(
+            entry,
+          )
+          .into_iter()
+          .partition(|f| {
+            crate::functions::math_ast::try_extract_complex_exact(f).is_none()
+          });
+        let [sum] = sums.as_slice() else {
+          return entry.clone();
+        };
+        let Ok(factor) = evaluate_expr_to_expr(&times(constants)) else {
+          return entry.clone();
+        };
+        let complex =
+          crate::functions::math_ast::try_extract_complex_exact(&factor)
+            .is_some_and(|(_, (im, _))| im != 0);
+        let terms =
+          crate::functions::polynomial_ast::collect_additive_terms(sum);
+        let falling = terms.len() == 2
+          && terms.last().is_some_and(|t| {
+            crate::functions::math_ast::expr_to_rational(t).is_none()
+              && crate::functions::math_ast::try_eval_to_f64(t)
+                .is_some_and(|v| v < 0.0)
+          });
+        if !complex || !falling {
+          return entry.clone();
+        }
+        evaluate_expr_to_expr(&times2(
+          neg1(factor.clone()),
+          plus(terms.into_iter().map(neg1).collect()),
+        ))
+        .unwrap_or_else(|_| entry.clone())
+      })
+      .collect(),
+  )
+}
+
 fn exact_nullspace_eigenvectors(
   args: &[Expr],
   matrix: &[Vec<Expr>],

@@ -1349,6 +1349,18 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Reduce", args));
   }
 
+  if let [var] = &vars[..]
+    && domain.is_none_or(|d| d == "Reals")
+    && let (Some(equation), bounds) = extract_eq_and_ineq_parts(expr)
+    && !bounds.is_empty()
+    && let Some(result) = bounded_families(
+      &std::iter::once(equation).chain(bounds).collect::<Vec<_>>(),
+      var,
+    )
+  {
+    return Ok(result);
+  }
+
   // Reduce[trigEq && bounded_range, x]: delegate to Solve, which specializes
   // the periodic family to the concrete in-range values, then present them as
   // `x == v1 || x == v2 || …`.
@@ -2329,6 +2341,11 @@ fn try_reduce_bounded_trig(
   let Expr::List(sol_list) = &sols else {
     return Ok(None);
   };
+  let mut parameters = std::collections::BTreeSet::new();
+  crate::functions::assumed_sign::parameters(expr, &mut parameters);
+  if sol_list.is_empty() && parameters.iter().any(|p| p != var) {
+    return Ok(None);
+  }
   let var_expr = id_expr(var);
   let mut eqs: Vec<Expr> = Vec::new();
   for sol in sol_list {
@@ -2652,7 +2669,7 @@ const RATNZ: &str = "Reduce::ratnz: Reduce was unable to solve the system with i
 
 /// The answer to the exact system with machine numbers in it. A root at zero
 /// stays exact (`x < 0 || x > 2.`), as in Wolfram.
-fn numericized(exact: Expr) -> Option<Expr> {
+pub(crate) fn numericized(exact: Expr) -> Option<Expr> {
   let numeric =
     crate::evaluator::evaluate_function_call_ast("N", &[exact]).ok()?;
   Some(crate::functions::string_ast::map_expr_tree(
@@ -3469,12 +3486,319 @@ fn join_conditional_values(
       Some(c) if crate::evaluator::pattern_matching::expr_equal(c, own) => {}
       Some(_) => return None,
     }
-    parts.push(make_equality(&lhs, value));
+    parts.push((
+      nonzero_family_denominator(value),
+      make_equality(&lhs, value),
+    ));
   }
   let mut conjuncts = vec![condition?];
   conjuncts.extend(assumed);
-  conjuncts.push(build_or(parts));
+  conjuncts.extend(or_of_families(parts));
   Some(and_chain(&conjuncts))
+}
+
+/// The solutions of a periodic equation between bounds of which one depends
+/// on a parameter: `Cos[x] == 1/2 && 0 < x < a` bounds `C[1]` by the numeric
+/// one and `a` by the value of `x`, for each family of solutions. `None` for
+/// any other system.
+fn bounded_families(constraints: &[Expr], var: &str) -> Option<Expr> {
+  use crate::functions::math_ast::try_eval_to_f64;
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let linear = crate::functions::symbolic_sums::linear;
+  let turned = |op: &ComparisonOp| match op {
+    ComparisonOp::Less => ComparisonOp::Greater,
+    ComparisonOp::LessEqual => ComparisonOp::GreaterEqual,
+    ComparisonOp::Greater => ComparisonOp::Less,
+    ComparisonOp::GreaterEqual => ComparisonOp::LessEqual,
+    other => *other,
+  };
+  let mut equation = None;
+  // `x op bound` for numbers, and `parameter op slope x + start`.
+  let mut numeric: Vec<(ComparisonOp, Expr)> = Vec::new();
+  let mut parametric: Vec<(String, ComparisonOp, Expr, Expr)> = Vec::new();
+  // Conditions on parameters alone: `parameter op number`.
+  let mut own_bounds: Vec<(String, ComparisonOp, Expr)> = Vec::new();
+  for constraint in constraints {
+    for (comparison, ()) in
+      comparisons_of(constraint).into_iter().map(|c| (c.0, ()))
+    {
+      let Expr::Comparison {
+        ref operands,
+        ref operators,
+      } = comparison
+      else {
+        return None;
+      };
+      if matches!(operators[..], [ComparisonOp::Equal]) {
+        if equation.replace(comparison.clone()).is_some() {
+          return None;
+        }
+        continue;
+      }
+      for (pair, op) in operands.windows(2).zip(operators) {
+        if matches!(op, ComparisonOp::Equal | ComparisonOp::NotEqual)
+          || !matches!(
+            op,
+            ComparisonOp::Less
+              | ComparisonOp::LessEqual
+              | ComparisonOp::Greater
+              | ComparisonOp::GreaterEqual
+          )
+        {
+          return None;
+        }
+        let gap =
+          eval(call1("Expand", minus2(pair[0].clone(), pair[1].clone())))?;
+        if crate::syntax::contains_inexact(&gap) {
+          return None;
+        }
+        if !contains_var(&gap, var) {
+          let mut names = std::collections::BTreeSet::new();
+          crate::functions::assumed_sign::parameters(&gap, &mut names);
+          let parameter = names.iter().next().filter(|_| names.len() == 1)?;
+          let (own, start) = linear(&gap, parameter)?;
+          let own_value = try_eval_to_f64(&own).filter(|s| *s != 0.0)?;
+          let op = if own_value > 0.0 { *op } else { turned(op) };
+          own_bounds.push((
+            parameter.clone(),
+            op,
+            eval(div2(neg(start), own))?,
+          ));
+          continue;
+        }
+        let (slope, rest) = linear(&gap, var)?;
+        let slope_value = try_eval_to_f64(&slope).filter(|s| *s != 0.0)?;
+        let mut names = std::collections::BTreeSet::new();
+        crate::functions::assumed_sign::parameters(&rest, &mut names);
+        if names.is_empty() {
+          let op = if slope_value > 0.0 { *op } else { turned(op) };
+          numeric.push((op, eval(div2(neg(rest), slope))?));
+          continue;
+        }
+        let parameter = names.iter().next().filter(|_| names.len() == 1)?;
+        let (own, start) = linear(&rest, parameter)?;
+        let own_value = try_eval_to_f64(&own).filter(|s| *s != 0.0)?;
+        let op = if own_value > 0.0 { *op } else { turned(op) };
+        parametric.push((
+          parameter.clone(),
+          op,
+          eval(div2(neg(slope), own.clone()))?,
+          eval(div2(neg(start), own))?,
+        ));
+      }
+    }
+  }
+  let equation = equation?;
+  if parametric.is_empty() {
+    return None;
+  }
+  // (One on a parameter that the solutions bound as well is settled only
+  // where it follows from that.)
+  let (implied, apart): (Vec<_>, Vec<_>) = own_bounds
+    .into_iter()
+    .partition(|(p, ..)| parametric.iter().any(|(q, ..)| p == q));
+  let solutions =
+    super::solve_periodic::real_periodic_solutions(&equation, var)?;
+  if !solutions.conditions.is_empty() || solutions.identity.is_some() {
+    return None;
+  }
+  if solutions.values.is_empty() {
+    return Some(bool_expr(false));
+  }
+  let (constant, index) = (call1("C", Expr::Integer(1)), "WoxiFamilyIndex");
+  let integer = super::solve_periodic::constant_is_integer();
+  let mut parts = Vec::new();
+  for value in &solutions.values {
+    let named =
+      crate::functions::string_ast::map_expr_tree(value, &|e: &Expr| {
+        crate::evaluator::expr_equal(e, &constant).then(|| id_expr(index))
+      });
+    let (period, first) = linear(&named, index)?;
+    let (period, first) = (try_eval_to_f64(&period)?, try_eval_to_f64(&first)?);
+    if period <= 0.0 {
+      return None;
+    }
+    // The least and the greatest number of turns.
+    let (mut low, mut high): (Option<i128>, Option<i128>) = (None, None);
+    for (op, bound) in &numeric {
+      let turns = (try_eval_to_f64(bound)? - first) / period;
+      let near = turns.round();
+      let exact = (turns - near).abs() < 1e-9;
+      let (below, above) = if exact {
+        (near as i128, near as i128)
+      } else {
+        (turns.floor() as i128, turns.ceil() as i128)
+      };
+      match op {
+        ComparisonOp::Greater => {
+          let least = if exact { near as i128 + 1 } else { above };
+          low = Some(low.map_or(least, |l| l.max(least)));
+        }
+        ComparisonOp::GreaterEqual => {
+          low = Some(low.map_or(above, |l| l.max(above)));
+        }
+        ComparisonOp::Less => {
+          let most = if exact { near as i128 - 1 } else { below };
+          high = Some(high.map_or(most, |h| h.min(most)));
+        }
+        _ => high = Some(high.map_or(below, |h| h.min(below))),
+      }
+    }
+    // `a > v` with `v` from the least number of turns on is `a > 0`.
+    for (parameter, op, bound) in &implied {
+      let follows = low.is_some_and(|l| {
+        let least = first + period * l as f64;
+        parametric.iter().any(|(p, own, slope, start)| {
+          p == parameter
+            && matches!(op, ComparisonOp::Greater | ComparisonOp::GreaterEqual)
+            && matches!(own, ComparisonOp::Greater)
+            && matches!(
+              (try_eval_to_f64(slope), try_eval_to_f64(start), try_eval_to_f64(bound)),
+              (Some(s), Some(r), Some(b)) if s > 0.0 && s * least + r >= b
+            )
+        })
+      });
+      if !follows {
+        return None;
+      }
+    }
+    let bounds = |op, k| Expr::Comparison {
+      operands: vec![constant.clone(), Expr::Integer(k)],
+      operators: vec![op],
+    };
+    let turns = match (low, high) {
+      (None, None) => None,
+      (Some(l), None) => Some(bounds(ComparisonOp::GreaterEqual, l)),
+      (None, Some(h)) => Some(bounds(ComparisonOp::LessEqual, h)),
+      // (Finitely many values are listed one by one.)
+      (Some(_), Some(_)) => return None,
+    };
+    let mut conditions = Vec::new();
+    for (parameter, op, slope, start) in &parametric {
+      conditions.push(Expr::Comparison {
+        operands: vec![
+          id_expr(parameter),
+          eval(call1(
+            "Together",
+            plus2(times2(slope.clone(), value.clone()), start.clone()),
+          ))?,
+        ],
+        operators: vec![*op],
+      });
+    }
+    for (parameter, op, bound) in &apart {
+      conditions.push(Expr::Comparison {
+        operands: vec![id_expr(parameter), bound.clone()],
+        operators: vec![*op],
+      });
+    }
+    conditions.push(make_equality(
+      &id_expr(var),
+      &eval(call1("Together", value.clone()))?,
+    ));
+    parts.push((turns, and_chain(&conditions)));
+  }
+  // Beside conditions on other parameters, each family has all of its own.
+  if !apart.is_empty() && parts.len() > 1 {
+    return Some(build_or(
+      parts
+        .into_iter()
+        .map(|(turns, condition)| {
+          let whole: Vec<Expr> = std::iter::once(integer.clone())
+            .chain(turns)
+            .chain(std::iter::once(condition))
+            .collect();
+          and_chain(&whole)
+        })
+        .collect(),
+    ));
+  }
+  let mut conjuncts = vec![integer];
+  conjuncts.extend(or_of_families(parts));
+  Some(and_chain(&conjuncts))
+}
+
+/// Equalities as one `Or`, each with the condition it comes with; one that
+/// all share stands in front.
+fn or_of_families(parts: Vec<(Option<Expr>, Expr)>) -> Vec<Expr> {
+  let (conditions, equalities): (Vec<Option<Expr>>, Vec<Expr>) =
+    parts.into_iter().unzip();
+  let shared = conditions[0].clone().filter(|first| {
+    conditions.iter().all(|c| {
+      c.as_ref()
+        .is_some_and(|c| expr_to_string(c) == expr_to_string(first))
+    })
+  });
+  if let Some(shared) = shared {
+    return vec![shared, build_or(equalities)];
+  }
+  vec![build_or(
+    conditions
+      .into_iter()
+      .zip(equalities)
+      .map(|(nonzero, equality)| match nonzero {
+        Some(nonzero) => and_chain(&[nonzero, equality]),
+        None => equality,
+      })
+      .collect(),
+  )]
+}
+
+/// That the denominator of a value with the parameter `C[1]` is not zero, over
+/// the integers and without `Pi` where it has rational multiples of it:
+/// `-1 + 6*C[1] != 0` for `1/(-Pi/3 + 2 Pi C[1])`.
+fn nonzero_family_denominator(value: &Expr) -> Option<Expr> {
+  use crate::functions::math_ast::expr_to_rational;
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let parameter = call1("C", Expr::Integer(1));
+  let mut denominator = eval(call1("Denominator", value.clone()))?;
+  // (Of a power or a multiple of the sum that vanishes, the sum itself.)
+  loop {
+    let Some(inner) = collect_multiplicative_factors(&denominator)
+      .into_iter()
+      .find(|f| expr_to_string(f).contains("C[1]"))
+      .map(|f| {
+        crate::functions::symbolic_sums::as_power(&f).map_or(f, |(b, _)| b)
+      })
+      .filter(|inner| {
+        expr_to_string(inner) != expr_to_string(&denominator)
+          && expr_to_string(inner).contains("C[1]")
+      })
+    else {
+      break;
+    };
+    denominator = inner;
+  }
+  if !expr_to_string(&denominator).contains("C[1]") {
+    return None;
+  }
+  let name = "parameter$C";
+  let turns =
+    |unit: Expr| eval(call1("Expand", div2(denominator.clone(), unit)));
+  let in_turns = turns(const_expr("Pi"))?;
+  let in_turns = if contains_imaginary(&in_turns) {
+    turns(times2(id_expr("I"), const_expr("Pi")))?
+  } else {
+    in_turns
+  };
+  let line =
+    super::solve::substitute_expr(&in_turns, &parameter, &id_expr(name));
+  let scaled = crate::functions::symbolic_sums::linear(&line, name)
+    .and_then(|(a, b)| {
+      let ((a, p), (b, q)) = (expr_to_rational(&a)?, expr_to_rational(&b)?);
+      let common = p / crate::functions::gcd_i128(p, q).abs() * q;
+      let (a, b) = (a * (common / p), b * (common / q));
+      let content = crate::functions::gcd_i128(a, b).abs();
+      eval(plus2(
+        Expr::Integer(b / content),
+        times2(Expr::Integer(a / content), parameter.clone()),
+      ))
+    })
+    .unwrap_or(denominator);
+  Some(Expr::Comparison {
+    operands: vec![scaled, Expr::Integer(0)],
+    operators: vec![ComparisonOp::NotEqual],
+  })
 }
 
 fn reduce_equation(
@@ -3607,19 +3931,27 @@ fn reduce_equation(
   if let Some(found) = periodic
     && !matches!(&found.identity, Some(Expr::Identifier(_)))
   {
-    let parts: Vec<Expr> = found
+    let parts: Vec<(Option<Expr>, Expr)> = found
       .values
       .iter()
-      .map(|value| make_equality(&id_expr(var), value))
+      .map(|value| {
+        (
+          nonzero_family_denominator(value),
+          make_equality(&id_expr(var), value),
+        )
+      })
       .collect();
     if parts.is_empty() {
       return Ok(bool_expr(false));
     }
     let mut conjuncts = found.conditions;
-    if parts.iter().any(|p| expr_to_string(p).contains("C[1]")) {
+    if parts
+      .iter()
+      .any(|(_, p)| expr_to_string(p).contains("C[1]"))
+    {
       conjuncts.insert(0, super::solve_periodic::constant_is_integer());
     }
-    conjuncts.push(build_or(parts));
+    conjuncts.extend(or_of_families(parts));
     let families = and_chain(&conjuncts);
     return Ok(match found.identity {
       Some(identity) => or2(identity, families),
@@ -4827,6 +5159,15 @@ pub fn expr_to_number(expr: &Expr) -> Option<f64> {
 }
 
 /// Try to factor and solve higher-degree polynomial inequalities.
+/// Whether `e` divides by something that depends on `var`.
+fn has_pole(e: &Expr, var: &str) -> bool {
+  crate::functions::symbolic_sums::as_power(e).is_some_and(|(base, power)| {
+    contains_var(&base, var)
+      && crate::functions::math_ast::try_eval_to_f64(&power)
+        .is_some_and(|p| p < 0.0)
+  }) || crate::syntax::any_child(e, |c| has_pole(c, var))
+}
+
 fn try_factor_and_reduce_inequality(
   lhs: &Expr,
   rhs: &Expr,
@@ -4834,6 +5175,10 @@ fn try_factor_and_reduce_inequality(
   var: &str,
   domain: Option<&str>,
 ) -> Option<Expr> {
+  // (A function can change its sign at a pole as well.)
+  if has_pole(lhs, var) || has_pole(rhs, var) {
+    return None;
+  }
   // Try using Solve to find roots, then determine sign intervals
   let eq = Expr::Comparison {
     operands: vec![lhs.clone(), rhs.clone()],
@@ -5061,8 +5406,13 @@ fn reduce_and(
   // `Reduce[x > 1 && a^2 < 4, x]` is `-2 < a < 2 && x > 1`. (Before this
   // split those conjuncts were dropped outright, losing the `a` constraint.)
   let mut groups = group_by_shared_variables(&constraints);
+  // (Those of named variables follow in the order the variables are given.)
   groups.sort_by_key(|(_, group_vars)| {
-    i32::from(group_vars.iter().any(|v| vars.contains(v)))
+    group_vars
+      .iter()
+      .filter_map(|v| vars.iter().position(|w| w == v))
+      .min()
+      .map_or(0, |p| p + 1)
   });
   // In a group of equations that mentions a named variable, the unnamed
   // ones are parameters the named ones are solved in terms of, no unknowns

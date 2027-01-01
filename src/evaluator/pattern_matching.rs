@@ -4531,7 +4531,7 @@ fn is_standalone_sequence_pattern(pattern: &Expr) -> bool {
       "Repeated" | "RepeatedNull" => !args.is_empty() && args.len() <= 2,
       "PatternSequence" => true,
       "Pattern" if args.len() == 2 => is_standalone_sequence_pattern(&args[1]),
-      "Longest" | "Shortest" if args.len() == 1 => {
+      "Longest" | "Shortest" if matches!(args.len(), 1 | 2) => {
         is_standalone_sequence_pattern(&args[0])
       }
       _ => false,
@@ -4558,7 +4558,8 @@ fn get_sequence_info(pattern: &Expr) -> Option<SeqInfo> {
   match pattern {
     // Longest[p] / Shortest[p] only choose which split to try first.
     Expr::FunctionCall { name, args }
-      if (name == "Longest" || name == "Shortest") && args.len() == 1 =>
+      if (name == "Longest" || name == "Shortest")
+        && matches!(args.len(), 1 | 2) =>
     {
       let mut inner = get_sequence_info(&args[0])?;
       inner.greedy = name == "Longest";
@@ -4989,7 +4990,8 @@ fn match_sequence_window(
 fn ordering_sequence_index(pat_args: &[Expr]) -> Option<usize> {
   let idx = pat_args.iter().position(|p| {
     matches!(p, Expr::FunctionCall { name, args }
-      if (name == "Longest" || name == "Shortest") && args.len() == 1)
+      if (name == "Longest" || name == "Shortest")
+        && matches!(args.len(), 1 | 2))
       && get_sequence_info(p).is_some()
   })?;
   // With only fixed-width patterns in front of it the ordinary left-to-right
@@ -5777,7 +5779,7 @@ fn shared_ordered_sequences(
   ) {
     if let Expr::FunctionCall { name, args } = pat
       && (name == "Longest" || name == "Shortest")
-      && args.len() == 1
+      && matches!(args.len(), 1 | 2)
       && let Expr::Pattern {
         name: var,
         head,
@@ -5821,7 +5823,7 @@ fn fix_sequence_length(
 ) -> Expr {
   if let Expr::FunctionCall { name, args } = pattern
     && (name == "Longest" || name == "Shortest")
-    && args.len() == 1
+    && matches!(args.len(), 1 | 2)
     && matches!(&args[0], Expr::Pattern { name: n, .. } if n == var)
   {
     let blank = Expr::Pattern {
@@ -6256,7 +6258,7 @@ fn match_pattern_impl(
   // they are transparent.
   if let Expr::FunctionCall { name, args } = pattern
     && (name == "Longest" || name == "Shortest")
-    && args.len() == 1
+    && matches!(args.len(), 1 | 2)
   {
     return match_pattern_impl(expr, &args[0]);
   }

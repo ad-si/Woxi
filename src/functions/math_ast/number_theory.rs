@@ -2996,6 +2996,15 @@ pub fn alternating_harmonic_number_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = unevaluated("AlternatingHarmonicNumber", args);
+  // `1^Infinity` has no value.
+  if let [_, order] = args
+    && crate::functions::calculus_ast::is_infinity(order)
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&pow2(
+      Expr::Integer(1),
+      order.clone(),
+    ));
+  }
 
   // Exact negation of the order r, used to build k^(-r) terms.
   fn negate_exact(r: &Expr) -> Option<Expr> {
@@ -7251,8 +7260,16 @@ pub fn modular_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && m != (0, 0)
   {
     let Some(inv) = gaussian_inverse(a, m) else {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "ModularInverse::ninv: {} is not invertible modulo {}.",
+        &[&args[0], &args[1]],
+      ));
       return unevaluated();
     };
+    // Both parts are taken modulo a positive integer.
+    if m.1 == 0 && m.0 > 0 {
+      return gaussian_to_expr(inv.0.rem_euclid(m.0), inv.1.rem_euclid(m.0));
+    }
     let inv = gaussian_to_expr(inv.0, inv.1)?;
     return crate::evaluator::evaluate_function_call_ast(
       "Mod",

@@ -3792,6 +3792,15 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(Expr::Integer(0));
   }
+  // What has no value adds up to nothing that converges.
+  if let [Expr::Identifier(body), Expr::List(spec)] = args
+    && body == "Indeterminate"
+    && let [Expr::Identifier(_), _, end] = &spec[..]
+    && crate::functions::calculus_ast::is_infinity(end)
+  {
+    crate::emit_message("Sum::div: Sum does not converge.");
+    return Ok(unevaluated("Sum", args));
+  }
   if let Some(result) = partial_binomial_sum(args) {
     return Ok(result);
   }
@@ -6333,6 +6342,62 @@ fn geometric_series(body: &Expr, var_name: &str, min: i128) -> Option<Expr> {
   Some(sum_ev(div2(first, plus2(Expr::Integer(-1), ratio))))
 }
 
+/// `Sum[c r^k, {k, min, Infinity}]` with a symbolic ratio from a negative
+/// start is a single fraction: `c/(r^-min - r^(1 - min))`, multiplied out for
+/// a monomial `r` with integer coefficient.
+fn geometric_series_from_below(
+  body: &Expr,
+  var_name: &str,
+  min: i128,
+) -> Option<Expr> {
+  let split = split_summand(body, var_name)?;
+  if !split.rest.is_empty()
+    || split.powers.is_empty()
+    || split.reciprocal_of_ratio().is_some()
+  {
+    return None;
+  }
+  let (constant, ratio) = constant_and_ratio(&split);
+  let ratio = sum_ev(ratio);
+  if crate::functions::predicate_ast::is_numeric_q(&ratio) {
+    return None;
+  }
+  let power = |e: i128| pow2(ratio.clone(), Expr::Integer(e));
+  if min <= -2 && matches!(ratio, Expr::Identifier(_)) {
+    return Some(sum_ev(times(vec![
+      Expr::Integer(-1),
+      constant,
+      pow2(plus2(Expr::Integer(-1), ratio.clone()), Expr::Integer(-1)),
+      power(min),
+    ])));
+  }
+  let monomial =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&ratio)
+      .iter()
+      .all(|f| match crate::functions::symbolic_sums::as_power(f) {
+        Some((base, e)) => {
+          matches!(base, Expr::Identifier(_)) && matches!(e, Expr::Integer(1..))
+        }
+        None => matches!(f, Expr::Identifier(_) | Expr::Integer(_)),
+      });
+  if monomial {
+    let denominator = crate::evaluator::evaluate_function_call_ast(
+      "Expand",
+      &[minus2(power(-min), power(1 - min))],
+    )
+    .ok()?;
+    return Some(sum_ev(div2(constant, denominator)));
+  }
+  crate::evaluator::evaluate_function_call_ast(
+    "Simplify",
+    &[div2(
+      times2(constant, power(min)),
+      minus2(Expr::Integer(1), ratio.clone()),
+    )],
+  )
+  .ok()
+}
+
 /// Match an arithmetico-geometric body `var^p * r^var`, returning `(p, r)`
 /// where `p >= 1` is the polynomial degree and `r` the geometric ratio.
 fn match_arith_geometric(body: &Expr, var_name: &str) -> Option<(i128, Expr)> {
@@ -7627,6 +7692,12 @@ fn try_infinite_sum(
   // each partial fraction is a shifted Mercator series.
   if let Some(result) =
     try_geometric_partial_fraction_sum(body, var_name, min, 1)?
+  {
+    return Ok(Some(result));
+  }
+
+  if min < 0
+    && let Some(result) = geometric_series_from_below(body, var_name, min)
   {
     return Ok(Some(result));
   }

@@ -1494,6 +1494,18 @@ pub fn rsolve_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Ok(unevaluated());
   }
+  // A number or text is the same for every solution.
+  if matches!(&args[1], Expr::String(_))
+    || crate::functions::predicate_ast::is_numeric_q(&args[1])
+  {
+    if !crate::functions::polynomial_ast::comparisons_of(&args[0]).is_empty() {
+      return Ok(args[1].clone());
+    }
+    crate::emit_message(
+      "RSolveValue::dsfun: The function specification is not valid.",
+    );
+    return Ok(unevaluated());
+  }
 
   // Determine the unknown function from the second argument: either the
   // bare symbol `a` or any call `a[...]` (e.g. `a[n]`, `a[3]`).

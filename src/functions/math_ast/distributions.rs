@@ -10469,6 +10469,9 @@ fn cdf_failure_distribution(
     Expr::Identifier(_) => x.clone(),
     _ => id_expr("t"),
   };
+  if failure_components_are_bad(dargs) {
+    return unevaluated(x);
+  }
   let Some((value, strict)) = failure_distribution_cdf_value(dargs, &var)?
   else {
     return unevaluated(x);
@@ -10485,6 +10488,22 @@ fn cdf_failure_distribution(
   } else {
     eval(&call("ReplaceAll", vec![result, rule_expr(var, x)]))
   }
+}
+
+/// Whether one of the events has a distribution with impossible parameters
+/// (which is reported).
+fn failure_components_are_bad(dargs: &[Expr]) -> bool {
+  let [_, Expr::List(events)] = dargs else {
+    return false;
+  };
+  let bad = |event: &Expr| {
+    matches!(event, Expr::List(pair) if pair.len() == 2
+    && super::distribution_parameters::reject_bad_distribution_params(
+      &pair[1],
+    ))
+  };
+  // (Reported twice.)
+  events.iter().any(|event| bad(event) && bad(event))
 }
 
 /// PDF[FailureDistribution[…], t] — the derivative of the composed CDF,
@@ -10504,6 +10523,9 @@ fn pdf_failure_distribution(
     Expr::Identifier(_) => x.clone(),
     _ => id_expr("t"),
   };
+  if failure_components_are_bad(dargs) {
+    return unevaluated(x);
+  }
   let Some((value, _)) = failure_distribution_cdf_value(dargs, &var)? else {
     return unevaluated(x);
   };

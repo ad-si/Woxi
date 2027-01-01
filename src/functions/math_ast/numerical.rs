@@ -5491,10 +5491,26 @@ fn rescale_symbolic_numeric_list(
           .collect::<Result<Vec<_>, _>>()?
           .into(),
       )),
-      leaf => crate::evaluator::evaluate_expr_to_expr(&times(vec![
-        plus(vec![leaf.clone(), neg(min_e.clone())]),
-        pow(span.clone(), Expr::Integer(-1)),
-      ])),
+      leaf => {
+        let share = |e: &Expr| {
+          times(vec![e.clone(), pow(span.clone(), Expr::Integer(-1))])
+        };
+        let least = crate::syntax::expr_to_string(min_e);
+        if crate::syntax::expr_to_string(leaf) == least {
+          return Ok(Expr::Integer(0));
+        }
+        let plain = crate::evaluator::evaluate_expr_to_expr(&times(vec![
+          plus(vec![leaf.clone(), neg(min_e.clone())]),
+          pow(span.clone(), Expr::Integer(-1)),
+        ]))?;
+        if is_number_literal(&plain) {
+          return Ok(plain);
+        }
+        crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+          neg(share(min_e)),
+          share(leaf),
+        ]))
+      }
     }
   }
   rebuild(&args[0], min_e, &span)

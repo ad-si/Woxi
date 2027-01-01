@@ -426,7 +426,10 @@ pub fn find_peaks_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Ok(unevaluated())
   };
 
-  if !matches!(list, Expr::List(_)) {
+  if !matches!(list, Expr::List(items) if items
+    .iter()
+    .all(|e| crate::functions::math_ast::try_eval_to_f64(e).is_some()))
+  {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "FindPeaks::arg: The argument ",
       list,

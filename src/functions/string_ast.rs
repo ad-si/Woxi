@@ -22442,8 +22442,9 @@ fn expand_template_parts(
           Some(items) => crate::evaluator::evaluate_expr_to_expr(items)?,
           None => return Ok(Ok(Vec::new())),
         };
+        // (What is no list has no elements.)
         let Expr::List(items) = &items else {
-          return one(expr.clone());
+          return Ok(Ok(Vec::new()));
         };
         let mut out = Vec::new();
         for item in items {
