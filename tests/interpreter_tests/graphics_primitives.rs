@@ -693,6 +693,33 @@ mod graphics_primitives {
   }
 
   #[test]
+  fn styled_linear_syntax_in_text_row_is_typeset() {
+    // Linear syntax written as input (no `\*` box code) inside a styled
+    // `Row` part typesets like the same string on its own: a form prefix
+    // shows nothing, and `\^` raises its script.
+    let svg = svg_of(
+      "Graphics[Text[Style[Row[{Style[\"\\!\\(StandardForm\\`V\\)\", \
+Italic], \"(\", \"x\", \")\"}], 18], {0, 0}]]",
+    );
+    assert!(
+      svg.contains("<tspan font-style=\"italic\">V</tspan>(x)</text>"),
+      "{svg}"
+    );
+    assert!(!svg.contains("StandardForm"), "{svg}");
+    let svg = svg_of(
+      "Graphics[Text[Row[{Style[\"\\!\\(x\\^2\\)\", Italic], \"y\"}], {0, 0}]]",
+    );
+    assert!(
+      svg.contains(
+        "<tspan font-style=\"italic\">x</tspan>\
+<tspan font-style=\"italic\">²</tspan>y</text>"
+      ),
+      "{svg}"
+    );
+    assert!(!svg.contains("\\^"), "{svg}");
+  }
+
+  #[test]
   fn automatic_arrowhead_size_and_position_take_the_defaults() {
     // `{Automatic, Automatic, g}` draws `g` at the tip at the default head
     // size (4% of the drawing width) instead of dropping the whole
