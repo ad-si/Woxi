@@ -49,7 +49,8 @@ fn view(name: &str, sparse: bool) -> Option<View> {
     {
       View::Atom
     }
-    "Delete" | "MapIndexed" if !sparse => View::Rows,
+    "MapIndexed" => View::Rows,
+    "Delete" if !sparse => View::Rows,
     "Sort" | "ReverseSort" | "Partition" | "Append" | "Prepend" | "Insert"
     | "ReplacePart" | "Riffle" | "PadRight" | "PadLeft" | "ArrayPad"
     | "Variance" | "StandardDeviation" | "Median" | "Quantile"
@@ -149,7 +150,11 @@ pub fn array_object_call(
   match view {
     View::Atom => return Some(Ok(refuse_atom(name, args, at))),
     // `MapThread[f, arrays, n]` goes below the rows.
-    View::Rows if name == "MapThread" && args.len() > 2 => view = View::Dense,
+    View::Rows
+      if matches!(name, "MapThread" | "MapIndexed") && args.len() > 2 =>
+    {
+      view = View::Dense;
+    }
     View::Rows if name == "Scan" && args.len() != 2 => return None,
     View::Rows if name == "Scan" => {
       // A sparse vector shows its stored values, then the background.

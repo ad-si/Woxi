@@ -413,6 +413,8 @@ enum Message {
   /// (cell_idx, ctrl_idx, choice index): a discrete choice picked by its
   /// position, for widgets whose choices may share a label.
   ManipulateDiscreteIndexChanged(usize, usize, usize),
+  /// (cell_idx, ctrl_idx): unfold or fold a dropdown of picture choices.
+  ManipulatePictureMenuToggled(usize, usize),
   /// (cell_idx, ctrl_idx, axis 0=x/1=y, value)
   ManipulateSlider2DChanged(usize, usize, u8, f64),
   /// A 2D control's slider was released, ending its drag. (cell_idx)
@@ -476,6 +478,9 @@ enum Message {
   ManipulateTriggerReset(usize, usize),
   /// A Trigger's direction button was pressed: (cell, control).
   ManipulateTriggerFlip(usize, usize),
+  /// A Trigger's faster (`true`) or slower button was pressed. (cell_idx,
+  /// faster)
+  ManipulateAnimationSpeed(usize, bool),
   /// A `Button[…]` control row was pressed; run its action code.
   /// (cell_idx, ctrl_idx)
   ManipulateButtonPressed(usize, usize),
@@ -712,6 +717,9 @@ impl WoxiStudio {
     // dump and re-instantiates from the input, so the earlier cells must
     // run first for the widget's body to evaluate.
     let mut pending_init: Vec<String> = Vec::new();
+    // Symbols those cells gave a computed own value (`table = f[…]`): a
+    // widget's saved initialization restores the author's result for them.
+    let mut recomputed: Vec<String> = Vec::new();
     let mut state_cleared = false;
 
     for entry in &notebook.cells {
@@ -750,9 +758,9 @@ impl WoxiStudio {
               woxi::clear_state();
               state_cleared = true;
             }
-            evaluate_pending_initialization(&mut pending_init);
+            evaluate_pending_initialization(&mut pending_init, &mut recomputed);
             if let Some(state) =
-              instantiate_manipulate_from_box_dump(&cell.content)
+              instantiate_manipulate_from_box_dump(&cell.content, &recomputed)
             {
               editors.push(widget_dump_editor(cell, state));
               continue;
@@ -840,11 +848,18 @@ impl WoxiStudio {
                 // Run the earlier Input cells (helper definitions) before
                 // the widget's body first evaluates; the dump's saved
                 // Initialization (SaveDefinitions -> True) then runs on
-                // top of them inside instantiate_stored_manipulate.
-                evaluate_pending_initialization(&mut pending_init);
-                instantiate_stored_manipulate(
+                // top of them inside instantiate_stored_manipulate. A
+                // helper named like a built-in (`Cube`) is defined by
+                // those cells too, so its name is released first.
+                release_saved_context_symbols(output.as_deref().unwrap_or(""));
+                evaluate_pending_initialization(
+                  &mut pending_init,
+                  &mut recomputed,
+                );
+                instantiate_stored_manipulate_after(
                   &cell.content,
                   output.as_deref().unwrap_or(""),
+                  &recomputed,
                 )
               } else {
                 pending_init.push(cell.content.clone());
@@ -904,8 +919,11 @@ impl WoxiStudio {
                   woxi::clear_state();
                   state_cleared = true;
                 }
-                evaluate_pending_initialization(&mut pending_init);
-                instantiate_manipulate_from_box_dump(&cell.content)
+                evaluate_pending_initialization(
+                  &mut pending_init,
+                  &mut recomputed,
+                );
+                instantiate_manipulate_from_box_dump(&cell.content, &recomputed)
               }
             {
               editors.push(widget_dump_editor(cell, state));
@@ -2060,6 +2078,15 @@ impl WoxiStudio {
         Task::none()
       }
 
+      Message::ManipulatePictureMenuToggled(cell_idx, ctrl_idx) => {
+        if let Some(editor) = self.cell_editors.get_mut(cell_idx)
+          && let Some(state) = editor.manipulate_state.as_mut()
+        {
+          state.toggle_picture_menu(ctrl_idx);
+        }
+        Task::none()
+      }
+
       Message::ManipulateSlider2DChanged(cell_idx, ctrl_idx, axis, value) => {
         if let Some(editor) = self.cell_editors.get_mut(cell_idx)
           && let Some(state) = editor.manipulate_state.as_mut()
@@ -2333,6 +2360,15 @@ impl WoxiStudio {
           && let Some(state) = editor.manipulate_state.as_mut()
         {
           state.flip_trigger_direction(ctrl_idx);
+        }
+        Task::none()
+      }
+
+      Message::ManipulateAnimationSpeed(cell_idx, faster) => {
+        if let Some(editor) = self.cell_editors.get_mut(cell_idx)
+          && let Some(state) = editor.manipulate_state.as_mut()
+        {
+          state.change_speed(faster);
         }
         Task::none()
       }
@@ -2757,6 +2793,12 @@ impl WoxiStudio {
           ThemeChoice::Light => Theme::Light,
           ThemeChoice::Dark => Theme::Dark,
         };
+        redraw_for_theme(
+          &mut self.cell_editors,
+          !matches!(self.theme, Theme::Light),
+          self.scale_factor,
+          &self.fontdb,
+        );
         Task::none()
       }
 
@@ -3596,7 +3638,7 @@ impl WoxiStudio {
           .all(|c| c.is_whitespace())
       })
     };
-    let cell_editor = text_editor(&editor.content)
+    let cell_editor = wrapping_text_editor(&editor.content)
       .id(iced::widget::Id::from(format!("cell-{idx}")))
       .on_action(move |action| Message::CellAction(idx, action))
       .key_binding(move |key_press| {
@@ -3786,7 +3828,7 @@ impl WoxiStudio {
 
       // Stdout (Print output)
       if editor.stdout.is_some() {
-        let stdout_editor = text_editor(&editor.stdout_content)
+        let stdout_editor = wrapping_text_editor(&editor.stdout_content)
           .on_action(move |action| Message::StdoutAction(idx, action))
           .font(Font::MONOSPACE)
           .height(iced::Length::Shrink)
@@ -3842,7 +3884,7 @@ impl WoxiStudio {
       } else if editor.output.is_some()
         && !editor.output_content.text().trim().is_empty()
       {
-        let output_editor = text_editor(&editor.output_content)
+        let output_editor = wrapping_text_editor(&editor.output_content)
           .on_action(move |action| Message::OutputAction(idx, action))
           .font(Font::MONOSPACE)
           .height(iced::Length::Shrink)
@@ -3876,7 +3918,7 @@ impl WoxiStudio {
       }
 
       if editor.stdout.is_some() {
-        let stdout_editor = text_editor(&editor.stdout_content)
+        let stdout_editor = wrapping_text_editor(&editor.stdout_content)
           .on_action(move |action| Message::StdoutAction(idx, action))
           .font(Font::MONOSPACE)
           .height(iced::Length::Shrink)
@@ -3925,7 +3967,7 @@ impl WoxiStudio {
       } else if editor.output.is_some()
         && !editor.output_content.text().trim().is_empty()
       {
-        let output_editor = text_editor(&editor.output_content)
+        let output_editor = wrapping_text_editor(&editor.output_content)
           .on_action(move |action| Message::OutputAction(idx, action))
           .font(Font::MONOSPACE)
           .height(iced::Length::Shrink)
@@ -4389,7 +4431,7 @@ fn label_run_spans<'a, L>(
       let mut span = iced::widget::span(r.text.clone()).font(font);
       // A subscript Unicode has no glyphs for (`Subscript["V", "y"]`) is set
       // smaller than the text around it, as Wolfram typesets a script.
-      if r.subscript {
+      if r.subscript || r.superscript {
         span = span.size(SUBSCRIPT_SPAN_SIZE);
       }
       if r.underline {
@@ -4409,6 +4451,44 @@ fn label_run_spans<'a, L>(
     .collect()
 }
 
+/// How far (px) a superscript run without Unicode glyphs is raised.
+const SUPERSCRIPT_RISE: f32 = 5.0;
+
+/// The runs of a label split where a raised script begins or ends, as
+/// `(raised, runs)` pieces: iced's rich text sets all its spans on one
+/// baseline, so [`label_text`] draws each piece as a text of its own.
+fn split_at_superscripts(
+  runs: &[woxi::functions::graphics::LabelRun],
+) -> Vec<(bool, &[woxi::functions::graphics::LabelRun])> {
+  runs
+    .chunk_by(|a, b| a.superscript == b.superscript)
+    .map(|piece| (piece[0].superscript, piece))
+    .collect()
+}
+
+/// A label's `spans` (one per run of `runs`) as text of the given size,
+/// with the runs flagged as superscripts raised above the line.
+fn label_text<'a, L: Clone + 'static>(
+  runs: &[woxi::functions::graphics::LabelRun],
+  spans: Vec<text::Span<'a, L>>,
+  size: f32,
+) -> Element<'a, Message> {
+  if !runs.iter().any(|r| r.superscript) {
+    return rich_text(spans).size(size).into();
+  }
+  let mut spans = spans.into_iter();
+  let mut line = Row::new().align_y(iced::Alignment::End);
+  for (raised, piece) in split_at_superscripts(runs) {
+    let piece: Vec<text::Span<'a, L>> =
+      spans.by_ref().take(piece.len()).collect();
+    let piece = rich_text(piece).size(size);
+    line = line.push(container(piece).padding(
+      iced::Padding::ZERO.bottom(if raised { SUPERSCRIPT_RISE } else { 0.0 }),
+    ));
+  }
+  line.into()
+}
+
 /// The spans of a Manipulate choice label (a SetterBar button, a radio
 /// choice): [`label_run_spans`], with the size a label's own `Style[…, n]`
 /// gives a run kept over the control's choice size.
@@ -4419,7 +4499,9 @@ fn choice_run_spans<'a, L>(
     .into_iter()
     .zip(runs)
     .map(|(span, run)| match run.size {
-      Some(size) if !run.subscript => span.size(size as f32),
+      Some(size) if !run.subscript && !run.superscript => {
+        span.size(size as f32)
+      }
       _ => span,
     })
     .collect()
@@ -4465,6 +4547,11 @@ fn manipulate_label_widget<'a>(
       s
     })
     .collect();
+  if runs.iter().any(|r| r.superscript) {
+    return container(label_text(runs, spans, SIZE))
+      .width(iced::Length::Fixed(width))
+      .into();
+  }
   rich_text(spans)
     .size(SIZE)
     .width(iced::Length::Fixed(width))
@@ -4490,6 +4577,77 @@ fn with_choice_tooltip<'a>(
     .into(),
     None => item,
   }
+}
+
+/// A dropdown whose choices are pictures (`{{p, photos[[1]]}, photos,
+/// PopupMenu}`), which a `pick_list` could only list as identical text
+/// placeholders. The button shows the current choice; unfolded, all choices
+/// are stacked below it, each at its thumbnail size. Choices without a
+/// picture show their text label.
+#[allow(clippy::too_many_arguments)]
+fn picture_menu<'a>(
+  labels: &[String],
+  icons: &[Option<svg::Handle>],
+  tooltips: &[Option<String>],
+  selected: Option<usize>,
+  text_size: f32,
+  enabled: bool,
+  open: bool,
+  on_toggle: Message,
+  on_select: impl Fn(usize) -> Message,
+) -> Element<'a, Message> {
+  let face = |i: usize| -> Element<'a, Message> {
+    if let Some(icon) = icons.get(i).and_then(Option::as_ref) {
+      let (width, height) = radio_choice_icon_size(icon);
+      svg::Svg::new(icon.clone())
+        .width(iced::Length::Fixed(width))
+        .height(iced::Length::Fixed(height))
+        .into()
+    } else {
+      text(labels.get(i).cloned().unwrap_or_default())
+        .size(text_size)
+        .into()
+    }
+  };
+  let current = selected.map_or_else(|| text("").size(text_size).into(), face);
+  let chevron =
+    svg::Svg::new(svg::Handle::from_memory(ICON_CHEVRON_DOWN.as_bytes()))
+      .width(12)
+      .height(12)
+      .style(|theme: &Theme, _status| svg::Style {
+        color: Some(theme.palette().text),
+      });
+  let mut trigger = button(row![current, chevron].align_y(Center).spacing(8))
+    .padding([4, 8])
+    .style(move |theme: &Theme, status| {
+      setter_button_style(theme, status, false, 0, 1, enabled, false)
+    });
+  if enabled {
+    trigger = trigger.on_press(on_toggle);
+  }
+  let mut menu = Column::new().push(trigger).spacing(4);
+  if open && enabled {
+    let count = labels.len();
+    let entries = (0..count).map(|i| {
+      let entry = button(face(i))
+        .padding([4, 8])
+        .style(move |theme: &Theme, status| {
+          setter_button_style(
+            theme,
+            status,
+            selected == Some(i),
+            i,
+            count,
+            true,
+            true,
+          )
+        })
+        .on_press(on_select(i));
+      with_choice_tooltip(entry.into(), tooltips.get(i))
+    });
+    menu = menu.push(Column::with_children(entries));
+  }
+  menu.into()
 }
 
 /// A picture caption, drawn at its own size in the shared label column.
@@ -4955,9 +5113,9 @@ fn fixed_slider_line_item_width(
   label_width: f32,
 ) -> Option<f32> {
   let slider = fixed_slider_width(state, ctrl_idx)?;
-  // The row is `label, slider, value` with 8px gaps; the value readout is
-  // 72px wide.
-  Some(label_width + 8.0 + slider + 8.0 + 72.0)
+  let readout = state.continuous_readout_width(state.controls.get(ctrl_idx)?);
+  // The row is `label, slider, value` with 8px gaps.
+  Some(label_width + 8.0 + slider + 8.0 + readout)
 }
 
 /// Track length (px) of a `ControlType -> VerticalSlider` control without
@@ -5291,7 +5449,11 @@ fn render_manipulate_widget<'a>(
       }
       // A slider given a width of its own (`ImageSize -> Tiny`) takes only
       // the room it needs on its line instead of an equal share of it.
-      let item_width = if fixed_slider_width(state, ctrl_idx).is_some() {
+      // So does a checkbox, setter bar or dropdown with text written right
+      // after it, which has to stay beside it.
+      let item_width = if fixed_slider_width(state, ctrl_idx).is_some()
+        || hugs_following_text(state, ctrl_idx)
+      {
         iced::Length::Shrink
       } else {
         Fill
@@ -5372,6 +5534,7 @@ fn render_manipulate_widget<'a>(
         };
         // An exact value (`-7/6` on a `1/6`-step slider) reads as a
         // stacked fraction, the way the FrontEnd typesets it.
+        let readout_width = state.continuous_readout_width(ctrl);
         let value_widget: Element<Message> =
           match state.continuous_value_icon(ctrl) {
             Some(icon) => container(
@@ -5379,12 +5542,12 @@ fn render_manipulate_widget<'a>(
                 .width(iced::Length::Fixed(icon.width))
                 .height(iced::Length::Fixed(icon.height)),
             )
-            .width(iced::Length::Fixed(72.0))
+            .width(iced::Length::Fixed(readout_width))
             .into(),
             None => text(slider_value_text(*current, *is_real, *exact_value))
               .size(11)
               .font(Font::MONOSPACE)
-              .width(iced::Length::Fixed(72.0))
+              .width(iced::Length::Fixed(readout_width))
               .into(),
           };
         let slider_width =
@@ -5655,15 +5818,10 @@ fn render_manipulate_widget<'a>(
               segment_of[i] = (pos, line.len());
             }
           }
-          // In a grid the cells of a column line up, so every button takes
-          // the width of the widest text label.
-          let cell_width = bar_grid.is_some().then(|| {
-            let chars = value_labels
-              .iter()
-              .map(|l| l.chars().count())
-              .max()
-              .unwrap_or(1);
-            chars as f32 * 7.0 + 20.0
+          // In a grid or a vertical bar the cells of a column line up, so
+          // every button takes the width of the widest choice.
+          let cell_width = (bar_grid.is_some() || is_vertical).then(|| {
+            setter_cell_width(value_labels, value_label_svgs, choice_size)
           });
           // A `Background -> color` option paints the faces the way it
           // paints a `Button`'s (a selected segment keeps the accent so the
@@ -5751,21 +5909,38 @@ fn render_manipulate_widget<'a>(
               .align_y(Center)
               .into()
           }
+        } else if value_label_svgs.iter().any(Option::is_some) {
+          picture_menu(
+            value_labels,
+            value_label_svgs,
+            value_tooltips,
+            (!has_overflow).then_some(*current_index),
+            choice_size,
+            enabled,
+            state.open_picture_menu == Some(ctrl_idx),
+            Message::ManipulatePictureMenuToggled(cell_idx, ctrl_idx),
+            move |i| {
+              Message::ManipulateDiscreteIndexChanged(cell_idx, ctrl_idx, i)
+            },
+          )
         } else {
-          let selected = if has_overflow {
-            None
-          } else {
-            value_labels.get(*current_index).cloned()
-          };
-          let on_select = move |choice: String| {
+          let items = popup_choices(value_labels.iter());
+          let selected = (!has_overflow)
+            .then(|| items.get(*current_index).cloned())
+            .flatten();
+          let on_select = move |choice: PopupChoice| {
             if enabled {
-              Message::ManipulateDiscreteChanged(cell_idx, ctrl_idx, choice)
+              Message::ManipulateDiscreteIndexChanged(
+                cell_idx,
+                ctrl_idx,
+                choice.index,
+              )
             } else {
               Message::Noop
             }
           };
-          let mut menu = pick_list(value_labels.clone(), selected, on_select)
-            .width(iced::Length::Shrink);
+          let mut menu =
+            pick_list(items, selected, on_select).width(iced::Length::Shrink);
           if let Some(size) = font_size {
             menu = menu.text_size(*size as f32);
           }
@@ -6123,6 +6298,13 @@ fn render_manipulate_widget<'a>(
         };
         let mut buttons = Row::new().spacing(2).align_y(Center);
         for element in elements {
+          // The faster button of the pair; the slower one follows below.
+          if *element == TriggerElement::FasterSlower {
+            buttons = buttons.push(trigger_button(
+              "▲",
+              Message::ManipulateAnimationSpeed(cell_idx, true),
+            ));
+          }
           buttons = buttons.push(match element {
             TriggerElement::StepLeft => trigger_button(
               "−",
@@ -6149,6 +6331,10 @@ fn render_manipulate_widget<'a>(
             TriggerElement::Reset => trigger_button(
               "⏮",
               Message::ManipulateTriggerReset(cell_idx, ctrl_idx),
+            ),
+            TriggerElement::FasterSlower => trigger_button(
+              "▼",
+              Message::ManipulateAnimationSpeed(cell_idx, false),
             ),
           });
         }
@@ -6247,7 +6433,7 @@ fn render_manipulate_widget<'a>(
           font.weight = iced::font::Weight::Bold;
           text(label.clone()).size(12).font(font).into()
         } else {
-          rich_text(spans).size(12).into()
+          label_text(label_runs, spans, 12.0)
         };
         // Sharing a line with controls, the text takes only the room it
         // needs instead of an equal share of the line.
@@ -6445,6 +6631,7 @@ fn render_manipulate_widget<'a>(
       && state.slider_regions.is_empty()
       && state.button_regions.is_empty()
       && state.handle_regions.is_empty()
+      && state.mouseover_regions.is_empty()
       && state.mouse_region.is_none()
     {
       picture
@@ -6456,7 +6643,8 @@ fn render_manipulate_widget<'a>(
         .on_release(Message::ManipulateMouseReleased(cell_idx))
         .into()
     };
-    // A `Pane[…, Scrollbars -> …]` body scrolls inside its box.
+    // A `Pane[…, Scrollbars -> …]` body scrolls inside its box, and a
+    // picture larger than the `ContentSize` inside that area.
     let picture = match state.scroll_viewport {
       Some(viewport) => scroll_pane_element(picture, viewport),
       None => picture,
@@ -6543,6 +6731,19 @@ impl std::fmt::Display for PopupChoice {
   }
 }
 
+/// The `pick_list` entries for `labels`, each knowing its position.
+fn popup_choices<'a>(
+  labels: impl Iterator<Item = &'a String>,
+) -> Vec<PopupChoice> {
+  labels
+    .enumerate()
+    .map(|(index, label)| PopupChoice {
+      index,
+      label: label.clone(),
+    })
+    .collect()
+}
+
 /// Build a `DisplayNode::Popup`'s `pick_list` options and current selection
 /// from its `(value, label)` choices and the live value at `current`. Kept
 /// separate from `render_display_node` so the selection logic (in
@@ -6553,14 +6754,7 @@ fn popup_menu_state(
   choices: &[(String, String)],
   current: &str,
 ) -> (Vec<PopupChoice>, Option<PopupChoice>) {
-  let items: Vec<PopupChoice> = choices
-    .iter()
-    .enumerate()
-    .map(|(index, (_, label))| PopupChoice {
-      index,
-      label: label.clone(),
-    })
-    .collect();
+  let items = popup_choices(choices.iter().map(|(_, label)| label));
   // No selection (rather than fabricating one) when the live value at
   // `target` doesn't match any choice.
   let selected = choices
@@ -6737,6 +6931,7 @@ fn render_display_grid<'a>(
           };
           container(content)
             .width(iced::Length::Fixed(width))
+            .align_x(grid_column_horizontal(layout.column_alignment(j)))
             .clip(true)
         }
         None => container(render_display_node(cell_idx, cell)),
@@ -6756,15 +6951,146 @@ fn render_display_grid<'a>(
   col.into()
 }
 
+/// Where a display grid places a cell in its column: a column aligned on a
+/// character, drawn without per-cell padding, keeps its cells' right edges
+/// in line.
+fn grid_column_horizontal(
+  align: woxi::functions::graphics::GridColumnAlign,
+) -> iced::alignment::Horizontal {
+  use woxi::functions::graphics::GridColumnAlign;
+  match align {
+    GridColumnAlign::Left => iced::alignment::Horizontal::Left,
+    GridColumnAlign::Center => iced::alignment::Horizontal::Center,
+    GridColumnAlign::Right | GridColumnAlign::Char(_) => {
+      iced::alignment::Horizontal::Right
+    }
+  }
+}
+
+/// The text and font size of a text cell of a display grid, as
+/// `render_display_node` draws it (12 points unless a run sets a size).
+fn text_cell_metrics(
+  cell: &woxi::functions::graphics::DisplayNode,
+) -> Option<(String, f32)> {
+  use woxi::functions::graphics::DisplayNode;
+  match cell {
+    DisplayNode::Text { runs } => Some((
+      runs.iter().map(|r| r.text.as_str()).collect(),
+      runs
+        .iter()
+        .filter_map(|r| r.size)
+        .fold(12.0_f32, |a, b| a.max(b as f32)),
+    )),
+    DisplayNode::Static { svg: None, text } => Some((text.clone(), 12.0)),
+    _ => None,
+  }
+}
+
+/// The height in pixels of each row of a text grid: its tallest text cell
+/// (lines × font size × iced's default 1.3 line height), or one empty
+/// 12-point line for a row holding only spacers.
+fn text_grid_row_heights(
+  rows: &[Vec<woxi::functions::graphics::DisplayNode>],
+) -> Vec<f32> {
+  rows
+    .iter()
+    .map(|row| {
+      row
+        .iter()
+        .filter_map(text_cell_metrics)
+        .map(|(t, size)| t.split('\n').count().max(1) as f32 * size * 1.3)
+        .fold(None, |acc: Option<f32>, h| {
+          Some(acc.map_or(h, |a| a.max(h)))
+        })
+        .unwrap_or(12.0 * 1.3)
+    })
+    .collect()
+}
+
+/// The gap in pixels to leave right of each cell of a column aligned on
+/// `ch`, so the character lines up from cell to cell: the cells are drawn in
+/// a monospaced font, so the text from `ch` on is as wide as its characters.
+/// A cell without `ch` lines the character up at its right edge.
+fn char_alignment_pads(
+  column: &[Option<&woxi::functions::graphics::DisplayNode>],
+  ch: char,
+) -> Vec<f32> {
+  let tails: Vec<f32> = column
+    .iter()
+    .map(|cell| match cell.and_then(|c| text_cell_metrics(c)) {
+      Some((t, size)) => {
+        let line = t.lines().next().unwrap_or("");
+        let after = line.find(ch).map_or(0, |i| line[i..].chars().count());
+        after as f32 * size * MONOSPACE_ADVANCE_EM
+      }
+      None => 0.0,
+    })
+    .collect();
+  let widest = tails.iter().copied().fold(0.0, f32::max);
+  tails.iter().map(|t| widest - t).collect()
+}
+
+/// The advance width of a monospaced glyph, in ems.
+const MONOSPACE_ADVANCE_EM: f32 = 0.6;
+
+/// Lay a grid of text cells out column by column, so every column lines up
+/// (under its heading in a `TableForm` readout): each row gets one height
+/// across the columns, each column the width `ItemSize` fixes (or its widest
+/// cell), and the cells of a column the column's `Alignment`.
+fn render_text_grid<'a>(
+  cell_idx: usize,
+  rows: &[Vec<woxi::functions::graphics::DisplayNode>],
+  layout: &woxi::functions::graphics::DisplayGridLayout,
+) -> Element<'a, Message> {
+  use woxi::functions::graphics::GridColumnAlign;
+  let heights = text_grid_row_heights(rows);
+  let mut r = Row::new().spacing(12);
+  for (j, column) in grid_columns(rows).into_iter().enumerate() {
+    let align = layout.column_alignment(j);
+    let pads = match align {
+      GridColumnAlign::Char(ch) => char_alignment_pads(&column, ch),
+      _ => vec![0.0; column.len()],
+    };
+    let mut col = Column::new()
+      .spacing(2)
+      .align_x(grid_column_horizontal(align));
+    if let Some(ems) = layout.column_widths.get(j).copied().flatten() {
+      col = col
+        .width(iced::Length::Fixed(ems as f32 * GRID_ITEM_EM_PX))
+        .clip(true);
+    }
+    for ((cell, height), pad) in column.into_iter().zip(&heights).zip(pads) {
+      let content: Element<'a, Message> = match cell {
+        Some(cell) if pad > 0.0 => Row::new()
+          .push(render_display_node(cell_idx, cell))
+          .push(space::Space::new().width(pad))
+          .into(),
+        Some(cell) => render_display_node(cell_idx, cell),
+        None => text("").size(12).into(),
+      };
+      col = col.push(
+        container(content)
+          .height(iced::Length::Fixed(*height))
+          .align_y(Center),
+      );
+    }
+    r = r.push(col);
+  }
+  r.into()
+}
+
 /// Whether a display grid holds only text cells (styled text or a plain text
-/// leaf, never a picture), so it can be laid out column by column.
+/// leaf, never a picture, and spacers), so it can be laid out column by
+/// column.
 fn is_text_table(rows: &[Vec<woxi::functions::graphics::DisplayNode>]) -> bool {
   use woxi::functions::graphics::DisplayNode;
   rows.len() > 1
     && rows.iter().flatten().all(|cell| {
       matches!(
         cell,
-        DisplayNode::Text { .. } | DisplayNode::Static { svg: None, .. }
+        DisplayNode::Text { .. }
+          | DisplayNode::Static { svg: None, .. }
+          | DisplayNode::Spacer { .. }
       )
     })
 }
@@ -6811,29 +7137,21 @@ fn render_display_node<'a>(
     // differ from row to row. Grids holding widgets or pictures keep the
     // row-by-row layout, where a spanning cell cannot widen a whole column.
     DisplayNode::Grid(rows, layout)
-      if *layout == Default::default() && is_text_table(rows) =>
+      if !layout.has_dividers() && is_text_table(rows) =>
     {
-      let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-      let mut r = Row::new().spacing(12);
-      for c in 0..columns {
-        let mut col = Column::new().spacing(2).align_x(Center);
-        for row_cells in rows {
-          col = col.push(match row_cells.get(c) {
-            Some(cell) => render_display_node(cell_idx, cell),
-            None => text("").into(),
-          });
-        }
-        r = r.push(col);
-      }
-      r.into()
+      render_text_grid(cell_idx, rows, layout)
     }
-    DisplayNode::Grid(rows, layout) if *layout == Default::default() => {
-      // Wolfram lines a grid's cells up in columns, each cell centered in
-      // its column (the default `Alignment -> Center`), so the grid is laid
-      // out column by column rather than as independent rows.
+    DisplayNode::Grid(rows, layout)
+      if layout.column_widths.is_empty() && !layout.has_dividers() =>
+    {
+      // Wolfram lines a grid's cells up in columns, each cell placed in
+      // its column by the column's `Alignment` (centered by default), so the
+      // grid is laid out column by column rather than as independent rows.
       let mut grid = Row::new().spacing(6);
-      for column_cells in grid_columns(rows) {
-        let mut col = Column::new().spacing(2).align_x(Center);
+      for (j, column_cells) in grid_columns(rows).into_iter().enumerate() {
+        let mut col = Column::new()
+          .spacing(2)
+          .align_x(grid_column_horizontal(layout.column_alignment(j)));
         for cell in column_cells {
           col = col.push(match cell {
             Some(cell) => render_display_node(cell_idx, cell),
@@ -7117,7 +7435,7 @@ fn render_display_node<'a>(
       if spans.is_empty() {
         text("").size(12).into()
       } else {
-        rich_text(spans).size(12).into()
+        label_text(runs, spans, 12.0)
       }
     }
     // Clicks on the pane run its handler at the clicked coordinates; the
@@ -7151,20 +7469,15 @@ fn render_display_node<'a>(
   }
 }
 
-/// Thickness of a scrolling `Pane`'s scrollbar, which the FrontEnd takes
-/// out of the pane's box.
-const PANE_SCROLLBAR_WIDTH: f32 = 11.0;
-const PANE_SCROLLBAR_MARGIN: f32 = 2.0;
-
 /// The scrollbars a scrolling `Pane` shows: one per direction it scrolls
 /// in, embedded in the pane's box rather than floating over its content.
 fn scroll_pane_direction(
   viewport: manipulate::ScrollViewport,
 ) -> scrollable::Direction {
   let bar = scrollable::Scrollbar::new()
-    .width(PANE_SCROLLBAR_WIDTH)
-    .scroller_width(PANE_SCROLLBAR_WIDTH)
-    .margin(PANE_SCROLLBAR_MARGIN)
+    .width(manipulate::SCROLLBAR_WIDTH)
+    .scroller_width(manipulate::SCROLLBAR_WIDTH)
+    .margin(manipulate::SCROLLBAR_MARGIN)
     .spacing(0);
   match (viewport.horizontal, viewport.vertical) {
     (true, false) => scrollable::Direction::Horizontal(bar),
@@ -7555,11 +7868,16 @@ fn stored_output_editor(cell: &Cell) -> Option<CellEditor> {
 /// themes.
 fn plain_text_svg(text: &str) -> String {
   let lines: Vec<&str> = text.lines().collect();
-  let char_w = 8.4_f64;
+  let font_size = 14.0_f64;
+  // The advance of the face `monospace` is drawn in: a narrower guess cuts
+  // the end of a long line off at the card's edge.
+  let char_w = font_size * woxi::functions::graphics::MONO_ADVANCE;
   let line_h = 20.0_f64;
-  let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64
+  let width = (lines.iter().map(|l| l.chars().count()).max().unwrap_or(0)
+    as f64
     * char_w
-    + 16.0;
+    + 16.0)
+    .ceil();
   let height = lines.len() as f64 * line_h + 12.0;
   let mut svg = format!(
     "<svg width=\"{width:.0}\" height=\"{height:.0}\" viewBox=\"0 0 \
@@ -7574,7 +7892,7 @@ fn plain_text_svg(text: &str) -> String {
     let y = 6.0 + i as f64 * line_h + 14.0;
     svg.push_str(&format!(
       "<text x=\"8\" y=\"{y:.0}\" font-family=\"monospace\" \
-       font-size=\"14\" fill=\"#333\">{escaped}</text>\n"
+       font-size=\"{font_size}\" fill=\"#333\">{escaped}</text>\n"
     ));
   }
   svg.push_str("</svg>");
@@ -7785,14 +8103,42 @@ fn is_dynamic_box_dump(output: &str) -> bool {
 /// initialization cells (e.g. the Wolfram Demonstrations "Initialization
 /// Code" section) are in scope when the widget's body evaluates. Results
 /// and errors are discarded — the cells keep their stored outputs until
-/// the user explicitly evaluates them.
-fn evaluate_pending_initialization(pending: &mut Vec<String>) {
+/// the user explicitly evaluates them. The symbols the cells give a
+/// computed own value are added to `recomputed`.
+fn evaluate_pending_initialization(
+  pending: &mut Vec<String>,
+  recomputed: &mut Vec<String>,
+) {
   let cells: Vec<String> = std::mem::take(pending);
   for code in woxi::notebook::join_continuation_cells(&cells) {
+    for sym in woxi::functions::graphics::computed_own_value_symbols(&code) {
+      if !recomputed.contains(&sym) {
+        recomputed.push(sym);
+      }
+    }
     for stmt in woxi::split_into_statements(&code) {
       manipulate::trace_evaluation(&stmt);
       let _ = woxi::interpret_with_stdout(&stmt);
     }
+  }
+}
+
+/// Unprotect the names the stored widget dump's saved initialization kept
+/// in the DynamicModule's private `$CellContext``. They lived there,
+/// isolated from anything of the same name elsewhere, including a built-in
+/// a later Wolfram Language version introduces (a Demonstration's own
+/// pre-10.0 `Activate` or `Cube` helper, a pre-12.0 `Midpoint`). The prefix
+/// is stripped so bare references resolve, which reopens exactly that
+/// collision: unprotecting them lets the notebook's own definition still
+/// win, as it does in Wolfram. This must happen before the notebook's
+/// initialization cells run as well, since they make the same definitions.
+fn release_saved_context_symbols(stored_output: &str) {
+  let names =
+    woxi::notebook::saved_initialization_context_symbols(stored_output);
+  if !names.is_empty() {
+    let unprotect = format!("Unprotect[{}]", names.join(", "));
+    manipulate::trace_evaluation(&unprotect);
+    let _ = woxi::interpret(&unprotect);
   }
 }
 
@@ -7801,9 +8147,21 @@ fn evaluate_pending_initialization(pending: &mut Vec<String>) {
 /// interactive expression (`Manipulate[…]`, `Animate[…]`, …) is
 /// instantiated on load; anything else (definitions, side effects) waits
 /// for an explicit evaluation.
+#[cfg(test)]
 fn instantiate_stored_manipulate(
   code: &str,
   stored_output: &str,
+) -> Option<manipulate::ManipulateState> {
+  instantiate_stored_manipulate_after(code, stored_output, &[])
+}
+
+/// [`instantiate_stored_manipulate`] after the notebook's earlier cells ran,
+/// `recomputed` naming the symbols they gave a computed own value (see
+/// [`woxi::functions::graphics::computed_own_value_symbols`]).
+fn instantiate_stored_manipulate_after(
+  code: &str,
+  stored_output: &str,
+  recomputed: &[String],
 ) -> Option<manipulate::ManipulateState> {
   let code = woxi::notebook::strip_cell_context_prefix(code);
   let statements = woxi::split_into_statements(&code);
@@ -7848,28 +8206,17 @@ fn instantiate_stored_manipulate(
   let has_own_initialization = parsed_source.as_ref().is_some_and(|parsed| {
     woxi::functions::graphics::manipulate_has_own_initialization(parsed)
   });
-  // The names the dump's saved initialization kept in the DynamicModule's
-  // private `$CellContext`` lived there, isolated from anything of the same
-  // name elsewhere, including a built-in a later Wolfram Language version
-  // introduces (a Demonstration's own pre-10.0 `Activate` helper, a
-  // pre-12.0 `Midpoint`). The prefix is stripped so bare references
-  // resolve, which reopens exactly that collision: unprotect them first so
-  // the notebook's own definition can still win, as it does in Wolfram.
   // This holds whether the stored copy or the live source's own
   // `Initialization` runs the definitions.
-  let names =
-    woxi::notebook::saved_initialization_context_symbols(stored_output);
-  if !names.is_empty() {
-    let unprotect = format!("Unprotect[{}]", names.join(", "));
-    manipulate::trace_evaluation(&unprotect);
-    let _ = woxi::interpret(&unprotect);
-  }
+  release_saved_context_symbols(stored_output);
   if let Some(init) =
     woxi::notebook::extract_saved_initialization(stored_output)
   {
     if !has_own_initialization {
       manipulate::trace_evaluation(&init);
-      woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(&init);
+      woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(
+        &init, recomputed,
+      );
     } else if let Some(parsed) = parsed_source.as_ref()
       && woxi::functions::graphics::manipulate_saves_definitions(parsed)
       && let Ok(stored) = woxi::parse_to_expr(&init)
@@ -7880,8 +8227,9 @@ fn instantiate_stored_manipulate(
         woxi::functions::graphics::saved_definitions_beyond_initialization(
           parsed, &stored,
         );
-      let already =
-        woxi::functions::graphics::saved_definitions_already_made(&saved);
+      let already = woxi::functions::graphics::saved_definitions_already_made(
+        &saved, recomputed,
+      );
       for (_, def) in saved {
         if woxi::functions::graphics::is_among(&def, &already) {
           continue;
@@ -8121,10 +8469,41 @@ fn widget_dump_editor(
 /// instantiates exactly as it would a notebook's own Input-cell source.
 fn instantiate_manipulate_from_box_dump(
   stored_output: &str,
+  recomputed: &[String],
 ) -> Option<manipulate::ManipulateState> {
   let code =
     woxi::notebook::reconstruct_manipulate_from_box_dump(stored_output)?;
-  instantiate_stored_manipulate(&code, stored_output)
+  instantiate_stored_manipulate_after(&code, stored_output, recomputed)
+}
+
+/// Redraw the pictures on screen after a theme change. Widgets re-run their
+/// body, which draws them in the new theme's colors. The picture of an
+/// evaluated cell is kept until the cell runs again, so on a switch to the
+/// light theme only its default ink is turned dark enough to read.
+fn redraw_for_theme(
+  editors: &mut [CellEditor],
+  is_dark: bool,
+  scale_factor: f32,
+  fontdb: &Arc<resvg::usvg::fontdb::Database>,
+) {
+  if woxi::is_dark_mode() == is_dark {
+    return;
+  }
+  woxi::set_dark_mode(is_dark);
+  for editor in editors {
+    if let Some(state) = editor.manipulate_state.as_mut() {
+      state.reevaluate();
+    }
+    if !is_dark
+      && editor.output_dark
+      && let Some(svg) = editor.graphics_svg.take()
+    {
+      let svg = woxi::functions::graphics::dark_ink_to_light(&svg);
+      editor.graphics_handle = Some(manipulate::text_svg_handle(&svg));
+      editor.graphics_image = rasterize_svg(&svg, scale_factor, fontdb);
+      editor.graphics_svg = Some(svg);
+    }
+  }
 }
 
 fn evaluate_cell_statements(
@@ -8503,6 +8882,55 @@ fn bar_grid_lines(
     .chunks(per_line)
     .map(<[usize]>::to_vec)
     .collect()
+}
+
+/// The width shared by the buttons of a setter bar whose choices line up in
+/// a column: that of the widest choice, a text label at `font_size` or a
+/// picture in its [`SETTER_ICON_SLOT`], plus the button's side padding.
+fn setter_cell_width(
+  value_labels: &[String],
+  value_label_svgs: &[Option<svg::Handle>],
+  font_size: f32,
+) -> f32 {
+  // ~7.3px per character at 12px, as for the label column.
+  let char_width = 7.3 * font_size / 12.0;
+  let widest = value_labels
+    .iter()
+    .enumerate()
+    .map(|(i, label)| {
+      if value_label_svgs.get(i).is_some_and(Option::is_some) {
+        SETTER_ICON_SLOT.0
+      } else {
+        label.chars().count() as f32 * char_width
+      }
+    })
+    .fold(char_width, f32::max);
+  widest + 20.0
+}
+
+/// Whether the control at `ctrl_idx` takes only the room it needs on its
+/// line because text follows it there (`Row[{Control[…], "caption"}]`): the
+/// FrontEnd sets the text right after the control. Sliders keep their
+/// stretching track, and a horizontal radio bar the width it wraps at.
+fn hugs_following_text(
+  state: &manipulate::ManipulateState,
+  ctrl_idx: usize,
+) -> bool {
+  let sized_by_content = matches!(
+    state.controls.get(ctrl_idx),
+    Some(manipulate::ControlState::Discrete {
+      slider: false,
+      radio,
+      vertical,
+      ..
+    }) if !*radio || *vertical
+  );
+  sized_by_content
+    && matches!(
+      state.controls.get(ctrl_idx + 1),
+      Some(manipulate::ControlState::Heading { .. })
+    )
+    && state.joins_previous_control(ctrl_idx + 1)
 }
 
 fn setter_button_style(
@@ -9259,6 +9687,23 @@ fn cell_font_is_bold(style: CellStyle) -> bool {
 /// The size of result and Print text below an input.
 const OUTPUT_FONT_SIZE: f32 = 12.0;
 
+/// How a cell's text breaks when it is wider than the cell: between words
+/// where possible, else inside one. Code without spaces has few word breaks,
+/// and an editor does not scroll sideways, so breaking only between words
+/// would hide the end of a long line.
+const EDITOR_WRAPPING: text::Wrapping = text::Wrapping::WordOrGlyph;
+
+/// A text editor over `content` that keeps all of its text visible.
+fn wrapping_text_editor(
+  content: &text_editor::Content,
+) -> text_editor::TextEditor<
+  '_,
+  iced::advanced::text::highlighter::PlainText,
+  Message,
+> {
+  text_editor(content).wrapping(EDITOR_WRAPPING)
+}
+
 /// How much larger the slideshow draws cell text than the editor.
 const SLIDESHOW_MAGNIFICATION: f32 = 1.6;
 
@@ -9676,13 +10121,27 @@ fn pdf_cell(editor: &CellEditor) -> PdfCell {
     text: editor.content.text(),
     output: editor.output.clone(),
     stdout: editor.stdout.clone(),
-    graphics_svg: editor.graphics_svg.clone().or_else(|| {
+    // The page is white, so a picture drawn for the dark theme needs its
+    // default ink turned dark.
+    graphics_svg: if let Some(svg) = &editor.graphics_svg {
+      Some(if editor.output_dark {
+        woxi::functions::graphics::dark_ink_to_light(svg)
+      } else {
+        svg.clone()
+      })
+    } else {
       editor
         .manipulate_state
         .as_ref()
         .and_then(|state| state.current_svg())
-        .map(str::to_string)
-    }),
+        .map(|svg| {
+          if woxi::is_dark_mode() {
+            woxi::functions::graphics::dark_ink_to_light(svg)
+          } else {
+            svg.to_string()
+          }
+        })
+    },
     // Studio shows the typeset results only when every result has one.
     output_svgs: if editor.output_all_svg {
       editor
@@ -10371,6 +10830,32 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1}, \"…\"]"], "Output"]
     assert!(widget.error.is_none(), "{:?}", widget.error);
     assert!(widget.graphics_handle.is_some(), "the solid must render");
   }
+  /// A `SaveDefinitions -> True` widget's saved initialization restores the
+  /// own value an initialization cell *computes* (`table = Table[…]`): the
+  /// saved copy holds the author's result, which a newer version can
+  /// compute differently (a quartic's `Solve` roots, once radicals, are now
+  /// `Root` objects). A value the cell writes out (`scale = 3`) still wins.
+  #[test]
+  fn saved_initialization_restores_computed_own_values() {
+    let nb_src = r#"Notebook[{
+Cell[BoxData["table = Table[i -> i, {i, 2}]; scale = 3;"], "Input", InitializationCell->True],
+Cell[CellGroupData[{
+Cell[BoxData["Manipulate[{n, table, scale}, {n, 1, 2, 1}, SaveDefinitions -> True]"], "Input"],
+Cell[BoxData["DynamicModuleBox[{$CellContext`n$$ = 1}, "…", Initialization:>({$CellContext`table = {1 -> 10, 2 -> 20}, $CellContext`scale = 9})]"], "Output"]
+}, Open]]
+}]"#;
+    let nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let widget = editors
+      .into_iter()
+      .find_map(|e| e.manipulate_state)
+      .expect("the stored Manipulate must instantiate on load");
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    assert_eq!(
+      widget.text_output.as_deref(),
+      Some("{1, {1 -> 10, 2 -> 20}, 3}")
+    );
+  }
   /// A solid picker over `Join` of the Platonic and Archimedean classes lists
   /// the choices in Wolfram's order: the Platonic block by face count
   /// (tetrahedron first), then the Archimedean block alphabetically. The
@@ -10555,6 +11040,36 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`p$$ = 0.5, $CellContext`n$$ = 50}, 
   }
 
   use super::*;
+  /// A `Button` a Manipulate body sets inside a `Row` beside other items
+  /// (a "start" button next to the clock it starts) stays in its place in
+  /// the picture, drawn as a pressable plate. Regression: it was lifted out
+  /// into a separate widget, tearing it from the caption beside it.
+  #[test]
+  fn row_button_in_body_stays_beside_its_caption() {
+    let code = r#"Manipulate[Column[{n,
+      Row[{Button["start clock", t0 = n, ImageSize -> {100, 30}],
+        Spacer[20], Style["clock: ", 16], t0}]}],
+      {n, 1, 5, 1}, {{t0, 0, ""}, 0, 10, ControlType -> None}]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the controls should build a ManipulateState");
+    assert_eq!(state.error, None, "{:?}", state.error);
+    assert!(
+      state.displays.is_empty(),
+      "the button stays in the body: {:?}",
+      state.displays
+    );
+    let svg = state
+      .check_render()
+      .expect("the body renders")
+      .graphics
+      .expect("the body draws a picture");
+    assert!(svg.contains("start clock"), "{svg}");
+    assert!(svg.contains("woxi-btn-"), "the button must be pressable");
+    assert!(svg.contains("clock: "), "{svg}");
+  }
+
   /// A board Manipulate in the style of a Demonstrations puzzle: a
   /// `Button` control whose label is a `Dynamic` string reading another
   /// control (`{{board, init, ""}, Button[Dynamic["reset " <> ToString[n]],
@@ -10760,6 +11275,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       background: None,
       size: None,
       subscript: false,
+      superscript: false,
       underline: false,
     }];
     let spans: Vec<text::Span<'_, ()>> =
@@ -10828,6 +11344,53 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(!is_text_table(rows), "{rows:?}");
   }
 
+  /// A readout grid of labels and decimal numbers with a spacer row, fixed
+  /// column widths and `Alignment -> {{Center, "."}}` is still a text table:
+  /// its rows share one height across the columns (the spacer row one empty
+  /// line), and the number column pads each cell so the decimal points line
+  /// up. Regression: fixed widths sent the grid down the row-by-row layout,
+  /// where the content-sized label column shifted every row's number by a
+  /// different amount, and the alignment was dropped.
+  #[test]
+  fn aligned_readout_grid_lines_up_rows_and_decimal_points() {
+    use woxi::functions::graphics::{
+      DisplayNode, GridColumnAlign, build_manipulate_display,
+    };
+    let node = build_manipulate_display(
+      r#"Grid[{{Style["short", 16], Style["1.5", 16]},
+        {Spacer[40]},
+        {"a longer label", Style["123.25", 16]},
+        {"", "7"}},
+        ItemSize -> {{Full, 10}}, Alignment -> {{Center, "."}}]"#,
+      &[],
+    );
+    let DisplayNode::Grid(rows, layout) = &node else {
+      panic!("expected a grid, got {node:?}");
+    };
+    assert!(is_text_table(rows), "{rows:?}");
+    assert!(!layout.has_dividers());
+    assert_eq!(layout.column_widths, vec![None, Some(10.0)]);
+    assert_eq!(layout.column_alignment(1), GridColumnAlign::Char('.'));
+
+    let heights = text_grid_row_heights(rows);
+    let line = |size: f32| size * 1.3;
+    assert_eq!(
+      heights,
+      vec![line(16.0), line(12.0), line(16.0), line(12.0)]
+    );
+
+    let numbers: Vec<Option<&DisplayNode>> = grid_columns(rows)
+      .into_iter()
+      .nth(1)
+      .expect("second column");
+    let advance = 16.0 * MONOSPACE_ADVANCE_EM;
+    let pads = char_alignment_pads(&numbers, '.');
+    // ".25" is the widest tail, so ".5" is padded by one digit; the spacer
+    // row has no cell, and "7" (no point) aligns its right edge with the
+    // points.
+    assert_eq!(pads, vec![advance, 3.0 * advance, 0.0, 3.0 * advance]);
+  }
+
   /// A SetterBar with `Appearance -> "Horizontal" -> {2, Automatic}` over
   /// sixteen choices reaches the Studio widget as a 2 × 8 grid and draws
   /// two rows of eight buttons, filled left to right. Regression: the grid
@@ -10857,6 +11420,57 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
 
   /// A `"Vertical" -> {rows, columns}` grid fills its columns top to
   /// bottom, and a short last line keeps only the remaining choices.
+  /// Text written after a control in one `Row` sits right beside it, so the
+  /// control takes only the room it needs; one without such text, a slider
+  /// and a horizontal radio bar keep stretching along the line.
+  #[test]
+  fn controls_hug_the_text_written_after_them() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[{grid, side, mode, speed, dots, plain},
+        Row[{Control[{{grid, True, ""}, {True, False}}], "  draw grid"}],
+        Row[{Control[{{side, 1, ""}, {1 -> "left", 2 -> "right"}}], " side"}],
+        Row[{Control[{{mode, 2, ""}, {2, 4, 6}, ControlType -> PopupMenu}],
+          " teeth"}],
+        Row[{Control[{{speed, 1, ""}, 0, 5}], " rpm"}],
+        Row[{Control[{{dots, 1, ""}, {1, 2, 3}, ControlType -> RadioButtonBar}],
+          " dots"}],
+        {{plain, True}, {True, False}},
+        "separate line"]"#,
+    )
+    .expect("parse Manipulate expr");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("build Manipulate widget");
+    let hugs = |name: &str| {
+      let idx = state
+        .controls
+        .iter()
+        .position(|c| c.name() == name)
+        .unwrap_or_else(|| panic!("no control {name}"));
+      hugs_following_text(&state, idx)
+    };
+    assert!(hugs("grid"));
+    assert!(hugs("side"));
+    assert!(hugs("mode"));
+    assert!(!hugs("speed"));
+    assert!(!hugs("dots"));
+    assert!(!hugs("plain"));
+  }
+
+  /// The buttons lined up in a column share the width of the widest choice,
+  /// scaled with the label size; a picture counts at its drawn width however
+  /// long its source text is.
+  #[test]
+  fn setter_buttons_in_a_column_share_the_widest_width() {
+    let labels = ["on".to_string(), "a longer choice".to_string()];
+    let width = setter_cell_width(&labels, &[None, None], 12.0);
+    assert!((width - (15.0 * 7.3 + 20.0)).abs() < 1e-3);
+    let large = setter_cell_width(&labels, &[None, None], 24.0);
+    assert!((large - (15.0 * 14.6 + 20.0)).abs() < 1e-3);
+    let icon = || Some(svg::Handle::from_memory(b"<svg/>".to_vec()));
+    let icons = setter_cell_width(&labels, &[icon(), icon()], 12.0);
+    assert!((icons - (SETTER_ICON_SLOT.0 + 20.0)).abs() < 1e-3);
+  }
+
   #[test]
   fn vertical_setter_bar_grid_fills_columns() {
     assert_eq!(
@@ -10917,6 +11531,49 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       w.last().map(|r| (r.text.as_str(), r.subscript)),
       Some(("\u{2093}", false))
     );
+  }
+
+  /// A formula above a group of controls (`u = y^q + xⁿ`) must raise an
+  /// exponent letter Unicode has no superscript for. Regression: the heading
+  /// drew it at full size on the line, reading as the product `yq`.
+  #[test]
+  fn unmappable_superscript_in_heading_is_raised() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[r, Column[{Text@Style[Row[{Style["u", Italic], " = ",
+        Style[Superscript["y", "q"], Italic], " + ", Superscript["x", "n"]}],
+        14], Control[{{r, 1, "r"}, 0, 2}]}]]"#,
+    )
+    .expect("parse Manipulate expr");
+    let widget = manipulate::ManipulateState::from_expr(&expr)
+      .expect("build Manipulate widget");
+    let runs = widget
+      .controls
+      .iter()
+      .find_map(|c| match c {
+        manipulate::ControlState::Heading { label_runs, .. } => {
+          Some(label_runs.clone())
+        }
+        _ => None,
+      })
+      .expect("the formula heads the controls");
+    let pieces: Vec<(bool, String)> = split_at_superscripts(&runs)
+      .into_iter()
+      .map(|(raised, piece)| {
+        (raised, piece.iter().map(|r| r.text.as_str()).collect())
+      })
+      .collect();
+    assert_eq!(
+      pieces,
+      [
+        (false, "u = y".to_string()),
+        (true, "q".to_string()),
+        (false, " + x\u{207F}".to_string()),
+      ]
+    );
+    let spans: Vec<text::Span<'_, ()>> =
+      label_run_spans(&runs, Font::MONOSPACE);
+    let q = runs.iter().position(|r| r.superscript).expect("raised run");
+    assert_eq!(spans[q].size, Some(SUBSCRIPT_SPAN_SIZE.into()));
   }
 
   /// A SetterBar of color swatches — every choice labeled
@@ -12274,6 +12931,54 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     let icon = icons[0].as_ref().expect("the arrow caption is a picture");
     assert_eq!(radio_choice_icon_size(icon), (20.0, 20.0));
     assert!(icons[1].is_none(), "a text caption stays text");
+  }
+
+  /// A `PopupMenu` over images must keep its choices apart: each carries a
+  /// thumbnail, and picking one selects that very image. Regression: every
+  /// entry read `-Image-` and picking any of them resolved that label to
+  /// the first image.
+  #[test]
+  fn manipulate_popup_of_images_selects_the_picked_image() {
+    let code = "Manipulate[ImageDimensions[p], \
+      {{p, Image[ConstantArray[0.2, {2, 3}]], \"picture\"}, \
+       {Image[ConstantArray[0.2, {2, 3}]], Image[ConstantArray[0.5, {4, 5}]], \
+        Image[ConstantArray[0.8, {6, 7}]]}, PopupMenu}]";
+    let mut state = instantiate_stored_manipulate(code, "")
+      .expect("the image popup Manipulate must build a widget");
+    let manipulate::ControlState::Discrete {
+      value_labels,
+      value_label_svgs,
+      popup,
+      ..
+    } = &state.controls[0]
+    else {
+      panic!("expected a discrete control");
+    };
+    assert!(*popup);
+    assert_eq!(value_label_svgs.len(), 3);
+    // A raster image states its size too, so its thumbnail keeps the
+    // image's proportions instead of the fallback icon slot.
+    let sizes: Vec<(f32, f32)> = value_label_svgs
+      .iter()
+      .map(|icon| radio_choice_icon_size(icon.as_ref().expect("a thumbnail")))
+      .collect();
+    assert_eq!(sizes, [(3.0, 2.0), (5.0, 4.0), (7.0, 6.0)]);
+
+    // The entries are told apart by position although they share a label.
+    let items = popup_choices(value_labels.iter());
+    assert_eq!(items[0].label, items[2].label);
+    assert_ne!(items[0], items[2]);
+
+    state.toggle_picture_menu(0);
+    assert_eq!(state.open_picture_menu, Some(0));
+    assert!(state.select_discrete_index(0, items[2].index));
+    assert_eq!(state.open_picture_menu, None, "picking folds the menu");
+    state.reevaluate();
+    assert_eq!(state.text_output.as_deref(), Some("{7, 6}"));
+
+    state.toggle_picture_menu(0);
+    state.toggle_picture_menu(0);
+    assert_eq!(state.open_picture_menu, None);
   }
 
   #[test]
@@ -16192,7 +16897,7 @@ Manipulate[
       .expect("reconstructed source");
     assert!(code.contains("FrameLabel -> Column"), "{code}");
     assert!(!code.contains("ImageSize"), "{code}");
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the dump must rebuild a live widget");
     assert!(state.error.is_none(), "{:?}", state.error);
     assert_eq!(state.controls.len(), 1);
@@ -16215,7 +16920,7 @@ Manipulate[
       \"Options\" :> {FrameLabel -> {{None, None}, {None, Grid[{{Dynamic[\
       Style[\"size is \" <> ToString[$CellContext`k$$], 12]]}}]}}}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the dump must rebuild a live widget");
     assert!(state.error.is_none(), "{:?}", state.error);
     assert_eq!(state.displays.len(), 1, "{:?}", state.displays);
@@ -16399,6 +17104,35 @@ Cell[BoxData["standalone output"], "Output"]
       state.text_output.as_deref(),
       Some("5"),
       "the notebook's own Midpoint must win over the built-in"
+    );
+  }
+
+  #[test]
+  fn initialization_cell_may_shadow_a_builtin_saved_in_cell_context() {
+    // A Demonstration written before Wolfram shipped a built-in `Cube`
+    // defines its own `Cube` helper in an initialization cell, and the
+    // stored widget's saved initialization keeps it in the private
+    // `$CellContext``. Regression: the initialization cells ran before the
+    // saved context's names were unprotected, so their `SetDelayed` failed
+    // with `Cube is Protected` and only the saved copy's rules existed.
+    let nb_src = r#"Notebook[{
+Cell[BoxData["Cube[a_] := a + 100"], "Input", InitializationCell->True],
+Cell[CellGroupData[{
+Cell[BoxData["Manipulate[Cube[x], {{x, 3}, 0, 10}]"], "Input"],
+Cell[BoxData["DynamicModuleBox[{$CellContext`x$$ = 3}, DynamicBox[\"\"], Initialization:>($CellContext`Cube[Pattern[$CellContext`a, Blank[]], Pattern[$CellContext`b, Blank[]]] := $CellContext`a $CellContext`b; Typeset`initDone$$ = True), SynchronousInitialization->True]"], "Output"]
+}, Open]]
+}]"#;
+    let nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let widget = editors
+      .iter()
+      .find_map(|e| e.manipulate_state.as_ref())
+      .expect("the stored Manipulate must instantiate on load");
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    assert_eq!(
+      widget.text_output.as_deref(),
+      Some("103"),
+      "the initialization cell's own Cube must win over the built-in"
     );
   }
 
@@ -17470,6 +18204,40 @@ Cell[BoxData[TagBox[GridBox[{{TagBox[GridBox[{{TemplateBox[{CheckboxBox[True, {F
       svg.contains("[x]"),
       "the checkbox must show as ticked: {svg}"
     );
+  }
+
+  /// The card of a stored checkbox output is as wide as its longest line set
+  /// in the Studio's monospace face; it assumed a narrower advance, so long
+  /// captions were cut off at the right edge.
+  #[test]
+  fn stored_checkbox_card_fits_its_longest_line() {
+    use resvg::usvg;
+    let mut db = usvg::fontdb::Database::new();
+    woxi::functions::image_ast::load_embedded_fonts(&mut db);
+    let db = Arc::new(db);
+    let opts = woxi::functions::image_ast::svg_render_options(db.clone());
+    for text in [
+      "[ ] a".to_string(),
+      "[x] Rivers, Lakes & Other Waters (All Seasons)\n[ ] Hills".to_string(),
+      format!("[ ] {}", "wide caption ".repeat(12).trim_end()),
+    ] {
+      let svg = plain_text_svg(&text);
+      let svg = woxi::functions::image_ast::prepare_svg_text(&svg, &db);
+      let tree = usvg::Tree::from_str(&svg, &opts).unwrap();
+      let right = tree
+        .root()
+        .children()
+        .iter()
+        .filter(|n| matches!(n, usvg::Node::Text(_)))
+        .map(|n| n.abs_bounding_box().right())
+        .fold(0.0_f32, f32::max);
+      assert!(right > 0.0, "the text must be laid out: {svg}");
+      assert!(
+        right <= tree.size().width(),
+        "text reaches {right} on a card {} wide: {svg}",
+        tree.size().width()
+      );
+    }
   }
 
   /// End-to-end regression for the shape of Demonstration that lays out
@@ -22440,6 +23208,34 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     assert_eq!(shift, 3);
   }
 
+  // ── Cell text wrapping ──
+
+  /// Regression: code without spaces used to run past the right edge of its
+  /// cell, where it could be neither seen nor scrolled to.
+  #[test]
+  fn long_code_without_spaces_wraps_inside_the_cell() {
+    use iced::advanced::text::{Editor, LineHeight, Renderer, highlighter};
+    let code = format!("Union[{}]", vec!["Range[12]"; 40].join(","));
+    for line in [code, "x".repeat(400)] {
+      let mut editor =
+        <iced::Renderer as Renderer>::Editor::with_text(line.as_str());
+      let width = 300.0;
+      editor.update(
+        iced::Size::new(width, f32::INFINITY),
+        Font::MONOSPACE,
+        iced::Pixels(13.0),
+        LineHeight::default(),
+        EDITOR_WRAPPING,
+        &mut <highlighter::PlainText as iced::advanced::text::Highlighter>::new(
+          &(),
+        ),
+      );
+      let used = editor.min_bounds();
+      assert!(used.width <= width, "{used:?} overflows for {line}");
+      assert!(used.height > 100.0, "{used:?} is not wrapped for {line}");
+    }
+  }
+
   // ── Hyperlink extraction ──
 
   #[test]
@@ -22813,6 +23609,40 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     );
   }
 
+  /// Regression: the card behind a stored checkbox output was sized for
+  /// narrower glyphs than the bundled Mono face has, so long labels ran past
+  /// its right edge and were cut off.
+  #[test]
+  fn plain_text_card_is_wide_enough_for_its_text() {
+    let mut db = resvg::usvg::fontdb::Database::new();
+    db.load_font_data(woxi_data::ATKINSON_MONO_REGULAR_TTF.to_vec());
+    db.set_monospace_family("Atkinson Hyperlegible Mono");
+    let options = woxi::functions::image_ast::svg_render_options(Arc::new(db));
+    for len in [1, 20, 45, 120] {
+      let text = format!("[x] short\n[ ] {}", "M".repeat(len));
+      let tree =
+        resvg::usvg::Tree::from_str(&plain_text_svg(&text), &options).unwrap();
+      let right_edges: Vec<f32> = tree
+        .root()
+        .children()
+        .iter()
+        .filter_map(|node| match node {
+          resvg::usvg::Node::Text(t) => Some(t.abs_bounding_box().right()),
+          _ => None,
+        })
+        .collect();
+      assert_eq!(right_edges.len(), 2);
+      // The card keeps its 8px margin on the right as on the left.
+      for right in right_edges {
+        assert!(
+          right <= tree.size().width() - 7.0,
+          "{len}-letter label ends at {right} on a card {} wide",
+          tree.size().width()
+        );
+      }
+    }
+  }
+
   #[test]
   fn output_dark_flag_tracks_eval_theme() {
     // The dark-mode flag records the theme at evaluation time so the view can
@@ -22821,6 +23651,45 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     let mut editor = blank_editor();
     evaluate_cell_statements(&mut editor, "10.^10", true, 1.0, &fontdb);
     assert!(editor.output_dark);
+  }
+
+  #[test]
+  fn theme_change_redraws_widgets_and_pictures() {
+    // Undirected lines and labels are drawn in the theme's foreground, so a
+    // widget must be redrawn, and an evaluated picture's ink adapted, when
+    // the theme changes.
+    const LIGHT_INK: &str = "rgb(224,224,224)";
+    let fontdb = Arc::new(resvg::usvg::fontdb::Database::new());
+    let mut editors = vec![blank_editor(), blank_editor()];
+    let picture = "Graphics[{Circle[], Text[\"q\", {0, 0}]}]";
+    let widget = "Manipulate[Graphics[Circle[{0, 0}, r]], {{r, 1}, 1, 2}]";
+    evaluate_cell_statements(&mut editors[0], picture, true, 1.0, &fontdb);
+    evaluate_cell_statements(&mut editors[1], widget, true, 1.0, &fontdb);
+    let svgs = |editors: &[CellEditor]| {
+      let widget = editors[1].manipulate_state.as_ref().unwrap();
+      [
+        editors[0].graphics_svg.clone().unwrap(),
+        widget.current_svg().unwrap().to_string(),
+      ]
+    };
+    for svg in svgs(&editors) {
+      assert!(svg.contains(LIGHT_INK), "{svg}");
+      assert!(!svg.contains("rgb(0,0,0)"), "{svg}");
+    }
+    // A PDF page is white whatever the theme.
+    for editor in &editors {
+      let svg = pdf_cell(editor).graphics_svg.unwrap();
+      assert!(!svg.contains(LIGHT_INK), "{svg}");
+    }
+
+    redraw_for_theme(&mut editors, false, 1.0, &fontdb);
+    for svg in svgs(&editors) {
+      assert!(svg.contains("rgb(0,0,0)"), "{svg}");
+      assert!(!svg.contains(LIGHT_INK), "{svg}");
+    }
+
+    redraw_for_theme(&mut editors, true, 1.0, &fontdb);
+    assert!(svgs(&editors)[1].contains(LIGHT_INK));
   }
 
   /// The full widget of the "Trigonometric Sums as Parametric Curves"
@@ -23434,7 +24303,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k1$$ = 0}, \"…\"]"], "Output"]
       svg
         .lines()
         .filter(|l| l.starts_with("<line"))
-        .filter(|l| l.contains("stroke=\"rgb(64,64,64)\""))
+        .filter(|l| l.contains("stroke=\"rgb(0,0,0)\""))
         .map(|l| {
           let a = (attr(l, "x1"), attr(l, "y1"));
           let b = (attr(l, "x2"), attr(l, "y2"));
@@ -30963,8 +31832,14 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`view$$ = 1, $CellContext`k$$ = 0.2}
     .expect("body evaluates")
     .graphics
     .expect("body yields graphics");
-    let bars = svg.matches("<rect").count();
-    assert!(bars > 10, "expected histogram bars, found {bars} rects");
+    // A plot re-rendered to line up with its column neighbor draws its bars
+    // as the histogram's one `Polygon` rather than as separate rectangles.
+    let rects = svg.matches("<rect").count();
+    let polygons = svg.matches("<polygon").count();
+    assert!(
+      rects > 10 || polygons >= 2,
+      "expected histogram bars, found {rects} rects and {polygons} polygons"
+    );
 
     let buttons: Vec<String> = state
       .controls
@@ -32928,7 +33803,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`nmax$$ = 10}, DynamicBox[\[Ellipsis
         {{$CellContext`m$$, 1, \"mode\"}, {1 -> \" one \", 2 -> \" two \"}}}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     match &state.controls[0] {
       manipulate::ControlState::Continuous { current, .. } => {
@@ -32956,7 +33831,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`nmax$$ = 10}, DynamicBox[\[Ellipsis
       \"Specifications\" :> {{{$CellContext`c$$, -2, \"c\"}, -2, 2}}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     match &state.controls[0] {
       manipulate::ControlState::Continuous {
@@ -32997,7 +33872,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`nmax$$ = 10}, DynamicBox[\[Ellipsis
         {{$CellContext`n$$, 3}, 1, 10}}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     assert!(
       state.error.is_none(),
@@ -33048,7 +33923,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`nmax$$ = 10}, DynamicBox[\[Ellipsis
            Dynamic[$CellContext`step$$ > 1]]}]}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let mut state = instantiate_manipulate_from_box_dump(dump)
+    let mut state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     assert!(state.error.is_none(), "unexpected error: {:?}", state.error);
     assert_eq!(
@@ -40643,6 +41518,50 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`rate$$ = 4}, DynamicBox[\[Ellipsis]
     );
   }
 
+  /// A widget whose curves are Padé approximants of a chosen function: the
+  /// approximant must draw at every order, also where its linear system is
+  /// singular (odd orders of an even function), and for a function with a
+  /// logarithmic singularity (`BesselY`), whose series used to run forever.
+  #[test]
+  fn pade_approximant_manipulate_draws_at_singular_orders() {
+    let code = r#"Manipulate[
+      With[{approx = PadeApproximant[g, {t, 0, {p, q}}]},
+        Plot[{approx, g}, {t, -5, 5}, Filling -> {1 -> {2}},
+          PlotRange -> All]],
+      {{p, 3, "top"}, 1, 4, 1},
+      {{q, 3, "bottom"}, 1, 4, 1},
+      {{g, Cos[t], "curve"}, {Cos[t], BesselY[0, t]}}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    assert!(state.error.is_none(), "body error: {:?}", state.error);
+    assert!(state.graphics_handle.is_some(), "the default must draw");
+
+    let render = |g: &str, p: u32, q: u32| {
+      woxi::with_scoped_globals(
+        &[
+          ("g".to_string(), g.to_string()),
+          ("p".to_string(), p.to_string()),
+          ("q".to_string(), q.to_string()),
+        ],
+        || woxi::interpret_with_stdout(&state.body),
+      )
+      .expect("body evaluates")
+      .graphics
+      .expect("the curves must render")
+    };
+    for g in ["Cos[t]", "BesselY[0, t]"] {
+      let singular = render(g, 3, 3);
+      assert!(
+        singular.matches("<polyline").count() >= 2,
+        "both the approximant and {g} must be drawn"
+      );
+      assert_eq!(singular, render(g, 2, 2), "orders of one block coincide");
+      assert_ne!(singular, render(g, 4, 4));
+    }
+  }
+
   /// Regression: a display `Checkbox[Dynamic[flag]]` bound to a variable that
   /// nothing sets. The body branches on `flag`; without Wolfram's implicit
   /// "off" assignment the `If` stayed unevaluated and nothing was drawn.
@@ -40686,7 +41605,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`rate$$ = 4}, DynamicBox[\[Ellipsis]
         -5, 5, Rational[1, 6]}}, \n\
       \"Options\" :> {}],\n\
       DynamicModuleValues:>{}]]";
-    let state = instantiate_manipulate_from_box_dump(dump)
+    let state = instantiate_manipulate_from_box_dump(dump, &[])
       .expect("the reconstructed Manipulate must build a widget");
     assert!(state.error.is_none(), "unexpected error: {:?}", state.error);
     assert_eq!(state.text_output.as_deref(), Some("{Rational, 11/6}"));
@@ -40996,6 +41915,44 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`a$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     }
   }
 
+  /// A control panel hand-built from `Panel[Labeled[…, title, Top]]`
+  /// sections yields its sliders under their titles, and a tick function
+  /// with leading arguments labels the axis of the picture.
+  #[test]
+  fn titled_control_panels_drive_a_plot_with_its_own_tick_function() {
+    let code = r#"Manipulate[
+      wavePlot[amp, freq],
+      Panel[Labeled[Grid[{
+        {Control[{{amp, 1, "amplitude"}, 0, 2, 0.1}]},
+        {Control[{{freq, 2, "frequency"}, 1, 5, 1}]}}],
+        Style["wave", 10], {{Top, Center}}], ImageSize -> 190],
+      ControlPlacement -> Left,
+      Initialization :> {
+        turns[len_][lo_, hi_] :=
+          Table[{k, k "turn", len}, {k, Ceiling[lo], Floor[hi]}];
+        wavePlot[a_, f_] := Plot[a Sin[f u], {u, 0, 3},
+          Ticks -> {turns[0.05], Automatic}]}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut widget =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    let kinds: Vec<String> = widget
+      .controls
+      .iter()
+      .map(|c| match c {
+        manipulate::ControlState::Continuous { name, .. } => name.clone(),
+        manipulate::ControlState::Heading { label, .. } => {
+          format!("heading:{label}")
+        }
+        other => format!("other:{}", other.name()),
+      })
+      .collect();
+    assert_eq!(kinds, ["heading:wave", "amp", "freq"]);
+    widget.reevaluate();
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    let svg = widget.current_svg().expect("the plot must draw");
+    assert!(svg.contains(">2 turn<"), "{svg}");
+  }
+
   /// Controls written as `Labeled[Control[…], …]` and a `TabView` whose panes
   /// are `{value, label -> content}` lists (bound to `Dynamic[v]`) must both
   /// contribute real controls instead of being treated as static display.
@@ -41043,6 +42000,37 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`a$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       "Part::partw: Part 3 of {1, 2} does not exist."
     ));
     assert!(!is_deprecation_notice("obsolete::x is not a tag: here"));
+  }
+
+  /// A stored checkbox output is drawn on a card wide enough for its longest
+  /// line in the face the text is really set in, margins included.
+  #[test]
+  fn plain_text_card_holds_its_longest_line() {
+    let fontdb = pdf_fontdb();
+    for text in [
+      "[x] On",
+      "[ ] A fairly long description (with a closing remark)",
+      "[ ] Short\n[x] Several lines, of which the second one is longest\n[ ] M",
+    ] {
+      let svg = plain_text_svg(text);
+      let prepared =
+        woxi::functions::image_ast::prepare_svg_text(&svg, &fontdb);
+      let opts = woxi::functions::image_ast::svg_render_options(fontdb.clone());
+      let tree = svg2pdf::usvg::Tree::from_str(&prepared, &opts).unwrap();
+      let right = tree
+        .root()
+        .children()
+        .iter()
+        .filter(|n| matches!(n, svg2pdf::usvg::Node::Text(_)))
+        .map(|n| n.abs_bounding_box().right())
+        .fold(0.0_f32, f32::max);
+      let width = tree.size().width();
+      assert!(right > 8.0, "no text drawn for {text:?}");
+      assert!(
+        right <= width - 7.0,
+        "{text:?} ends at {right} on a card {width} wide"
+      );
+    }
   }
 
   #[test]
@@ -41395,5 +42383,61 @@ mod rotated_text_body_tests {
     let svg = result.graphics.expect("rotated text should be drawn");
     assert!(svg.contains("rotate(-45.000"), "got:\n{svg}");
     assert!(svg.contains(">too many</text>"), "got:\n{svg}");
+  }
+}
+
+#[cfg(test)]
+mod numeric_objective_tests {
+  use super::*;
+
+  /// Picking a turn count tunes `lift` with `FindRoot` over an `NIntegrate`
+  /// and then `FindMinimum` over an `NDSolve`, both behind `_?NumericQ`.
+  /// The search has to settle in a bounded number of solves (it used to
+  /// take thousands, freezing the widget), move the `lift` slider and
+  /// release the turn count.
+  #[test]
+  fn manipulate_button_tunes_a_slider_by_minimizing_over_ndsolve() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[
+        If[IntegerQ[turns],
+          solves = 0;
+          speed[s_?NumericQ] := NIntegrate[1/(2 + Cos[x] + s), {x, 0, 2 Pi}];
+          lift = s /. FindRoot[speed[s] == turns, {s, 0.2, 0.6}];
+          miss[s_?NumericQ] := (solves++;
+            (First[y[1] /. NDSolve[{y'[x] == s y[x], y[0] == 1}, y, {x, 0, 1}]]
+              - turns)^2);
+          lift = s /. FindMinimum[miss[s], {s, lift - 0.1, lift + 0.1}][[2]];
+          turns = False];
+        Graphics[Disk[{0, lift}], PlotRange -> 3],
+        {{lift, 0.}, -1, 2},
+        {{turns, False}, {2, 3}},
+        {{solves, 0}, ControlType -> None}]"#,
+    )
+    .expect("parse Manipulate expr");
+    let mut state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    state.apply_saved_variables(&[("turns".to_string(), "2".to_string())]);
+    assert_eq!(state.error, None);
+    assert!(state.graphics_handle.is_some());
+
+    let control = |name: &str| {
+      state
+        .controls
+        .iter()
+        .find(|c| c.name() == name)
+        .unwrap_or_else(|| panic!("no control {name}"))
+        .current_code()
+    };
+    let lift: f64 = control("lift").parse().expect("a number");
+    assert!((lift - 2f64.ln()).abs() < 1e-4, "lift = {lift}");
+    assert_eq!(control("turns"), "False");
+    let solves: usize = state
+      .state
+      .iter()
+      .find(|(n, _)| n == "solves")
+      .and_then(|(_, v)| v.parse().ok())
+      .expect("solves is counted");
+    assert!((1..80).contains(&solves), "{solves} solves");
   }
 }

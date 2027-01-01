@@ -62,6 +62,28 @@ fn geometric(c: &Expr, r: &Expr, k: i128, n: &str) -> Expr {
   times(factors)
 }
 
+/// The coefficient of a single pole: the polynomial multiplied out, but for
+/// alternating signs.
+fn single_pole(term: &Expr) -> Option<Expr> {
+  let factors = collect_multiplicative_factors(&ev(term)?);
+  let is_sum =
+    |e: &&Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Plus");
+  if factors.iter().filter(is_sum).count() < 2 {
+    return ev(&call1("Simplify", term.clone()));
+  }
+  let alternates = factors.iter().any(|f| {
+    matches!(as_power(f), Some((Expr::Integer(-1), ref e))
+      if !matches!(e, Expr::Integer(_)))
+  });
+  if alternates {
+    return ev(term);
+  }
+  let (sums, mut others): (Vec<Expr>, Vec<Expr>) =
+    factors.into_iter().partition(|f| is_sum(&f));
+  others.push(ev(&call1("Expand", times(sums)))?);
+  ev(&times(others))
+}
+
 fn rational(f: &Expr, x: &str, n: &str) -> Option<Coefficient> {
   let f = ev(&call1("Together", f.clone()))?;
   let numerator = polynomial(&ev(&call1("Numerator", f.clone()))?, x)?;
@@ -154,7 +176,10 @@ fn rational(f: &Expr, x: &str, n: &str) -> Option<Coefficient> {
     let ratio = ev(&div2(opposite, a))?;
     terms.push(geometric(&times(constant), &ratio, k, n));
   }
-  let value = ev(&call1("Simplify", plus(terms)))?;
+  let value = match &terms[..] {
+    [one] => single_pole(one)?,
+    _ => ev(&call1("Simplify", plus(terms)))?,
+  };
   let mut exceptions = Vec::new();
   for (i, c) in whole.iter().enumerate() {
     let at = substitute_variable(&value, n, &int(i as i128));

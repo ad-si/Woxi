@@ -24,6 +24,7 @@ pub fn dispatch_boolean_functions(
     expanded = args
       .iter()
       .map(crate::functions::boolean_ast::expand_boolean_function_objects)
+      .map(|e| crate::functions::boolean_ast::expand_conditionals(&e))
       .collect();
     &expanded[..]
   } else {
@@ -77,20 +78,40 @@ pub fn dispatch_boolean_functions(
         )),
       }));
     }
-    // A bare BooleanMinterms[spec] / BooleanMaxterms[spec] is the inert
-    // representation of a Boolean function; its spec is a list.
+    // Rows of truth values give a function of unnamed variables.
     "BooleanMinterms" | "BooleanMaxterms" if args.len() == 1 => {
-      if !matches!(&args[0], Expr::List(_)) {
-        crate::emit_message(&crate::syntax::format_message_with_expr(
-          &format!("{name}::bspec: "),
-          &unevaluated(name, args),
-          &format!(" is not a valid {name} specification."),
-        ));
+      if let Some(object) =
+        crate::functions::boolean_ast::boolean_rows_object(name, &args[0])
+      {
+        return Some(object);
       }
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::bspec: "),
+        &unevaluated(name, args),
+        &format!(" is not a valid {name} specification."),
+      ));
       return Some(Ok(unevaluated(name, args)));
     }
     "BooleanVariables" if args.len() == 1 => {
       return Some(crate::functions::boolean_variables_ast(args));
+    }
+    // A compound expression is no variable.
+    "SatisfiableQ"
+    | "SatisfiabilityCount"
+    | "SatisfiabilityInstances"
+    | "TautologyQ"
+      if let Some(variables) = args.get(1)
+        && let Some(bad) = match variables {
+          Expr::List(items) => items.iter().find(|v| is_connective(v)),
+          one => is_connective(one).then_some(one),
+        } =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::bvar: "),
+        bad,
+        " is not a valid Boolean variable.",
+      ));
+      return Some(Ok(unevaluated(name, args)));
     }
     "SatisfiableQ" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::satisfiable_q_ast(args));
@@ -105,12 +126,7 @@ pub fn dispatch_boolean_functions(
       return Some(crate::functions::boolean_ast::tautology_q_ast(args));
     }
     "Return" if args.len() <= 2 => {
-      let val = if args.is_empty() {
-        null_expr()
-      } else {
-        args[0].clone()
-      };
-      return Some(Err(InterpreterError::ReturnValue(Box::new(val))));
+      return Some(Ok(unevaluated("Return", args)));
     }
     // ControlActive[activeform, normalform] displays as `activeform` only
     // while it appears inside a control that is being actively manipulated,
@@ -153,6 +169,11 @@ pub fn dispatch_boolean_functions(
     "While" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::evaluator::core_eval::loop_result(
         crate::functions::boolean_ast::while_ast(args),
+      ));
+    }
+    "Until" if args.len() == 1 || args.len() == 2 => {
+      return Some(crate::evaluator::core_eval::loop_result(
+        crate::functions::boolean_ast::until_ast(args),
       ));
     }
     "Equal" => {
@@ -220,9 +241,14 @@ pub fn dispatch_boolean_functions(
         args,
       ));
     }
-    // A symbol specifies no Boolean function.
+    "BooleanFunction" if matches!(args, [Expr::Integer(k)] if *k != 0) => {
+      return Some(crate::functions::boolean_ast::boolean_function_ast(args));
+    }
+    // A symbol specifies no Boolean function, nor does any other number.
     "BooleanFunction"
-      if args.len() == 1 && matches!(&args[0], Expr::Identifier(_)) =>
+      if args.len() == 1
+        && (matches!(&args[0], Expr::Identifier(_) | Expr::String(_))
+          || crate::functions::predicate_ast::is_numeric_q(&args[0])) =>
     {
       let call = unevaluated("BooleanFunction", args);
       crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -243,7 +269,20 @@ pub fn dispatch_boolean_functions(
         crate::functions::boolean_ast::boolean_counting_function_ast(args),
       );
     }
-    "BooleanConvert" if !args.is_empty() && args.len() <= 2 => {
+    "BooleanConvert" if !args.is_empty() && args.len() <= 3 => {
+      if let Expr::List(items) = &args[0] {
+        return Some(
+          items
+            .iter()
+            .map(|item| {
+              let mut each = args.to_vec();
+              each[0] = item.clone();
+              crate::evaluator::evaluate_function_call_ast(name, &each)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(|all| Expr::List(all.into())),
+        );
+      }
       return Some(crate::functions::boolean_ast::boolean_convert_ast(args));
     }
     "UnateQ" if !args.is_empty() && args.len() <= 2 => {
@@ -267,4 +306,22 @@ pub fn dispatch_boolean_functions(
     _ => {}
   }
   None
+}
+
+/// Whether `e` combines statements: `a && b`, `!a`, `Xor[a, b]`, …
+fn is_connective(e: &Expr) -> bool {
+  match e {
+    Expr::BinaryOp { op, .. } => {
+      matches!(
+        op,
+        crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or
+      )
+    }
+    Expr::UnaryOp { op, .. } => *op == crate::syntax::UnaryOperator::Not,
+    Expr::FunctionCall { name, .. } => matches!(
+      name.as_str(),
+      "And" | "Or" | "Not" | "Xor" | "Nand" | "Nor" | "Implies" | "Equivalent"
+    ),
+    _ => false,
+  }
 }

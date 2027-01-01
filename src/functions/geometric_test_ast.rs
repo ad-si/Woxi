@@ -529,6 +529,12 @@ pub fn geometric_test(args: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
 // CollinearPoints — exact-arithmetic test (arbitrary dimension)
 // ---------------------------------------------------------------------------
 
+/// Whether `e` is a list of lists, and no single point.
+fn holds_points(e: &Expr) -> bool {
+  matches!(e, Expr::List(items)
+    if items.iter().any(|i| matches!(i, Expr::List(_))))
+}
+
 /// Extract a list of n-dimensional points with a common dimension. Points may
 /// carry symbolic coordinates; those are handled by the caller.
 fn extract_nd_points(expr: &Expr) -> Option<Vec<Vec<Expr>>> {
@@ -544,7 +550,7 @@ fn extract_nd_points(expr: &Expr) -> Option<Vec<Vec<Expr>>> {
     let Expr::List(coords) = item else {
       return None;
     };
-    if coords.is_empty() {
+    if coords.is_empty() || holds_points(item) {
       return None;
     }
     match dim {
@@ -588,27 +594,62 @@ fn mul_expr(a: &Expr, b: &Expr) -> Expr {
   times(vec![a.clone(), b.clone()])
 }
 
+/// The conditions for points of dimension `dim` with symbolic coordinates to
+/// lie in a common hyperplane: the volume of every `dim + 1` successive ones
+/// vanishes.
+fn dependence_conditions(
+  pts: &[Vec<Expr>],
+  dim: usize,
+) -> Option<Result<Expr, InterpreterError>> {
+  if pts[0].len() != dim {
+    return None;
+  }
+  let mut conditions = Vec::new();
+  for group in pts.windows(dim + 1) {
+    let rows = group[1..]
+      .iter()
+      .map(|p| {
+        Expr::List(
+          (0..dim)
+            .map(|j| sub_expr(&p[j], &group[0][j]))
+            .collect::<Vec<_>>()
+            .into(),
+        )
+      })
+      .collect::<Vec<_>>();
+    let volume = call1("Expand", call1("Det", Expr::List(rows.into())));
+    conditions.push(call("Equal", vec![volume, Expr::Integer(0)]));
+  }
+  Some(crate::evaluator::evaluate_expr_to_expr(&call1(
+    "Simplify",
+    call("And", conditions),
+  )))
+}
+
 /// CollinearPoints[{p1, p2, …}] — `True`/`False` when every coordinate is
 /// numeric. Points are collinear iff the matrix of difference vectors
 /// `pi - p1` has rank at most one, tested exactly via vanishing 2×2 minors.
-/// Symbolic coordinates (where Wolfram returns an algebraic condition) are
-/// left unevaluated.
+/// Symbolic coordinates in the plane give the conditions.
 pub fn collinear_points_ast(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   if args.len() != 1 {
     return None;
   }
-  // Anything but a symbol that is no nonempty list of points is pts.
   let Some(pts) = extract_nd_points(&args[0]) else {
-    if !matches!(&args[0], Expr::Identifier(_))
-      && !matches!(&args[0], Expr::List(items) if items.is_empty())
-    {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
+    match &args[0] {
+      Expr::List(items) if items.is_empty() => crate::emit_message(
+        "CollinearPoints::argx: CollinearPoints called with 0 arguments; 1 \
+         argument is expected.",
+      ),
+      Expr::List(items)
+        if items.iter().all(|i| !matches!(i, Expr::List(_)))
+          || items.iter().any(holds_points) => {}
+      _ => crate::emit_message(&crate::syntax::format_message_with_expr(
         "CollinearPoints::pts: ",
         &args[0],
         " should be a nonempty list of points.",
-      ));
+      )),
     }
     return Some(Ok(unevaluated("CollinearPoints", args)));
   };
@@ -617,9 +658,8 @@ pub fn collinear_points_ast(
   if n <= 2 {
     return Some(Ok(bool_expr(true)));
   }
-  // Only fully numeric inputs are handled here.
   if !pts.iter().flatten().all(coord_is_numeric) {
-    return None;
+    return dependence_conditions(&pts, 2);
   }
 
   let dim = pts[0].len();
@@ -668,8 +708,7 @@ pub fn collinear_points_ast(
 /// CoplanarPoints[{p1, p2, …}] — `True`/`False` when every coordinate is
 /// numeric. Points are coplanar iff the matrix of difference vectors
 /// `pi - p1` has rank at most two, tested exactly via vanishing 3×3 minors.
-/// Symbolic coordinates (where Wolfram returns an algebraic condition) are
-/// left unevaluated.
+/// Symbolic coordinates in space give the conditions.
 pub fn coplanar_points_ast(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
@@ -683,7 +722,7 @@ pub fn coplanar_points_ast(
     return Some(Ok(bool_expr(true)));
   }
   if !pts.iter().flatten().all(coord_is_numeric) {
-    return None;
+    return dependence_conditions(&pts, 3);
   }
 
   let dim = pts[0].len();
@@ -769,6 +808,10 @@ fn classify_polygon_points(expr: &Expr) -> PolyPoints {
   }
   let mut pts = Vec::with_capacity(items.len());
   let mut higher_dim = false;
+  let first_dimension = match &items[0] {
+    Expr::List(coords) => coords.len(),
+    _ => 0,
+  };
   for item in items {
     let Expr::List(coords) = item else {
       return PolyPoints::Invalid;
@@ -778,6 +821,7 @@ fn classify_polygon_points(expr: &Expr) -> PolyPoints {
       .map(super::math_ast::try_eval_to_f64)
       .collect();
     match nums {
+      _ if coords.len() != first_dimension => return PolyPoints::Invalid,
       Some(v) if v.len() == 2 => pts.push((v[0], v[1])),
       Some(v) if v.len() >= 3 => higher_dim = true,
       _ => return PolyPoints::Invalid,
@@ -844,6 +888,10 @@ pub fn convex_polygon_q_ast(
       if (name == "Polygon" || name == "Triangle") && !pargs.is_empty() =>
     {
       match classify_polygon_points(&pargs[0]) {
+        // (A second triangle is no option of the first.)
+        PolyPoints::TwoD(_) if name == "Triangle" && pargs.len() > 1 => {
+          Some(Ok(bool_expr(false)))
+        }
         PolyPoints::TwoD(pts) => Some(Ok(bool_expr(convex_polygon(&pts)))),
         PolyPoints::HigherDim => None, // unevaluated — 3D not handled here
         PolyPoints::Invalid => Some(Ok(bool_expr(false))),
