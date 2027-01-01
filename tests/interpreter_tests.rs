@@ -3317,6 +3317,40 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_grid_cell_constants_draw_letterlike_glyphs_double_struck() {
+    // Regression: a `Grid` text cell typesets its expression through
+    // `expr_to_svg_markup`, which returned the glyph of a constant (`ⅈ` of
+    // `1 + I`, `ⅇ` of `E^x`) raw. The embedded fonts lack those glyphs, so
+    // the renderer drew the whole cell in a fallback face, larger than the
+    // cells beside it. They must be drawn as the double-struck stand-in
+    // letters, as in every other piece of typeset text.
+    for (code, letter) in [
+      ("Grid[{{Style[\"z\", Italic], \" = \", 1 + I}}]", 'i'),
+      ("Grid[{{x + 2 I}}]", 'i'),
+      ("Grid[{{E^x}}]", 'e'),
+    ] {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      assert!(
+        !svg.contains('\u{2147}') && !svg.contains('\u{2148}'),
+        "{code}: the raw U+2147/U+2148 glyph must not be drawn:\n{svg}"
+      );
+      assert!(
+        svg.contains(&format!(
+          "<tspan font-style=\"normal\" font-weight=\"800\" fill=\"none\" \
+           stroke=\"currentColor\" stroke-width=\"0.035em\">{letter}</tspan>"
+        )),
+        "{code}: the constant must be drawn as a double-struck \
+         \"{letter}\":\n{svg}"
+      );
+    }
+    // `π` is in the embedded fonts and stays as it is.
+    clear_state();
+    let svg = interpret("ExportString[Grid[{{Pi}}], \"SVG\"]").unwrap();
+    assert!(svg.contains(">π</text>"), "{svg}");
+  }
+
+  #[test]
   fn test_manipulate_row_style_symbolic_divide_svg_renders_as_fraction() {
     // Regression (Wolfram Demonstrations Project "Diagrammatic
     // Representations of Scientific Formulas"): a `Manipulate`'s
@@ -6038,13 +6072,9 @@ font-size=\"90%\">i</tspan>"
         "{code}: a pole at the boundary must not poison the whole sum, got {result}"
       );
     }
-    // An antidifference that does not close must hand back the original
-    // call unevaluated rather than a partial rewrite still holding the
-    // internal `$sum_indef_k_$` dummy, or one whose bound variable shadows
-    // the free `k` inside the held `Sum`'s own iterator spec.
     assert_eq!(
       interpret("Sum[k*PolyGamma[1, k], k]").unwrap(),
-      "Sum[k*PolyGamma[1, k], k]"
+      "k/2 + PolyGamma[0, k]/2 + ((-1 + k)*k*PolyGamma[1, k])/2"
     );
     assert!(
       !interpret("Sum[Log[i], i]").unwrap().contains("Infinity"),
@@ -6075,15 +6105,15 @@ font-size=\"90%\">i</tspan>"
     clear_state();
     assert_eq!(
       interpret("Sum[k*PolyGamma[k], k]").unwrap(),
-      "-1/4*((-1 + k)*(2 + k)) + ((-1 + k)*k*PolyGamma[0, k])/2"
+      "-1/4*(k*(1 + k)) + ((-1 + k)*k*PolyGamma[0, k])/2"
     );
     assert_eq!(
       interpret("Sum[PolyGamma[k], k]").unwrap(),
-      "1 - k + (-1 + k)*PolyGamma[0, k]"
+      "-k - PolyGamma[0, k] + k*PolyGamma[0, k]"
     );
     assert_eq!(
       interpret("Sum[k*PolyGamma[0, k], {k, 1, n}]").unwrap(),
-      "-1/4*(n*(3 + n)) + (n*(1 + n)*PolyGamma[0, 1 + n])/2"
+      "-1/4*(n*(3 + n - 2*(1 + n)*PolyGamma[0, 1 + n]))"
     );
     // No message from probing the summand's pole at the boundary k = 0.
     let r = interpret_with_stdout("Sum[k^2*PolyGamma[k], k]").unwrap();
@@ -6102,8 +6132,10 @@ font-size=\"90%\">i</tspan>"
         ))
         .unwrap();
         assert_eq!(diff, "0", "s = {s}, n = {n}");
+        // An antidifference is fixed only up to a constant.
         let indefinite = interpret(&format!(
-          "Simplify[FunctionExpand[(Sum[k^{s}*PolyGamma[k], k] /. k -> {n} + 1) \
+          "f = Sum[k^{s}*PolyGamma[k], k]; \
+           Simplify[FunctionExpand[(f /. k -> {n} + 1) - (f /. k -> 1) \
            - Sum[k^{s}*PolyGamma[k], {{k, 1, {n}}}]]]"
         ))
         .unwrap();
@@ -7115,16 +7147,16 @@ font-size=\"90%\">i</tspan>"
     clear_state();
     assert_eq!(
       interpret("ToBoxes[Dt[x], TraditionalForm]").unwrap(),
-      "FormBox[RowBox[{\u{2146}, x}], TraditionalForm]"
+      "FormBox[RowBox[{TagBox[\u{f74c}, Dt], x}], TraditionalForm]"
     );
     assert_eq!(
       interpret("ToBoxes[Dt[y]/Dt[x], TraditionalForm]").unwrap(),
-      "FormBox[FractionBox[RowBox[{\u{2146}, y}], RowBox[{\u{2146}, x}]], TraditionalForm]"
+      "FormBox[FractionBox[RowBox[{TagBox[\u{f74c}, Dt], y}], RowBox[{TagBox[\u{f74c}, Dt], x}]], TraditionalForm]"
     );
     // As the base of a power the differential is parenthesized.
     assert_eq!(
       interpret("ToBoxes[Dt[x]^2, TraditionalForm]").unwrap(),
-      "FormBox[SuperscriptBox[RowBox[{(, RowBox[{\u{2146}, x}], )}], 2], TraditionalForm]"
+      "FormBox[SuperscriptBox[RowBox[{(, RowBox[{TagBox[\u{f74c}, Dt], x}], )}], 2], TraditionalForm]"
     );
     // StandardForm keeps the call.
     assert_eq!(
@@ -7138,11 +7170,11 @@ font-size=\"90%\">i</tspan>"
     clear_state();
     assert_eq!(
       interpret("ToBoxes[Tooltip[x, y]]").unwrap(),
-      "TagBox[TooltipBox[x, y, TooltipStyle -> TextStyling], Annotation[#1, y, Tooltip] & ]"
+      "TagBox[TooltipBox[x, y], Annotation[#1, y, Tooltip] & ]"
     );
     assert_eq!(
       interpret("ToBoxes[Tooltip[x, 7/4]]").unwrap(),
-      "TagBox[TooltipBox[x, FractionBox[7, 4], TooltipStyle -> TextStyling], Annotation[#1, 7/4, Tooltip] & ]"
+      "TagBox[TooltipBox[x, FractionBox[7, 4]], Annotation[#1, 7/4, Tooltip] & ]"
     );
   }
 
@@ -7537,6 +7569,154 @@ font-size=\"90%\">i</tspan>"
     assert!(svg.contains("76616c7565203d203432"), "{svg}");
   }
 
+  /// Hex-encoded labels of every `woxi-tip-` hover group in `svg`.
+  fn tooltip_labels_in(svg: &str) -> Vec<String> {
+    let mut labels: Vec<String> = svg
+      .match_indices("woxi-tip-")
+      .map(|(i, _)| {
+        let hex: String = svg[i + 9..]
+          .chars()
+          .take_while(char::is_ascii_hexdigit)
+          .collect();
+        (0..hex.len())
+          .step_by(2)
+          .map(|k| u8::from_str_radix(&hex[k..k + 2], 16).unwrap() as char)
+          .collect()
+      })
+      .collect();
+    labels.sort();
+    labels.dedup();
+    labels
+  }
+
+  #[test]
+  fn test_parametric_plot_tooltip_curves_get_hover_areas() {
+    // Regression: `ParametricPlot` looked through `Tooltip` around its
+    // curves and dropped the label, so hovering a curve in a live widget
+    // showed nothing. Each labeled curve now gets hover areas carrying its
+    // own label; an unlabeled curve gets none.
+    clear_state();
+    let svg = interpret(
+      "ExportString[ParametricPlot[{Tooltip[{Cos[t], Sin[t]}, \"circle\"], \
+       {t/7, t/7}}, {t, 0, 2 Pi}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(tooltip_labels_in(&svg), vec!["circle".to_string()]);
+    // A tooltip around the whole list labels every curve.
+    let svg = interpret(
+      "ExportString[ParametricPlot[Tooltip[{{Cos[t], Sin[t]}, \
+       {2 Cos[t], Sin[t]}}, \"both\"], {t, 0, 2 Pi}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(tooltip_labels_in(&svg), vec!["both".to_string()]);
+    // Two labeled curves keep their own labels.
+    let svg = interpret(
+      "ExportString[ParametricPlot[{Tooltip[{Cos[t], Sin[t]}, \"inner\"], \
+       Tooltip[{3 Cos[t], 2 Sin[t]}, Row[{\"outer \", 2}]]}, {t, 0, 2 Pi}], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(
+      tooltip_labels_in(&svg),
+      vec!["inner".to_string(), "outer 2".to_string()]
+    );
+  }
+
+  #[test]
+  fn test_show_keeps_curve_tooltips_of_plots() {
+    // Regression: `Show` redraws a plot from its sampled curves and lost
+    // their `Tooltip` labels, so a plot given extra `Epilog` shapes (as a
+    // Manipulate does to draw its `Locator`s) had no hover areas.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Show[Plot[{Tooltip[x, \"rising\"], 1 - x}, {x, 0, 1}], \
+       Epilog -> {Point[{0.5, 0.5}]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(tooltip_labels_in(&svg), vec!["rising".to_string()]);
+    let svg = interpret(
+      "ExportString[Show[ParametricPlot[Tooltip[{Cos[t], Sin[t]}, \
+       \"circle\"], {t, 0, 2 Pi}], Epilog -> {Point[{0, 0}]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(tooltip_labels_in(&svg), vec!["circle".to_string()]);
+  }
+
+  #[test]
+  fn test_plot_epilog_tooltip_shapes_get_hover_groups() {
+    // Regression: a `Tooltip[shape, label]` in a plot's `Epilog` or
+    // `Prolog` drew the shape but dropped the label, unlike in `Graphics`.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Plot[x, {x, 0, 1}, Prolog -> {Tooltip[Disk[{0.2, 0.8}, \
+       0.05], \"before\"]}, Epilog -> {Transparent, PointSize[0.1], \
+       Tooltip[Point[{0.5, 0.5}], Row[{\"p = \", 1/2}]]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(
+      tooltip_labels_in(&svg),
+      vec!["before".to_string(), "p = 1/2".to_string()]
+    );
+  }
+
+  #[test]
+  fn test_curve_tooltips_survive_show() {
+    // `Show` redraws the plots it is given. Regression: the redrawn curves
+    // lost their `Tooltip` labels, whether merged with another plot or
+    // layered with plain graphics.
+    let count = |code: &str, tip: &str| {
+      clear_state();
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      let hex = tip.bytes().fold(String::new(), |mut acc, b| {
+        use std::fmt::Write;
+        let _ = write!(acc, "{b:02x}");
+        acc
+      });
+      svg.matches(&format!("woxi-tip-{hex}\"")).count()
+    };
+    let plot = "Plot[{Tooltip[x, \"line\"], x^2, Tooltip[x^3, \"cubic\"]}, \
+                {x, 0, 1}]";
+    for code in [
+      format!("Show[{plot}, ImageSize -> 300]"),
+      format!("Show[{plot}, Plot[1 - x, {{x, 0, 1}}]]"),
+      format!("Show[Plot[1 - x, {{x, 0, 1}}], {plot}]"),
+      format!("Show[{plot}, Graphics[Point[{{0, 0}}]]]"),
+      format!("Show[Graphics[Point[{{0, 0}}]], {plot}]"),
+    ] {
+      assert!(count(&code, "line") > 0, "{code}");
+      assert!(count(&code, "cubic") > 0, "{code}");
+    }
+    // Curves without a label get none.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Show[Plot[{x, x^2}, {x, 0, 1}], \
+       Graphics[Point[{0, 0}]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("woxi-tip-"));
+  }
+
+  #[test]
+  fn test_grid_tooltip_cells_are_marked_as_hover_regions() {
+    // `Tooltip[label, tip]` cells of a `Grid` are grouped under a hover id
+    // carrying the tip (hex-encoded), also when wrapped in `Item`; plain
+    // cells and empty tips are not. Regression: grid cells dropped the tip.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Grid[{{Tooltip[Style[\"ab\", Red], \"first\"], \"cd\",        Item[Tooltip[\"ef\", \"third\"]], Tooltip[\"gh\", \"\"]}}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(svg.matches("woxi-tip-").count(), 2, "{svg}");
+    // "first" and "third".
+    assert!(svg.contains("woxi-tip-6669727374\""), "{svg}");
+    assert!(svg.contains("woxi-tip-7468697264\""), "{svg}");
+    // The group holds the label's own text.
+    let start = svg.find("woxi-tip-6669727374").unwrap();
+    let group = &svg[start..start + svg[start..].find("</g>").unwrap()];
+    assert!(group.contains(">ab</text>"), "{group}");
+    assert!(!group.contains(">cd</text>"), "{group}");
+  }
+
   #[test]
   fn test_tooltip_label_shows_private_use_characters_visibly() {
     // A tooltip label is shown in an ordinary UI font, which has no glyph
@@ -7927,6 +8107,53 @@ font-size=\"90%\">i</tspan>"
     }
   }
 
+  #[test]
+  fn test_graphics_grid_finished_plots_ignore_their_own_image_size() {
+    // Regression: a finished plot held in a variable kept the `ImageSize`
+    // it was made with when a `GraphicsGrid` drew it again at the cell
+    // width, so the sized plots stayed small beside a default-sized one.
+    // Every cell is as wide as the others and drawn at the size shown.
+    for size in ["{200, 100}", "2 {100, 50}", "150"] {
+      clear_state();
+      let svg = interpret(&format!(
+        "g1 = Plot[x, {{x, -6, 6}}]; \
+         g2 = Plot[1/x, {{x, 1/5, 5}}, ImageSize -> {size}]; \
+         ExportString[GraphicsGrid[{{{{g1, g2}}, {{g2, g2}}}}], \"SVG\"]"
+      ))
+      .unwrap();
+      let cells = graphics_grid_cells_with_view(&svg);
+      assert_eq!(cells.len(), 4, "{size}: {svg}");
+      for cell in &cells {
+        assert!((cell[2] - cells[0][2]).abs() <= 1.0, "{size}: {svg}");
+        let scale = cell[2] * 10.0 / cell[4];
+        assert!((scale - 1.0).abs() < 0.06, "{size}: {cell:?}\n{svg}");
+      }
+    }
+  }
+
+  #[test]
+  fn test_graphics_grid_inline_plot_computed_image_size() {
+    // A plot holds its options, so `ImageSize -> 2 {100, 50}` reaches the
+    // layout unevaluated; it sizes the cell exactly like `{200, 100}`.
+    let grid = |size: &str| {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[GraphicsGrid[{{{{Plot[x, {{x, 0, 1}}], \
+         Plot[x, {{x, 0, 1}}, ImageSize -> {size}]}}}}], \"SVG\"]"
+      ))
+      .unwrap();
+      graphics_grid_cells_with_view(&svg)
+    };
+    let literal = grid("{200, 100}");
+    let computed = grid("2 {100, 50}");
+    assert_eq!(literal.len(), 2);
+    assert_eq!(literal, computed);
+    assert!(
+      (computed[0][2] - computed[1][2]).abs() <= 1.0,
+      "{computed:?}"
+    );
+  }
+
   /// The black lines of a layout's frame and dividers, as
   /// `(x1, y1, x2, y2)`.
   fn layout_frame_lines(svg: &str) -> Vec<[f64; 4]> {
@@ -8253,6 +8480,59 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_wide_frame_label_grid_fits_inside_the_image() {
+    // A table wider than the frame was drawn at the frame's full width but
+    // the room below the frame was reserved for it at 85% of the image's
+    // width, so its last rows spilled past the bottom of the image.
+    fn attr(tag: &str, name: &str) -> f64 {
+      let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      let len = tag[start..].find('"').unwrap();
+      tag[start..start + len].parse().unwrap()
+    }
+    fn view_box_height(tag: &str) -> f64 {
+      let start = tag.find("viewBox=\"").unwrap() + 9;
+      let len = tag[start..].find('"').unwrap();
+      tag[start..start + len]
+        .split_whitespace()
+        .nth(3)
+        .unwrap()
+        .parse()
+        .unwrap()
+    }
+    let table = "Grid[Table[{n, Sin[n x]/(n Sqrt[x]), \
+       D[Sin[n x]/(n Sqrt[x]), x], \"a rather long column header\", \
+       \"another long column header\"}, {n, 4}], Frame -> All]";
+    for (edge, labels) in [
+      ("bottom", format!("{{{table}}}")),
+      ("top", format!("{{{{None, None}}, {{None, {table}}}}}")),
+    ] {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Plot[x, {{x, 0, 1}}, Frame -> True, \
+           AspectRatio -> 1/Pi, ImageSize -> {{580, Automatic}}, \
+           FrameLabel -> {labels}], \"SVG\"]"
+      ))
+      .unwrap();
+      let tags: Vec<&str> = svg
+        .match_indices("<svg")
+        .map(|(i, _)| &svg[i..i + svg[i..].find('>').unwrap()])
+        .collect();
+      let image_h = view_box_height(tags[0]);
+      let table_tag = tags
+        .iter()
+        .find(|t| t.contains(" x=\"") && attr(t, "width") > 1000.0)
+        .unwrap_or_else(|| panic!("no embedded {edge} table: {svg}"));
+      let (y, h) = (attr(table_tag, "y"), attr(table_tag, "height"));
+      assert!(
+        // One render unit (a tenth of a pixel) of slack for rounding.
+        y >= -1.0 && y + h <= image_h + 1.0,
+        "the {edge} table ({y}..{}) must lie within the image (0..{image_h})",
+        y + h
+      );
+    }
+  }
+
+  #[test]
   fn test_frame_label_graphics_is_drawn_as_a_picture() {
     // A `FrameLabel` entry that is a `Graphics[…]` (arrows pointing along
     // the edge) was dropped; it is drawn as a picture beside its edge. One
@@ -8401,7 +8681,7 @@ font-size=\"90%\">i</tspan>"
     assert!(
       svg.contains(
         "<tspan font-style=\"italic\">x</tspan><tspan baseline-shift=\"sub\" \
-         font-size=\"70%\"><tspan font-style=\"italic\">n</tspan></tspan></text>"
+         font-size=\"90%\"><tspan font-style=\"italic\">n</tspan></tspan></text>"
       ),
       "subscript letter not typeset: {svg}"
     );
@@ -8413,7 +8693,7 @@ font-size=\"90%\">i</tspan>"
     assert!(
       svg.contains(
         "<tspan font-style=\"italic\">y</tspan><tspan baseline-shift=\"super\" \
-         font-size=\"70%\"><tspan font-style=\"italic\">k</tspan></tspan></text>"
+         font-size=\"90%\"><tspan font-style=\"italic\">k</tspan></tspan></text>"
       ),
       "superscript letter not typeset: {svg}"
     );
@@ -8457,7 +8737,7 @@ font-size=\"90%\">i</tspan>"
     assert!(
       svg.contains(
         "<tspan font-style=\"italic\">x</tspan>\
-         <tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan></text>"
+         <tspan baseline-shift=\"super\" font-size=\"90%\">2</tspan></text>"
       ),
       "a bare Power FrameLabel entry must render as a superscript, \
        not vanish: {svg}"
@@ -8476,12 +8756,45 @@ font-size=\"90%\">i</tspan>"
     assert!(
       svg2.contains(
         "H(<tspan font-style=\"italic\">e</tspan><tspan \
-         baseline-shift=\"super\" font-size=\"70%\"><tspan \
+         baseline-shift=\"super\" font-size=\"90%\"><tspan \
          font-style=\"italic\">i</tspan>t</tspan>)"
       ),
       "a Power nested in a Row must render alongside the row's other text, \
        not leave a gap: {svg2}"
     );
+  }
+
+  #[test]
+  fn frame_labels_stay_whole_inside_a_tight_image_padding() {
+    // The gap between a frame's tick labels and its `FrameLabel` closes when
+    // `ImagePadding` leaves slightly too little room for it; an ample
+    // padding keeps the gap.
+    // Distance of the left and bottom label's baseline from the frame.
+    let baselines = |left: f64, bottom: f64| {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Graphics[{{Line[{{{{0, 0}}, {{360, 100}}}}]}}, \
+         Frame -> True, FrameLabel -> {{\"bottom\", \"left\"}}, \
+         AspectRatio -> 1/2, ImageSize -> 300, \
+         ImagePadding -> {{{{{left}, 5}}, {{{bottom}, 5}}}}], \"SVG\"]"
+      ))
+      .unwrap();
+      let attr = |label: &str, name: &str| -> f64 {
+        let end = format!(">{label}</text>");
+        let line = svg.lines().find(|l| l.ends_with(&end)).unwrap();
+        let (_, value) = line.split_once(&format!(" {name}=\"")).unwrap();
+        value.split('"').next().unwrap().parse().unwrap()
+      };
+      let frame_height = (300.0 - left - 5.0) / 2.0;
+      (-attr("left", "x"), attr("bottom", "y") - frame_height)
+    };
+    let (ample_left, ample_bottom) = baselines(80.0, 80.0);
+    let (tight_left, tight_bottom) = baselines(34.0, 30.0);
+    // At 10 pt the glyphs rise about 9 pt above the baseline and reach about
+    // 2 pt below it.
+    assert!(ample_left + 9.0 > 34.0 && ample_bottom + 2.0 > 30.0);
+    assert!(tight_left + 9.0 <= 34.0, "{tight_left}");
+    assert!(tight_bottom + 2.0 <= 30.0, "{tight_bottom}");
   }
 
   #[test]
@@ -9367,6 +9680,31 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_to_string_of_held_form_wrapper_typesets_held_content() {
+    // HoldForm prints as its bare content in OutputForm, so a held
+    // TraditionalForm is typeset like the unheld one, and what it holds
+    // stays unevaluated: the Limit is a `lim`, not its value.
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ToString[HoldForm[TraditionalForm[Limit[(x - 1)/(x^2 - 1), x -> 1]]]]"
+      )
+      .unwrap(),
+      "DisplayForm[FormBox[RowBox[{UnderscriptBox[lim, RowBox[{x, →, 1}]],  , FractionBox[RowBox[{x, -, 1}], RowBox[{SuperscriptBox[x, 2], -, 1}]]}], TraditionalForm]]",
+    );
+    assert_eq!(
+      interpret("ToString[HoldForm[StandardForm[1 + 1]]]").unwrap(),
+      "DisplayForm[RowBox[{1, +, 1}]]",
+    );
+    assert_eq!(
+      interpret("ToString[HoldForm[TeXForm[1 + 1]]]").unwrap(),
+      "1+1",
+    );
+    // Any other held expression still prints as its content.
+    assert_eq!(interpret("ToString[HoldForm[1 + 1]]").unwrap(), "1 + 1");
+  }
+
+  #[test]
   fn test_traditional_form_groups_comma_sequences_in_own_row() {
     // WL nests a comma-separated sequence — call arguments, list elements,
     // subscript indices — in a RowBox of its own instead of laying it out
@@ -9936,7 +10274,7 @@ font-size=\"90%\">i</tspan>"
     assert_eq!(interpret("Hold[+a] /. Plus -> f").unwrap(), "Hold[f[a]]");
     assert_eq!(
       interpret("Hold[a + +b] /. Plus -> f").unwrap(),
-      "Hold[f[a, f[b]]]"
+      "Hold[f[a, b]]"
     );
     assert_eq!(
       interpret("Hold[+a^2, +a*b, 2^+c, g@+d] /. Plus -> f").unwrap(),

@@ -346,8 +346,8 @@ mod misc {
       "Eigenvalues[{{10^30, 1}, {1, 2}}]",
       "{500000000000000000000000000001 + \
        Sqrt[249999999999999999999999999999000000000000000000000000000002], \
-       500000000000000000000000000001 - \
-       Sqrt[249999999999999999999999999999000000000000000000000000000002]}",
+       1999999999999999999999999999999/(500000000000000000000000000001 + \
+       Sqrt[249999999999999999999999999999000000000000000000000000000002])}",
       &[],
     );
   }
@@ -1319,9 +1319,13 @@ mod results_past_memory {
     nomem("MovingMap[Identity, {1, 2, 3, 5}, 2^63, \"Periodic\"]");
     // A negative width used to wrap around to a huge one.
     check(
-      "MovingMap[Total, {1, 2, 3, 5}, -1]",
-      "MovingMap[Total, {1, 2, 3, 5}, -1]",
-      &[],
+      "Head[MovingMap[Total, {1, 2, 3, 5}, -1]]",
+      "Failure",
+      &[
+        "MovingMap::wsizen: Window size specification -1 is expected to be a \
+         positive numeric quantity or a positive integer magnitude quantity \
+         with unit \"Events\".",
+      ],
     );
     check("MovingMap[Total, {1, 2, 3, 5}, 3]", "{11}", &[]);
   }
@@ -1512,16 +1516,23 @@ mod huge_powers_and_deep_compositions {
   }
 
   #[test]
-  fn expanding_an_impossible_power_runs_out_of_memory() {
+  fn expanding_an_impossible_power_is_refused() {
     for input in [
       "Expand[(x - 1)^2^63]",
       "Expand[(x - 1)^2^40]",
+      "Expand[(x + 1)^(2^20)]",
       "Expand[(x + y + z)^(2^35)]",
-      "Roots[(x - 1)^2^63 == 0, x]",
+      "Expand[((x - 1)^2^40 + 1) y]",
     ] {
       let (_, w) = eval(input);
-      assert_eq!(w, [NOMEM_MSG, SYSEXC_MSG], "messages of {input}");
+      assert_eq!(
+        w,
+        ["Expand::lrgexp: Exponent is out of bounds for function Expand."],
+        "messages of {input}"
+      );
     }
+    let (_, w) = eval("Roots[(x - 1)^2^63 == 0, x]");
+    assert_eq!(w, [NOMEM_MSG, SYSEXC_MSG]);
   }
 
   #[test]
@@ -1533,8 +1544,7 @@ mod huge_powers_and_deep_compositions {
     );
     assert_eq!(
       interpret("BellY[{{a1, a2, a3}, {b1, b2, b3}, {c1, c2, c3}}]").unwrap(),
-      "b1*(3*a2*a3^3*b2 + 3*a2^2*a3*b3) + a2^3*a3^3*c1 + \
-       a1*(3*a3*b2*b3 + a3^3*c2 + a2*c3)"
+      "3*a2*a3*b1*(a3^2*b2 + a2*b3) + a2^3*a3^3*c1 + a1*(3*a3*b2*b3 + a3^3*c2 + a2*c3)"
     );
     assert_eq!(
       interpret("BellY[3, 5, {{a1, a2, a3}, {b1, b2, b3}}]").unwrap(),
@@ -1654,8 +1664,7 @@ mod large_two_by_two_eigensystems {
     let start = std::time::Instant::now();
     assert_eq!(
       interpret("Eigenvalues[{{10^12, 2}, {3, 4}}]").unwrap(),
-      "{500000000002 + Sqrt[249999999998000000000010], \
-       500000000002 - Sqrt[249999999998000000000010]}"
+      "{500000000002 + Sqrt[249999999998000000000010], 3999999999994/(500000000002 + Sqrt[249999999998000000000010])}"
     );
     assert_eq!(
       interpret("Eigenvectors[{{10^12, 2}, {3, 4}}]").unwrap(),

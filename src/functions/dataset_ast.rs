@@ -252,6 +252,14 @@ pub fn dataset_ast(args: &[Expr]) -> Expr {
 
     call("Dataset", vec![data.clone(), type_expr, metadata])
   } else {
+    // A number or a string describes no type.
+    if matches!(&args[1], Expr::String(_) | Expr::Integer(_) | Expr::Real(_)) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Dataset::type: ",
+        &args[1],
+        " is not a valid type.",
+      ));
+    }
     // Already has type info or other args — return as-is
     unevaluated("Dataset", args)
   }

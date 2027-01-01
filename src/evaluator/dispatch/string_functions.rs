@@ -175,6 +175,17 @@ fn dispatch_resolved(
     // ToExpression[input, InputForm, HoldComplete]: a string, or boxes read
     // as the source they typeset.
     "MakeExpression" if args.len() == 1 || args.len() == 2 => {
+      if let Some(form) = args.get(1)
+        && !matches!(form, Expr::Identifier(f)
+          if f == "StandardForm" || f == "TraditionalForm")
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "MakeExpression::boxfmt: {} in {} is not a box formatting type. A \
+           box formatting type is any member of $BoxForms.",
+          &[form, &unevaluated("MakeExpression", args)],
+        ));
+        return Some(Ok(unevaluated("MakeExpression", args)));
+      }
       // A list of boxes gives the list of their held expressions.
       if let Expr::List(items) = &args[0] {
         let mut out = Vec::with_capacity(items.len());
@@ -204,7 +215,16 @@ fn dispatch_resolved(
           vec![args[0].clone(), id_expr(form), id_expr("HoldComplete")];
         return Some(crate::functions::string_ast::to_expression_ast(&te_args));
       }
-      return Some(Ok(unevaluated("MakeExpression", args)));
+      // A number or symbol stands for itself; anything else is no box.
+      return Some(Ok(match &args[0] {
+        Expr::Identifier(_)
+        | Expr::Constant(_)
+        | Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..) => call1("HoldComplete", args[0].clone()),
+        other => call1("ErrorBox", call1("ErrorBox", other.clone())),
+      }));
     }
     "StringPadLeft" if !args.is_empty() && args.len() <= 3 => {
       return Some(crate::functions::string_ast::string_pad_left_ast(args));
@@ -215,10 +235,18 @@ fn dispatch_resolved(
     "InsertLinebreaks" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::string_ast::insert_linebreaks_ast(args));
     }
-    "EditDistance" if args.len() == 2 || args.len() == 3 => {
+    "EditDistance"
+      if args.len() == 2
+        || args.len() > 2
+          && args[3..].iter().all(crate::syntax::is_rule_expr) =>
+    {
       return Some(crate::functions::string_ast::edit_distance_ast(args));
     }
-    "DamerauLevenshteinDistance" if args.len() == 2 || args.len() == 3 => {
+    "DamerauLevenshteinDistance"
+      if args.len() == 2
+        || args.len() > 2
+          && args[3..].iter().all(crate::syntax::is_rule_expr) =>
+    {
       return Some(
         crate::functions::string_ast::damerau_levenshtein_distance_ast(args),
       );
@@ -297,6 +325,9 @@ fn dispatch_resolved(
         ));
         return Some(Ok(unevaluated("FromCharacterCode", args)));
       }
+      if let Some(e) = args.get(1) {
+        crate::functions::string_ast::check_character_encoding(e);
+      }
       // With an encoding, codes below 256 are bytes in it (UTF-8 bytes,
       // say, or MacintoshRoman ones) and larger codes are characters
       // already; an encoding Woxi does not know passes the codes through.
@@ -340,6 +371,12 @@ fn dispatch_resolved(
     "CharacterName" if args.len() == 1 => {
       return Some(crate::functions::string_ast::character_name_ast(args));
     }
+    "CharacterName" if matches!(args.get(1), Some(Expr::String(k)) if k == "LongName") =>
+    {
+      return Some(crate::functions::string_ast::character_name_ast(
+        &args[..1],
+      ));
+    }
     // A name type must be a string; another names nothing.
     "CharacterName"
       if args.len() == 2 && !matches!(&args[1], Expr::String(_)) =>
@@ -357,7 +394,11 @@ fn dispatch_resolved(
     "IntegerString" if !args.is_empty() && args.len() <= 3 => {
       return Some(crate::functions::string_ast::integer_string_ast(args));
     }
-    "Alphabet" if args.len() <= 1 => {
+    "Alphabet"
+      if args.len() <= 1
+        || args.len() == 2
+          && args.iter().all(|a| matches!(a, Expr::String(_))) =>
+    {
       return Some(crate::functions::string_ast::alphabet_ast(args));
     }
     "FromLetterNumber" if args.len() == 1 || args.len() == 2 => {
@@ -418,7 +459,11 @@ fn dispatch_resolved(
     "StringTakeDrop" if args.len() == 2 => {
       return Some(crate::functions::string_ast::string_take_drop_ast(args));
     }
-    "HammingDistance" if args.len() == 2 || args.len() == 3 => {
+    "HammingDistance"
+      if args.len() == 2
+        || args.len() > 2
+          && args[3..].iter().all(crate::syntax::is_rule_expr) =>
+    {
       return Some(crate::functions::string_ast::hamming_distance_ast(args));
     }
     // CharacterCounts / LetterCounts count the characters of a string or
@@ -518,7 +563,8 @@ fn dispatch_resolved(
     }
     "SyntaxQ" if args.len() == 1 => {
       if let Expr::String(s) = &args[0] {
-        let is_valid = crate::parse(s).is_ok();
+        let is_valid = crate::parse(s).is_ok()
+          && !crate::functions::string_ast::has_invalid_number(s);
         return Some(Ok(bool_expr(is_valid)));
       }
     }
@@ -683,46 +729,11 @@ fn dispatch_resolved(
     }
     "NumericalSort" if args.len() == 1 => {
       if let Expr::List(ref elems) = args[0] {
-        // The real value of an expression, evaluating constants and exact
-        // forms (Pi, Sqrt[2], 1/3, …) via N; None for non-numeric atoms.
-        fn num_val(e: &Expr) -> Option<f64> {
-          match e {
-            Expr::Identifier(i) if i == "Infinity" => {
-              return Some(f64::INFINITY);
-            }
-            _ if crate::functions::math_ast::is_neg_infinity(e) => {
-              return Some(f64::NEG_INFINITY);
-            }
-            _ => {}
-          }
-          if let Some(v) = crate::functions::math_ast::expr_to_f64(e) {
-            return Some(v);
-          }
-          let n =
-            crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone()))
-              .ok()?;
-          crate::functions::math_ast::expr_to_f64(&n)
-        }
-        // Compare by numeric value; vectors compare component-wise. Non-numeric
-        // elements (strings, free symbols) fall back to canonical order.
-        fn cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
-          use std::cmp::Ordering;
-          if let (Expr::List(la), Expr::List(lb)) = (a, b) {
-            for (x, y) in la.iter().zip(lb.iter()) {
-              let c = cmp(x, y);
-              if c != Ordering::Equal {
-                return c;
-              }
-            }
-            return la.len().cmp(&lb.len());
-          }
-          match (num_val(a), num_val(b)) {
-            (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
-            _ => expr_to_string(a).cmp(&expr_to_string(b)),
-          }
-        }
         let mut items: Vec<Expr> = elems.to_vec();
-        crate::functions::list_helpers_ast::sort_by_tolerant(&mut items, cmp);
+        crate::functions::list_helpers_ast::sort_by_tolerant(
+          &mut items,
+          crate::functions::list_helpers_ast::numerical_cmp,
+        );
         return Some(Ok(Expr::List(items.into())));
       }
     }

@@ -28,6 +28,41 @@ pub fn thread_binary_op(
     return Ok(result);
   }
 
+  // Lists stay beside what may be a matrix itself.
+  if matches!(
+    op,
+    BinaryOperator::Power
+      | BinaryOperator::Plus
+      | BinaryOperator::Minus
+      | BinaryOperator::Times
+      | BinaryOperator::Divide
+  ) && [left, right]
+    .into_iter()
+    .any(crate::evaluator::listable::is_nonthreadable)
+  {
+    let (left, right) = (left.clone(), right.clone());
+    let inverse = |e| pow2(e, Expr::Integer(-1));
+    let (name, operands) = match op {
+      BinaryOperator::Power => {
+        return Ok(unevaluated("Power", &[left, right]));
+      }
+      BinaryOperator::Plus => ("Plus", [left, right]),
+      BinaryOperator::Minus => {
+        let negative = crate::evaluator::evaluate_expr_to_expr(&neg(right))?;
+        ("Plus", [left, negative])
+      }
+      BinaryOperator::Times => ("Times", [left, right]),
+      _ => {
+        let below = crate::evaluator::evaluate_expr_to_expr(&inverse(right))?;
+        ("Times", [left, below])
+      }
+    };
+    return Ok(
+      crate::evaluator::listable::thread_listable(name, &operands)?
+        .unwrap_or_else(|| unevaluated(name, &operands)),
+    );
+  }
+
   let is_threaded = |e: &Expr| {
     matches!(e, Expr::FunctionCall { name, args }
       if name == "Threaded" && args.len() == 1)
