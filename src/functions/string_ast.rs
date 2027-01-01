@@ -21452,6 +21452,35 @@ pub(crate) fn number_form_family_to_string(
   if positional.is_empty() || positional.len() > 2 {
     return None;
   }
+  // The padding is a string or two of them. Anything else leaves the number
+  // without its form.
+  if let Some(padding) = inner.iter().find(|a| {
+    crate::functions::expr_form::rule_parts(a).is_some_and(
+      |(option, value, _)| {
+        matches!(option, Expr::Identifier(s) if s == "NumberPadding")
+          && !matches!(value, Expr::String(_))
+          && !matches!(value, Expr::List(pair) if pair.len() == 2
+          && pair.iter().all(|p| matches!(p, Expr::String(_))))
+      },
+    )
+  }) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{head}::npad: The value for option {{}} should be a string or a \
+         pair of strings."
+      ),
+      &[padding],
+    ));
+    let head = if head == "PaddedForm" {
+      "NumberForm"
+    } else {
+      head
+    };
+    return number_form_family_to_string(
+      head,
+      std::slice::from_ref(positional[0]),
+    );
+  }
   // `NumberForm[BaseForm[x, b], n, NumberFormat -> (#1 &), …]` writes the
   // bare base-b digits: the identity format drops the subscripted base, the
   // field is `NumberPadding`-padded to n + 1 columns and `DigitBlock` groups

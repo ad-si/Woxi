@@ -18,6 +18,58 @@ pub fn or2(a: Expr, b: Expr) -> Expr {
 
 // ─── Reduce ──────────────────────────────────────────────────────────
 
+/// The conditions of `system` with every equation between lists written part
+/// by part, `False` when one of them can't hold. `None` when nothing
+/// changes.
+pub(crate) fn by_parts(system: &Expr) -> Option<Expr> {
+  let conditions: Vec<Expr> = match system {
+    Expr::List(items) => items.to_vec(),
+    Expr::FunctionCall { name, args } if name == "And" => args.to_vec(),
+    one => vec![one.clone()],
+  };
+  let is_false = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "False");
+  let mut parts = Vec::new();
+  let mut changed = false;
+  for condition in conditions {
+    if let Expr::Comparison {
+      operands,
+      operators,
+    } = &condition
+      && let ([left, right], [ComparisonOp::Equal]) =
+        (&operands[..], &operators[..])
+      && let Some(pairs) = match (left, right) {
+        (Expr::List(a), Expr::List(b)) if a.len() == b.len() => {
+          Some(a.iter().cloned().zip(b.iter().cloned()).collect::<Vec<_>>())
+        }
+        (Expr::List(a), b) if !matches!(b, Expr::List(_)) => {
+          Some(a.iter().map(|x| (x.clone(), b.clone())).collect())
+        }
+        (a, Expr::List(b)) if !matches!(a, Expr::List(_)) => {
+          Some(b.iter().map(|x| (a.clone(), x.clone())).collect())
+        }
+        _ => None,
+      }
+    {
+      changed = true;
+      for (a, b) in pairs {
+        parts.push(
+          crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
+            operands: vec![a, b],
+            operators: vec![ComparisonOp::Equal],
+          })
+          .ok()?,
+        );
+      }
+    } else {
+      parts.push(condition);
+    }
+  }
+  if parts.iter().any(is_false) {
+    return (!is_false(system)).then(|| bool_expr(false));
+  }
+  changed.then(|| Expr::List(parts.into()))
+}
+
 /// A function of parameters alone, as `f[a]` or `E^a` in
 /// `Reduce[f[a] < 4, x]`, stands for a parameter of its own: the condition is
 /// not solved for `a`.

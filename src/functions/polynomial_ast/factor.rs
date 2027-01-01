@@ -70,6 +70,82 @@ pub fn factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   canonical_factored_result(without_leading_sign(factor_ast_impl(args)?))
 }
 
+/// `expr` with the sums under its roots as products of square-free factors:
+/// `Sqrt[1 - 2 x + x^2]` is `Sqrt[(-1 + x)^2]`, and `Sqrt[2 + 2 x]` is
+/// `Sqrt[2] Sqrt[1 + x]`. What stands in a function stays as it is.
+pub fn with_square_free_radicands(
+  expr: &Expr,
+) -> Result<Expr, InterpreterError> {
+  fn rewritten(e: &Expr) -> Option<Expr> {
+    if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e)
+      && crate::functions::math_ast::expr_to_rational(&exponent)
+        .is_some_and(|(_, d)| d != 1)
+    {
+      let terms = collect_additive_terms(&base);
+      if terms.len() < 2
+        || crate::syntax::contains_inexact(&base)
+        || crate::functions::predicate_ast::is_numeric_q(&base)
+        || !super::simplify::polynomial_like(&base)
+      {
+        return None;
+      }
+      let factored = crate::evaluator::evaluate_function_call_ast(
+        "FactorSquareFree",
+        std::slice::from_ref(&base),
+      )
+      .ok()?;
+      let mut factors = collect_multiplicative_factors(&factored);
+      // The sign goes back into a sum.
+      if let Some(i) = factors.iter().position(|f| {
+        crate::functions::math_ast::expr_to_rational(f)
+          .is_some_and(|(n, _)| n < 0)
+      }) {
+        let sum = factors
+          .iter()
+          .rposition(|f| collect_additive_terms(f).len() > 1)?;
+        factors[i] =
+          crate::evaluator::evaluate_expr_to_expr(&neg1(factors[i].clone()))
+            .ok()?;
+        factors[sum] = plus(
+          collect_additive_terms(&factors[sum])
+            .into_iter()
+            .map(neg1)
+            .collect(),
+        );
+      }
+      let (numbers, others): (Vec<Expr>, Vec<Expr>) =
+        factors.into_iter().partition(|f| {
+          crate::functions::math_ast::expr_to_rational(f).is_some()
+        });
+      let root = pow2(times(others), exponent.clone());
+      return crate::evaluator::evaluate_expr_to_expr(&times2(
+        pow2(times(numbers), exponent),
+        root,
+      ))
+      .ok();
+    }
+    let algebraic = matches!(
+      e,
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus
+          | BinaryOperator::Minus
+          | BinaryOperator::Times
+          | BinaryOperator::Divide
+          | BinaryOperator::Power,
+        ..
+      } | Expr::UnaryOp { .. }
+        | Expr::List(_)
+    ) || matches!(e, Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational"));
+    (!algebraic).then(|| e.clone())
+  }
+  let result = crate::functions::string_ast::map_expr_tree(expr, &rewritten);
+  if crate::evaluator::expr_equal(&result, expr) {
+    return Ok(expr.clone());
+  }
+  crate::evaluator::evaluate_expr_to_expr(&result)
+}
+
 /// `-(I - 2 x) (x - y)` as `(-I + 2 x) (x - y)`: a sum that is a complex
 /// number less other terms takes the sign in front of the product.
 fn without_leading_sign(product: Expr) -> Expr {

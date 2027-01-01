@@ -8172,13 +8172,31 @@ fn prefer_combined_quotient(expr: &Expr, best: Expr) -> Expr {
     let terms = collect_additive_terms(e);
     terms.len() > 1 && terms.iter().any(fraction)
   };
+  fn mentions_e(e: &Expr) -> bool {
+    matches!(e, Expr::Constant(c) | Expr::Identifier(c) if c == "E")
+      || crate::syntax::any_child(e, mentions_e)
+  }
+  // (A term over a number.)
+  let over_numbers = |e: &Expr| {
+    let terms = collect_additive_terms(e);
+    terms.len() > 1
+      && !crate::syntax::mentions_symbol(e, "I")
+      && !mentions_e(e)
+      && terms.iter().any(|t| {
+        crate::functions::collect_multiplicative_factors(t)
+          .iter()
+          .find_map(crate::functions::math_ast::expr_to_rational)
+          .is_some_and(|(_, d)| d != 1)
+      })
+  };
   // A sum of fractions does not get dearer.
-  let best =
-    if fractions(expr) && wl_simplify_count(expr) < wl_simplify_count(&best) {
-      expr.clone()
-    } else {
-      best
-    };
+  let best = if (fractions(expr) || over_numbers(expr))
+    && wl_simplify_count(expr) < wl_simplify_count(&best)
+  {
+    expr.clone()
+  } else {
+    best
+  };
   // A denominator that is cheaper multiplied out.
   let (n, d) = super::together::extract_num_den(&best);
   if polynomial_like(&d)

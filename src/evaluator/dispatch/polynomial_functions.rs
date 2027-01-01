@@ -1861,6 +1861,16 @@ pub fn dispatch_polynomial_functions(
       ));
       return Some(Ok(unevaluated(name, args)));
     }
+    // Equations between lists hold part by part, and a false one decides.
+    "Reduce"
+      if args.len() >= 3
+        && let Some(system) =
+          crate::functions::polynomial_ast::reduce::by_parts(&args[0]) =>
+    {
+      let mut args = args.to_vec();
+      args[0] = system;
+      return dispatch_polynomial_functions("Reduce", &args);
+    }
     // Over the reals and integers, no constant may be complex.
     "Reduce" | "Solve" | "NSolve" | "FindInstance"
       if args.len() == 3
@@ -2077,7 +2087,14 @@ pub fn dispatch_polynomial_functions(
     "Factor" if args.len() == 1 || args.len() == 2 => {
       return Some(
         crate::functions::polynomial_ast::factor_builtin_ast(args)
-          .map(|r| with_content_taken_out(name, &args[0], r)),
+          .map(|r| with_content_taken_out(name, &args[0], r))
+          .and_then(|r| {
+            if args.len() == 1 {
+              crate::functions::polynomial_ast::with_square_free_radicands(&r)
+            } else {
+              Ok(r)
+            }
+          }),
       );
     }
     "FactorSquareFree" if args.len() == 1 => {
@@ -2118,14 +2135,30 @@ pub fn dispatch_polynomial_functions(
       );
     }
     "FactorTermsList" if !args.is_empty() && args.len() <= 2 => {
-      return Some(crate::functions::polynomial_ast::factor_terms_list_ast(
-        args,
-      ));
+      // (Evaluated for the order of the factors: `Sqrt[2]*x`.)
+      return Some(
+        crate::functions::polynomial_ast::factor_terms_list_ast(args)
+          .and_then(|r| {
+            // (A call that stays must not be evaluated again.)
+            if crate::functions::dsolve_tools::mentions_head(&r, name) {
+              return Ok(r);
+            }
+            crate::evaluator::evaluate_expr_to_expr(&r)
+          }),
+      );
     }
     "FactorTerms" if !args.is_empty() && args.len() <= 2 => {
-      return Some(crate::functions::polynomial_ast::factor_terms_ast(args).map(
-        |r| with_content_taken_out(name, &args[0], r),
-      ));
+      return Some(
+        crate::functions::polynomial_ast::factor_terms_ast(args)
+          .map(|r| with_content_taken_out(name, &args[0], r))
+          .and_then(|r| {
+            // (A call that stays must not be evaluated again.)
+            if crate::functions::dsolve_tools::mentions_head(&r, name) {
+              return Ok(r);
+            }
+            crate::evaluator::evaluate_expr_to_expr(&r)
+          }),
+      );
     }
     "FactorList" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::factor_list_ast(args));

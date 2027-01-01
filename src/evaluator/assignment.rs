@@ -6704,6 +6704,7 @@ fn list_pattern_needs_structural_match(
         || crate::evaluator::pattern_matching::is_optional_slot(p)
         || is_options_or_repeated_element(p)
         || is_ordered_or_inner_sequence(p, idx + 1 < patterns.len())
+        || holds_inner_sequence(p)
         // A PatternSequence element (tested or named) spans several
         // elements, which the per-element Part accessors cannot express.
         || matches!(p, Expr::FunctionCall { name, args }
@@ -6744,6 +6745,36 @@ fn is_ordered_or_inner_sequence(p: &Expr, has_following: bool) -> bool {
     }
     _ => false,
   }
+}
+
+/// Whether a call or a list within the element pattern `p` has a sequence
+/// pattern in front of other arguments that has a name, or several of them:
+/// `foo[a__, z_]`, `foo[__, __, z_]`. Where those end is not known before
+/// the whole is matched.
+fn holds_inner_sequence(p: &Expr) -> bool {
+  let args = match p {
+    Expr::List(items) => items,
+    Expr::FunctionCall { name, args } if !is_pattern_construct_head(name) => {
+      args
+    }
+    Expr::FunctionCall { args, .. } => {
+      return args.iter().any(holds_inner_sequence);
+    }
+    _ => return false,
+  };
+  let sequences: Vec<(usize, String)> = args
+    .iter()
+    .enumerate()
+    .filter_map(|(i, a)| {
+      let (name, _, blanks) = extract_pattern_info(a);
+      (blanks >= 2).then_some((i, name))
+    })
+    .collect();
+  sequences.len() > 1
+    || sequences
+      .iter()
+      .any(|(i, name)| i + 1 < args.len() && !name.is_empty())
+    || args.iter().any(holds_inner_sequence)
 }
 
 fn is_options_or_repeated_element(p: &Expr) -> bool {

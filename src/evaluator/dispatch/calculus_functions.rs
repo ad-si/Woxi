@@ -833,11 +833,12 @@ pub fn dispatch_calculus_functions(
     "Dt" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::dt_ast(args));
     }
-    // Coordinates are different from each other.
+    // Coordinates are different from each other, and no numbers.
     "Curl" | "Div" | "Grad" | "Laplacian"
       if matches!(args.get(1), Some(Expr::List(vars))
         if vars.iter().enumerate().any(|(i, v)| {
-          vars[..i].iter().any(|w| crate::evaluator::expr_equal(v, w))
+          matches!(v, Expr::Identifier(s) if s == "I")
+            || vars[..i].iter().any(|w| crate::evaluator::expr_equal(v, w))
         })) =>
     {
       return Some(Ok(unevaluated(name, args)));

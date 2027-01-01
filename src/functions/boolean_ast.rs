@@ -5052,6 +5052,13 @@ pub fn boolean_counting_function_ast(
   // against none: a count like `10^20` must not be enumerated.
   let has_width = matches!(&args[1], Expr::Integer(n) if *n >= 0)
     || matches!(&args[1], Expr::List(_));
+  if matches!(&args[0], Expr::Identifier(s) if s == "Infinity")
+    && matches!(&args[1], Expr::Integer(0..))
+  {
+    return Ok(Expr::Function {
+      body: Box::new(bool_expr(true)),
+    });
+  }
   if has_width && parse_counting_spec(&args[0], 0).is_none() {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "BooleanCountingFunction::bspec: ",
@@ -5192,6 +5199,7 @@ fn parse_counting_spec(spec: &Expr, n: usize) -> Option<Vec<usize>> {
   match spec {
     // `k_max` — at most k_max true.
     Expr::Integer(k) if *k >= 0 => Some(counts(0, *k, 1)),
+    Expr::Identifier(s) if s == "Infinity" => Some(counts(0, n, 1)),
     Expr::List(items) => match items.len() {
       // {k} — exactly k; {{k1, k2, …}} — any of those counts.
       1 => match &items[0] {

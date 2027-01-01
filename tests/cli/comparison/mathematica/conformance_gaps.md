@@ -18235,3 +18235,25 @@ Found with seed 1152:
 - `Resolve[Exists[x, x^2 == 1.5 a], Reals]` is `-a <= 0` in Wolfram.
 - `Limit[a*Sin[x] + Cos[x^2], x -> Infinity]` is a conditional interval.
 - `Accumulate[Level[{a, b}, x]]` reports the level only once in Wolfram.
+
+Found with seed 1153:
+
+- `Hold[Rational[1, 2]]` keeps the call `Rational[1, 2]` in Wolfram; Woxi
+  prints `Hold[1/2]`, as both are stored the same way.
+- `Integrate[Csc[5 x, 5 x], x]` uses the first argument of a function called
+  with too many (`-1/5*ArcTanh[Cos[5*x]]`), and
+  `Limit[Sqrt[x^2 - 2 x, x^2 - 2 x + n]/(x - 1), x -> 1, Direction -> "FromAbove"]`
+  gives `DirectedInfinity[Sqrt[-1, -1 + n]]`; Woxi keeps such calls.
+- `Simplify[3/100 + x/2 + y/2]` is `(3 + 50*x + 50*y)/100`; Woxi finds the
+  shorter `3/100 + (x + y)/2`.
+- `Root[-Sqrt[2] #^5 + # + 1 &, 1]` becomes a root of a tower of polynomials.
+- A value put in place of the parameter of a pure function, as in
+  `f[x_] := Function[x, x + 1]; f[3]`, gives `Function[3, 3 + 1]` with
+  `Function::flpar`; Woxi keeps the parameter.
+- `Dataset[{1, 2}][[3]]` is a `Failure` object, as is `EventSeriesLookup` at a
+  time that is no date (with `EventSeriesLookup::tstamp`).
+- Messages show a `Dispatch` with the number of its rules: `Dispatch[<2>]`.
+- `GroupElements[AbelianGroup[{0, 2}]]` gives an order of 0 no point.
+- `FactorTerms[2 Sqrt[2] x - 4 x^2, x]` takes out `-2`; Woxi takes out `2`.
+- `Simplify[1/2 - 3/(4 E)]` stays as it is; Woxi combines it to
+  `(-3 + 2*E)/(4*E)`.

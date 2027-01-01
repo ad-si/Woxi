@@ -5188,7 +5188,9 @@ fn evaluate_function_call_ast_inner(
       if let Expr::FunctionCall { name: gname, .. } = &args[1]
         && gname.ends_with("Group")
         && let Ok(Expr::List(ref elements)) =
-          evaluate_function_call_ast("GroupElements", &[args[1].clone()])
+          crate::with_messages_dropped(&["GroupElements::grp"], || {
+            evaluate_function_call_ast("GroupElements", &[args[1].clone()])
+          })
       {
         let n = Expr::Integer(list.len() as i128);
         let mut out = Vec::with_capacity(elements.len());

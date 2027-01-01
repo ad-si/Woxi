@@ -1284,6 +1284,16 @@ pub fn cauchy_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   };
 
+  // Only a symbol or a call of an unknown function may yet become a vector.
+  let no_vector = |e: &Expr| match e {
+    Expr::List(_) => false,
+    Expr::Identifier(s) => s == "I" || s.ends_with("Infinity"),
+    Expr::FunctionCall { name, .. } => {
+      crate::evaluator::is_builtin_symbol(name)
+    }
+    Expr::CurriedCall { .. } => false,
+    _ => true,
+  };
   // Resolve the generating vectors.
   let (x, y) = if positional == 2 {
     match (
@@ -1297,10 +1307,7 @@ pub fn cauchy_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         cmat(&unevaluated("CauchyMatrix", args));
         return unchanged();
       }
-      (None, _)
-        if crate::functions::predicate_ast::is_numeric_q(&args[0])
-          && !matches!(&args[0], Expr::List(_)) =>
-      {
+      _ if no_vector(&args[0]) || no_vector(&args[1]) => {
         cmat(&unevaluated("CauchyMatrix", args));
         return unchanged();
       }
@@ -1318,7 +1325,7 @@ pub fn cauchy_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else if matches!(&args[0], Expr::List(items) if items.is_empty()) {
     // CauchyMatrix[{}] stays unevaluated without a message.
     return unchanged();
-  } else if matches!(&args[0], Expr::List(_)) || is_explicit_number(&args[0]) {
+  } else if matches!(&args[0], Expr::List(_)) || no_vector(&args[0]) {
     // A ragged list or a bare number is reported against the whole call.
     cmat(&unevaluated("CauchyMatrix", args));
     return unchanged();

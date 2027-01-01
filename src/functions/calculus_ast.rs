@@ -1499,7 +1499,10 @@ fn invalid_integration_spec(spec: &Expr) -> bool {
   match spec {
     Expr::List(items) if items.len() < 3 => true,
     Expr::List(items) => {
-      matches!(&items[0], Expr::List(_)) || bad_variable(&items[0])
+      matches!(&items[0], Expr::List(_))
+        || bad_variable(&items[0])
+        || is_infinity(&items[0])
+        || matches!(&items[0], Expr::Identifier(s) if s == "ComplexInfinity")
     }
     _ => {
       bad_variable(spec)
@@ -20689,64 +20692,6 @@ fn limit_bounded_oscillating_sum(expr: &Expr, var_name: &str) -> Option<Expr> {
     ),
   ))
   .ok()
-}
-
-/// Split an additive term `t` into `(coefficient, body)` where the
-/// coefficient is the product of factors free of `var_name` and `body`
-/// is the unique remaining factor. Returns None if there isn't exactly
-/// one var-dependent factor.
-fn split_constant_factor(t: &Expr, var_name: &str) -> Option<(Expr, Expr)> {
-  // Pull out a leading unary minus.
-  let (sign, inner) = match t {
-    Expr::UnaryOp {
-      op: UnaryOperator::Minus,
-      operand,
-    } => (-1i128, &**operand),
-    _ => (1i128, t),
-  };
-  let factors =
-    crate::functions::polynomial_ast::collect_multiplicative_factors(inner);
-  let (const_factors, var_factors): (Vec<Expr>, Vec<Expr>) = factors
-    .into_iter()
-    .partition(|f| !contains_var(f, var_name));
-  if var_factors.len() != 1 {
-    return None;
-  }
-  let coeff = if const_factors.is_empty() {
-    Expr::Integer(sign)
-  } else {
-    let product = if const_factors.len() == 1 {
-      const_factors.into_iter().next().unwrap()
-    } else {
-      times(const_factors)
-    };
-    if sign == -1 {
-      times2(Expr::Integer(-1), product)
-    } else {
-      product
-    }
-  };
-  Some((coeff, var_factors.into_iter().next().unwrap()))
-}
-
-/// Try to evaluate an Expr to its absolute integer value. Used by the
-/// bounded-oscillating-sum heuristic where coefficients must be
-/// integer-typed to compose a clean Interval bound.
-fn expr_to_abs_int(expr: &Expr) -> Option<i128> {
-  let evaluated = crate::evaluator::evaluate_expr_to_expr(expr)
-    .unwrap_or_else(|_| expr.clone());
-  if let Expr::Integer(n) = evaluated {
-    return Some(n.unsigned_abs() as i128);
-  }
-  if let Expr::UnaryOp {
-    op: UnaryOperator::Minus,
-    operand,
-  } = &evaluated
-    && let Expr::Integer(n) = **operand
-  {
-    return Some(n.unsigned_abs() as i128);
-  }
-  None
 }
 
 /// Cheap test: does `expr` mention `var_name` anywhere?

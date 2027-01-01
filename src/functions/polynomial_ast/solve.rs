@@ -582,7 +582,9 @@ pub fn nsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("NSolve", args));
     }
   }
-  let solved = nsolve_ast_unpolished(args)?;
+  let solved = crate::with_messages_dropped(&["Solve::ratnz"], || {
+    nsolve_ast_unpolished(args)
+  })?;
   let solved = match (&solved, args.first()) {
     (Expr::List(_), Some(eqns @ Expr::List(eqs)))
       if eqs.len() >= 2
@@ -19362,6 +19364,92 @@ fn root_of_factor(
   Ok(roots.into_iter().nth(k - 1))
 }
 
+/// `poly` with symbols in its coefficients, without what they have in common
+/// and with a positive first term in the leading one: the polynomial of
+/// `Root[-a #^3 + # + 1 &, 1]` is `-1 - #1 + a*#1^3`.
+fn primitive_symbolic_polynomial(
+  poly: &Expr,
+  var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let eval = crate::evaluator::evaluate_function_call_ast;
+  let Expr::List(ref coefficients) =
+    eval("CoefficientList", &[poly.clone(), id_expr(var)])?
+  else {
+    return Ok(None);
+  };
+  let Some(leading) = coefficients.last() else {
+    return Ok(None);
+  };
+  // The first term in the order of the powers of the symbols.
+  let monomial = |term: &Expr| {
+    let mut powers = std::collections::BTreeMap::new();
+    let mut number = Vec::new();
+    for factor in collect_multiplicative_factors(term) {
+      if crate::functions::predicate_ast::is_numeric_q(&factor) {
+        number.push(factor);
+        continue;
+      }
+      let (base, exponent) = crate::functions::symbolic_sums::as_power(&factor)
+        .unwrap_or_else(|| (factor.clone(), Expr::Integer(1)));
+      let size = crate::functions::math_ast::try_eval_to_f64(&exponent)?;
+      powers.insert(expr_to_string(&base), size);
+    }
+    Some((powers, times(number)))
+  };
+  let Some(terms) = collect_additive_terms(leading)
+    .iter()
+    .map(monomial)
+    .collect::<Option<Vec<_>>>()
+  else {
+    return Ok(None);
+  };
+  let symbols: std::collections::BTreeSet<&String> =
+    terms.iter().flat_map(|(powers, _)| powers.keys()).collect();
+  let order = |powers: &std::collections::BTreeMap<String, f64>| {
+    symbols
+      .iter()
+      .map(|s| powers.get(*s).copied().unwrap_or(0.0))
+      .collect::<Vec<f64>>()
+  };
+  let Some((_, number)) = terms.iter().max_by(|(a, _), (b, _)| {
+    order(a)
+      .partial_cmp(&order(b))
+      .unwrap_or(std::cmp::Ordering::Equal)
+  }) else {
+    return Ok(None);
+  };
+  let number = crate::evaluator::evaluate_expr_to_expr(number)?;
+  let sign =
+    match crate::functions::math_ast::try_extract_complex_float(&number) {
+      Some((re, 0.0)) if re > 0.0 => Expr::Integer(1),
+      Some((_, 0.0)) => Expr::Integer(-1),
+      Some((0.0, im)) if im > 0.0 => neg1(id_expr("I")),
+      Some((0.0, _)) => id_expr("I"),
+      _ => return Ok(None),
+    };
+  let present: Vec<Expr> = coefficients
+    .iter()
+    .filter(|c| !matches!(c, Expr::Integer(0)))
+    .cloned()
+    .collect();
+  let content = eval("PolynomialGCD", &present)?;
+  let parts = coefficients
+    .iter()
+    .enumerate()
+    .map(|(power, c)| {
+      let c = eval(
+        "Expand",
+        &[times2(
+          sign.clone(),
+          call1("Cancel", div2(c.clone(), content.clone())),
+        )],
+      )?;
+      Ok(times2(c, pow(id_expr(var), Expr::Integer(power as i128))))
+    })
+    .collect::<Result<Vec<_>, InterpreterError>>()?;
+  Ok(Some(crate::evaluator::evaluate_expr_to_expr(&plus(parts))?))
+}
+
 fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 && args.len() != 3 {
     return Ok(unevaluated("Root", args));
@@ -19566,9 +19654,11 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if !vars.is_empty()
       && matches!(max_power_int(&expanded_poly, var_name), Some(d) if d >= 3)
     {
+      let primitive = primitive_symbolic_polynomial(&expanded_poly, var_name)?
+        .unwrap_or_else(|| expanded_poly.clone());
       let collected = crate::evaluator::evaluate_function_call_ast(
         "Collect",
-        &[expanded_poly.clone(), id_expr(var_name)],
+        &[primitive, id_expr(var_name)],
       )?;
       let body = crate::evaluator::evaluate_expr_to_expr(
         &crate::syntax::substitute_variable(

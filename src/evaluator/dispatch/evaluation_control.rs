@@ -1304,7 +1304,9 @@ pub fn dispatch_evaluation_control(
       return dispatch_evaluation_control("ValueQ", &args[..1]);
     }
     "ValueQ" if args.len() == 1 => {
-      return Some(Ok(bool_expr(has_definition(&args[0]))));
+      return Some(Ok(bool_expr(
+        has_definition(&args[0]) || parts_have_definition(&args[0]),
+      )));
     }
     "Piecewise" if !args.is_empty() && args.len() <= 2 => {
       return Some(crate::functions::control_flow_ast::piecewise_ast(args));
@@ -1636,6 +1638,25 @@ static INERT_HEADS: std::sync::LazyLock<
 
 pub(crate) fn is_inert_head(name: &str) -> bool {
   INERT_HEADS.contains(name)
+}
+
+/// Whether a symbol or call within `expr` has a definition: `Foo[2*3]` holds
+/// a product, and `Foo[x]` with a value for `x`.
+fn parts_have_definition(expr: &Expr) -> bool {
+  let literal = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+        | Expr::String(_)
+        | Expr::Pattern { .. }
+    )
+  };
+  crate::syntax::any_child(expr, |part| {
+    !literal(part) && (has_definition(part) || parts_have_definition(part))
+  })
 }
 
 /// What `ValueQ` tells: whether a symbol has a value, or the head of a call

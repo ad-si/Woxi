@@ -3872,13 +3872,30 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     (
       "SymmetricGroup" | "AlternatingGroup" | "CyclicGroup" | "DihedralGroup",
       [Expr::Integer(degree)],
-    ) if *degree < 0 => Some(format_message_slots(
-      &format!(
-        "{name}::intnm: Non-negative machine-sized integer expected at \
-         position 1 in {{}}."
-      ),
-      &[&call()],
-    )),
+    ) if *degree < i128::from(name == "DihedralGroup") => {
+      let (tag, kind) = if name == "DihedralGroup" {
+        ("intpm", "Positive")
+      } else {
+        ("intnm", "Non-negative")
+      };
+      Some(format_message_slots(
+        &format!(
+          "{name}::{tag}: {kind} machine-sized integer expected at position \
+           1 in {{}}."
+        ),
+        &[&call()],
+      ))
+    }
+    // (With the slots of the message the wrong way round.)
+    ("AbelianGroup", [Expr::List(orders)])
+      if orders.iter().any(|n| matches!(n, Expr::Integer(..0))) =>
+    {
+      Some(format_message_slots(
+        "AbelianGroup::intnm: Non-negative machine-sized integer expected at \
+         position {} in 1.",
+        &[&call()],
+      ))
+    }
     ("LUDecomposition", [matrix])
       if crate::functions::predicate_ast::is_numeric_q(matrix) =>
     {
@@ -5227,7 +5244,8 @@ fn is_invalid_named_group(group: &Expr) -> bool {
   matches!(
     name.as_str(),
     "SymmetricGroup" | "AlternatingGroup" | "CyclicGroup" | "DihedralGroup"
-  ) && !matches!(args.as_slice(), [Expr::Integer(degree)] if *degree >= 0)
+  ) && !matches!(args.as_slice(), [Expr::Integer(degree)]
+    if *degree >= i128::from(name == "DihedralGroup"))
 }
 
 /// Whether a call of `head` in place of a string position is a span with

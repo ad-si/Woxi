@@ -761,6 +761,21 @@ fn flatten_at_unified(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       let len = children.len() as i128;
       let idx = if *comp < 0 { len + comp } else { comp - 1 };
+      // The place in front of the first part is the head, which isn't
+      // reached by counting from the end.
+      if idx == -1 && is_last {
+        let missing = Expr::Part {
+          expr: Box::new(current.clone()),
+          index: Box::new(Expr::Integer(*comp)),
+        };
+        crate::emit_message(&format!(
+          "Part::partw: Part {comp} of {} does not exist.",
+          show(&current)
+        ));
+        current = missing;
+        failed = Some("flatp");
+        break;
+      }
       if idx < 0 || idx >= len {
         failed = Some("partw");
         break;
@@ -7702,6 +7717,12 @@ pub fn dispatch_list_operations(
            {}.",
           items.len()
         ));
+        return Some(Ok(unevaluated(name, args)));
+      }
+      if let Expr::List(items) = &args[0]
+        && list_helpers_ast::take_by_count(name, &args[1], items.len())
+          .is_none()
+      {
         return Some(Ok(unevaluated(name, args)));
       }
       return dispatch_list_operations(

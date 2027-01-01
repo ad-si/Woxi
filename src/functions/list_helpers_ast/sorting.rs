@@ -2264,6 +2264,45 @@ pub fn sort_ast(list: &Expr) -> Result<Expr, InterpreterError> {
     // `Blank[h]` has at most one part, and `Pattern[x, Blank[…]]` already
     // puts its symbol first: a pattern is its own sorted form.
     Expr::Pattern { .. } => Ok(list.clone()),
+    // The arguments of a part that could not be taken are put in order too.
+    Expr::Part { .. } => {
+      let Some(Expr::FunctionCall { ref args, .. }) = slot_as_call(list) else {
+        return Ok(call1("Sort", list.clone()));
+      };
+      let sorted = sort_ast(&Expr::List(args.clone()))?;
+      let Expr::List(ref sorted) = sorted else {
+        return Ok(call1("Sort", list.clone()));
+      };
+      let part =
+        sorted[1..]
+          .iter()
+          .fold(sorted[0].clone(), |e, index| Expr::Part {
+            expr: Box::new(e),
+            index: Box::new(index.clone()),
+          });
+      if crate::evaluator::expr_equal(&part, list) {
+        return Ok(part);
+      }
+      if !is_atomic_arg(&sorted[0]) {
+        return crate::evaluator::evaluate_expr_to_expr(&part);
+      }
+      if let Some(bad) = sorted[1..]
+        .iter()
+        .find(|i| !matches!(i, Expr::Integer(_) | Expr::List(_)))
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Part::pkspec1: The expression {} cannot be used as a part \
+           specification.",
+          &[bad],
+        ));
+        return Ok(part);
+      }
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Part::partd: Part specification {} is longer than depth of object.",
+        &[&part],
+      ));
+      Ok(part)
+    }
     other => {
       if is_atomic_arg(other) {
         emit_nonatomic_normal_message("Sort", std::slice::from_ref(other));

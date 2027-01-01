@@ -14142,6 +14142,17 @@ pub fn list_z_transform_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if items.is_empty() {
     return Ok(Expr::List(vec![].into()));
   }
+  // A number may take the place of the variable, no other expression.
+  if !matches!(&args[1], Expr::Identifier(_))
+    && !crate::functions::predicate_ast::is_numeric_q(&args[1])
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ListZTransform::ivar: ",
+      &args[1],
+      " is not a valid variable.",
+    ));
+    return uneval();
+  }
   let shift: i128 = match args.get(2) {
     None => 0,
     Some(Expr::Integer(n)) => *n,

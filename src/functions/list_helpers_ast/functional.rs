@@ -1426,7 +1426,20 @@ pub fn apply_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
     //   Apply[Composition[f, g], {1, 2}] -> f[g[1, 2]]
     // Build the curried application and evaluate it so applicable heads
     // (Composition, pure functions, …) reduce while inert heads stay symbolic.
-    _ => crate::evaluator::apply_curried_call(func, &items),
+    // (Which evaluates the parts that a holding head kept.)
+    _ => {
+      let holds = matches!(func, Expr::NamedFunction { .. })
+        || matches!(func, Expr::FunctionCall { name, .. } if name == "Function");
+      let items = if holds {
+        items
+      } else {
+        items
+          .iter()
+          .map(crate::evaluator::evaluate_expr_to_expr)
+          .collect::<Result<Vec<_>, _>>()?
+      };
+      crate::evaluator::apply_curried_call(func, &items)
+    }
   }
 }
 

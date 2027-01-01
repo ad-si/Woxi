@@ -4218,8 +4218,13 @@ pub fn check_argument_kind(
     }
     "DSolveValue" if args.len() == 3 => {
       let a = &args[2];
-      let number = |e: &Expr| real_number(e) || is_string(e);
-      (number(a) || matches!(a, Expr::List(l) if l.iter().any(number) && !matches!(l.first(), Some(Expr::Identifier(_)))))
+      let number = |e: &Expr| {
+        is_string(e) || crate::functions::predicate_ast::is_numeric_q(e)
+      };
+      (number(a)
+        || matches!(a, Expr::List(l) if l.iter().any(number)
+          && (l.len() == 2
+            || !matches!(l.first(), Some(Expr::Identifier(_))))))
         .then(|| a.clone())
     }
     "SubsetCases" | "SubsetPosition" | "SubsetCount" | "SubsetReplace"

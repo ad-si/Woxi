@@ -49,7 +49,7 @@ mod polynomial_q;
 mod real_cells;
 mod real_powers;
 mod reciprocal_functions;
-mod reduce;
+pub(crate) mod reduce;
 mod reduce_backend;
 mod reduce_integer_box;
 mod resultant;

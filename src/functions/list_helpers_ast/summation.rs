@@ -2,7 +2,7 @@ use super::utilities::expr_to_f64;
 #[allow(unused_imports)]
 use super::utilities::*;
 use super::*;
-use crate::functions::math_ast::{gcd_i128, rat_reduce};
+use crate::functions::math_ast::gcd_i128;
 
 /// The number of steps from which `AnglePath` computes a numeric path in
 /// machine numbers.
@@ -970,6 +970,34 @@ fn split_exponent(factor: Expr, var: &str) -> Vec<Expr> {
 
 /// `2 x^k`: a number other than 1 times powers of symbols with the index in
 /// the exponent, whose product has no value.
+/// Whether `body` is a product of powers with exponents linear in `var`, one
+/// of them with a constant term: `x^(1 + n)`, `x^(1 + n)*y^n`. (A plain `x^n`
+/// stays without a message.)
+fn has_offset_power_product(body: &Expr, var: &str) -> bool {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(body);
+  let mut offset = false;
+  factors.iter().all(|f| {
+    if matches!(f, Expr::Identifier(s) if s != var) {
+      return true;
+    }
+    let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(f)
+    else {
+      return false;
+    };
+    if crate::functions::polynomial_ast::contains_var(&base, var) {
+      return false;
+    }
+    let Some((slope, start)) =
+      crate::functions::symbolic_sums::linear(&exponent, var)
+    else {
+      return false;
+    };
+    offset |= !matches!(start, Expr::Integer(0));
+    !matches!(slope, Expr::Integer(0))
+  }) && offset
+}
+
 fn has_numeric_power_product(body: &Expr, var: &str) -> bool {
   let factors =
     crate::functions::polynomial_ast::collect_multiplicative_factors(body);
@@ -2860,7 +2888,8 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
             }
             crate::emit_message("Product::div: Product does not converge.");
           } else if max_is_infinity
-            && has_numeric_power_product(body, &var_name)
+            && (has_numeric_power_product(body, &var_name)
+              || has_offset_power_product(body, &var_name))
           {
             crate::emit_message("Product::div: Product does not converge.");
           }
@@ -4243,6 +4272,19 @@ fn sum_ast_nested(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ])?;
     if !crate::functions::predicate_ast::is_numeric_q(&series) {
       return Ok(unevaluated("Sum", args));
+    }
+    // (The zeta function of a machine number for the powers of the index.)
+    let first = *from as i128;
+    if let Expr::Identifier(var) = var
+      && first as f64 == *from
+      && (1..100).contains(&first)
+      && let Some(s) = match_reciprocal_power(body, var)
+      && s >= 2
+      && let Expr::Real(zeta) =
+        crate::functions::math_ast::zeta_ast(&[Expr::Real(s as f64)])?
+    {
+      let before: f64 = (1..first).map(|k| (k as f64).powi(-(s as i32))).sum();
+      return Ok(Expr::Real(zeta - before));
     }
     return crate::evaluator::evaluate_function_call_ast("N", &[series]);
   }
@@ -8614,84 +8656,10 @@ fn is_one(expr: &Expr) -> bool {
     || matches!(expr, Expr::BigInteger(n) if *n == BigInt::from(1))
 }
 
-/// Compute ζ(2k) = |B_{2k}| * (2π)^{2k} / (2 * (2k)!) as a symbolic expression.
-/// Returns Pi^(2k) * rational_coefficient.
+/// ζ(s) for an even `s`, a rational number times a power of Pi.
 fn zeta_even(s: i64) -> Result<Expr, InterpreterError> {
-  // Get B_s using bernoulli_b_ast
-  let b_s =
-    crate::functions::math_ast::bernoulli_b_ast(&[Expr::Integer(s as i128)])?;
-
-  // Extract the rational value of B_s as (num, den)
-  let (b_num, b_den) = match &b_s {
-    Expr::Integer(n) => (*n, 1i128),
-    Expr::BigInteger(n) => {
-      use num_traits::ToPrimitive;
-      match n.to_i128() {
-        Some(v) => (v, 1i128),
-        None => {
-          return Ok(call0("Sum"));
-        }
-      }
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
-    {
-      match (expr_to_i128(&args[0]), expr_to_i128(&args[1])) {
-        (Some(n), Some(d)) => (n, d),
-        _ => {
-          return Ok(call0("Sum"));
-        }
-      }
-    }
-    _ => {
-      return Ok(call0("Sum"));
-    }
-  };
-
-  // ζ(s) = (-1)^(s/2+1) * B_s * (2π)^s / (2 * s!)
-  // Since B_s for even s alternates sign: B_2 = 1/6, B_4 = -1/30, B_6 = 1/42, ...
-  // (-1)^(s/2+1) * B_s = |B_s| always positive
-  // So ζ(s) = |B_s| * (2π)^s / (2 * s!)
-
-  // Compute (2^s) * |B_s_num| / (2 * s! * |B_s_den|)
-  // = 2^(s-1) * |B_s_num| / (s! * |B_s_den|)
-  let abs_b_num = b_num.abs();
-
-  // Compute 2^(s-1) and s!
-  let two_pow = 2i128.checked_pow((s - 1) as u32).unwrap_or(i128::MAX);
-  let mut factorial: i128 = 1;
-  for i in 2..=s as i128 {
-    factorial = factorial.checked_mul(i).unwrap_or(i128::MAX);
-  }
-
-  // The coefficient of Pi^s is: 2^(s-1) * |B_s_num| / (s! * B_s_den)
-  let coeff_num = two_pow * abs_b_num;
-  let coeff_den = factorial * b_den.abs();
-
-  // Simplify the fraction
-  let (final_num, final_den) = rat_reduce(coeff_num, coeff_den);
-
-  // Build the expression: (final_num / final_den) * Pi^s
-  let pi_power = if s == 1 {
-    id_expr("Pi")
-  } else {
-    pow2(id_expr("Pi"), Expr::Integer(s as i128))
-  };
-
-  if final_num == 1 && final_den == 1 {
-    Ok(pi_power)
-  } else if final_den == 1 {
-    Ok(times2(Expr::Integer(final_num), pi_power))
-  } else if final_num == 1 {
-    // 1/d * Pi^s => Pi^s / d
-    Ok(div2(pi_power, Expr::Integer(final_den)))
-  } else {
-    // n/d * Pi^s => (n * Pi^s) / d
-    Ok(div2(
-      times2(Expr::Integer(final_num), pi_power),
-      Expr::Integer(final_den),
-    ))
-  }
+  let value = crate::functions::math_ast::zeta_ast(&[Expr::Integer(s.into())])?;
+  crate::evaluator::evaluate_expr_to_expr(&value)
 }
 
 /// AnglePath3D[{step1, step2, …}] — the 3D angle path: an orientation frame
