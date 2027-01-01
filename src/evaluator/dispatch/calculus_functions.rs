@@ -223,6 +223,58 @@ fn derivative_in_dummy(
   n: usize,
   dummy: &str,
 ) -> Option<Result<Expr, InterpreterError>> {
+  let key = (func_name.to_string(), n, dummy.to_string());
+  let epoch = crate::epoch::current_epoch();
+  if let Some(cached) = DERIVATIVES_IN_DUMMY.with(|c| {
+    c.borrow()
+      .get(&key)
+      .filter(|(at, _)| *at == epoch)
+      .map(|(_, d)| d.clone())
+  }) {
+    return cached.map(Ok);
+  }
+  let effects = crate::epoch::side_effect_count();
+  let result = derivative_in_dummy_uncached(func_name, n, dummy);
+  // Only a derivative taken without changing any definition or producing
+  // a message can be reused: reading it again must not skip either.
+  if crate::epoch::current_epoch() == epoch
+    && crate::epoch::side_effect_count() == effects
+    && !matches!(result, Some(Err(_)))
+  {
+    let value = result.as_ref().map(|r| r.as_ref().unwrap().clone());
+    DERIVATIVES_IN_DUMMY.with(|c| {
+      let mut cache = c.borrow_mut();
+      if cache.len() >= DERIVATIVE_CACHE_LEN {
+        cache.retain(|_, (at, _)| *at == epoch);
+      }
+      cache.insert(key, (epoch, value));
+    });
+  }
+  result
+}
+
+/// How many derivatives [`DERIVATIVES_IN_DUMMY`] holds before the ones of
+/// earlier epochs are dropped.
+const DERIVATIVE_CACHE_LEN: usize = 256;
+
+type DerivativeCache =
+  std::collections::HashMap<(String, usize, String), (u64, Option<Expr>)>;
+
+thread_local! {
+  /// The derivatives [`derivative_in_dummy`] took, with the definitions
+  /// epoch they were taken at (see `crate::epoch`). While the epoch stands
+  /// still the same `f'` evaluates to the same derivative, so a plot
+  /// sampling `f'[s]` at hundreds of points differentiates `f` only once —
+  /// as Wolfram, whose `Derivative[1][f]` is a pure function built once.
+  static DERIVATIVES_IN_DUMMY: std::cell::RefCell<DerivativeCache> =
+    std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn derivative_in_dummy_uncached(
+  func_name: &str,
+  n: usize,
+  dummy: &str,
+) -> Option<Result<Expr, InterpreterError>> {
   let call = Expr::FunctionCall {
     name: func_name.to_string(),
     args: vec![id_expr(dummy)].into(),

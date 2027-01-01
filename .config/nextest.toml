@@ -6,6 +6,13 @@ slow-timeout = { period = "20s", terminate-after = 1 }
 # The most specific overrides must therefore come BEFORE the broad
 # `/^script_/` rule below, or they will be shadowed by it.
 
+# `integrals_and_quotients_2` evaluates 80 definite integrals, several of
+# logarithms by series (`Log[1-x] Log[x]^2/x` over [0, 1] alone takes ~5s):
+# ~20s standalone in debug builds, so it times out under full parallel load.
+[[profile.default.overrides]]
+filter = 'test(integrals_and_quotients_2)'
+slow-timeout = { period = "60s", terminate-after = 1 }
+
 # `D[x^x, {x, 10}]` is intentionally a heavy regression test for the Plus
 # comparator panic — order 10 matches the originally panicking input. It
 # takes ~10s standalone in debug builds and can brush against the default
