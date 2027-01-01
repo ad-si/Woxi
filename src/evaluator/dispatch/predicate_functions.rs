@@ -1372,6 +1372,14 @@ pub fn dispatch_predicate_functions(
     "Head" if args.len() == 2 => {
       return Some(
         crate::functions::predicate_ast::head_ast(&args[..1]).and_then(|hd| {
+          if crate::syntax::is_rule_expr(&args[1])
+            || matches!(&args[1], Expr::BinaryOp { .. })
+          {
+            return Ok(Expr::CurriedCall {
+              func: Box::new(args[1].clone()),
+              args: vec![hd],
+            });
+          }
           crate::evaluator::apply_function_to_arg(&args[1], &hd)
         }),
       );

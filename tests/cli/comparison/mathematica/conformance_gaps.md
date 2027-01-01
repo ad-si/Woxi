@@ -18449,3 +18449,19 @@ Found with seed 1166:
 - `MoleculeValue::elmntav` is missing for properties that are no strings.
 - `CholeskyDecomposition` with `TargetStructure -> "Structured"` is no `UpperTriangularMatrix`.
 - `BooleanFunction[2, 3, {a, b}]` is a `BooleanConvert` of a decision diagram after `BooleanFunction::argrx`.
+
+Found with seed 1167:
+
+- `Insphere` of a triangle has the root of the longest side in all parts of its fractions.
+- `AsymptoticSolve[x^2 + e x - 1 == 0, x, {e, 1, 2}]` has no roots in the denominators of its first order terms.
+- `Normal` of a series around a number orders terms with sums of circular functions as coefficients in another way.
+- `Series[Exp[x] Sin[x], {x, 1, 2}]` has `E*(Cos[1] + Sin[1])`, and `Series[Sin[x]/x, {x, 1/2, 1}]` has `2*(Cos[1/2] - 2*Sin[1/2])`.
+- `Integrate[x^5/(1 - x^2), x]` and `Integrate[1/(x^3 (x^2 - 1)^2), x]` come out of a substitution; `Integrate[1/(x^2 - 1), {x, 2, 3}]` is `ArcTanh[2] - ArcTanh[3]`.
+- `Integrate[x^2/((x + 1) (x + 3)), {x, 0, 1}]` takes the logarithm of 4 apart: `(2 - 17*Log[2] + 9*Log[3])/2`.
+- `FindIndependentEdgeSet` picks another edge where several sets are as large.
+- `DistanceMatrix[x, x]` is `{}`; `D[f[x, {}], x]` is `Derivative[1][f][x, {}]`.
+- `Beta[1, 2, 0, 0]` is `-Infinity`, and `Beta[2, 3, 0, 3]` stays.
+- `Derivative[1][{0, 0}]` is shown as `Derivative[1, {0, 0}]`.
+- `ListCorrelate::depth` is missing for ragged kernels.
+- `LaplaceTransform` of a sum with a derivative that `D` rejects is the sum of the transforms.
+- `Length[PolyhedronData["Johnson", -6]]` is 3.

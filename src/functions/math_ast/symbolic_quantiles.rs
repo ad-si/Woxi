@@ -12,6 +12,30 @@ pub fn symbolic_quantile(name: &str, dargs: &[Expr], q: &Expr) -> Option<Expr> {
     return None;
   }
   if let Some(at) = try_eval_to_f64(q) {
+    if at == 1.0
+      && matches!(
+        name,
+        "MaxwellDistribution"
+          | "HalfNormalDistribution"
+          | "ExtremeValueDistribution"
+          | "StudentTDistribution"
+      )
+    {
+      return Some(crate::helpers::id_expr("Infinity"));
+    }
+    if at == 0.0 {
+      match name {
+        "HalfNormalDistribution" | "MaxwellDistribution" => {
+          return Some(Expr::Integer(0));
+        }
+        "ExtremeValueDistribution" | "StudentTDistribution" => {
+          return Some(crate::helpers::neg1(crate::helpers::id_expr(
+            "Infinity",
+          )));
+        }
+        _ => {}
+      }
+    }
     if name == "WeibullDistribution"
       && let [_, _, low] = dargs
     {

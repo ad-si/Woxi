@@ -113,6 +113,7 @@ pub mod integrate_singular;
 pub mod integrate_special;
 pub mod integrate_substitution;
 pub mod integrate_switches;
+pub mod integrate_symmetric_logs;
 pub mod interval_ast;
 pub mod isotope_data;
 pub mod julia_set;

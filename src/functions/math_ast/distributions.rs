@@ -2178,10 +2178,10 @@ pub fn quantile_distribution_closed_form(
     }
     // Quantile[RayleighDistribution[σ], q] = σ Sqrt[-Log[(1 - q)^2]]
     "RayleighDistribution" if dargs.len() == 1 => {
-      if is_exact_q && q_num == 1.0 {
-        return Some(infinity());
-      }
       let sigma = dargs[0].clone();
+      if is_exact_q && q_num == 1.0 {
+        return eval(&times2(sigma, infinity())).ok();
+      }
       eval(&times2(sigma, sqrt(neg(log(pow(one_minus_q(), int(2))))))).ok()
     }
     // Quantile[LaplaceDistribution[μ, β], q]: μ + β Log[2 q] for q ≤ 1/2,
@@ -2370,11 +2370,18 @@ pub fn quantile_distribution_closed_form(
       let symbolic_parameters =
         try_eval_to_f64(&m).is_none() || try_eval_to_f64(&s).is_none();
       if is_exact_q || symbolic_parameters {
-        if is_exact_q && q_num == 0.0 {
-          return Some(neg_infinity());
-        }
-        if is_exact_q && q_num == 1.0 {
-          return Some(infinity());
+        if is_exact_q && (q_num == 0.0 || q_num == 1.0) {
+          let end = if q_num == 0.0 {
+            neg_infinity()
+          } else {
+            infinity()
+          };
+          // (A symbolic deviation may be anything.)
+          return if try_eval_to_f64(&s).is_some() {
+            Some(end)
+          } else {
+            eval(&plus2(m, times2(s, end))).ok()
+          };
         }
         // InverseErfc[1] = 0: the median is exactly m
         if let Some((1, 2)) = expr_to_rational(q) {

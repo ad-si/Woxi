@@ -1212,7 +1212,24 @@ pub fn spherical_harmonic_y_ast(
   )?;
   // Rewrite Sqrt[1 - Cos[θ]^2] → Sin[θ] in the result so the symbolic
   // form matches wolframscript's canonical Sin/Cos expression.
-  let plm = rewrite_sqrt_one_minus_cos_sq(&plm_raw, &args[2]);
+  let mut plm = rewrite_sqrt_one_minus_cos_sq(&plm_raw, &args[2]);
+  // An odd polynomial in the cosine is the cosine times an even one.
+  if m != 0 && (l - m) % 2 != 0 {
+    let mut factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&plm);
+    if let Some(sum) = factors.iter_mut().find(|f| {
+      crate::functions::polynomial_ast::collect_additive_terms(f).len() > 1
+    }) {
+      *sum = times2(
+        cos_theta.clone(),
+        crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Expand",
+          div2(sum.clone(), cos_theta.clone()),
+        ))?,
+      );
+      plm = times(factors);
+    }
+  }
   // E^(I*m*φ)
   let imp = if m == 0 {
     Expr::Integer(1)

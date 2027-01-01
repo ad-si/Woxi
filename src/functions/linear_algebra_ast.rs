@@ -3257,6 +3257,7 @@ pub fn inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Try integer matrix inverse via adjugate method
   let det = determinant(&matrix);
   let det_is_zero = matches!(&det, Expr::Integer(0))
+    || matches!(&det, Expr::Real(r) if *r == 0.0)
     || matches!(&det, Expr::BigInteger(n) if n == &BigInt::from(0));
   if det_is_zero {
     // Matches wolframscript: emit Inverse::sing and return unevaluated.
@@ -22551,6 +22552,7 @@ fn machine_square_matrix(head: &str, arg: &Expr) -> Option<Vec<Vec<f64>>> {
   }
   let mut matrix: Vec<Vec<f64>> = Vec::with_capacity(n);
   let mut exact = true;
+  let mut non_numeric = false;
   for row in rows {
     let Expr::List(entries) = row else {
       return matsq();
@@ -22563,12 +22565,24 @@ fn machine_square_matrix(head: &str, arg: &Expr) -> Option<Vec<Vec<f64>>> {
       if matches!(entry, Expr::Real(_) | Expr::BigFloat(..)) {
         exact = false;
       }
-      match crate::functions::math_ast::expr_to_num(entry) {
-        Some(v) => values.push(v),
-        None => return matsq(),
+      if let Some(v) = crate::functions::math_ast::expr_to_num(entry) {
+        values.push(v);
+      } else {
+        non_numeric = true;
+        values.push(0.0);
       }
     }
     matrix.push(values);
+  }
+  if non_numeric {
+    if head == "SchurDecomposition" {
+      crate::emit_message(
+        "SchurDecomposition::schurn: SchurDecomposition has received a \
+         matrix with non-numeric elements.",
+      );
+      return None;
+    }
+    return matsq();
   }
   // An exact matrix has no machine-precision decomposition to compute.
   if exact {

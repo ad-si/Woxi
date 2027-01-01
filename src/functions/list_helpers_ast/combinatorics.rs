@@ -1040,6 +1040,11 @@ pub fn groupings_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Groupings", args));
   }
 
+  if matches!(&args[1], Expr::List(ops) if ops.is_empty())
+    && matches!(&args[0], Expr::List(items) if items.len() > 1)
+  {
+    return Ok(Expr::List(Vec::new().into()));
+  }
   let Some(ops) = parse_grouping_ops(&args[1]) else {
     let message = match &args[1] {
       Expr::Identifier(_) | Expr::FunctionCall { .. } => {
@@ -1055,10 +1060,18 @@ pub fn groupings_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       // The first rule of a list that is none is named on its own.
       Expr::List(rules)
-        if let Some(bad) = rules.iter().find(|r| {
-          matches!(r, Expr::Rule { pattern, replacement }
-            if !matches!(replacement.as_ref(), Expr::List(_))
-              && parse_single_rule(pattern, replacement).is_none())
+        if let Some(bad) = rules.iter().find(|r| match r {
+          Expr::Rule {
+            pattern,
+            replacement,
+          } => {
+            !matches!(replacement.as_ref(), Expr::List(_))
+              && parse_single_rule(pattern, replacement).is_none()
+          }
+          other => {
+            !matches!(other, Expr::List(_))
+              && parse_grouping_ops(other).is_none()
+          }
         }) =>
       {
         crate::emit_message(&crate::syntax::format_message_slots(

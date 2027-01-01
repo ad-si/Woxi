@@ -2318,6 +2318,11 @@ pub fn dispatch_math_functions(
     // Beta[z0, a, b], evaluated when all arguments are numbers (symbolic
     // otherwise), matching wolframscript.
     "Beta" if args.len() == 4 => {
+      if crate::evaluator::expr_equal(&args[0], &args[1])
+        && !crate::syntax::contains_inexact(&args[0])
+      {
+        return Some(Ok(Expr::Integer(0)));
+      }
       if args.iter().all(is_numeric_literal) {
         let f = |z: &Expr| {
           call("Beta", vec![z.clone(), args[2].clone(), args[3].clone()])

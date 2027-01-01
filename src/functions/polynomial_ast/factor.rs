@@ -67,7 +67,12 @@ pub fn factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(product);
   }
-  canonical_factored_result(without_leading_sign(factor_ast_impl(args)?))
+  let factored = factor_ast_impl(args)?;
+  // (What stays is not taken for a product to put in order.)
+  if matches!(&factored, Expr::FunctionCall { name, .. } if name == "Factor") {
+    return Ok(factored);
+  }
+  canonical_factored_result(without_leading_sign(factored))
 }
 
 /// `expr` with the sums under its roots as products of square-free factors:
@@ -937,6 +942,21 @@ pub(super) mod quadratic_field {
   fn rneg(a: &Rat) -> Rat {
     (-&a.0, a.1.clone())
   }
+  /// The polynomial times the least number that makes all coefficients whole,
+  /// with that number.
+  pub(in crate::functions::polynomial_ast) fn cleared(
+    p: &Poly,
+  ) -> (Poly, BigInt) {
+    let scale = p
+      .iter()
+      .flat_map(|(a, b)| [&a.1, &b.1])
+      .fold(BigInt::one(), |m, den| {
+        &m / crate::functions::math_ast::gcd_bigint(&m, den) * den
+      });
+    let times = |r: &Rat| rat(&r.0 * &scale, r.1.clone());
+    let whole = p.iter().map(|(a, b)| (times(a), times(b))).collect();
+    (whole, scale)
+  }
   pub(in crate::functions::polynomial_ast) fn zero() -> Elt {
     (
       (BigInt::zero(), BigInt::one()),
@@ -1203,15 +1223,23 @@ fn quadratic_extension_factor_list(
       factors.push((g.clone(), e.clone()));
       continue;
     }
-    if !(g_poly[deg as usize].0.0.is_one() && g_poly[deg as usize].0.1.is_one())
-    {
-      return Ok(None);
-    }
+    // A factor with another leading coefficient is split as the monic one.
+    let lead = g_poly[deg as usize].0.clone();
+    let monic = lead.0.is_one() && lead.1.is_one();
+    let g_poly: qf::Poly = if monic {
+      g_poly
+    } else {
+      g_poly
+        .iter()
+        .map(|(a, b)| (qf::rat(&a.0 * &lead.1, &a.1 * &lead.0), b.clone()))
+        .collect()
+    };
+    let g_monic = if monic { g.clone() } else { to_expr(&g_poly)? };
     let mut split = None;
     for shift in [1, -1, 2, -2, 3, -3] {
       // r(x) = Res_y(g(x - s y), y^2 - d)
       let shifted = crate::syntax::substitute_variable(
-        g,
+        &g_monic,
         &expr_to_string(&var),
         &plus2(var.clone(), times2(Expr::Integer(-shift), y.clone())),
       );
@@ -1240,6 +1268,7 @@ fn quadratic_extension_factor_list(
         (num_bigint::BigInt::from(shift), num_bigint::BigInt::one()),
       );
       let mut parts = Vec::new();
+      let mut scales = num_bigint::BigInt::one();
       for nf in norm_factors {
         let Expr::List(nfe) = nf else {
           return Ok(None);
@@ -1264,6 +1293,13 @@ fn quadratic_extension_factor_list(
           h = h.iter().map(qf::neg).collect();
           negated = true;
         }
+        if !monic {
+          // The factors have whole coefficients; the numbers taken out for
+          // that go into the content.
+          let (whole, scale) = qf::cleared(&h);
+          h = whole;
+          scales *= scale;
+        }
         parts.push((to_expr(&h)?, hd, negated));
       }
       if parts.iter().map(|(_, d, _)| d).sum::<i128>() != deg {
@@ -1276,12 +1312,24 @@ fn quadratic_extension_factor_list(
           crate::functions::list_helpers_ast::canonical_cmp(a, b)
         },
       );
-      split = Some(parts);
+      split = Some((parts, scales));
       break;
     }
-    let Some(parts) = split else {
+    let Some((parts, scales)) = split else {
       return Ok(None);
     };
+    if !monic {
+      if parts.len() == 1 {
+        factors.push((g.clone(), e.clone()));
+        continue;
+      }
+      if d == -1 {
+        return Ok(None);
+      }
+      constants.push(Expr::List(
+        vec![rat_expr(&qf::rat(lead.0, lead.1 * scales)), e.clone()].into(),
+      ));
+    }
     for (h, _, negated) in parts {
       if negated && matches!(e, Expr::Integer(k) if k % 2 != 0) {
         sign_flips += 1;
@@ -6446,6 +6494,14 @@ pub fn extension_rational_operation(
         content = qf::add(&content, &rest[0]);
       } else {
         for (a, i) in square_free_parts(d, &monic) {
+          let a = if name == "FactorSquareFree" {
+            let (whole, scale) = qf::cleared(&a);
+            let inverse = qf::rat(1.into(), scale.pow(i as u32));
+            content = qf::mul(d, &content, &(inverse, qf::zero().1));
+            whole
+          } else {
+            a
+          };
           parts.push((ring.expr(&a)?, Expr::Integer(i as i128)));
         }
       }

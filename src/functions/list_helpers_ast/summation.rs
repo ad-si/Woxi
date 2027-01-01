@@ -3938,11 +3938,18 @@ fn sum_from_fraction(args: &[Expr]) -> Option<Expr> {
     &plus2(index.clone(), start.clone()),
   );
   let range = Expr::List(vec![index.clone(), Expr::Integer(0), end].into());
-  let whole = call1("Together", call("Sum", vec![shifted, range]));
-  let value =
-    crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&whole)).ok()?;
-  (!crate::functions::dsolve_tools::mentions_head(&value, "Sum"))
-    .then_some(value)
+  let value = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call("Sum", vec![shifted, range]))
+  })
+  .ok()?;
+  if crate::functions::dsolve_tools::mentions_head(&value, "Sum") {
+    return None;
+  }
+  // (Values of the zeta function stay next to the terms left out.)
+  if crate::syntax::expr_to_string(&value).contains("Pi^") {
+    return Some(value);
+  }
+  crate::evaluator::evaluate_function_call_ast("Together", &[value]).ok()
 }
 
 /// The only range of a sum or product in symbolic or broken steps, as one over the
@@ -5011,7 +5018,7 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if let Some(min_val) = min_int
           && let Some(result) = try_infinite_sum(body, &var_name, min_val)?
         {
-          return Ok(result);
+          return over_one_denominator(result, body, &var_name);
         }
         // The held body may use user-defined functions of the index, e.g.
         // c[2, n] with c[2, n_] := 1/n!; retry on its evaluated form.
@@ -5022,7 +5029,7 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
           && let Some(result) =
             try_infinite_sum(&evaluated, &var_name, min_val)?
         {
-          return Ok(result);
+          return over_one_denominator(result, body, &var_name);
         }
         if min_int.is_none()
           && let Some(tail) = power_series_tail(body, &var_name, &items[1])
@@ -5032,7 +5039,7 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if let Some(result) = crate::functions::symbolic_sums::infinite_sum(
           body, &var_name, &items[1],
         ) {
-          return Ok(result);
+          return over_one_denominator(result, body, &var_name);
         }
         // Sum of an exact zero term is 0 (wolframscript agrees).
         if matches!(
@@ -9003,4 +9010,91 @@ pub fn angle_path_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     points.push(point.clone());
   }
   Ok(Expr::List(points.into()))
+}
+
+/// A sum over reciprocal powers of every other integer (or of every third,
+/// …), a number and a multiple of a power of `Pi`, as one fraction:
+/// `Sum[1/(2 n + 1)^2, {n, 1, Infinity}]` is `(-8 + Pi^2)/8`.
+fn over_one_denominator(
+  value: Expr,
+  body: &Expr,
+  var: &str,
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::math_ast::expr_to_rational;
+  use crate::functions::polynomial_ast as poly;
+  let holds_pi_and_number = |e: &Expr| {
+    let terms = poly::collect_additive_terms(e);
+    terms.len() == 2
+      && terms.iter().any(|t| expr_to_rational(t).is_some())
+      && terms.iter().any(|t| {
+        let (numbers, others): (Vec<Expr>, Vec<Expr>) =
+          poly::collect_multiplicative_factors(t)
+            .into_iter()
+            .partition(|f| expr_to_rational(f).is_some());
+        numbers.len() < 2
+          && matches!(&others[..], [power]
+          if crate::functions::symbolic_sums::as_power(power).is_some_and(
+            |(base, _)| crate::syntax::expr_to_string(&base) == "Pi",
+          ))
+      })
+  };
+  if !poly::collect_multiplicative_factors(&value)
+    .iter()
+    .any(holds_pi_and_number)
+  {
+    return Ok(value);
+  }
+  // Whether the index has another coefficient than 1 in the linear factor
+  // of a denominator.
+  let spacing = |e: &Expr| {
+    poly::collect_multiplicative_factors(e)
+      .iter()
+      .find_map(|f| {
+        let mut base = crate::functions::symbolic_sums::as_power(f)?.0;
+        // (`1/(2 n + 1)^2` as it was written.)
+        if let Some((inner, _)) =
+          crate::functions::symbolic_sums::as_power(&base)
+        {
+          base = inner;
+        }
+        let base = crate::evaluator::evaluate_expr_to_expr(&base).ok()?;
+        if poly::collect_additive_terms(&base).len() < 2 {
+          return None;
+        }
+        let (slope, _) = crate::functions::symbolic_sums::linear(&base, var)?;
+        expr_to_rational(&slope).map(|(n, d)| n.abs() != d)
+      })
+  };
+  let body = &crate::evaluator::evaluate_expr_to_expr(body)?;
+  // A power multiplied out with one as its leading coefficient is one of
+  // `n + a`.
+  let monic = |f: &Expr| {
+    crate::functions::symbolic_sums::as_power(f).is_some_and(|(base, _)| {
+      crate::evaluator::evaluate_function_call_ast(
+        "CoefficientList",
+        &[base, id_expr(var)],
+      )
+      .is_ok_and(|list| {
+        matches!(&list, Expr::List(items)
+          if items.len() > 1
+            && matches!(items.last(), Some(Expr::Integer(1))))
+      })
+    })
+  };
+  let spaced = match spacing(body) {
+    Some(spaced) => spaced,
+    None if poly::collect_multiplicative_factors(body).iter().any(monic) => {
+      false
+    }
+    None => spacing(&crate::evaluator::evaluate_function_call_ast(
+      "Factor",
+      std::slice::from_ref(body),
+    )?)
+    .unwrap_or(false),
+  };
+  if spaced {
+    crate::evaluator::evaluate_function_call_ast("Together", &[value])
+  } else {
+    Ok(value)
+  }
 }

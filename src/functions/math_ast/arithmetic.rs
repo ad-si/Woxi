@@ -9126,11 +9126,7 @@ fn order_factor_vs_additive(
   // (-2 + x)*x^2, x^2*(-1 + 2*x), (-1/2 + x)*x^2, Pi^2*(-1 + Pi^2).
   // A plain-symbol exponent (`a^i` against `-1 + a`) flattens the same way:
   // `(-1 + a)^n*a^i`.
-  let symbol_exponent = fe.is_none()
-    && matches!(
-      extract_base_exponent_ref(factor).1.as_ref(),
-      Expr::Identifier(_)
-    );
+  let symbol_exponent = fe.is_none() && symbolic_power(factor).is_some();
   if let Some(v) = sym_var_name(&fb)
     && (fe.is_some_and(|e| e > 0.0) || symbol_exponent)
   {
@@ -9211,6 +9207,13 @@ fn order_factor_vs_additive(
   }
   if let (Some(f), Some(h)) = (fe, he)
     && f < h
+    // `(-1 + f[x])*Sqrt[f[x]]`.
+    && !(f > 0.0
+      && h == 1.0
+      && plus_args.len() == 2
+      && !is_negated_form(top)
+      && crate::evaluator::expr_equal(top, &hb)
+      && expr_to_rational(&plus_args[0]).is_some_and(|(n, _)| n < 0))
   {
     return Ordering::Less;
   }
@@ -9289,7 +9292,7 @@ fn order_factor_vs_additive(
   if neg_leading
     && top_is_bare
     && plus_args.len() == 2
-    && fe.is_some()
+    && (fe.is_some() || symbolic_power(factor).is_some())
     && he.is_some()
   {
     Ordering::Greater

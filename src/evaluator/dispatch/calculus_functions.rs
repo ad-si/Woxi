@@ -304,6 +304,9 @@ pub(crate) fn is_derivative_order(e: &Expr) -> bool {
     e,
     Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..)
   ) || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+    // (The orders for the elements of a list: `Derivative[1, {0, 0}]`.)
+    || matches!(e, Expr::List(orders)
+      if !orders.is_empty() && orders.iter().all(is_derivative_order))
 }
 
 /// An unevaluated derivative as the Wolfram Language holds it. The operator
@@ -364,6 +367,7 @@ fn maps_over_first_list(name: &str, count: usize) -> bool {
 fn has_unknown_function(e: &Expr) -> bool {
   matches!(e, Expr::FunctionCall { name, .. }
     if !crate::evaluator::functions::is_builtin_symbol(name))
+    || crate::functions::dsolve_tools::mentions_head(e, "Derivative")
     || crate::syntax::expr_children(e)
       .into_iter()
       .any(has_unknown_function)
@@ -895,6 +899,21 @@ pub fn dispatch_calculus_functions(
     "Integrate" if args.len() >= 2 => {
       return Some(
         crate::functions::calculus_ast::integrate_ast(args)
+          .map(|integral| match args {
+            [f, Expr::Identifier(var)] => {
+              crate::functions::integrate_symmetric_logs::with_symmetric_logs(
+                f, var, &integral,
+              )
+              .unwrap_or(integral)
+            }
+            [f, Expr::List(range)] => {
+              crate::functions::integrate_symmetric_logs::with_one_log(
+                f, range, &integral,
+              )
+              .unwrap_or(integral)
+            }
+            _ => integral,
+          })
           .and_then(without_constant_factors)
           .and_then(|value| inexact_logarithms(args, value)),
       );
@@ -1802,6 +1821,55 @@ pub fn dispatch_calculus_functions(
             factors,
           )));
         }
+      }
+      // Constants in front of a function that is not known come out.
+      if args.len() == 3
+        && let Expr::Identifier(t) = variable
+        && let (constants, others) =
+          crate::functions::polynomial_ast::collect_multiplicative_factors(
+            function,
+          )
+          .into_iter()
+          .partition::<Vec<_>, _>(|f| !depends_on(f, t))
+        && !constants.is_empty()
+        && others.iter().any(has_unknown_function)
+      {
+        return Some(
+          crate::evaluator::evaluate_function_call_ast(
+            name,
+            &[times(others), variable.clone(), frequency.clone()],
+          )
+          .and_then(|transform| {
+            crate::evaluator::evaluate_expr_to_expr(&times2(
+              times(constants),
+              transform,
+            ))
+          }),
+        );
+      }
+      // Terms with functions that are not known are transformed one by one.
+      if args.len() == 3
+        && let Expr::Identifier(t) = variable
+        && let terms = crate::functions::polynomial_ast::collect_additive_terms(
+          function,
+        )
+        && terms.len() > 1
+        && terms
+          .iter()
+          .any(|term| depends_on(term, t) && has_unknown_function(term))
+      {
+        let transforms = terms
+          .into_iter()
+          .map(|term| {
+            crate::evaluator::evaluate_function_call_ast(
+              name,
+              &[term, variable.clone(), frequency.clone()],
+            )
+          })
+          .collect::<Result<Vec<_>, _>>();
+        return Some(transforms.and_then(|parts| {
+          crate::evaluator::evaluate_expr_to_expr(&plus(parts))
+        }));
       }
       return Some(fourier_family(name, args));
     }

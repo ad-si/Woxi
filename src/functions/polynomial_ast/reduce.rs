@@ -363,6 +363,33 @@ fn reduce_values_of_functions(
 ///
 /// Reduces equations and inequalities to a canonical disjunctive form.
 pub fn reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let reduced = reduce_over_domain(args)?;
+  // Integers that solve more than one polynomial equation are searched for
+  // in the exact system.
+  if let [system, spec, Expr::Identifier(domain)] = args
+    && domain == "Integers"
+    && crate::functions::math_ast::contains_inexact_real(system)
+    && !matches!(&reduced, Expr::FunctionCall { name, .. } if name == "Reduce")
+    && let variables = extract_reduce_vars(spec)
+    && let degree = (|v: &String| match system {
+      Expr::Comparison { operands, .. } => operands
+        .iter()
+        .filter_map(|side| super::max_power_int(side, v))
+        .max()
+        .unwrap_or(0),
+      _ => 0,
+    })
+    && variables.iter().any(|v| degree(v) > 1)
+    && (variables.len() > 1
+      || matches!(system, Expr::Comparison { operators, .. }
+        if !matches!(operators[..], [ComparisonOp::Equal])))
+  {
+    crate::emit_message(RATNZ);
+  }
+  Ok(reduced)
+}
+
+fn reduce_over_domain(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Reduce solves equations along the way, but the caveats Solve reports
   // about its own answers (generic parameters, unsolved variables) are not
   // Reduce's: wolframscript's Reduce never issues them.

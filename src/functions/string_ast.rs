@@ -583,6 +583,23 @@ pub fn guard_string_pattern(
     return None;
   }
   let pattern = args.get(1)?;
+  // (An option in its place is none that could be wrong.)
+  if name != "StringCount"
+    && let [
+      _,
+      Expr::Rule {
+        pattern: option, ..
+      },
+    ] = args
+    && matches!(option.as_ref(), Expr::Identifier(o)
+      if matches!(o.as_str(), "IgnoreCase" | "Overlaps"))
+  {
+    return Some(if name == "StringSplit" {
+      crate::evaluator::evaluate_function_call_ast(name, &args[..1])
+    } else {
+      Ok(unevaluated(name, args))
+    });
+  }
   let tops: Vec<&Expr> = match pattern {
     Expr::List(items) => items.iter().collect(),
     other => vec![other],
@@ -13594,6 +13611,16 @@ pub fn alphabet_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  // Some of the alphabets are known by their letters only.
+  if let [Expr::String(alphabet), _] = args
+    && matches!(alphabet.as_str(), "Norwegian" | "Cyrillic")
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Alphabet::noalpha: The alphabet {} is not known or not available.",
+      &[&args[0]],
+    ));
+    return Ok(unevaluated("Alphabet", args));
+  }
   // The table holds no properties of an alphabet.
   if let [_, property @ Expr::String(name)] = args {
     if name != "Lowercase" && name != "Uppercase" {

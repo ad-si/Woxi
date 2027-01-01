@@ -692,7 +692,9 @@ pub fn is_numeric_q(expr: &Expr) -> bool {
             && matches!(a, Expr::List(items)
               if !items.is_empty() && items.iter().all(is_numeric_q)))
       };
-      is_numeric_function(name) && args.iter().all(numeric_arg)
+      (is_numeric_function(name)
+        || matches!((name.as_str(), &args[..]), ("StieltjesGamma", [_])))
+        && args.iter().all(numeric_arg)
     }
     Expr::BinaryOp { left, right, .. } => {
       is_numeric_q(left) && is_numeric_q(right)

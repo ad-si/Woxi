@@ -134,6 +134,10 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(results?.into()));
   }
 
+  if let Some(apart) = apart_with_roots(args)? {
+    return Ok(apart);
+  }
+
   // The variable is a symbol, or a call standing for one (`f[y]`); a power
   // names its base, and what is no variable at all changes nothing.
   if let Some(var) = args.get(1)
@@ -2683,4 +2687,102 @@ pub fn apart_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let sum = build_sum(terms);
   Ok(crate::evaluator::evaluate_expr_to_expr(&sum).unwrap_or(sum))
+}
+
+/// `Apart` next to roots of the variables. Of a power `u^(p/q)` the whole
+/// part belongs to the fraction, and `u^(r/q)` with `0 < r < q` stands for a
+/// constant: `Apart[(1 + x)^(3/2)]` is `Sqrt[1 + x] + x Sqrt[1 + x]`.
+fn apart_with_roots(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::symbolic_sums::as_power;
+  type Roots = std::cell::RefCell<Vec<(Expr, Expr)>>;
+  fn rewritten(e: &Expr, roots: &Roots) -> Expr {
+    let terms = super::collect_additive_terms(e);
+    if terms.len() > 1 {
+      return plus(terms.iter().map(|t| rewritten(t, roots)).collect());
+    }
+    let factors = super::collect_multiplicative_factors(e);
+    if factors.len() > 1 {
+      return times(factors.iter().map(|f| rewritten(f, roots)).collect());
+    }
+    let Some((base, exponent)) = as_power(e) else {
+      return e.clone();
+    };
+    let Some((p, q)) = crate::functions::math_ast::expr_to_rational(&exponent)
+    else {
+      return e.clone();
+    };
+    let mut variables = std::collections::HashSet::new();
+    super::simplify::collect_variables(&base, &mut variables);
+    if q == 1
+      || variables.is_empty()
+      || !variables
+        .iter()
+        .all(|v| super::polynomial_q::is_polynomial(&base, v))
+    {
+      return e.clone();
+    }
+    let root = pow2(
+      base.clone(),
+      crate::functions::math_ast::make_rational(p.rem_euclid(q), q),
+    );
+    let mut roots = roots.borrow_mut();
+    let symbol = if let Some((_, symbol)) = roots
+      .iter()
+      .find(|(r, _)| crate::evaluator::expr_equal(r, &root))
+    {
+      symbol.clone()
+    } else {
+      let symbol = id_expr(&format!("apartRoot$${}", roots.len()));
+      roots.push((root, symbol.clone()));
+      symbol
+    };
+    times2(pow2(base, Expr::Integer(p.div_euclid(q))), symbol)
+  }
+  if !matches!(args.get(1), None | Some(Expr::Identifier(_)))
+    || crate::syntax::contains_inexact(&args[0])
+  {
+    return Ok(None);
+  }
+  let roots = Roots::default();
+  let rational =
+    crate::evaluator::evaluate_expr_to_expr(&rewritten(&args[0], &roots))?;
+  let roots = roots.into_inner();
+  if roots.is_empty() {
+    return Ok(None);
+  }
+  let variable = if let Some(variable) = args.get(1) {
+    variable.clone()
+  } else {
+    let mut variables = std::collections::HashSet::new();
+    for (root, _) in &roots {
+      super::simplify::collect_variables(root, &mut variables);
+    }
+    match variables.iter().max() {
+      Some(name) => id_expr(name),
+      None => return Ok(None),
+    }
+  };
+  let apart = crate::quietly(|| apart_ast(&[rational, variable]))?;
+  if is_unevaluated_apart(&apart) {
+    return Ok(Some(args[0].clone()));
+  }
+  let terms = super::collect_additive_terms(&apart)
+    .into_iter()
+    .map(|term| {
+      let (numerator, denominator) = super::together::extract_num_den(&term);
+      let expanded =
+        crate::evaluator::evaluate_function_call_ast("Expand", &[numerator])?;
+      Ok(
+        super::collect_additive_terms(&expanded)
+          .into_iter()
+          .map(|t| div2(t, denominator.clone()))
+          .collect::<Vec<_>>(),
+      )
+    })
+    .collect::<Result<Vec<_>, InterpreterError>>()?;
+  let mut result = plus(terms.into_iter().flatten().collect());
+  for (root, symbol) in &roots {
+    result = super::solve::substitute_expr(&result, symbol, root);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&result).map(Some)
 }

@@ -26677,9 +26677,8 @@ fn limit_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
       item_args[0] = item.clone();
       CONDITIONAL_LIMIT.with(|c| c.set(conditional));
       let limit = limit_ast(&item_args)?;
-      if matches!(item, Expr::List(_))
-        && matches!(&limit, Expr::FunctionCall { name, .. } if name == "Limit")
-      {
+      // One element without a limit leaves the whole list.
+      if matches!(&limit, Expr::FunctionCall { name, .. } if name == "Limit") {
         return Ok(unevaluated("Limit", args));
       }
       limits.push(limit);
@@ -30756,7 +30755,68 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(f.clone());
   }
-  Ok(series)
+  Ok(with_simple_numbers(series, args))
+}
+
+/// The coefficients of a series around a number in simplest form where they
+/// hold circular functions, logarithms or exponentials:
+/// `(2 Cos[2] - Sin[2])/4` for `Cos[2]/2 - Sin[2]/4`.
+fn with_simple_numbers(series: Expr, args: &[Expr]) -> Expr {
+  let [_, Expr::List(spec)] = args else {
+    return series;
+  };
+  if !matches!(spec.get(1), Some(point)
+    if !crate::syntax::contains_inexact(point)
+      && !matches!(point, Expr::Integer(0))
+      && !is_infinity(point)
+      && !is_negative_infinity(point))
+  {
+    return series;
+  }
+  let Expr::FunctionCall { name, args: parts } = &series else {
+    return series;
+  };
+  if name != "SeriesData" {
+    return series;
+  }
+  let Some(Expr::List(coefficients)) = parts.get(2) else {
+    return series;
+  };
+  let simple = |c: &Expr| {
+    // `Sinc[1]` is `Sin[1]`.
+    let c = crate::functions::string_ast::map_expr_tree(c, &|e| match e {
+      Expr::FunctionCall { name, args } if name == "Sinc" => {
+        Some(div2(call1("Sin", args[0].clone()), args[0].clone()))
+      }
+      _ => None,
+    });
+    let c = crate::evaluator::evaluate_expr_to_expr(&c).unwrap_or(c);
+    let mentions = crate::functions::dsolve_tools::mentions_head;
+    if crate::functions::predicate_ast::is_numeric_q(&c)
+      && !crate::syntax::contains_inexact(&c)
+      && ["Sin", "Cos", "Log"].iter().any(|h| mentions(&c, h))
+    {
+      let count = crate::functions::polynomial_ast::simplify::wl_simplify_count;
+      let by = |head: &str| {
+        crate::evaluator::evaluate_function_call_ast(
+          head,
+          std::slice::from_ref(&c),
+        )
+        .unwrap_or_else(|_| c.clone())
+      };
+      let (simple, factored) = (by("Simplify"), by("Together"));
+      if count(&factored) < count(&simple) {
+        factored
+      } else {
+        simple
+      }
+    } else {
+      c
+    }
+  };
+  let mut parts = parts.to_vec();
+  parts[2] = Expr::List(coefficients.iter().map(simple).collect());
+  call("SeriesData", parts)
 }
 
 fn series_of(args: &[Expr]) -> Result<Expr, InterpreterError> {

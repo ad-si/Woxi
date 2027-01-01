@@ -20274,7 +20274,7 @@ fn compute_polygon_angle(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Accept Polygon[pts] or Triangle[pts].
   let mut verts: Vec<Expr> = match &args[0] {
     Expr::FunctionCall { name, args: ra }
-      if (name == "Polygon" || name == "Triangle") && !ra.is_empty() =>
+      if (name == "Polygon" || name == "Triangle") && ra.len() == 1 =>
     {
       match &ra[0] {
         Expr::List(v) if v.len() >= 3 => v.iter().cloned().collect(),
