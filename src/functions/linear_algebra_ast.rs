@@ -9049,13 +9049,9 @@ fn eigenvectors_2x2_symbolic(
     let v1_minus = build_v1(-1);
 
     // Determine which eigenvalue is larger by absolute value
-    // λ = (a+d ± sqrt(disc)) / 2
-    let trace = a + d;
-    let sqrt_val = (disc as f64).sqrt();
-    let l_plus = f64::midpoint(trace as f64, sqrt_val);
-    let l_minus = (trace as f64 - sqrt_val) / 2.0;
-
-    if l_plus.abs() >= l_minus.abs() {
+    // λ = (a+d ± sqrt(disc)) / 2: the larger one has the sign of the trace,
+    // and of a pair ±λ the negative one comes first.
+    if a + d > 0 {
       vec![
         vec![v1_plus, Expr::Integer(1)],
         vec![v1_minus, Expr::Integer(1)],

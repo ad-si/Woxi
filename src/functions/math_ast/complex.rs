@@ -1595,6 +1595,20 @@ pub fn arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return arg_ast(&[remaining]);
   }
 
+  // A power between -1 and 1 takes no argument past the branch cut:
+  // Arg[s^r] = r Arg[s].
+  if let Some((base, exponent)) =
+    crate::functions::symbolic_sums::as_power(&args[0])
+    && let Some((n, d)) = expr_to_rational(&exponent)
+    && n.abs() < d.abs()
+    && !crate::functions::predicate_ast::is_numeric_q(&base)
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      exponent,
+      call1("Arg", base),
+    ));
+  }
+
   // Try exact rational (pure real: integer or rational)
   if let Some((n, d)) = expr_to_rational(&args[0]) {
     let sign = if d > 0 { n } else { -n };

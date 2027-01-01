@@ -912,14 +912,14 @@ fn try_ast_pattern_replace_impl(
       let mut any = false;
       REPLACE_HOLD_DEPTH.with(|d| d.set(d.get() + 1));
       let nb = recurse(body, &mut any);
+      let parameters: Result<Vec<Expr>, InterpreterError> = params
+        .iter()
+        .map(|p| recurse(&id_expr(p), &mut any))
+        .collect();
       REPLACE_HOLD_DEPTH.with(|d| d.set(d.get() - 1));
-      let nb = nb?;
+      let (nb, parameters) = (nb?, parameters?);
       if any {
-        Ok(Some(Expr::NamedFunction {
-          params: params.clone(),
-          body: Box::new(nb),
-          bracketed: *bracketed,
-        }))
+        Ok(Some(with_parameters(parameters, nb, *bracketed)))
       } else {
         Ok(None)
       }
@@ -2463,6 +2463,32 @@ fn association_with_head(head: Expr, pairs: Vec<(Expr, Expr)>) -> Expr {
   rebuild_call_with_head(head, rules)
 }
 
+/// `Function[parameters, body]` after a replacement, which can leave
+/// something else than symbols for the parameters.
+fn with_parameters(parameters: Vec<Expr>, body: Expr, bracketed: bool) -> Expr {
+  let names: Option<Vec<String>> = parameters
+    .iter()
+    .map(|p| match p {
+      Expr::Identifier(name) => Some(name.clone()),
+      _ => None,
+    })
+    .collect();
+  if let Some(params) = names {
+    Expr::NamedFunction {
+      params,
+      body: Box::new(body),
+      bracketed,
+    }
+  } else {
+    let specification = match <[Expr; 1]>::try_from(parameters) {
+      Ok([one]) if !bracketed => one,
+      Ok(one) => Expr::List(one.to_vec().into()),
+      Err(all) => Expr::List(all.into()),
+    };
+    call("Function", vec![specification, body])
+  }
+}
+
 fn try_symbol_replace_all(
   expr: &Expr,
   pattern_sym: &str,
@@ -2869,12 +2895,23 @@ fn try_symbol_replace_all(
       body,
       bracketed,
     } => {
-      try_symbol_replace_all(body, pattern_sym, replacement).map(|new_body| {
-        Expr::NamedFunction {
-          params: params.clone(),
-          body: Box::new(new_body),
-          bracketed: *bracketed,
-        }
+      let new_body = try_symbol_replace_all(body, pattern_sym, replacement);
+      let named = params.iter().any(|p| p == pattern_sym);
+      (new_body.is_some() || named).then(|| {
+        with_parameters(
+          params
+            .iter()
+            .map(|p| {
+              if p == pattern_sym {
+                replacement.clone()
+              } else {
+                id_expr(p)
+              }
+            })
+            .collect(),
+          new_body.unwrap_or_else(|| (**body).clone()),
+          *bracketed,
+        )
       })
     }
     // A blank's head restriction and a pattern's own name are ordinary
@@ -7895,11 +7932,11 @@ fn apply_replace_all_multi_ast_impl(
       bracketed,
     } => {
       let new_body = apply_replace_all_multi_ast_impl(body, rules, true)?;
-      Ok(Expr::NamedFunction {
-        params: params.clone(),
-        body: Box::new(new_body),
-        bracketed: *bracketed,
-      })
+      let parameters: Result<Vec<Expr>, InterpreterError> = params
+        .iter()
+        .map(|p| apply_replace_all_multi_ast_impl(&id_expr(p), rules, true))
+        .collect();
+      Ok(with_parameters(parameters?, new_body, *bracketed))
     }
     Expr::CurriedCall { func, args } => {
       let new_func = apply_replace_all_multi_ast_impl(func, rules, held)?;

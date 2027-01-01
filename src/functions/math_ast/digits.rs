@@ -2834,10 +2834,11 @@ pub fn from_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let [Expr::List(digits), exponent] = &form[..]
     && !digits.is_empty()
     && !digits.iter().any(|d| matches!(d, Expr::List(_)))
-    && !matches!(
-      exponent,
-      Expr::Integer(_) | Expr::BigInteger(_) | Expr::List(_)
-    )
+    && !matches!(exponent, Expr::Integer(_) | Expr::BigInteger(_))
+    && (!matches!(exponent, Expr::List(_))
+      || digits
+        .iter()
+        .any(|d| !matches!(d, Expr::Integer(_) | Expr::BigInteger(_))))
   {
     let number = from_digits_ast(&form[..1])?;
     return crate::evaluator::evaluate_expr_to_expr(&times2(

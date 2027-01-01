@@ -26,13 +26,86 @@ pub fn table_multi_ast(
   }
   // Nest: the body for the outer iterator is Table[body, inner_iters...]
   // We build from the innermost outward
-  let inner_body = call(
-    "Table",
-    std::iter::once(body.clone())
-      .chain(iters[1..].iter().cloned())
-      .collect(),
+  let inner: Vec<Expr> = std::iter::once(body.clone())
+    .chain(iters[1..].iter().cloned())
+    .collect();
+  let nested = is_nested_table(body, &iters[0]);
+  INNER_TABLES.with(|t| t.borrow_mut().push(inner.clone()));
+  let result = table_ast(&call("Table", inner), &iters[0]);
+  INNER_TABLES.with(|t| t.borrow_mut().pop());
+  match result {
+    Err(InterpreterError::EvaluationError(e))
+      if e == INNER_ITERATOR_FAILED && !nested =>
+    {
+      Ok(call(
+        "Table",
+        std::iter::once(body.clone())
+          .chain(iters.iter().cloned())
+          .collect(),
+      ))
+    }
+    other => other,
+  }
+}
+
+thread_local! {
+  /// The arguments of the inner `Table` of each running one with several
+  /// iterators.
+  static INNER_TABLES: std::cell::RefCell<Vec<Vec<Expr>>> =
+    const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// What ends the loops around an inner iterator that cannot run.
+const INNER_ITERATOR_FAILED: &str = "Table: inner iterator failed";
+
+/// Whether the `Table` of `body` with the first iterator `iter` (evaluated)
+/// is the inner one of a running `Table` with several iterators.
+fn is_nested_table(body: &Expr, iter: &Expr) -> bool {
+  inner_iterator(body, iter).is_some()
+}
+
+/// The iterator as written in the running `Table`.
+fn inner_iterator(body: &Expr, iter: &Expr) -> Option<Expr> {
+  let variable = |it: &Expr| match it {
+    Expr::List(items) if items.len() > 1 => Some(items[0].clone()),
+    _ => None,
+  };
+  INNER_TABLES.with(|t| {
+    let tables = t.borrow();
+    let inner = tables.last()?;
+    let written = inner.get(1)?;
+    (matches!((variable(written), variable(iter)), (Some(a), Some(b))
+      if crate::evaluator::expr_equal(&a, &b))
+      && crate::evaluator::expr_equal(inner.first()?, body))
+    .then(|| written.clone())
+  })
+}
+
+/// The first iterator of an inner `Table` has no bounds to run through for
+/// the values of the outer ones: wolframscript gives up on the whole `Table`,
+/// having tried four times and quoting the iterator as written.
+pub fn inner_table_failure(
+  body: &Expr,
+  iter: &Expr,
+) -> Option<InterpreterError> {
+  let written = inner_iterator(body, iter)?;
+  let message = crate::syntax::format_message_with_expr(
+    "Table::iterb: Iterator ",
+    &written,
+    " does not have appropriate bounds.",
   );
-  table_ast(&inner_body, &iters[0])
+  crate::emit_message(&message);
+  for _ in 1..4 {
+    if let Expr::List(items) = &written {
+      for bound in &items[1..] {
+        let _ = crate::evaluator::evaluate_expr_to_expr(bound);
+      }
+    }
+    crate::emit_message(&message);
+  }
+  Some(InterpreterError::EvaluationError(
+    INNER_ITERATOR_FAILED.to_string(),
+  ))
 }
 
 /// A count/bound value: an exact integer, or a real/rational truncated toward
@@ -2052,7 +2125,15 @@ pub fn do_multi_ast(
     }
   }
   let mut returned = None;
-  match do_multi_inner(body, iter_specs, &mut returned) {
+  match do_multi_inner(body, iter_specs, false, &mut returned) {
+    Err(InterpreterError::EvaluationError(e)) if e == INNER_ITERATOR_FAILED => {
+      Ok(call(
+        "Do",
+        std::iter::once(body.clone())
+          .chain(iter_specs.iter().cloned())
+          .collect(),
+      ))
+    }
     Ok(()) | Err(InterpreterError::BreakSignal) => {
       Ok(returned.unwrap_or_else(null_expr))
     }
@@ -2063,6 +2144,7 @@ pub fn do_multi_ast(
 fn do_multi_inner(
   body: &Expr,
   iter_specs: &[Expr],
+  inner: bool,
   returned: &mut Option<Expr>,
 ) -> Result<(), InterpreterError> {
   if iter_specs.is_empty() {
@@ -2078,7 +2160,45 @@ fn do_multi_inner(
   } else {
     let iter_spec = &iter_specs[0];
     let rest = &iter_specs[1..];
-    iterate_spec(iter_spec, &mut |_| do_multi_inner(body, rest, returned))
+    let mut ran = false;
+    let iterated = iterate_spec(iter_spec, &mut |_| {
+      ran = true;
+      do_multi_inner(body, rest, true, returned)
+    });
+    // Bounds that are no numbers for the values of the outer iterators fail
+    // the whole loop, on each of four attempts.
+    if inner
+      && !ran
+      && let Expr::List(items) = iter_spec
+      && let Some(bounds) = match items.len() {
+        0 => None,
+        1 => Some(&items[..]),
+        _ => Some(&items[1..]),
+      }
+      && bounds.iter().any(|bound| {
+        crate::evaluator::evaluate_expr_to_expr(bound).is_ok_and(|b| {
+          !matches!(b, Expr::List(_))
+            && iterable_array_parts(&b).is_none()
+            && crate::functions::math_ast::try_eval_to_f64_with_infinity(&b)
+              .is_none()
+        })
+      })
+      && !(items.len() > 2
+        && symbolic_count_definite(&items[1], &items[2], items.get(3)))
+    {
+      let message = crate::syntax::format_message_with_expr(
+        "Do::iterb: Iterator ",
+        iter_spec,
+        " does not have appropriate bounds.",
+      );
+      for _ in 0..4 {
+        crate::emit_message(&message);
+      }
+      return Err(InterpreterError::EvaluationError(
+        INNER_ITERATOR_FAILED.to_string(),
+      ));
+    }
+    iterated
   }
 }
 

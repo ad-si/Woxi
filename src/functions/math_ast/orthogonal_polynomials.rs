@@ -1804,10 +1804,10 @@ fn chebyshev_general_numeric(
   let final_expr = match kind {
     "T" => trig,
     "U" => {
-      // Divide by Sqrt[1 - x^2]
-      let denom = call1(
-        "Sqrt",
-        minus2(Expr::Integer(1), pow2(x_expr.clone(), Expr::Integer(2))),
+      // Divide by Sqrt[1 - x] Sqrt[1 + x]
+      let denom = times2(
+        call1("Sqrt", minus2(Expr::Integer(1), x_expr.clone())),
+        call1("Sqrt", plus2(Expr::Integer(1), x_expr.clone())),
       );
       div2(trig, denom)
     }

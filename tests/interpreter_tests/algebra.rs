@@ -19454,11 +19454,11 @@ mod find_instance {
   fn inequality_far_from_the_origin() {
     assert_eq!(
       interpret("FindInstance[x > 1000, x]").unwrap(),
-      "{{x -> 1001}}"
+      "{{x -> 1027}}"
     );
     assert_eq!(
       interpret("FindInstance[x < -1000, x]").unwrap(),
-      "{{x -> -1001}}"
+      "{{x -> -1075}}"
     );
     assert_eq!(
       interpret("FindInstance[2574.175 - 96.95 x >= 10711.575 - 41 x, x]")

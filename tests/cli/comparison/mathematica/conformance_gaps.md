@@ -18319,3 +18319,68 @@ Found with seed 1156:
 - `ArcLength[Disk[1]]` stays unevaluated; Woxi gives `Undefined`.
 - `RankDecomposition[{{6, x}, {3, 11}}, Modulus -> 5]` works for polynomial
   entries.
+
+Found with seed 1157:
+
+- `Gamma[N[1/2, 20], 9]` stays unevaluated: no incomplete gamma function of
+  arbitrary precision.
+- `Sum[n, {n, 1, 10, n}]` is a formula with `Floor[9/n]`, while
+  `Sum[1/n^2, {n, 1, Infinity, n}]` stays unevaluated.
+- `Eliminate[{x + y == 3, x - y == 1}, a]` is `x == 1 + y && y == 1`; Woxi
+  solves the first equation for `x`.
+- `FindInstance[x > 5 && y < 3, {x, y}]` is `{{x -> 32, y -> -53}}`, and
+  `FindInstance[x != 5, x]` is `{{x -> 0}}`: only the instances of one plain
+  bound on one variable follow wolframscript.
+- `InverseLaplaceTransform[1/(1 + a), x, 3 u]` is `DiracDelta[u]/(3 + 3*a)`.
+- `Simplify[a^5 + 7 a b == a^2, a > 0]` divides by `a`.
+- `Eigensystem[{{0, 1, 0}, {2, 0, 0}, {0, 0, 5}}]` has `-(1/Sqrt[2])` where
+  Woxi leaves a quotient of sums with radicals.
+- `KroneckerProduct` of an array of depth three with a vector.
+- `MoleculeValue` messages show a molecule as `Molecule[<C2H6O>]`, and a list
+  with an unknown property is rejected as a whole.
+- `DSolve[{x'[t] == 1, x[0] == 2, x[1] == 3}, x[t], t]` is `{{x[t] -> 2 + t}}`.
+- `Table[j, {i, 6}, {j, {1, 2}[[i]]}]` interleaves the messages of `Part` and
+  `Table`.
+
+Found with seed 1158:
+
+- Interpolation tables hold exact irrational and symbolic values as machine numbers: `Interpolation[{2, Pi, 5, 11}, InterpolationOrder -> 1][3/2]` is `(2 - Pi)/2 + Pi` in wolframscript; second derivatives at exact arguments are machine numbers as well.
+- `Simplify[x^2 - 1/x^2]` stays split instead of `(-1 + x^4)/x^2`, as does `x^2 + 4/x^2`.
+- `PDF[MoyalDistribution[m, 1/2], x]` writes the factor `Sqrt[2/Pi]` as a quotient by `Sqrt[2*Pi]/2`.
+- Roots of numbers in pure functions: `Function[x, 2^(-1/3) x]` prints `2^(-3^(-1))*x` instead of `x/2^3^(-1)`.
+- `BooleanCountingFunction[{1, 2}, 1][a, b]` stays instead of giving `a`.
+- `NumericArray` of a `SparseArray`, `ByteArray` or another `NumericArray` is not converted.
+- `Sum` over a list with options reports `Sum::div` once instead of twice.
+
+Found with seeds 1159 and 1160:
+
+- `DSolve::bvnul` is missing for `y[x] y'[x] == 2, y[0] == 3`, and `y'[x] == x/y[x], y[0] == a` is not solved.
+- `DiscreteAsymptotic[Binomial[3 n, n], n -> Infinity]` has `3^(1/2 + 3*n)` and `Sqrt[Pi]` as separate powers.
+- `Integrate[Sqrt[1 + 4 t^2], {t, 0, 1}]` and lengths of parabolas are one fraction, `(2*Sqrt[5] + ArcSinh[2])/4`.
+- `Integrate[Log[Sin[2 x]], {x, 0, Pi/2}]`, sums with such logarithms and `Log[a Sin[x]]` stay unevaluated.
+- `Solve::ifun` is missing for equations between two square roots; `Solve[2 z == 4, x, Modulus -> 5]` reports `Solve::fdimc` and gives `{}`; with `MaxRoots` wolframscript picks other roots of `x^2 == 4` and `Sin[x] == 1/2`.
+- `Product[j + 1, {j, 0.5, m}]` is a `Pochhammer`.
+- `CircumscribedBall` of exact irrational points is exact in wolframscript.
+- `SeriesCoefficient[(I + x)^5, {x, 0, n}]` has `I^(1 - n)` for `I^(5 - n)`.
+- `SphericalHarmonicY[1, 1, t, 10]` keeps `Sqrt[3/Pi]/Sqrt[2]` apart at a numeric second angle.
+- `InverseCDF` and `InverseSurvivalFunction` report an invalid parameter twice, `RootReduce[Root[f]]` an invalid root.
+- `DifferenceDelta` of a built-in function with a wrong number of arguments stays unevaluated.
+- `Interpolation` accepts a point without a value.
+- `TransitiveClosureGraph[g, 5]` reports `nonopt` for a graph.
+
+Found with seed 1161:
+
+- `DSolve[{y'[x] == x/y[x], y[0] == 0}, y[x], x]` has the solutions `-Sqrt[x^2]` and `Sqrt[x^2]`.
+- `ListInterpolation` of a matrix with symbols fails; wolframscript keeps them in a nested form.
+- `Product[2 k, {k, -1/2, n}]` and `Product[k, {k, 1/2, n}]` are written with `Gamma[1 + n]`.
+- `Integrate[Sqrt[4 - 1/x], x]` is `Sqrt[4 - x^(-1)]*x - ArcTanh[Sqrt[4 - x^(-1)]/2]/2`.
+- `FunctionExpand` of circular functions of multiples of `ArcSec[x]` and `ArcCsc[x]`.
+- `Series[n!, n -> Infinity]` is a product with an exponential of a series; series of `Abs`, `Sign`, `Mod` and `FractionalPart` keep the function around the series.
+- `Sin[(1/3 + I) Pi]` is `Cosh[(1 + I/6)*Pi]`: only half-integer real parts are reduced.
+- `InverseLaplaceTransform[9/(s (s + Pi)), s, t]` is one fraction, `(9*(1 - E^(-(Pi*t))))/Pi`.
+- `Beta[2, 1/2, 3, 0.5]` is complex in wolframscript.
+- `Cancel[x/(7 - Sqrt[2])]` is `-(x/(-7 + Sqrt[2]))`.
+- `TriangleCenter[t, "Incenter"]` has its denominator rationalized.
+- `FindMaximum[{f, cons}, {x, a, b}]` is not solved from two starting values.
+- `MusicDuration[<|"Duration" -> a|>]` reports `pvinv2`.
+- `GroebnerBasis` reports `badcf` for a list among the polynomials.

@@ -3154,8 +3154,27 @@ body,
       let Expr::Integer(n) = &func_args[1] else {
         unreachable!()
       };
+      if (args.len() as i128) < *n {
+        let (tag, noun) = if args.len() == 1 {
+          ("argr", "argument")
+        } else {
+          ("argrx", "arguments")
+        };
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "BooleanCountingFunction::{tag}: {{}} called with {} {noun}; {n} \
+             arguments are expected.",
+            args.len()
+          ),
+          &[func],
+        ));
+        return Ok(Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        });
+      }
       // (Arguments past the variables are dropped.)
-      let args = &args[..args.len().min(*n as usize)];
+      let args = &args[..*n as usize];
       let mut true_count = 0usize;
       let mut literal = true;
       for a in args {

@@ -3014,7 +3014,15 @@ fn hypergeometric2f1_polynomial(
 
   let sum = plus(terms);
   let evaluated = crate::evaluator::evaluate_expr_to_expr(&sum)?;
-  crate::evaluator::evaluate_function_call_ast("FactorTerms", &[evaluated])
+  // (Parameters in the denominators are brought together, too.)
+  let head = if crate::evaluator::has_free_symbols(c)
+    && !crate::syntax::contains_inexact(&evaluated)
+  {
+    "Together"
+  } else {
+    "FactorTerms"
+  };
+  crate::evaluator::evaluate_function_call_ast(head, &[evaluated])
 }
 
 /// Evaluate 2F1(1, n, n+1, z) for positive integer n.

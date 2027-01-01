@@ -1362,6 +1362,7 @@ fn is_no_property(e: &Expr) -> bool {
     Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_) => true,
     Expr::Identifier(s) => s != "All" && s != "Automatic",
     Expr::String(s) => !s.starts_with(|c: char| c.is_ascii_uppercase()),
+    Expr::FunctionCall { name, .. } => name == "Molecule",
     _ => false,
   }
 }
@@ -1392,6 +1393,15 @@ pub(crate) fn report_no_property(args: &[Expr]) -> bool {
   };
   let mut reported = false;
   for bad in properties.iter().filter(|p| is_no_property(p)) {
+    if matches!(bad, Expr::FunctionCall { .. }) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "MoleculeValue::elmntav: ",
+        bad,
+        " is not an available property.",
+      ));
+      reported = true;
+      continue;
+    }
     crate::emit_message(&format!(
       "MoleculeValue::elmntav: {} is not an available property.",
       quoted(bad)

@@ -1158,7 +1158,21 @@ fn longest_ordered_sequence(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::List(idxs.iter().map(|&i| elements[i].clone()).collect())
     }
   };
-  let idxs = longest_ordered_indices(&elements, args.get(1))?;
+  // (The characters of a string are in the order of their codes.)
+  let idxs = if is_string {
+    let codes: Vec<Expr> = elements
+      .iter()
+      .map(|e| match e {
+        Expr::String(c) => {
+          Expr::Integer(c.chars().next().map_or(0, |c| c as i128))
+        }
+        other => other.clone(),
+      })
+      .collect();
+    longest_ordered_indices(&codes, None)?
+  } else {
+    longest_ordered_indices(&elements, args.get(1))?
+  };
   Ok(build(&idxs))
 }
 
@@ -3922,6 +3936,13 @@ pub fn dispatch_list_operations(
           kept.extend(args[2..].iter().cloned());
           return Some(Ok(unevaluated(name, &kept)));
         }
+        if name == "Table"
+          && msg.contains("::iterb:")
+          && let Some(failure) =
+            list_helpers_ast::inner_table_failure(&args[0], &iters[0])
+        {
+          return Some(Err(failure));
+        }
         // Like Wolfram, the message quotes the iterator with its bounds
         // evaluated (`a = "x"` shows `{i, x, 3}`). A complex or infinite
         // bound is reported twice.
@@ -5089,6 +5110,18 @@ pub fn dispatch_list_operations(
           &[&rules[at], &args[0]],
         ));
         return Some(Ok(unevaluated("SparseArray", args)));
+      }
+      // Without room for an element the rules do nothing.
+      if let [Expr::List(all), Expr::List(dims), rest @ ..] = args
+        && dims.iter().any(|d| matches!(d, Expr::Integer(0)))
+        && dims.iter().all(|d| matches!(d, Expr::Integer(0..)))
+        && !all.is_empty()
+        && all.iter().all(crate::syntax::is_rule_expr)
+      {
+        let mut empty =
+          vec![Expr::List(vec![].into()), Expr::List(dims.clone())];
+        empty.extend(rest.iter().cloned());
+        return Some(list_helpers_ast::sparse_array_normalize_ast(&empty));
       }
       // A rule whose position cannot lie inside the given dimensions is
       // reported with SparseArray::posd and the call stays unevaluated.
@@ -7508,14 +7541,11 @@ pub fn dispatch_list_operations(
     },
     "TreeCount" if args.len() == 2 || args.len() == 3 => {
       let unevaluated = || unevaluated("TreeCount", args);
-      let bounds = if args.len() == 3 {
-        match parse_tree_level_spec(&args[2]) {
-          Some(b) => Some(b),
-          None => return Some(Ok(unevaluated())),
-        }
-      } else {
-        None
-      };
+      let bounds = args.get(2).and_then(parse_tree_level_spec);
+      let is_tree = tree_count(&args[0], &args[1], 0, None).is_some();
+      if is_tree && args.len() == 3 && bounds.is_none() {
+        return Some(Ok(unevaluated()));
+      }
       if let Some((n, _)) = tree_count(&args[0], &args[1], 0, bounds) {
         return Some(Ok(Expr::Integer(n)));
       }
@@ -12942,10 +12972,11 @@ fn correlate_combine(
 /// multi-dimensional pair falls through to `correlate_convolve_overhang_nd`
 /// instead (matching kernel/data rank, a per-dimension offset spec).
 fn correlate_is_multidimensional(ker: &[Expr], data: &[Expr]) -> bool {
-  ker
+  let list = |e: &Expr| matches!(e, Expr::List(_));
+  // (A list beside other elements is one element.)
+  [ker, data]
     .iter()
-    .chain(data.iter())
-    .any(|e| matches!(e, Expr::List(_)))
+    .any(|side| !side.is_empty() && side.iter().all(list))
 }
 
 /// Verify `expr` is a rectangular N-dimensional array of non-list leaves and
@@ -14293,6 +14324,10 @@ pub(crate) fn sparse_array_misplaced_rule<'a>(
       .collect::<Option<_>>()?,
     _ => return None,
   };
+  // (An array without elements has no place for any of them.)
+  if dims.contains(&0) {
+    return None;
+  }
   let rules: Vec<&Expr> = match rules {
     Expr::List(items) => items.iter().collect(),
     rule @ (Expr::Rule { .. } | Expr::RuleDelayed { .. }) => vec![rule],

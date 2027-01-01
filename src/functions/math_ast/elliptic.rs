@@ -1276,8 +1276,50 @@ pub fn elliptic_theta_prime_ast(
   if let (Some(z_f), Some(q_f)) = (expr_to_f64(z), expr_to_f64(q)) {
     return Ok(Expr::Real(elliptic_theta_prime_numeric(a_val, z_f, q_f)));
   }
+  if (expr_is_inexact(z) || expr_is_inexact(q))
+    && let (Some(z_c), Some(q_c)) =
+      (try_extract_complex_float(z), try_extract_complex_float(q))
+  {
+    let (re, im) = elliptic_theta_prime_complex(a_val, z_c, q_c);
+    return Ok(
+      crate::functions::math_ast::build_complex_float_expr_keep_real(re, im),
+    );
+  }
 
   Ok(unevaluated("EllipticThetaPrime", args))
+}
+
+/// The derivative of [`elliptic_theta_complex`] in `z`.
+fn elliptic_theta_prime_complex(a: u32, z: C64, q: C64) -> C64 {
+  let lq = c_ln(q);
+  let mut sum = (0.0, 0.0);
+  for n in 0..100 {
+    let (order, exponent) = if a <= 2 {
+      let half = n as f64 + 0.5;
+      (2.0 * half, half * half)
+    } else {
+      let whole = n as f64 + 1.0;
+      (2.0 * whole, whole * whole)
+    };
+    let angle = (order * z.0, order * z.1);
+    // (The sign of -Sin, and that of (-1)^n.)
+    let (trig, sign) = if a == 1 {
+      (c_cos(angle), if n % 2 == 0 { 1.0 } else { -1.0 })
+    } else if a == 4 {
+      (c_sin(angle), if n % 2 == 0 { 1.0 } else { -1.0 })
+    } else {
+      (c_sin(angle), -1.0)
+    };
+    let power = c_exp((lq.0 * exponent, lq.1 * exponent));
+    let term = c_mul(power, trig);
+    let scale = 2.0 * sign * order;
+    sum.0 += scale * term.0;
+    sum.1 += scale * term.1;
+    if order * term.0.hypot(term.1) < 1e-17 {
+      break;
+    }
+  }
+  sum
 }
 
 /// Compute derivative of Jacobi theta function numerically via series expansion

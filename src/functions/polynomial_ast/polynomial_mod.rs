@@ -39,6 +39,75 @@ pub fn polynomial_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(mapped?.into()));
   }
 
+  // Powers without an integer exponent are variables of their own.
+  let mut powers: Vec<Expr> = Vec::new();
+  let named = name_odd_powers(&args[0], &mut powers);
+  if !powers.is_empty() {
+    let reduced = polynomial_mod_ast(&[named, args[1].clone()])?;
+    if matches!(&reduced, Expr::FunctionCall { name, .. }
+      if name == "PolynomialMod")
+    {
+      return Ok(unevaluated("PolynomialMod", args));
+    }
+    let back = powers.iter().enumerate().fold(reduced, |e, (i, power)| {
+      crate::syntax::substitute_variable(&e, &odd_power_name(i), power)
+    });
+    return evaluate_expr_to_expr(&back);
+  }
+
+  // A quotient is reduced above and below.
+  {
+    use crate::evaluator::evaluate_function_call_ast as evaluated;
+    let (_, below) = super::together::extract_num_den(&args[0]);
+    let mut names = std::collections::HashSet::new();
+    super::collect_variables(&below, &mut names);
+    let has_reciprocal = |e: &Expr| {
+      super::coefficient::collect_additive_terms(e)
+        .iter()
+        .any(|t| {
+          let (_, below) = super::together::extract_num_den(t);
+          let mut names = std::collections::HashSet::new();
+          super::collect_variables(&below, &mut names);
+          !names.is_empty()
+        })
+    };
+    if !names.is_empty() || has_reciprocal(&args[0]) {
+      let together = evaluated("Together", &args[..1])?;
+      let above = polynomial_mod_ast(&[
+        evaluated("Numerator", std::slice::from_ref(&together))?,
+        args[1].clone(),
+      ])?;
+      let below = polynomial_mod_ast(&[
+        evaluated("Denominator", &[together])?,
+        args[1].clone(),
+      ])?;
+      if [&above, &below].iter().any(|e| {
+        matches!(e, Expr::FunctionCall { name, .. } if name == "PolynomialMod")
+      }) {
+        return Ok(unevaluated("PolynomialMod", args));
+      }
+      if matches!(below, Expr::Integer(0)) {
+        let shown = unevaluated("PolynomialMod", args);
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "PolynomialMod::polyi: {} is not valid input for PolynomialMod.",
+          &[&shown],
+        ));
+        return Ok(shown);
+      }
+      return evaluate_expr_to_expr(&evaluated(
+        "Cancel",
+        &[div2(above, below)],
+      )?);
+    }
+  }
+  polynomial_mod_by_terms(args)
+}
+
+/// `PolynomialMod[expr, m]` with each term reduced on its own, those with
+/// parameters in a denominator as well.
+pub(super) fn polynomial_mod_by_terms(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
   let moduli: Vec<Expr> = match &args[1] {
     Expr::List(items) => items.to_vec(),
     other => vec![other.clone()],
@@ -167,6 +236,51 @@ pub fn polynomial_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     result = reduce_coefficients(&result, numeric_gcd)?;
   }
   evaluate_expr_to_expr(&result)
+}
+
+/// The name `name_odd_powers` gives to the power at `i`.
+fn odd_power_name(i: usize) -> String {
+  format!("woxi$power{i:04}")
+}
+
+/// `e` with names for its powers of variables that have no integer exponent,
+/// which are collected in `powers`.
+fn name_odd_powers(e: &Expr, powers: &mut Vec<Expr>) -> Expr {
+  let map_all = |items: &[Expr], powers: &mut Vec<Expr>| -> Vec<Expr> {
+    items.iter().map(|i| name_odd_powers(i, powers)).collect()
+  };
+  if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e) {
+    if matches!(exponent, Expr::Integer(_)) {
+      return pow2(name_odd_powers(&base, powers), exponent);
+    }
+    let mut names = std::collections::HashSet::new();
+    super::collect_variables(&base, &mut names);
+    super::collect_variables(&exponent, &mut names);
+    if names.is_empty() {
+      return e.clone();
+    }
+    let i = powers
+      .iter()
+      .position(|p| crate::evaluator::expr_equal(p, e))
+      .unwrap_or_else(|| {
+        powers.push(e.clone());
+        powers.len() - 1
+      });
+    return id_expr(&odd_power_name(i));
+  }
+  match e {
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Plus" | "Times") =>
+    {
+      call(name, map_all(args, powers))
+    }
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(name_odd_powers(left, powers)),
+      right: Box::new(name_odd_powers(right, powers)),
+    },
+    other => other.clone(),
+  }
 }
 
 /// Whether a polynomial of `PolynomialGCD[…, Modulus -> m]` and the like has

@@ -16848,8 +16848,12 @@ fn in_held_format() -> bool {
 struct HeldFormatGuard(bool);
 impl HeldFormatGuard {
   fn enter(expr: &Expr) -> Option<Self> {
-    if matches!(expr, Expr::RuleDelayed { .. })
-      || matches!(expr, Expr::FunctionCall { name, .. } if matches!(name.as_str(),
+    if matches!(
+      expr,
+      Expr::RuleDelayed { .. }
+        | Expr::Function { .. }
+        | Expr::NamedFunction { .. }
+    ) || matches!(expr, Expr::FunctionCall { name, .. } if matches!(name.as_str(),
       "RuleDelayed" | "Hold" | "HoldForm" | "HoldComplete" | "HoldPattern" | "Unevaluated" | "Defer" | "Verbatim" | "Function"
         | "Table" | "Do" | "Switch" | "Which" | "If" | "While" | "For" | "Module" | "Block" | "With"))
     {
@@ -16877,6 +16881,27 @@ fn is_times_expression(expr: &Expr) -> bool {
 }
 
 fn held_product_call(expr: &Expr) -> Option<Expr> {
+  /// The factors of a chain; a product with a leading number on the right
+  /// stays a factor (`3*(2*#1)` in the derivative of a pure function).
+  fn factors(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Times,
+        left,
+        right,
+      } => {
+        factors(left, out);
+        let mut inner = Vec::new();
+        factors(right, &mut inner);
+        if inner.len() > 1 && matches!(inner[0], Expr::Integer(_)) {
+          out.push(times(inner));
+        } else {
+          out.append(&mut inner);
+        }
+      }
+      other => out.push(other.clone()),
+    }
+  }
   if in_held_format()
     && matches!(
       expr,
@@ -16886,7 +16911,9 @@ fn held_product_call(expr: &Expr) -> Option<Expr> {
       }
     )
   {
-    Some(times(flatten_times_chain(expr)))
+    let mut chain = Vec::new();
+    factors(expr, &mut chain);
+    Some(times(chain))
   } else {
     None
   }
@@ -23272,8 +23299,33 @@ fn render_times_textbox(args: &[Expr]) -> TextBox {
   TextBox::fraction(&num_box, &product_row(&den_boxes))
 }
 
+/// `expr` with each `Root[f, k, 0]` as `Root[f, k]`, the form without the
+/// way its roots are isolated. `None` if there is nothing to leave out.
+fn without_root_isolation(expr: &Expr) -> Option<Expr> {
+  fn isolated(e: &Expr) -> bool {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "Root" && args.len() == 3
+        && matches!(args[2], Expr::Integer(0 | 1)))
+  }
+  fn holds(e: &Expr) -> bool {
+    isolated(e) || any_child(e, holds)
+  }
+  fn strip(e: &Expr) -> Expr {
+    match e {
+      Expr::FunctionCall { name, args } if isolated(e) => Expr::FunctionCall {
+        name: name.clone(),
+        args: args[..2].iter().map(strip).collect(),
+      },
+      _ => map_children(e, &strip),
+    }
+  }
+  holds(expr).then(|| strip(expr))
+}
+
 /// Render an expression in 2D OutputForm.
 pub fn expr_to_output_form_2d(expr: &Expr) -> String {
+  let shown = without_root_isolation(expr);
+  let expr = shown.as_ref().unwrap_or(expr);
   // Symbols, integers and calls of heads without built-in meaning lay out
   // on one line, as their 1D form. Taking that directly saves the layout's
   // per-call check against the flat rendering of the whole subtree, which

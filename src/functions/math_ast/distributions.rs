@@ -20098,9 +20098,9 @@ fn sech_mean_variance(
 
 /// PDF[MoyalDistribution[m, s], x] =
 /// E^(-(1/2) E^(-(x-m)/s) - (x-m)/(2 s))/(Sqrt[2 Pi] s), printed with
-/// wolframscript's sign folding: numeric nonzero m keeps the
-/// (m - x)/s exponent, m = 0 and symbolic m flip into the
-/// 1/E^((-m + x)/s) reciprocal.
+/// wolframscript's sign folding: a numeric s keeps the (m - x)/s exponent
+/// of a nonzero m, a symbolic s and m = 0 flip into the 1/E^((-m + x)/s)
+/// reciprocal.
 fn pdf_moyal(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   let unevaluated = |dargs: &[Expr], x: Expr| {
     call("PDF", vec![unevaluated("MoyalDistribution", dargs), x])
@@ -20112,7 +20112,7 @@ fn pdf_moyal(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   };
   let half = || call("Rational", vec![int(-1), int(2)]);
   let body = |at: &Expr| -> Result<Expr, InterpreterError> {
-    let folded = ms_numeric(&m).is_some_and(|v| v != 0.0);
+    let folded = !matches!(&m, Expr::Integer(0)) && ms_numeric(&s).is_some();
     let exponent = if folded {
       // -1/2 E^((m - x)/s) + (m - x)/(2 s)
       let neg_z =
@@ -20152,7 +20152,7 @@ fn pdf_moyal(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     } else if ms_numeric(&s).is_some() {
       times(vec![den_factors.remove(0), sqrt_2pi])
     } else {
-      times(vec![sqrt_2pi, den_factors.remove(0)])
+      eval(&times(vec![sqrt_2pi, den_factors.remove(0)]))?
     };
     Ok(div2(pow2(e(), exponent), den))
   };

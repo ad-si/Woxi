@@ -4363,18 +4363,38 @@ pub fn check_argument_kind(
     // none; the others look each element of it up.)
     "Latitude" | "Longitude" | "LatitudeLongitude" if args.len() == 1 => {
       let a = &args[0];
+      let mut shown = a;
       let location = match a {
         Expr::List(items) => {
-          name != "LatitudeLongitude"
-            || items.iter().all(is_list)
-            || !items.iter().any(is_list)
+          // Coordinates are numbers.
+          let unlike_coordinates = |items: &[Expr]| {
+            items.iter().any(|e| {
+              matches!(e, Expr::Identifier(_) | Expr::String(_))
+                && !crate::functions::predicate_ast::is_numeric_q(e)
+            })
+          };
+          if name != "LatitudeLongitude" {
+            let none = items.len() > 1 && unlike_coordinates(items);
+            if none {
+              shown = &items[0];
+            }
+            !none
+              && !matches!(&items[..], [e]
+                if crate::functions::predicate_ast::is_numeric_q(e))
+          } else if items.iter().all(is_list) {
+            !items.iter().any(
+              |e| matches!(e, Expr::List(pair) if unlike_coordinates(pair)),
+            )
+          } else {
+            !items.iter().any(is_list) && !unlike_coordinates(items)
+          }
         }
         Expr::FunctionCall { name, .. } => {
           name.starts_with("Geo") || name.starts_with("Entity")
         }
         _ => false,
       };
-      (!location).then(|| a.clone())
+      (!location).then(|| shown.clone())
     }
     // Dates come as a list or in a temporal data structure (MidDate
     // reports a fraction outside [0, 1] first).

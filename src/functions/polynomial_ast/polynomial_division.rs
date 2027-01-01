@@ -472,10 +472,10 @@ fn divide_polynomials(
     Some(_) if rational => (Expr::Integer(0), p.clone()),
     Some(m) if symbolic => {
       let residue = |e: &Expr| {
-        crate::evaluator::evaluate_function_call_ast(
-          "PolynomialMod",
-          &[e.clone(), Expr::Integer(m)],
-        )
+        super::polynomial_mod::polynomial_mod_by_terms(&[
+          e.clone(),
+          Expr::Integer(m),
+        ])
       };
       let (quotient, remainder) =
         poly_divide_symbolic(&residue(p)?, &residue(q)?, &var)?;

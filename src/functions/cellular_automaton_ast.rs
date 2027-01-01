@@ -1189,9 +1189,7 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
         }
         // {n, {k, wspec}[, r]}
         Expr::List(kw) if kw.len() == 2 => {
-          let k = as_nonneg_int(&kw[0])
-            .filter(|&k| k > 0)
-            .ok_or_else(nspecnl)?;
+          let k = as_nonneg_int(&kw[0]).filter(|&k| k > 0).ok_or_else(kspec)?;
           (k, parse_weights(&kw[1], &nbhd, expr)?)
         }
         _ => return Err(nspecnl()),

@@ -1537,9 +1537,9 @@ pub fn unequal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let strs: Vec<String> = args.iter().map(expr_to_string).collect();
   let has_free = args.iter().any(crate::evaluator::has_free_symbols);
 
-  // For symbolic chains, Wolfram only collapses Unequal to False when an
-  // *adjacent* pair is structurally identical (a != a != b → False, but
-  // a != b != a stays unevaluated). For all-numeric / all-string args,
+  // For symbolic chains, Wolfram only collapses Unequal to False when the
+  // *first* pair is structurally identical (a != a != b → False, but
+  // a != b != a and b != a != a stay unevaluated). For all-numeric / all-string args,
   // any duplicate (even non-adjacent) collapses to False.
   // Two operands also count as "equal" when they share head and arity with
   // every leaf determinably equal, e.g. RGBColor[0., 0., 1.] != RGBColor[0,
@@ -1558,9 +1558,15 @@ pub fn unequal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   if has_free {
+    // (Pairs of distinct values at the start are passed over.)
     for i in 0..strs.len() - 1 {
       if pair_identical(i, i + 1) {
         return Ok(bool_expr(false));
+      }
+      if crate::evaluator::has_free_symbols(&args[i])
+        || crate::evaluator::has_free_symbols(&args[i + 1])
+      {
+        break;
       }
     }
   } else {
@@ -5070,6 +5076,21 @@ pub fn boolean_counting_function_ast(
     return Ok(unevaluated("BooleanCountingFunction", args));
   }
 
+  // Over a number of variables the counts are written the shortest way.
+  if let Expr::Integer(n @ 0..) = &args[1]
+    && args.len() == 2
+    && let Some(short) = short_counting_spec(&args[0], *n)
+  {
+    return Ok(match short {
+      Expr::Identifier(_) => Expr::Function {
+        body: Box::new(short),
+      },
+      short => {
+        unevaluated("BooleanCountingFunction", &[short, args[1].clone()])
+      }
+    });
+  }
+
   // Any expressions but the truth values may stand for the variables.
   // They are taken in canonical order.
   if let Expr::List(given) = &args[1]
@@ -5174,6 +5195,58 @@ pub fn boolean_counting_function_ast(
   boolean_minimize_ast(&[dnf]).map(fold)
 }
 
+/// The shortest spec for the counts out of `n` that `spec` names: `True` for
+/// all of them, `False` for none, `{k}` for a single one, `k` for those up to
+/// `k`, and ranges end with the last count in them.
+fn short_counting_spec(spec: &Expr, n: i128) -> Option<Expr> {
+  let integer = Expr::Integer;
+  let list = |items: Vec<i128>| {
+    Expr::List(items.into_iter().map(Expr::Integer).collect())
+  };
+  // A list of counts stays one.
+  if let Expr::List(items) = spec
+    && let [Expr::List(_)] = &items[..]
+  {
+    let counts =
+      parse_counting_spec(spec, usize::try_from(n).unwrap_or(usize::MAX))?;
+    return Some(match &counts[..] {
+      [] => bool_expr(false),
+      [k] => list(vec![*k as i128]),
+      all if all.len() as i128 == n + 1 => bool_expr(true),
+      some => {
+        Expr::List(vec![list(some.iter().map(|k| *k as i128).collect())].into())
+      }
+    });
+  }
+  parse_counting_spec(spec, 0)?;
+  let (low, high, step) = match spec {
+    Expr::Integer(k) => (0, *k, 1),
+    Expr::List(items) => match &items[..] {
+      [Expr::Integer(k)] => (*k, *k, 1),
+      [Expr::Integer(a), Expr::Integer(b)] => (*a, *b, 1),
+      [Expr::Integer(a), Expr::Integer(b), Expr::Integer(st)] => (*a, *b, *st),
+      _ => return None,
+    },
+    _ => return None,
+  };
+  let high = high.min(n);
+  if low > high {
+    return Some(bool_expr(false));
+  }
+  let last = high - (high - low) % step;
+  Some(if last == low && (low > 0 || n > 0) {
+    list(vec![low])
+  } else if step > 1 {
+    list(vec![low, last, step])
+  } else if low > 0 {
+    list(vec![low, last])
+  } else if last == n {
+    bool_expr(true)
+  } else {
+    integer(last)
+  })
+}
+
 /// The counts of True arguments a `BooleanCountingFunction` spec accepts over
 /// `n` variables, for the applied form `BooleanCountingFunction[spec, n][…]`.
 pub fn counting_spec_counts(spec: &Expr, n: usize) -> Option<Vec<usize>> {
@@ -5225,7 +5298,7 @@ fn parse_counting_spec(spec: &Expr, n: usize) -> Option<Vec<usize>> {
       },
       // {kmin, kmax} — between kmin and kmax inclusive.
       2 => match (&items[0], &items[1]) {
-        (Expr::Integer(a), Expr::Integer(b)) if *a >= 0 && *b >= *a => {
+        (Expr::Integer(a), Expr::Integer(b)) if *a >= 0 && *b >= 0 => {
           Some(counts(*a, *b, 1))
         }
         _ => None,
@@ -5233,7 +5306,7 @@ fn parse_counting_spec(spec: &Expr, n: usize) -> Option<Vec<usize>> {
       // {kmin, kmax, step} — counts {kmin, kmin+step, …} ≤ kmax.
       3 => match (&items[0], &items[1], &items[2]) {
         (Expr::Integer(a), Expr::Integer(b), Expr::Integer(st))
-          if *a >= 0 && *b >= *a && *st >= 1 =>
+          if *a >= 0 && *b >= 0 && *st >= 1 =>
         {
           Some(counts(*a, *b, *st))
         }

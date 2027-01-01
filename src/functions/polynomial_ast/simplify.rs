@@ -46,7 +46,11 @@ pub fn refine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           crate::evaluator::evaluate_expr_to_expr(&parsed)
       {
         let info = extract_assumption_info(&assumption_expr);
-        let result = refine_expr(&args[0], &info, &assumption_expr);
+        let result = refine_expr(
+          &refine_plane_angles(&args[0], &info),
+          &info,
+          &assumption_expr,
+        );
         return Ok(evaluate_refined(normalize_refined_arith(
           &fold_refine_zeros(&result),
         )));
@@ -74,12 +78,41 @@ pub fn refine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let info = extract_assumption_info(assumption);
 
   // Recursively simplify the expression under the assumption
-  let split = split_signed_powers(expr, &info);
+  let split = split_signed_powers(&refine_plane_angles(expr, &info), &info);
   let result = refine_expr(&split, &info, assumption);
 
   Ok(evaluate_refined(normalize_refined_arith(
     &fold_refine_zeros(&result),
   )))
+}
+
+/// `ArcTan[x, y]` as the ArcTan of the quotient where the sign of `x` is
+/// known, with Pi added or taken away to the left of the axis.
+fn refine_plane_angles(expr: &Expr, info: &AssumptionInfo) -> Expr {
+  let expr =
+    &crate::syntax::map_children(expr, &|c| refine_plane_angles(c, info));
+  let Expr::FunctionCall { name, args } = expr else {
+    return expr.clone();
+  };
+  let [x, y] = &args[..] else {
+    return expr.clone();
+  };
+  if name != "ArcTan" {
+    return expr.clone();
+  }
+  let angle = || call1("ArcTan", div2(y.clone(), x.clone()));
+  let whole = if is_positive_under_assumptions(x, info) {
+    angle()
+  } else if get_sign_under_assumptions(x, info) != Some(-1) {
+    return expr.clone();
+  } else if is_positive_under_assumptions(y, info) {
+    plus2(const_expr("Pi"), angle())
+  } else if get_sign_under_assumptions(y, info) == Some(-1) {
+    minus2(angle(), const_expr("Pi"))
+  } else {
+    return expr.clone();
+  };
+  crate::evaluator::evaluate_expr_to_expr(&whole).unwrap_or(whole)
 }
 
 /// Factors of known sign taken out of a power, as `Refine` does:
@@ -6221,6 +6254,48 @@ fn settle_quotient_form(input: &Expr, result: Expr) -> Expr {
 /// `FullSimplify` call (with or without assumptions), so `FullSimplify` is
 /// never weaker than `Simplify`: `FullSimplify[Log[2] + Log[3] - Log[6]]`
 /// is `0` just as `Simplify`'s is.
+/// The sides of an equation or an inequality stay sums where a product is no
+/// simpler: `x + x^2 == 3*y`, although `Simplify[x + x^2]` is `x*(1 + x)`.
+fn with_expanded_sides(expr: &Expr) -> Option<Expr> {
+  let Expr::Comparison {
+    operands,
+    operators,
+  } = expr
+  else {
+    return None;
+  };
+  let mut changed = false;
+  let operands = operands
+    .iter()
+    .map(|side| {
+      let factors =
+        crate::functions::polynomial_ast::collect_multiplicative_factors(side);
+      let sum = |f: &Expr| {
+        crate::functions::polynomial_ast::collect_additive_terms(f).len() > 1
+      };
+      if factors.len() < 2 || !factors.iter().any(sum) {
+        return side.clone();
+      }
+      match crate::evaluator::evaluate_function_call_ast(
+        "Expand",
+        std::slice::from_ref(side),
+      ) {
+        Ok(expanded)
+          if wl_simplify_count(&expanded) <= wl_simplify_count(side) =>
+        {
+          changed = true;
+          expanded
+        }
+        _ => side.clone(),
+      }
+    })
+    .collect();
+  changed.then(|| Expr::Comparison {
+    operands,
+    operators: operators.clone(),
+  })
+}
+
 fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
   // wolframscript merges integer-base logs (whether standalone like
   // `2 Log[2]` -> `Log[4]` or summed like `Log[2]+Log[3]` -> `Log[6]`) into
@@ -6231,6 +6306,7 @@ fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
   let expr = try_radical_square_content(&expr).unwrap_or(expr);
   let expr = minus_before_quotient(&expr).unwrap_or(expr);
   let expr = minus_into_sum(input, &expr).unwrap_or(expr);
+  let expr = with_expanded_sides(&expr).unwrap_or(expr);
   // Idempotence for And/Or of repeated predicates that BooleanMinimize leaves
   // opaque: Simplify[a > 2 && a > 2] -> a > 2, Simplify[a == 1 || a == 1] ->
   // a == 1. Only collapses when every operand of a connective is identical,
@@ -14276,6 +14352,31 @@ fn simplify_quotient_select(
       return simplify_quotient_select(&basic2, &num2, &den2);
     }
   }
+  // So does a shared power of the variable: (x+x^3)/x^4.
+  if let (Some(low_n), Some(low_d)) = (
+    n_terms.iter().map(|t| t.2).min(),
+    d_terms.iter().map(|t| t.2).min(),
+  ) && let shared = low_n.min(low_d)
+    && shared > 0
+    && n_terms.len() > 1
+    && d_terms.len() == 1
+  {
+    let lowered = |terms: &[(i128, i128, i128)]| {
+      let terms: Vec<_> =
+        terms.iter().map(|&(n, d, e)| (n, d, e - shared)).collect();
+      coeffs_from_terms(&terms, &var)
+    };
+    let num2 = lowered(&n_terms);
+    let den2 = lowered(&d_terms);
+    if matches!(den2, Expr::Integer(1)) {
+      return Some((num2, false));
+    }
+    let basic2 = div2(num2.clone(), den2.clone());
+    return Some(
+      simplify_quotient_select(&basic2, &num2, &den2)
+        .unwrap_or((basic2, false)),
+    );
+  }
   // A negative unit numerator can absorb its sign into the expanded
   // denominator without introducing a separate content factor.
   if matches!(num, Expr::Integer(-1)) && d_coeffs[0] != 0 {
@@ -14534,8 +14635,24 @@ fn simplify_quotient_select(
   // (5+3x)/(5x) → 3/5 + x^(-1). A numerator that really factors keeps
   // the quotient instead ((1+2n+n^2)/n^2 → (1+n)^2/n^2 via the Factor
   // pipeline), so the split only competes for irreducible numerators.
+  // (A split that is simpler than even the factored quotient wins all the
+  // same: (1+x^3)/x^2 → x^(-2) + x.)
+  let split_cost = || {
+    1 + n_terms
+      .iter()
+      .map(|&(n, _, e)| {
+        let g = gcd_i128(n, den_mono_coeff);
+        quotient_cost::sc_term(n / g, den_mono_coeff / g, e - den_mono_exp)
+      })
+      .sum::<i64>()
+  };
   let num_factors_nontrivially = || {
     super::factor::factor_ast(std::slice::from_ref(num)).is_ok_and(|f| {
+      if split_cost()
+        < plain_cost.min(wl_simplify_count(&div2(f.clone(), den.clone())))
+      {
+        return false;
+      }
       let factors =
         super::together::flatten_times_args(std::slice::from_ref(&f));
       let non_constant = factors
@@ -14559,16 +14676,8 @@ fn simplify_quotient_select(
     })
   };
   if den_is_mono && n_terms.len() > 1 && !num_factors_nontrivially() {
-    let split_cost = 1
-      + n_terms
-        .iter()
-        .map(|&(n, _, e)| {
-          let g = gcd_i128(n, den_mono_coeff);
-          quotient_cost::sc_term(n / g, den_mono_coeff / g, e - den_mono_exp)
-        })
-        .sum::<i64>();
     cands.push(Cand {
-      cost: split_cost,
+      cost: split_cost(),
       class: 1,
       minus_pull: false,
       num_content: 1,

@@ -1565,8 +1565,81 @@ fn argument_reduction(
   arg: &Expr,
 ) -> Option<Result<Expr, InterpreterError>> {
   imaginary_arg_reduction(func, arg)
+    .or_else(|| at_shifted_imaginary_angle(func, arg))
     .or_else(|| of_degrees(func, arg))
     .or_else(|| of_reciprocal_inverse(func, arg).map(Ok))
+}
+
+/// `f[(a + b I) Pi]` for a half-integer `a` (half-integer `b` for a
+/// hyperbolic function): the quarter turns go away, `Sin[(1 + I) Pi]` is
+/// `-I Sinh[Pi]`.
+fn at_shifted_imaginary_angle(
+  func: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let mut factors = crate::functions::collect_multiplicative_factors(arg);
+  let pi = factors.iter().position(
+    |e| matches!(e, Expr::Constant(s) | Expr::Identifier(s) if s == "Pi"),
+  )?;
+  factors.remove(pi);
+  let (mut re, mut im) = crate::functions::math_ast::try_extract_complex_exact(
+    &if factors.len() == 1 {
+      factors.remove(0)
+    } else {
+      times(factors)
+    },
+  )?;
+  if re.0 == 0 || im.0 == 0 {
+    return None;
+  }
+  // `Sinh[z]` is `-I Sin[I z]` and `Cosh[z]` is `Cos[I z]`.
+  let (circular, mut turns) = match func {
+    "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc" => (func, 0),
+    "Sinh" => ("Sin", 3),
+    "Cosh" => ("Cos", 0),
+    "Tanh" => ("Tan", 3),
+    "Coth" => ("Cot", 1),
+    "Sech" => ("Sec", 0),
+    "Csch" => ("Csc", 1),
+    _ => return None,
+  };
+  if circular != func {
+    (re, im) = ((im.0.checked_neg()?, im.1), re);
+  }
+  // The quarter turns of the real part.
+  let (p, q) = re;
+  if q != 1 && q != 2 {
+    return None;
+  }
+  let quarters = if q == 1 { p.checked_mul(2)? } else { p };
+  let odd = quarters % 2 != 0;
+  let flips = i32::from(quarters.rem_euclid(4) >= 2);
+  // (`turns` counts factors of I: Sin is I Sinh, Cos is Cosh of the rest.)
+  let (target, own) = match (circular, odd) {
+    ("Sin", false) => ("Sinh", 1 + 2 * flips),
+    ("Sin", true) => ("Cosh", 2 * flips),
+    ("Cos", false) => ("Cosh", 2 * flips),
+    ("Cos", true) => ("Sinh", 3 + 2 * flips),
+    ("Tan", false) => ("Tanh", 1),
+    ("Tan", true) => ("Coth", 1),
+    ("Cot", false) => ("Coth", 3),
+    ("Cot", true) => ("Tanh", 3),
+    ("Sec", false) => ("Sech", 2 * flips),
+    ("Sec", true) => ("Csch", 1 + 2 * flips),
+    ("Csc", false) => ("Csch", 3 + 2 * flips),
+    _ => ("Sech", 2 * flips),
+  };
+  turns += own;
+  let value =
+    call1(target, times2(make_rational(im.0, im.1), const_expr("Pi")));
+  let unit = match turns.rem_euclid(4) {
+    0 => vec![],
+    1 => vec![id_expr("I")],
+    2 => vec![Expr::Integer(-1)],
+    _ => vec![Expr::Integer(-1), id_expr("I")],
+  };
+  let result = unit.into_iter().fold(value, |e, f| times2(f, e));
+  Some(crate::evaluator::evaluate_expr_to_expr(&result))
 }
 
 /// `f[r Degree]` for a rational `r`: what `f` is of the angle in radians,

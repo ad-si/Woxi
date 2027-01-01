@@ -27,7 +27,24 @@ pub fn sum_convergence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => return Ok(unevaluated(args)),
   };
+  if matches!(
+    n_var.as_str(),
+    "Infinity" | "ComplexInfinity" | "Indeterminate"
+  ) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "SumConvergence::ivar: ",
+      &args[1],
+      " is not a valid variable.",
+    ));
+    return Ok(unevaluated(args));
+  }
   let f = &args[0];
+  // No sum of infinite terms converges.
+  if matches!(f, Expr::Identifier(name)
+    if matches!(name.as_str(), "ComplexInfinity" | "Infinity"))
+  {
+    return Ok(bool_expr(false));
+  }
   if crate::functions::math_ast::try_eval_to_f64(f) == Some(0.0) {
     return Ok(bool_expr(true));
   }

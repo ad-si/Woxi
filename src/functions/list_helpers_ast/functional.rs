@@ -1473,6 +1473,8 @@ pub fn apply_at_level_heads_ast(
       if levels.len() == 1 {
         if let Some(n) = expr_to_i128(&levels[0]) {
           (n, n)
+        } else if matches!(&levels[0], Expr::Identifier(s) if s == "Infinity") {
+          (i128::MAX, i128::MAX)
         } else {
           (1, 1)
         }

@@ -344,14 +344,85 @@ fn foreign_equations_message(
   {
     return foreign();
   }
-  listed
-    .iter()
-    .any(|(equation, _)| {
-      !crate::functions::dsolve_tools::mentions_head(equation, head)
-        && !contains_var(equation, head)
+  if listed.iter().any(|(equation, _)| {
+    !crate::functions::dsolve_tools::mentions_head(equation, head)
+      && !contains_var(equation, head)
+  }) {
+    return foreign();
+  }
+  (name == "DSolve"
+    && is_overdetermined(equations, std::slice::from_ref(target), var))
+  .then(|| OVERDETERMINED.to_string())
+}
+
+const OVERDETERMINED: &str = "DSolve::overdet: There are fewer dependent \
+   variables than equations, so the system is overdetermined.";
+
+/// More equations between functions of `var` than `targets`, all of which
+/// mention one of them.
+fn is_overdetermined(equations: &Expr, targets: &[Expr], var: &str) -> bool {
+  let mut heads: Vec<&str> = Vec::new();
+  for target in targets {
+    let head = match target {
+      Expr::Identifier(f) => f.as_str(),
+      Expr::FunctionCall { name, args } if matches!(args.as_slice(), [Expr::Identifier(x)] if x == var) => {
+        name.as_str()
+      }
+      _ => return false,
+    };
+    if !heads.contains(&head) {
+      heads.push(head);
+    }
+  }
+  // One of them has to be a differential equation.
+  fn has_differential(e: &Expr, heads: &[&str], var: &str) -> bool {
+    is_differential(e, heads, var)
+      || crate::syntax::any_child(e, |c| has_differential(c, heads, var))
+  }
+  fn is_differential(e: &Expr, heads: &[&str], var: &str) -> bool {
+    let Expr::CurriedCall { func, args } = e else {
+      return false;
+    };
+    matches!(func.as_ref(), Expr::CurriedCall { func, args: of }
+      if matches!(func.as_ref(), Expr::FunctionCall { name, .. }
+        if name == "Derivative")
+        && matches!(of.as_slice(), [Expr::Identifier(f)]
+          if heads.contains(&f.as_str())))
+      && matches!(args.as_slice(), [Expr::Identifier(x)] if x == var)
+      || matches!(func.as_ref(), Expr::FunctionCall { name, .. }
+        if name == "Derivative")
+        && matches!(args.as_slice(), [Expr::Identifier(f)]
+          if heads.contains(&f.as_str()))
+  }
+  let mentions = |e: &Expr| {
+    heads.iter().any(|h| {
+      crate::functions::polynomial_ast::contains_var(e, h)
+        || crate::functions::dsolve_tools::mentions_head(e, h)
     })
-    .then(foreign)
-    .flatten()
+  };
+  // (Functions at other arguments than the variable are reported as such.)
+  fn elsewhere(e: &Expr, heads: &[&str], var: &str) -> bool {
+    matches!(e, Expr::FunctionCall { name, args }
+    if heads.contains(&name.as_str())
+      && !matches!(args.as_slice(), [Expr::Identifier(x)] if x == var)
+      && args.iter().any(|a| {
+        crate::functions::polynomial_ast::contains_var(a, var)
+      }))
+      || crate::syntax::any_child(e, |c| elsewhere(c, heads, var))
+  }
+  if elsewhere(equations, &heads, var) {
+    return false;
+  }
+  let listed = crate::functions::polynomial_ast::comparisons_of(equations);
+  // (Values at single points are no equations.)
+  let proper: Vec<_> = listed
+    .iter()
+    .filter(|(e, _)| crate::functions::polynomial_ast::contains_var(e, var))
+    .collect();
+  !heads.is_empty()
+    && proper.len() > heads.len()
+    && proper.iter().all(|(e, _)| mentions(e))
+    && proper.iter().any(|(e, _)| has_differential(e, &heads, var))
 }
 
 /// Whether a band can end at `end` in an array of the dimensions `sizes`.
@@ -1913,7 +1984,10 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           crate::functions::expr_form::rule_parts(count),
           Some((Expr::String(_), _, _))
         ))
-      && (name != "StringCount" || args.len() == 3) =>
+      && (name != "StringCount" || args.len() == 3)
+      // (A subject that is no string is reported first.)
+      && (name != "StringReplace"
+        || elements(&args[0]).iter().all(|s| matches!(s, Expr::String(_)))) =>
     {
       Some(format_message_slots(
         &format!(
@@ -2437,6 +2511,11 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           .to_string(),
       )
     }
+    ("DSolve", [equations, Expr::List(targets), Expr::Identifier(var)])
+      if is_overdetermined(equations, targets, var) =>
+    {
+      Some(OVERDETERMINED.to_string())
+    }
     ("DSolve" | "RSolve", [equations, target, Expr::Identifier(var)])
       if let Some(message) =
         foreign_equations_message(name, equations, target, var) =>
@@ -2728,12 +2807,16 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
             && !matches!(l, Expr::FunctionCall { name, .. }
               if name != "Rational" && name != "Complex")
         });
-        first_atom.filter(|&i| {
-          args.get(1).is_some_and(|first| {
-            matches!(first, Expr::List(_) | Expr::FunctionCall { .. })
-          }) && !matches!(&lists[i], Expr::Integer(n) if *n > 0)
-            && !matches!(&lists[i], Expr::Identifier(s) if s == "Infinity")
-        })
+        first_atom
+          .filter(|_| {
+            matches!(&args[1], Expr::List(_) | Expr::FunctionCall { .. })
+          })
+          .and_then(|i| {
+            (i..lists.len()).find(|&k| {
+              !matches!(&lists[k], Expr::Integer(n) if *n > 0)
+                && !matches!(&lists[k], Expr::Identifier(s) if s == "Infinity")
+            })
+          })
       } =>
     {
       Some(format_message_slots(
@@ -3371,13 +3454,15 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[number],
       ))
     }
-    ("Nearest", [_, _, count, ..])
+    ("Nearest" | "NearestFunction", [_, _, count, ..])
       if !super::arg_count::is_option_arg(count) && !nearest_count(count) =>
     {
       Some(format_message_slots(
-        "Nearest::near3: {} is neither a non-negative integer nor a list of \
-         the form {n, r} with n a positive integer and r a non-negative \
-         search radius.",
+        &format!(
+          "{name}::near3: {{}} is neither a non-negative integer nor a list \
+           of the form {{n, r}} with n a positive integer and r a \
+           non-negative search radius."
+        ),
         &[count],
       ))
     }
@@ -4155,11 +4240,25 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[data],
       ))
     }
-    ("NumericArray", [data]) if holds_symbolic_entries(data) => {
+    ("NumericArray", [data])
+      if holds_symbolic_entries(data)
+        || !matches!(data, Expr::List(_))
+          && !matches!(data, Expr::FunctionCall { name, .. }
+            if name.ends_with("Array")) =>
+    {
       Some(format_message_slots(
         "NumericArray::nata: Elements in {} are inconsistent with all \
          supported types.",
         &[data],
+      ))
+    }
+    ("NumericArray", [Expr::Identifier(_), Expr::String(kind)])
+      if numeric_array_type(kind).is_some() =>
+    {
+      Some(format_message_slots(
+        "NumericArray::lend: The argument at position 1 in {} should be a \
+         list of data.",
+        &[&call()],
       ))
     }
     ("NumericArray", [data, Expr::String(kind)])

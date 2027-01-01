@@ -338,7 +338,7 @@ fn univariate_int_coeffs(
     },
     _ => return Ok(None),
   };
-  let Some(deg) = super::max_power_int(&expanded, &var) else {
+  let Some(deg @ 0..) = super::max_power_int(&expanded, &var) else {
     return Ok(None);
   };
   let var_expr = Expr::Identifier(var.clone());
@@ -401,8 +401,61 @@ fn gf_factored_expr(
   crate::evaluator::evaluate_expr_to_expr(&product)
 }
 
+/// A factored residue polynomial: its leading coefficient and the monic
+/// factors with their multiplicities.
+type Factored = (i128, Vec<(Vec<i128>, usize)>);
+
+/// A quotient of polynomials over GF(p) in lowest terms as its numerator and
+/// denominator; a polynomial comes back as it is, over 1.
+fn residue_quotient(
+  expr: &Expr,
+  p: i128,
+) -> Result<(Expr, Expr), InterpreterError> {
+  let mut names = std::collections::HashSet::new();
+  super::collect_variables(expr, &mut names);
+  if names
+    .iter()
+    .all(|v| super::polynomial_q::is_polynomial(expr, v))
+  {
+    return Ok((expr.clone(), Expr::Integer(1)));
+  }
+  let reduced = crate::with_messages_dropped(&["PolynomialMod::nmod"], || {
+    together_modulus(expr, p)
+  })?;
+  Ok(match &reduced {
+    Some(reduced) => super::together::extract_num_den(reduced),
+    None => (expr.clone(), Expr::Integer(1)),
+  })
+}
+
+/// The factors of a quotient over GF(p) in lowest terms, with the constant of
+/// both in the numerator. `None` for a polynomial and for what cannot be
+/// reduced.
+fn factored_quotient(
+  num: &Expr,
+  den: &Expr,
+  p: i128,
+) -> Result<Option<(Factored, Factored, String)>, InterpreterError> {
+  if matches!(den, Expr::Integer(1)) {
+    return Ok(None);
+  }
+  let (Some((_, above)), Some((var, below))) =
+    (univariate_int_coeffs(num)?, univariate_int_coeffs(den)?)
+  else {
+    return Ok(None);
+  };
+  let (Some((a, above)), Some((b, below))) =
+    (gf_factor_coeffs(&above, p), gf_factor_coeffs(&below, p))
+  else {
+    return Ok(None);
+  };
+  let constant = (a * mod_inv(b, p)).rem_euclid(p);
+  Ok(Some(((constant, above), (1, below), var)))
+}
+
 /// Factor[poly, Modulus -> p] — None when the input is not a univariate
-/// integer polynomial (the caller then leaves the call unevaluated).
+/// integer polynomial (the caller then leaves the call unevaluated) or a
+/// quotient of them.
 pub fn factor_modulus(
   expr: &Expr,
   p: i128,
@@ -410,7 +463,19 @@ pub fn factor_modulus(
   if !(2..=MAX_MODULUS).contains(&p) {
     return Ok(None);
   }
-  let Some((var, coeffs)) = univariate_int_coeffs(expr)? else {
+  let (num, den) = residue_quotient(expr, p)?;
+  if let Some(((c, above), (d, below), var)) = factored_quotient(&num, &den, p)?
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      gf_factored_expr(c, &above, &var)?,
+      gf_factored_expr(d, &below, &var)?,
+    ))
+    .map(Some);
+  }
+  if !matches!(&den, Expr::Integer(1)) {
+    return Ok(None);
+  }
+  let Some((var, coeffs)) = univariate_int_coeffs(&num)? else {
     return Ok(None);
   };
   let Some((constant, factors)) = gf_factor_coeffs(&coeffs, p) else {
@@ -455,10 +520,25 @@ pub fn factor_list_modulus(
   if !(2..=MAX_MODULUS).contains(&p) {
     return Ok(None);
   }
-  let Some((var, coeffs)) = univariate_int_coeffs(expr)? else {
+  let pair = |a: Expr, m: i128| Expr::List(vec![a, Expr::Integer(m)].into());
+  let (num, den) = residue_quotient(expr, p)?;
+  if let Some(((c, above), (_, below), var)) = factored_quotient(&num, &den, p)?
+  {
+    let mut items = vec![pair(Expr::Integer(c), 1)];
+    for (f, m) in &above {
+      items.push(pair(gf_poly_to_expr(f, &var)?, *m as i128));
+    }
+    for (f, m) in &below {
+      items.push(pair(gf_poly_to_expr(f, &var)?, -(*m as i128)));
+    }
+    return Ok(Some(Expr::List(items.into())));
+  }
+  if !matches!(&den, Expr::Integer(1)) {
+    return Ok(None);
+  }
+  let Some((var, coeffs)) = univariate_int_coeffs(&num)? else {
     return Ok(None);
   };
-  let pair = |a: Expr, m: i128| Expr::List(vec![a, Expr::Integer(m)].into());
   let Some((constant, factors)) = gf_factor_coeffs(&coeffs, p) else {
     return Ok(Some(Expr::List(vec![pair(Expr::Integer(0), 1)].into())));
   };

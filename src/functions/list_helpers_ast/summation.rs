@@ -2528,6 +2528,24 @@ fn product_ast_expanded(args: &[Expr]) -> Result<Expr, InterpreterError> {
             return crate::evaluator::evaluate_expr_to_expr(&power);
           }
 
+          // Product[k^p, {k, m, n}] = n!^p/(m - 1)!^p.
+          if let Some(min_val) = min_concrete.filter(|m| *m >= 2)
+            && !max_is_infinity
+            && max_concrete.is_none()
+            && let Some((Expr::Identifier(ref base), ref exponent)) =
+              crate::functions::symbolic_sums::as_power(body)
+            && base == &var_name
+            && !crate::functions::polynomial_ast::contains_var(
+              exponent, &var_name,
+            )
+          {
+            let power = |e: Expr| pow2(call1("Factorial", e), exponent.clone());
+            return crate::evaluator::evaluate_expr_to_expr(&div2(
+              power(max_expr.clone()),
+              power(Expr::Integer(min_val - 1)),
+            ));
+          }
+
           if let Some(min_val) = min_concrete.filter(|m| *m >= 0)
             && !max_is_infinity
             && max_concrete.is_none()

@@ -8132,6 +8132,10 @@ pub fn find_eulerian_cycle_ast(
   if n == 0 {
     return Ok(empty);
   }
+  // Without edges the cycle that uses them all is the empty one.
+  if raw_edges.is_empty() {
+    return Ok(Expr::List(vec![empty].into()));
+  }
 
   let mut rank: HashMap<String, usize> = HashMap::new();
   for (i, v) in vertices.iter().enumerate() {

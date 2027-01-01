@@ -635,7 +635,13 @@ pub fn count_roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return unevaluated(),
   };
 
-  let Some(poly) = poly_from(&args[0], &var) else {
+  // The imaginary unit is no variable: nothing is univariate in it.
+  let polynomial = if var == "I" {
+    None
+  } else {
+    poly_from(&args[0], &var)
+  };
+  let Some(poly) = polynomial else {
     // Another variable makes it not univariate (nuniv); a function of the
     // variable that is no polynomial has no method (nmet).
     let other_variable = not_univariate_part(&args[0], &var)?;

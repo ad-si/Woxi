@@ -799,6 +799,21 @@ pub fn flatten_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .find(|l| **l < 1 || **l > depth as i128)
           .is_some_and(|l| *l > depth as i128)
       });
+      // (So does one in front of something that is no integer.)
+      let groups = groups.or_else(|| {
+        let first = items
+          .iter()
+          .map_while(|e| match e {
+            Expr::List(levels) if !levels.is_empty() => {
+              levels.iter().map(strict_int).collect::<Option<Vec<i128>>>()
+            }
+            _ => None,
+          })
+          .flatten()
+          .find(|l| *l < 1 || *l > depth as i128)
+          .filter(|l| *l > depth as i128)?;
+        Some(vec![vec![first]])
+      });
       let valid = groups
         .filter(|gs| too_deep_first || gs.iter().flatten().all(|l| *l >= 1));
       let Some(groups) = valid else {

@@ -563,7 +563,8 @@ fn dispatch_resolved(
     }
     "SyntaxQ" if args.len() == 1 => {
       if let Expr::String(s) = &args[0] {
-        let is_valid = crate::parse(s).is_ok();
+        let is_valid = crate::parse(s).is_ok()
+          && !crate::functions::string_ast::has_invalid_number(s);
         return Some(Ok(bool_expr(is_valid)));
       }
     }

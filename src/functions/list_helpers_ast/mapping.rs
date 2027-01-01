@@ -236,7 +236,8 @@ pub fn map_with_level_heads_ast(
     _ if is_infinity(level_spec) => (1i64, i64::MAX, false),
     Expr::List(items) if items.len() == 1 => {
       if is_infinity(&items[0]) {
-        (1i64, i64::MAX, false)
+        // (Nothing sits exactly at level Infinity.)
+        (i64::MAX, i64::MAX, false)
       } else if let Some(n) = expr_to_i128(&items[0]) {
         (n as i64, n as i64, false)
       } else {
@@ -247,7 +248,11 @@ pub fn map_with_level_heads_ast(
       }
     }
     Expr::List(items) if items.len() == 2 => {
-      let min = expr_to_i128(&items[0]).unwrap_or(0) as i64;
+      let min = if is_infinity(&items[0]) {
+        i64::MAX
+      } else {
+        expr_to_i128(&items[0]).unwrap_or(0) as i64
+      };
       let max = if is_infinity(&items[1]) {
         i64::MAX
       } else {

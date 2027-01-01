@@ -9363,6 +9363,29 @@ crate::syntax::MessagePiece::Text(" of the MaxRoots option is not a positive int
     }
   }
 
+  // Parameters leave the number of roots open.
+  if max_roots.is_some()
+    && let [equations, variables, ..] = &positional[..]
+  {
+    let variables = match variables {
+      Expr::List(items) => items.to_vec(),
+      one => vec![one.clone()],
+    };
+    let fixed = variables.iter().fold(equations.clone(), |e, v| {
+      substitute_expr(&e, v, &crate::functions::math_ast::make_rational(5, 7))
+    });
+    let fixed = crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&fixed).unwrap_or(fixed.clone())
+    });
+    if crate::evaluator::has_free_symbols(&fixed) {
+      crate::emit_message(
+        "Solve::mrpar: Warning: The input system contains symbolic \
+         parameters; ignoring the value of the MaxRoots option.",
+      );
+      max_roots = None;
+    }
+  }
+
   // (Asked for a number of roots, it says nothing about others.)
   let _silent = SuppressIfun::new(max_roots.is_some());
 
@@ -34344,6 +34367,17 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  if n == 1
+    && let [var] = var_exprs.as_slice()
+    && matches!(domain.as_deref(), None | Some("Reals" | "Integers"))
+    && let Some(value) =
+      instance_of_bound(cond, var, domain.as_deref() == Some("Integers"))
+  {
+    return Ok(Expr::List(
+      vec![Expr::List(vec![rule_expr(var.clone(), value)].into())].into(),
+    ));
+  }
+
   // Linear inequalities (and equations) over the reals.
   if matches!(domain.as_deref(), None | Some("Reals"))
     && var_names.len() == var_exprs.len()
@@ -34579,6 +34613,49 @@ pub fn find_instance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     filtered.into_iter().skip(len - n).collect()
   };
   Ok(Expr::List(result.into()))
+}
+
+/// The instance wolframscript's fixed random seed picks for one bound on
+/// `var` alone: 27 above the integer part of a lower bound, 75 below that of
+/// an upper one.
+fn instance_of_bound(
+  cond: &Expr,
+  var: &Expr,
+  over_integers: bool,
+) -> Option<Expr> {
+  if let Expr::List(conditions) = cond
+    && let [one] = &conditions[..]
+  {
+    return instance_of_bound(one, var, over_integers);
+  }
+  let Expr::Comparison {
+    operands,
+    operators,
+  } = cond
+  else {
+    return None;
+  };
+  let ([left, right], [operator]) = (operands.as_slice(), operators.as_slice())
+  else {
+    return None;
+  };
+  if !crate::evaluator::expr_equal(left, var) {
+    return None;
+  }
+  let bound = crate::functions::math_ast::try_eval_to_f64(right)?;
+  if !bound.is_finite() || bound.abs() > 9.0e15 {
+    return None;
+  }
+  let value = match operator {
+    ComparisonOp::Greater => bound.floor() as i128 + 27,
+    // (No integer is the bound itself.)
+    ComparisonOp::GreaterEqual if over_integers && bound.fract() != 0.0 => {
+      bound.floor() as i128 + 27
+    }
+    ComparisonOp::Less | ComparisonOp::LessEqual => bound.ceil() as i128 - 75,
+    _ => return None,
+  };
+  Some(Expr::Integer(value))
 }
 
 /// The root of an equation in `var` that `FindInstance` picks: 0, else the

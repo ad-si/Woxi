@@ -19395,7 +19395,7 @@ fn compute_arc_length_curve(
     return unevaluated();
   }
   // The length does not depend on the direction: a range written backward is
-  // the forward one.
+  // the forward one, unless the integral stays.
   if let (Some(from), Some(to)) = (
     crate::functions::math_ast::try_eval_to_f64(&spec[1]),
     crate::functions::math_ast::try_eval_to_f64(&spec[2]),
@@ -19406,7 +19406,18 @@ fn compute_arc_length_curve(
     );
     let mut swapped = args.to_vec();
     swapped[1] = forward.clone();
-    return compute_arc_length_curve(curve, &forward, &swapped);
+    let length = compute_arc_length_curve(curve, &forward, &swapped)?;
+    return Ok(match &length {
+      Expr::FunctionCall { name, args: own }
+        if name == "Integrate" && own.len() == 2 =>
+      {
+        times2(
+          Expr::Integer(-1),
+          call("Integrate", vec![own[0].clone(), iter.clone()]),
+        )
+      }
+      _ => length,
+    });
   }
   let t = &spec[0];
   // Evaluate each derivative to a concrete expression BEFORE squaring. Squaring

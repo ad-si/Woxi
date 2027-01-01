@@ -1022,6 +1022,32 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Two values at one point exclude each other.
+  let conditions: Vec<(Expr, Expr)> = initial_conditions
+    .iter()
+    .filter_map(as_equal_pair)
+    .map(|(place, value)| (place.clone(), value.clone()))
+    .collect();
+  let contradictory = conditions.iter().enumerate().any(|(i, (at, value))| {
+    conditions[..i].iter().any(|(other, earlier)| {
+      crate::evaluator::pattern_matching::expr_equal(at, other)
+        && matches!(
+          (
+            crate::functions::math_ast::try_eval_to_f64(value),
+            crate::functions::math_ast::try_eval_to_f64(earlier),
+          ),
+          (Some(a), Some(b)) if (a - b).abs() > 1e-9 * (a.abs() + b.abs())
+        )
+    })
+  });
+  if contradictory {
+    crate::emit_message(
+      "DSolve::bvnul: For some branches of the general solution, the given \
+       boundary conditions lead to an empty solution.",
+    );
+    return Ok(Expr::List(vec![].into()));
+  }
+
   // Apply initial conditions if any
   let solution = if initial_conditions.is_empty() {
     general_solution
@@ -17142,6 +17168,32 @@ fn solve_separable_first_order(
     )
     .ok()?;
     if values_agree(&at_x0, &y0) {
+      // (Each other branch starts elsewhere; an equation without the
+      // variable is solved for the one branch only.)
+      let others =
+        if crate::functions::calculus_ast::is_constant_wrt(&rhs_u, x_name) {
+          0
+        } else {
+          solution_sets
+            .iter()
+            .filter(|set| {
+              let Expr::List(rules) = set else { return false };
+              let Some(Expr::Rule { replacement, .. }) = rules.get(0) else {
+                return false;
+              };
+              crate::evaluator::evaluate_expr_to_expr(
+                &crate::syntax::substitute_variable(replacement, x_name, &x0),
+              )
+              .is_ok_and(|start| !values_agree(&start, &y0))
+            })
+            .count()
+        };
+      for _ in 0..others {
+        crate::emit_message(
+          "DSolve::bvnul: For some branches of the general solution, the \
+           given boundary conditions lead to an empty solution.",
+        );
+      }
       return Some(candidate);
     }
   }
@@ -21009,6 +21061,25 @@ fn evaluate_interpolating_function_values(
   };
   let (start, end) = piece_lagrange_window(data_points, n, idx, eff_order);
 
+  // Exact numbers that are no fractions are written into the nested Newton
+  // form of the piece.
+  if !(is_exact_number(&x_val_expr)
+    && data_points[start..end].iter().all(
+      |p| matches!(p, Expr::List(pair) if pair.iter().all(is_exact_number)),
+    ))
+    && !crate::syntax::contains_inexact(&x_val_expr)
+    && derivative_order <= 1
+    && let Some(value) = newton_piece_value(
+      data_points,
+      &x_val_expr,
+      (start, end),
+      idx,
+      derivative_order == 1,
+    )?
+  {
+    return Ok(value);
+  }
+
   // `f'` differentiates the local polynomial piece, so the derivative is
   // exact wherever the interpolation itself is. Exact data and an exact
   // query point take the symbolic route to preserve exactness; anything
@@ -21216,6 +21287,85 @@ fn lagrange_polynomial(
     terms.push(times(factors));
   }
   Some(plus(terms))
+}
+
+/// The polynomial through `data_points[start..end]` (or its derivative) at
+/// an exact `x` between the nodes `idx` and `idx + 1`, as the nested Newton
+/// form that takes the right node first, then the left one, and goes on to
+/// both sides in turn. `None` when the data holds machine numbers.
+fn newton_piece_value(
+  data_points: &[Expr],
+  x: &Expr,
+  (start, end): (usize, usize),
+  idx: usize,
+  derivative: bool,
+) -> Result<Option<Expr>, InterpreterError> {
+  let value_of = crate::evaluator::evaluate_expr_to_expr;
+  let mut order: Vec<usize> = Vec::with_capacity(end - start);
+  let (mut left, mut right) = (idx as isize, idx + 1);
+  while order.len() < end - start {
+    if right < end {
+      order.push(right);
+      right += 1;
+    }
+    if left >= start as isize {
+      order.push(left as usize);
+      left -= 1;
+    }
+  }
+  let mut nodes: Vec<Expr> = Vec::with_capacity(order.len());
+  let mut row: Vec<Expr> = Vec::with_capacity(order.len());
+  for i in order {
+    let Expr::List(pair) = &data_points[i] else {
+      return Ok(None);
+    };
+    let [at, value] = &pair[..] else {
+      return Ok(None);
+    };
+    if pair.iter().any(crate::syntax::contains_inexact)
+      || matches!(value, Expr::List(_))
+    {
+      return Ok(None);
+    }
+    nodes.push(at.clone());
+    row.push(value.clone());
+  }
+  // Divided differences.
+  let mut coefficients = vec![row[0].clone()];
+  for k in 1..nodes.len() {
+    row = (0..row.len() - 1)
+      .map(|i| {
+        value_of(&div2(
+          minus2(row[i + 1].clone(), row[i].clone()),
+          minus2(nodes[i + k].clone(), nodes[i].clone()),
+        ))
+      })
+      .collect::<Result<_, _>>()?;
+    coefficients.push(row[0].clone());
+  }
+  let last = coefficients.len() - 1;
+  let from_node = |k: usize| minus2(x.clone(), nodes[k].clone());
+  // The derivative of a parabola has one term for both nodes.
+  if derivative && last == 2 {
+    return value_of(&plus2(
+      coefficients[1].clone(),
+      times2(
+        coefficients[2].clone(),
+        value_of(&plus2(from_node(0), from_node(1)))?,
+      ),
+    ))
+    .map(Some);
+  }
+  let mut value = coefficients[last].clone();
+  let mut slope = Expr::Integer(0);
+  for k in (0..last).rev() {
+    if derivative {
+      slope = value_of(&plus2(value.clone(), times2(from_node(k), slope)))?;
+    }
+    value =
+      value_of(&plus2(coefficients[k].clone(), times2(from_node(k), value)))?;
+  }
+  Ok(Some(if derivative { slope } else { value }))
 }
 
 /// Lagrange interpolation over the stencil carried out in exact arithmetic.

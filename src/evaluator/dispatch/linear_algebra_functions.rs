@@ -5560,6 +5560,19 @@ fn kronecker_product_pair(
 /// Supports vectors and matrices and folds left over any number of args.
 fn kronecker_product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("KroneckerProduct", args);
+  let ragged = |e: &Expr| {
+    matches!(e, Expr::List(rows)
+      if rows.iter().any(|r| matches!(r, Expr::List(_)))
+        && classify_kron_arg(e).is_none()
+        && !matches!(crate::functions::list_helpers_ast::array_depth_ast(e),
+          Ok(Expr::Integer(3..))))
+  };
+  if args.iter().any(ragged) {
+    crate::emit_message(
+      "KroneckerProduct::rect: Nonrectangular array encountered.",
+    );
+    return Ok(unevaluated());
+  }
 
   // Classify the first operand.
   let mut acc_owned = args[0].clone();

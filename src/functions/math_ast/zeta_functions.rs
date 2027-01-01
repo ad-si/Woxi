@@ -1235,6 +1235,13 @@ pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       polygamma_reflection(n, z_expr)
     }
+    // So are complex numbers that are not to the right of the axis.
+    z if n >= 1
+      && crate::functions::math_ast::try_extract_complex_exact(z)
+        .is_some_and(|((re, _), (im, _))| re <= 0 && im != 0) =>
+    {
+      polygamma_reflection(n, z)
+    }
     // Half-integer z (Rational[odd, 2]) with odd n >= 1: use the
     // polygamma-Hurwitz relation PolyGamma[n, z] = (-1)^(n+1) n! Zeta[n+1, z].
     // For odd n, n+1 is even so Zeta[n+1, half-integer] reduces to a closed
@@ -1343,15 +1350,33 @@ fn polygamma_fractional(order: &Expr, z: &Expr) -> Option<Expr> {
 fn polygamma_reflection(n: usize, z: &Expr) -> Result<Expr, InterpreterError> {
   let eval = crate::evaluator::evaluate_expr_to_expr;
   let t = crate::functions::scoping::unique_symbol("t");
+  // (At a complex number the powers of Pi stand in front.)
+  let complex = !matches!(z, Expr::FunctionCall { name, .. }
+    if name == "Rational");
   let derivative = eval(&call(
     "D",
     vec![
-      call1("Cot", times2(id_expr("Pi"), id_expr(&t))),
+      if complex {
+        call1("Cot", id_expr(&t))
+      } else {
+        call1("Cot", times2(id_expr("Pi"), id_expr(&t)))
+      },
       Expr::List(vec![id_expr(&t), Expr::Integer(n as i128)].into()),
     ],
   ))?;
-  let at_z = crate::syntax::substitute_variable(&derivative, &t, z);
-  let constant = times2(times2(Expr::Integer(-1), id_expr("Pi")), at_z);
+  let (angle, power) = if complex {
+    (times2(const_expr("Pi"), z.clone()), n as i128 + 1)
+  } else {
+    (z.clone(), 1)
+  };
+  let at_z = crate::syntax::substitute_variable(&derivative, &t, &angle);
+  let constant = times2(
+    times2(
+      Expr::Integer(-1),
+      pow2(const_expr("Pi"), Expr::Integer(power)),
+    ),
+    eval(&at_z)?,
+  );
   let sign = if n.is_multiple_of(2) { 1 } else { -1 };
   let reflected = times2(
     Expr::Integer(sign),

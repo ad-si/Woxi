@@ -2737,6 +2737,13 @@ pub fn factor_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "FactorList expects exactly 1 argument".into(),
     ));
   }
+  // A list is one factor as it stands.
+  if matches!(&args[0], Expr::List(_)) {
+    let once = |e: Expr| Expr::List(vec![e, Expr::Integer(1)].into());
+    return Ok(Expr::List(
+      vec![once(Expr::Integer(1)), once(args[0].clone())].into(),
+    ));
+  }
 
   factored_expr_to_list(
     &factor_ast(&[without_common_factors(&args[0])?])?,

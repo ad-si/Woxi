@@ -7321,27 +7321,22 @@ fn map_over_locations(
   if !items.iter().any(|e| matches!(e, Expr::List(_))) {
     return None;
   }
-  Some(
-    items
-      .iter()
-      .map(|item| {
-        crate::evaluator::evaluate_function_call_ast(
-          name,
-          std::slice::from_ref(item),
-        )
-      })
-      .collect::<Result<Vec<_>, _>>()
-      .map(|v| {
-        if v
-          .iter()
-          .any(|e| matches!(e, Expr::FunctionCall { name: n, .. } if n == name))
-        {
-          unevaluated(name, std::slice::from_ref(arg))
-        } else {
-          Expr::List(v.into())
-        }
-      }),
-  )
+  let mut values = Vec::with_capacity(items.len());
+  for item in items {
+    let value = match crate::evaluator::evaluate_function_call_ast(
+      name,
+      std::slice::from_ref(item),
+    ) {
+      Ok(value) => value,
+      Err(e) => return Some(Err(e)),
+    };
+    // (The first one that is no location ends the look.)
+    if matches!(&value, Expr::FunctionCall { name: n, .. } if n == name) {
+      return Some(Ok(unevaluated(name, std::slice::from_ref(arg))));
+    }
+    values.push(value);
+  }
+  Some(Ok(Expr::List(values.into())))
 }
 
 /// Longitude[GeoPosition[{lat, lon}]] or Longitude[{lat, lon}] → Quantity[lon, "AngularDegrees"]

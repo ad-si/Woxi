@@ -1834,6 +1834,9 @@ pub fn dispatch_calculus_functions(
           2 => (Expr::Integer(1), items[1].clone()),
           _ => (items[1].clone(), items[2].clone()),
         };
+        if !matches!(n, Expr::Integer(0..)) {
+          return Some(Ok(unevaluated(name, args)));
+        }
         deltas.push(Expr::List(vec![items[0].clone(), n.clone(), h.clone()].into()));
         divisor.push(call("Power", vec![h, n]));
       }

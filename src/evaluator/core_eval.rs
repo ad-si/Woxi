@@ -3818,6 +3818,28 @@ fn evaluate_expr_to_expr_uncached(
           let elem = evaluate_expr_to_expr(&args[1])?;
           let is_append = name == "AppendTo";
           let mut current = evaluate_expr_to_expr(&args[0])?;
+          // A part that is not there stays a call of `Part`, which takes the
+          // element as one more argument.
+          if let Expr::Part { .. } = &current {
+            let mut parts = Vec::new();
+            let mut whole = &current;
+            while let Expr::Part { expr, index } = whole {
+              parts.insert(0, index.as_ref().clone());
+              whole = expr;
+            }
+            parts.insert(0, whole.clone());
+            parts.insert(if is_append { parts.len() } else { 0 }, elem);
+            let mut parts = parts.into_iter();
+            let Some(first) = parts.next() else {
+              return Ok(unevaluated(name, args));
+            };
+            let longer = parts.fold(first, |expr, index| Expr::Part {
+              expr: Box::new(expr),
+              index: Box::new(index),
+            });
+            crate::evaluator::assignment::set_ast(&args[0], &longer)?;
+            return Ok(longer);
+          }
           let new_val = match &mut current {
             Expr::List(items) => {
               let mut items = std::mem::take(items);

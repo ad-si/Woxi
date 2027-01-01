@@ -724,6 +724,13 @@ fn invalid_string_pattern_element(e: &Expr) -> Option<&Expr> {
 fn is_valid_string_pattern(e: &Expr) -> bool {
   let all = |args: &[Expr]| args.iter().all(is_valid_string_pattern);
   match e {
+    // (A repetition has a pattern and one range.)
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Repeated" | "RepeatedNull")
+        && args.len() > 2 =>
+    {
+      false
+    }
     Expr::String(_) => true,
     Expr::Identifier(name) => matches!(
       name.as_str(),
@@ -11990,7 +11997,10 @@ pub fn to_expression_ast_as(
   if let Some(msg) =
     to_expression_syntax_error(&s, message_symbol, statements.is_some())
   {
-    crate::emit_message(&msg);
+    // (A string without an end fails without a message.)
+    if !msg.is_empty() {
+      crate::emit_message(&msg);
+    }
     return Ok(fail_expr());
   }
   // Three-argument form ToExpression[str, form, h]: wrap the *parsed but
@@ -12355,6 +12365,11 @@ fn to_expression_syntax_error(
       &escape,
     ));
   }
+  let misplaced = scan_for_syntax_error(&normalized);
+  // (The reader reports the digits themselves.)
+  if let Some(ScannedError::Number(end)) = misplaced {
+    return Some(invalid_syntax_message(symbol, &normalized, end));
+  }
   // The program grammar accepts it -> syntactically valid.
   if program_parsed {
     return None;
@@ -12367,6 +12382,18 @@ fn to_expression_syntax_error(
   // The single-expression fallback accepts it -> valid.
   if crate::syntax::string_to_expr(&normalized).is_ok() {
     return None;
+  }
+  match misplaced {
+    Some(ScannedError::Token(end)) => {
+      return Some(invalid_syntax_message(symbol, &normalized, end));
+    }
+    Some(ScannedError::OpenString) => return Some(String::new()),
+    Some(ScannedError::OpenBracket) => {
+      return Some(format!(
+        "{symbol}::sntxi: Incomplete expression; more input is needed."
+      ));
+    }
+    _ => {}
   }
   // Both paths failed: classify the parse error by where it occurred.
   let offset = match crate::parse(&preprocessed) {
@@ -12384,12 +12411,158 @@ fn to_expression_syntax_error(
       "{symbol}::sntxi: Incomplete expression; more input is needed."
     ))
   } else {
-    let snippet = preprocessed[offset..].trim();
-    Some(crate::syntax::lay_out_quoted(
-      format!("{symbol}::sntx: Invalid syntax in or before \"{snippet}\"."),
-      snippet,
-    ))
+    let bytes = preprocessed.as_bytes();
+    let mut start = offset;
+    while bytes.get(start).is_some_and(u8::is_ascii_whitespace) {
+      start += 1;
+    }
+    const OPERATORS: [&str; 30] = [
+      "//.", "//@", "@@@", "===", "=!=", "^:=", "...", "/@", "@@", "//", "/.",
+      "/;", "->", ":>", ":=", "^=", "==", "!=", "<=", ">=", "&&", "||", "<>",
+      "~~", "/*", "@*", "+=", "-=", "..", ";;",
+    ];
+    let rest = &preprocessed[start..];
+    let width = OPERATORS
+      .iter()
+      .find(|op| rest.starts_with(**op))
+      .map(|op| op.len())
+      .or_else(|| rest.chars().next().map(char::len_utf8))
+      .unwrap_or(0);
+    Some(invalid_syntax_message(symbol, &preprocessed, start + width))
   }
+}
+
+/// What a look at the brackets, strings and numbers of a source finds wrong.
+enum ScannedError {
+  /// A token out of place, by the position after it.
+  Token(usize),
+  /// A number whose digits do not fit its base, by the position after it.
+  Number(usize),
+  OpenString,
+  OpenBracket,
+}
+
+/// Whether `src` has a number with digits its base does not have.
+pub(crate) fn has_invalid_number(src: &str) -> bool {
+  matches!(scan_for_syntax_error(src), Some(ScannedError::Number(_)))
+}
+
+/// The first bracket, comma or number in `src` that cannot be where it is.
+fn scan_for_syntax_error(src: &str) -> Option<ScannedError> {
+  let bytes = src.as_bytes();
+  let mut open: Vec<u8> = Vec::new();
+  let mut i = 0;
+  while i < bytes.len() {
+    match bytes[i] {
+      b'"' => {
+        i += 1;
+        while i < bytes.len() && bytes[i] != b'"' {
+          i += if bytes[i] == b'\\' { 2 } else { 1 };
+        }
+        if i >= bytes.len() {
+          return Some(ScannedError::OpenString);
+        }
+      }
+      b'(' if bytes.get(i + 1) == Some(&b'*') => {
+        let mut depth = 1;
+        i += 2;
+        while i < bytes.len() && depth > 0 {
+          match (bytes[i], bytes.get(i + 1)) {
+            (b'(', Some(b'*')) => {
+              depth += 1;
+              i += 2;
+            }
+            (b'*', Some(b')')) => {
+              depth -= 1;
+              i += 2;
+            }
+            _ => i += 1,
+          }
+        }
+        continue;
+      }
+      // (Linear syntax and named characters have brackets of their own.)
+      b'\\' => {
+        i += 1;
+        if bytes.get(i) == Some(&b'[') {
+          while i < bytes.len() && bytes[i] != b']' {
+            i += 1;
+          }
+        }
+      }
+      b'<' if bytes.get(i + 1) == Some(&b'|') => {
+        open.push(b'|');
+        i += 1;
+      }
+      b'|' if bytes.get(i + 1) == Some(&b'>') && open.last() == Some(&b'|') => {
+        open.pop();
+        i += 1;
+      }
+      bracket @ (b'(' | b'[' | b'{') => open.push(bracket),
+      bracket @ (b')' | b']' | b'}') => {
+        let matching = match bracket {
+          b')' => b'(',
+          b']' => b'[',
+          _ => b'{',
+        };
+        if open.pop() != Some(matching) {
+          return Some(ScannedError::Token(i + 1));
+        }
+      }
+      b',' if open.last() == Some(&b'(') => {
+        return Some(ScannedError::Token(i + 1));
+      }
+      digit
+        if digit.is_ascii_digit()
+          && (i == 0
+            || !(bytes[i - 1].is_ascii_alphanumeric()
+              || matches!(bytes[i - 1], b'.' | b'$' | b'`'))) =>
+      {
+        let start = i;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+          i += 1;
+        }
+        if bytes[i..].starts_with(b"^^") {
+          let base = src[start..i].parse::<u32>().unwrap_or(u32::MAX);
+          i += 2;
+          let digits = i;
+          while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.')
+          {
+            i += 1;
+          }
+          if i > digits
+            && (!(2..=36).contains(&base)
+              || !src[digits..i].chars().all(|c| c == '.' || c.is_digit(base)))
+          {
+            return Some(ScannedError::Number(i));
+          }
+        }
+        continue;
+      }
+      _ => {}
+    }
+    i += 1;
+  }
+  (!open.is_empty()).then_some(ScannedError::OpenBracket)
+}
+
+/// `sntx` with the line of `src` the error is in, and a mark below the
+/// character at `end`, where the offending token is over.
+fn invalid_syntax_message(symbol: &str, src: &str, end: usize) -> String {
+  let end = end.min(src.len());
+  let start = src[..end].rfind('\n').map_or(0, |at| at + 1);
+  let stop = src[end..].find('\n').map_or(src.len(), |at| end + at);
+  let line = src[start..stop].trim_start();
+  let before = line.len() - (stop - end);
+  let mut line = line.trim_end().to_string();
+  let lead = format!("{symbol}::sntx: Invalid syntax in or before \"");
+  let column = src[stop - (stop - end) - before..end].chars().count();
+  while line.chars().count() <= column {
+    line.push(' ');
+  }
+  let indent = " ".repeat(lead.chars().count() + column);
+  format!("{lead}{line}\".\n{indent}^")
 }
 
 /// Parse `src` as a Wolfram program and evaluate every top-level

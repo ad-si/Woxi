@@ -3290,6 +3290,17 @@ fn evaluate_function_call_ast_inner(
       ));
       return evaluate_function_call_ast("Cases", args);
     }
+    // (What is no tree has no levels to ask for.)
+    if matches!(name, "TreeCases" | "TreeCount" | "TreePosition")
+      && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Tree")
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::tree: Tree expected at position 1 in "),
+        &unevaluated(name, args),
+        ".",
+      ));
+      return Ok(unevaluated(name, args));
+    }
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text(format!(
         "{name}::level: Level specification "
@@ -5091,7 +5102,12 @@ fn evaluate_function_call_ast_inner(
         let invalid = match &args[0] {
           Expr::Integer(v) => *v < 0,
           Expr::BigInteger(v) => v.sign() == Sign::Minus,
-          Expr::Real(_) | Expr::BigFloat(..) => true,
+          Expr::Real(_) | Expr::BigFloat(..) | Expr::String(_) => true,
+          Expr::FunctionCall { name: rational, .. }
+            if rational == "Rational" =>
+          {
+            true
+          }
           Expr::FunctionCall { name: dn, args: da }
             if dn == "DirectedInfinity" =>
           {
@@ -5192,6 +5208,25 @@ fn evaluate_function_call_ast_inner(
             evaluate_function_call_ast("GroupElements", &[args[1].clone()])
           })
       {
+        let largest = elements
+          .iter()
+          .filter_map(crate::evaluator::dispatch::valid_cycles)
+          .flatten()
+          .flatten()
+          .max()
+          .unwrap_or(0);
+        if largest as u128 > list.len() as u128 {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!(
+              "Permute::lowlen: Required length {} is smaller than maximum \
+               {largest} of support of ",
+              list.len(),
+            ),
+            &args[1],
+            ".",
+          ));
+          return Ok(unevaluated(name, args));
+        }
         let n = Expr::Integer(list.len() as i128);
         let mut out = Vec::with_capacity(elements.len());
         for g in elements {

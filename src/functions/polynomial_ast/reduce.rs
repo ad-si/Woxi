@@ -4515,43 +4515,262 @@ fn try_reduce_arc_degrees(
     }));
   }
 
-  // Helper: build a 3-way bounded interval `low op1 var op2 high`.
-  let bounded = |low: Expr, op1: CompOp, op2: CompOp, high: Expr| -> Expr {
-    make_compound_inequality(&low, op1, var, op2, &high)
-  };
-  // Helper: simple comparison `var op c`.
-  let simple =
-    |op: CompOp, c: Expr| -> Expr { make_comparison(&id_expr(var), &c, op) };
+  Ok(None)
+}
 
-  // Build the result. Only `>` audit cases for now — that's the documented
-  // basic example for every ArcXxxDegrees function.
-  if !matches!(op, CompOp::Greater) {
+/// One branch of an inverse function over the reals: it falls or rises all
+/// along `from … to` (in units of the numbers they show), where it takes the
+/// values `first … last`. An end is part of the branch when it is `closed`.
+struct InverseBranch {
+  from: f64,
+  to: f64,
+  from_closed: bool,
+  to_closed: bool,
+  first: f64,
+  last: f64,
+}
+
+/// The branches of the inverse functions with a gap or a jump, in the order
+/// wolframscript writes their parts.
+fn inverse_branches(name: &str) -> Option<Vec<InverseBranch>> {
+  use std::f64::consts::{FRAC_PI_2, PI};
+  const INF: f64 = f64::INFINITY;
+  let (plain, quarter, half) = match name.strip_suffix("Degrees") {
+    Some(plain) => (plain, 90.0, 180.0),
+    None => (name, FRAC_PI_2, PI),
+  };
+  let branch =
+    |(from, from_closed), (to, to_closed), first, last| InverseBranch {
+      from,
+      to,
+      from_closed,
+      to_closed,
+      first,
+      last,
+    };
+  Some(match plain {
+    "ArcCot" => vec![
+      branch((-INF, false), (0.0, false), 0.0, -quarter),
+      branch((0.0, true), (INF, false), quarter, 0.0),
+    ],
+    "ArcCsch" => vec![
+      branch((-INF, false), (0.0, false), 0.0, -INF),
+      branch((0.0, false), (INF, false), INF, 0.0),
+    ],
+    "ArcCoth" => vec![
+      branch((1.0, false), (INF, false), INF, 0.0),
+      branch((-INF, false), (-1.0, false), 0.0, -INF),
+    ],
+    "ArcCsc" => vec![
+      branch((1.0, true), (INF, false), quarter, 0.0),
+      branch((-INF, false), (-1.0, true), 0.0, -quarter),
+    ],
+    "ArcSec" => vec![
+      branch((1.0, true), (INF, false), 0.0, quarter),
+      branch((-INF, false), (-1.0, true), quarter, half),
+    ],
+    "ArcSech" => vec![branch((0.0, false), (1.0, true), INF, 0.0)],
+    _ => return None,
+  })
+}
+
+/// `c F[var] op bound` for an inverse function `F` with a gap or a jump: the
+/// part of each branch where it holds.
+fn reduce_inverse_with_gap(
+  lhs: &Expr,
+  rhs: &Expr,
+  op: CompOp,
+  var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let (lhs, rhs, op) = if is_constant_wrt(lhs, var) {
+    let turned = match op {
+      CompOp::Less => CompOp::Greater,
+      CompOp::LessEqual => CompOp::GreaterEqual,
+      CompOp::Greater => CompOp::Less,
+      CompOp::GreaterEqual => CompOp::LessEqual,
+      other => other,
+    };
+    (rhs, lhs, turned)
+  } else {
+    (lhs, rhs, op)
+  };
+  if !is_constant_wrt(rhs, var) {
     return Ok(None);
   }
-
-  let result = match lname.as_str() {
-    // ArcCotDegrees principal branch is strictly decreasing on [0, ∞) → (0, 90].
-    // arccot(x) > k iff 0 ≤ x < cot(k°)  (for 0 < k < 90).
-    "ArcCotDegrees" => {
-      bounded(Expr::Integer(0), CompOp::LessEqual, CompOp::Less, threshold)
+  // constant + factor F[var]
+  let mut constants: Vec<Expr> = Vec::new();
+  let mut factors: Vec<Expr> = Vec::new();
+  let mut inverse: Option<(String, Vec<InverseBranch>)> = None;
+  for term in super::coefficient::collect_additive_terms(lhs) {
+    if is_constant_wrt(&term, var) {
+      constants.push(term);
+      continue;
     }
-    // ArcCscDegrees on [1, ∞) → (0, 90], strictly decreasing.
-    // arccsc(x) > k iff 1 ≤ x < csc(k°)  (for 0 < k ≤ 90).
-    "ArcCscDegrees" => {
-      bounded(Expr::Integer(1), CompOp::LessEqual, CompOp::Less, threshold)
+    if inverse.is_some() {
+      return Ok(None);
     }
-    // ArcSecDegrees: arcsec(x) > k iff x > sec(k°) || x ≤ -1
-    // (the second branch covers arcsec on (-∞, -1] mapping to (90, 180]).
-    "ArcSecDegrees" => call(
-      "Or",
-      vec![
-        simple(CompOp::Greater, threshold),
-        simple(CompOp::LessEqual, Expr::Integer(-1)),
-      ],
-    ),
+    for factor in super::collect_multiplicative_factors(&term) {
+      if is_constant_wrt(&factor, var) {
+        factors.push(factor);
+        continue;
+      }
+      let Expr::FunctionCall { name, args } = &factor else {
+        return Ok(None);
+      };
+      let Some(branches) = inverse_branches(name) else {
+        return Ok(None);
+      };
+      if inverse.is_some()
+        || !matches!(&args[..], [Expr::Identifier(x)] if x == var)
+      {
+        return Ok(None);
+      }
+      inverse = Some((name.clone(), branches));
+    }
+  }
+  let Some((name, branches)) = inverse else {
+    return Ok(None);
+  };
+  let factor = times(factors);
+  let bound = crate::evaluator::evaluate_expr_to_expr(&div2(
+    minus2(rhs.clone(), plus(constants)),
+    factor.clone(),
+  ))?;
+  let (Some(sign), Some(value)) = (
+    crate::functions::math_ast::try_eval_to_f64(&factor),
+    crate::functions::math_ast::try_eval_to_f64(&bound),
+  ) else {
+    return Ok(None);
+  };
+  let upwards = match op {
+    CompOp::Greater | CompOp::GreaterEqual => sign > 0.0,
+    CompOp::Less | CompOp::LessEqual => sign < 0.0,
     _ => return Ok(None),
   };
-  Ok(Some(result))
+  let strict = matches!(op, CompOp::Greater | CompOp::Less);
+  let holds = |v: f64| {
+    if strict {
+      if upwards { v > value } else { v < value }
+    } else if upwards {
+      v >= value
+    } else {
+      v <= value
+    }
+  };
+  let number = |v: f64| Expr::Integer(v as i128);
+  let ordered = |closed: bool| {
+    if closed {
+      CompOp::LessEqual
+    } else {
+      CompOp::Less
+    }
+  };
+  let mut parts: Vec<Expr> = Vec::new();
+  let mut whole = 0;
+  for b in &branches {
+    let (lowest, highest) = (b.first.min(b.last), b.first.max(b.last));
+    // The bound cuts the branch when it is one of its values.
+    let inside = value > lowest && value < highest
+      || b.from_closed && value == b.first
+      || b.to_closed && value == b.last;
+    let (from, to) = if inside {
+      let cut = crate::evaluator::evaluate_function_call_ast(
+        &name[3..],
+        std::slice::from_ref(&bound),
+      )?;
+      let place = crate::functions::math_ast::try_eval_to_f64(&cut);
+      let rises = b.last > b.first;
+      if rises == upwards {
+        if place == Some(b.to) && (strict || !b.to_closed) {
+          continue;
+        }
+        (
+          (cut, place, !strict),
+          (number(b.to), Some(b.to), b.to_closed),
+        )
+      } else {
+        if place == Some(b.from) && (strict || !b.from_closed) {
+          continue;
+        }
+        (
+          (number(b.from), Some(b.from), b.from_closed),
+          (cut, place, !strict),
+        )
+      }
+    } else {
+      // (Ends that are not reached count by the values next to them.)
+      let middle = if lowest.is_infinite() {
+        highest - 1.0
+      } else if highest.is_infinite() {
+        lowest + 1.0
+      } else {
+        f64::midpoint(lowest, highest)
+      };
+      let everywhere = if value <= lowest || value >= highest {
+        if upwards {
+          value <= lowest
+        } else {
+          value >= highest
+        }
+      } else {
+        holds(middle)
+      };
+      if !everywhere {
+        continue;
+      }
+      whole += 1;
+      (
+        (number(b.from), Some(b.from), b.from_closed),
+        (number(b.to), Some(b.to), b.to_closed),
+      )
+    };
+    if inside
+      && (from.1, from.2) == (Some(b.from), b.from_closed)
+      && (to.1, to.2) == (Some(b.to), b.to_closed)
+    {
+      whole += 1;
+    }
+    let end = |v: Option<f64>| v.is_some_and(f64::is_infinite);
+    parts.push(match (end(from.1), end(to.1)) {
+      (true, _) => make_comparison(&id_expr(var), &to.0, ordered(to.2)),
+      (_, true) => make_comparison(
+        &id_expr(var),
+        &from.0,
+        if from.2 {
+          CompOp::GreaterEqual
+        } else {
+          CompOp::Greater
+        },
+      ),
+      _ if from.1 == to.1 => {
+        make_comparison(&id_expr(var), &from.0, CompOp::Equal)
+      }
+      _ => make_compound_inequality(
+        &from.0,
+        ordered(from.2),
+        var,
+        ordered(to.2),
+        &to.0,
+      ),
+    });
+  }
+  // Branches that meet leave out nothing.
+  if whole == branches.len() && name.starts_with("ArcCot") && name != "ArcCoth"
+  {
+    return Ok(Some(call("Element", vec![id_expr(var), id_expr("Reals")])));
+  }
+  Ok(Some(match parts.len() {
+    0 => bool_expr(false),
+    1 => parts.remove(0),
+    _ => call("Or", parts),
+  }))
+}
+
+/// Whether `e` applies an inverse function with a gap or a jump to `var`.
+fn has_inverse_with_gap(e: &Expr, var: &str) -> bool {
+  matches!(e, Expr::FunctionCall { name, .. }
+    if inverse_branches(name).is_some() && !is_constant_wrt(e, var))
+    || crate::syntax::any_child(e, |c| has_inverse_with_gap(c, var))
 }
 
 /// Reduce an inequality (lhs op rhs) for one variable.
@@ -4565,6 +4784,11 @@ fn reduce_inequality(
   // Recognize `ArcXxxDegrees[var] CompOp const_degrees` directly — these
   // need transcendental inversion, not polynomial reduction.
   if let Some(result) = try_reduce_arc_degrees(lhs, rhs, op, var)? {
+    return Ok(result);
+  }
+  if matches!(domain, None | Some("Reals"))
+    && let Some(result) = reduce_inverse_with_gap(lhs, rhs, op, var)?
+  {
     return Ok(result);
   }
 
@@ -5227,8 +5451,12 @@ fn try_factor_and_reduce_inequality(
   var: &str,
   domain: Option<&str>,
 ) -> Option<Expr> {
-  // (A function can change its sign at a pole as well.)
-  if has_pole(lhs, var) || has_pole(rhs, var) {
+  // (A function can change its sign at a pole or a jump as well.)
+  if has_pole(lhs, var)
+    || has_pole(rhs, var)
+    || has_inverse_with_gap(lhs, var)
+    || has_inverse_with_gap(rhs, var)
+  {
     return None;
   }
   // Try using Solve to find roots, then determine sign intervals
@@ -5419,6 +5647,27 @@ fn reduce_and(
   let mut constraints = Vec::new();
   collect_and_constraints(left, &mut constraints);
   collect_and_constraints(right, &mut constraints);
+
+  // Bounds on inverse functions with gaps or jumps come down to bounds on
+  // their variable.
+  if matches!(domain, None | Some("Reals")) && constraints.len() > 1 {
+    for constraint in &mut constraints {
+      for var in vars {
+        if let Some((lhs, rhs, op)) = extract_comparison(constraint)
+          && let Some(bound) = reduce_inverse_with_gap(&lhs, &rhs, op, var)?
+          && !matches!(&bound, Expr::FunctionCall { name, .. } if name == "Or")
+        {
+          *constraint = match &bound {
+            Expr::FunctionCall { name, .. } if name == "Element" => {
+              bool_expr(true)
+            }
+            _ => bound,
+          };
+          break;
+        }
+      }
+    }
+  }
 
   // Remove True constraints (identity for And)
   constraints.retain(|c| !matches!(c, Expr::Identifier(s) if s == "True"));

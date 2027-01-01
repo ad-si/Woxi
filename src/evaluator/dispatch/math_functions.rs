@@ -6664,7 +6664,11 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       return Some(Ok(unevaluated("ChampernowneNumber", args)));
     }
     "CantorStaircase" if args.len() == 1 => {
-      return Some(Ok(cantor_staircase_ast(&args[0])));
+      let value = cantor_staircase_ast(&args[0]);
+      if crate::syntax::contains_inexact(&args[0]) {
+        return Some(evaluate_expr_to_expr(&call1("N", value)));
+      }
+      return Some(Ok(value));
     }
     "Midpoint" if args.len() == 1 => {
       return Some(midpoint_ast(&args[0]));

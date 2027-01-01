@@ -14,6 +14,62 @@ fn has_sum_denominator(term: &Expr, var: &str) -> bool {
   })
 }
 
+/// The common denominator of the rational exponents of `var` in `e`; `None`
+/// when one is too large.
+fn common_root_of(e: &Expr, var: &str) -> Option<i128> {
+  if let Some((Expr::Identifier(ref base), ref exponent)) =
+    crate::functions::symbolic_sums::as_power(e)
+    && base == var
+  {
+    let (_, q) =
+      crate::functions::math_ast::expr_to_rational(exponent).unwrap_or((1, 1));
+    return (q <= 1000).then_some(q);
+  }
+  let mut root = 1i128;
+  let too_large =
+    crate::syntax::any_child(e, |c| match common_root_of(c, var) {
+      Some(q) => {
+        root = root / gcd_i128(root, q) * q;
+        root > 1000
+      }
+      None => true,
+    });
+  (!too_large).then_some(root)
+}
+
+/// `e` with `var` as the power `root` of `new`.
+fn in_powers_of_root(e: &Expr, var: &str, root: i128, new: &Expr) -> Expr {
+  if matches!(e, Expr::Identifier(name) if name == var) {
+    return pow2(new.clone(), Expr::Integer(root));
+  }
+  if let Some((Expr::Identifier(ref base), ref exponent)) =
+    crate::functions::symbolic_sums::as_power(e)
+    && base == var
+    && let Some((p, q)) = crate::functions::math_ast::expr_to_rational(exponent)
+  {
+    return pow2(new.clone(), Expr::Integer(p * (root / q)));
+  }
+  crate::syntax::map_children(e, &|c| in_powers_of_root(c, var, root, new))
+}
+
+/// The inverse of `in_powers_of_root`.
+fn out_of_powers_of_root(e: &Expr, name: &str, root: i128, var: &Expr) -> Expr {
+  let back = |k: i128| {
+    let (p, q) = (k / gcd_i128(k, root), root / gcd_i128(k, root));
+    pow2(var.clone(), crate::functions::math_ast::make_rational(p, q))
+  };
+  if matches!(e, Expr::Identifier(n) if n == name) {
+    return back(1);
+  }
+  if let Some((Expr::Identifier(ref base), Expr::Integer(k))) =
+    crate::functions::symbolic_sums::as_power(e)
+    && base == name
+  {
+    return back(k);
+  }
+  crate::syntax::map_children(e, &|c| out_of_powers_of_root(c, name, root, var))
+}
+
 // ─── Collect ────────────────────────────────────────────────────────
 
 /// Collect[expr, x] - Collects terms by powers of x
@@ -180,6 +236,23 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("Collect", args));
     }
   };
+
+  // Roots of the variable are powers of the lowest one of them.
+  if let Some(root) = common_root_of(&args[0], var)
+    && root > 1
+  {
+    let placeholder = id_expr("__collect_root__");
+    let mut sub_call = args.to_vec();
+    sub_call[0] = in_powers_of_root(&args[0], var, root, &placeholder);
+    sub_call[1] = placeholder.clone();
+    let collected = collect_ast(&sub_call)?;
+    return crate::evaluator::evaluate_expr_to_expr(&out_of_powers_of_root(
+      &collected,
+      "__collect_root__",
+      root,
+      &args[1],
+    ));
+  }
 
   // If the input is `Times[outer1, outer2, …, Plus[…]]` with all the
   // `outer_i` independent of `var`, factor those outer multipliers out
