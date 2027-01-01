@@ -43,9 +43,18 @@ pub fn elliptic_k_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // Compute via arithmetic-geometric mean: K(m) = pi / (2 * AGM(1, sqrt(1 - m)))
         Ok(Expr::Real(elliptic_k(*f)))
       } else {
-        // m > 1 requires complex numbers, return unevaluated
-        Ok(unevaluated("EllipticK", args))
+        let (re, im) = elliptic_k_c64((*f, 0.0));
+        Ok(build_complex_float_expr(re, im))
       }
+    }
+    m if expr_is_inexact(m)
+      && let Some(m) = try_extract_complex_float(m) =>
+    {
+      if m == (1.0, 0.0) {
+        return Ok(id_expr("ComplexInfinity"));
+      }
+      let (re, im) = elliptic_k_c64(m);
+      Ok(build_complex_float_expr(re, im))
     }
     _ => Ok(unevaluated("EllipticK", args)),
   }
@@ -97,32 +106,40 @@ pub fn elliptic_nome_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let q = -(-std::f64::consts::PI * k_1m / k_m).exp();
         Ok(Expr::Real(q))
       } else {
-        // m > 1: complex result, return unevaluated for now
-        Ok(unevaluated("EllipticNomeQ", args))
+        let (re, im) = elliptic_nome_c64((*f, 0.0));
+        Ok(build_complex_float_expr(re, im))
       }
+    }
+    m if expr_is_inexact(m)
+      && let Some(m) = try_extract_complex_float(m) =>
+    {
+      let (re, im) = elliptic_nome_c64(m);
+      Ok(build_complex_float_expr(re, im))
     }
     // Symbolic special case: EllipticNomeQ[1/2] = E^(-Pi) (since K(1/2)=K(1-1/2)=K(1/2))
     Expr::FunctionCall { name, args: rargs }
       if name == "Rational" && rargs.len() == 2 =>
     {
-      if let (Expr::Integer(n), Expr::Integer(d)) = (&rargs[0], &rargs[1]) {
-        if *n == 1 && *d == 2 {
-          // q(1/2) = exp(-Pi * K(1/2) / K(1/2)) = exp(-Pi)
-          return Ok(pow(const_expr("E"), neg(const_expr("Pi"))));
-        }
-        // For other rationals, compute numerically
-        let f = *n as f64 / *d as f64;
-        if f > 0.0 && f < 1.0 {
-          let k_m = elliptic_k(f);
-          let k_1m = elliptic_k(1.0 - f);
-          let q = (-std::f64::consts::PI * k_1m / k_m).exp();
-          return Ok(Expr::Real(q));
-        }
+      if let (Expr::Integer(n), Expr::Integer(d)) = (&rargs[0], &rargs[1])
+        && *n == 1
+        && *d == 2
+      {
+        // q(1/2) = exp(-Pi * K(1/2) / K(1/2)) = exp(-Pi)
+        return Ok(pow(const_expr("E"), neg(const_expr("Pi"))));
       }
-      Ok(unevaluated("EllipticNomeQ", args))
+      Ok(exact_nome(&args[0]))
     }
+    Expr::Integer(_) => Ok(exact_nome(&args[0])),
     _ => Ok(unevaluated("EllipticNomeQ", args)),
   }
+}
+
+/// `E^(-Pi K(1 - m)/K(m))` for an exact `m`.
+fn exact_nome(m: &Expr) -> Expr {
+  crate::functions::primitive_rules::form(
+    "E^(-((Pi EllipticK[1 - m$])/EllipticK[m$]))",
+    &[("m$", m)],
+  )
 }
 
 /// Numeric inverse of the elliptic nome: the parameter m in [0, 1] with
@@ -233,6 +250,12 @@ pub fn elliptic_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(result);
     }
 
+    if let Some(result) =
+      elliptic_at_quarter_periods("EllipticE", phi_expr, m_expr)
+    {
+      return result;
+    }
+
     // Numeric evaluation
     let phi_val = expr_to_f64(phi_expr);
     let m_val = expr_to_f64(m_expr);
@@ -283,8 +306,19 @@ pub fn elliptic_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else if *f < 1.0 {
         Ok(Expr::Real(elliptic_e(*f)))
       } else {
-        Ok(unevaluated("EllipticE", args))
+        let (re, im) = elliptic_e_c64((*f, 0.0));
+        Ok(build_complex_float_expr(re, im))
       }
+    }
+    m if expr_is_inexact(m)
+      && let Some(m) = try_extract_complex_float(m) =>
+    {
+      let (re, im) = if m == (1.0, 0.0) {
+        (1.0, 0.0)
+      } else {
+        elliptic_e_c64(m)
+      };
+      Ok(build_complex_float_expr_keep_real(re, im))
     }
     _ => Ok(unevaluated("EllipticE", args)),
   }
@@ -456,6 +490,12 @@ pub fn elliptic_f_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
+  if let Some(result) =
+    elliptic_at_quarter_periods("EllipticK", phi_expr, m_expr)
+  {
+    return result;
+  }
+
   // Numeric evaluation
   let phi_val = expr_to_f64(phi_expr);
   let m_val = expr_to_f64(m_expr);
@@ -487,6 +527,31 @@ pub fn elliptic_f_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   Ok(unevaluated("EllipticF", args))
+}
+
+/// The incomplete integral at the amplitude `k Pi/2`: `k` times the complete
+/// one, `None` at another or an inexact amplitude.
+fn elliptic_at_quarter_periods(
+  complete: &str,
+  phi: &Expr,
+  m: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  if expr_is_inexact(phi) || expr_is_inexact(m) {
+    return None;
+  }
+  let quarters = crate::functions::math_ast::times_ast(&[
+    phi.clone(),
+    Expr::Integer(2),
+    pow2(const_expr("Pi"), Expr::Integer(-1)),
+  ])
+  .ok()?;
+  let Expr::Integer(k) = quarters else {
+    return None;
+  };
+  Some(crate::evaluator::evaluate_expr_to_expr(&times2(
+    Expr::Integer(k),
+    call1(complete, m.clone()),
+  )))
 }
 
 /// At parameter m == 0, EllipticF[phi, 0] = EllipticE[phi, 0] = phi and
@@ -533,6 +598,32 @@ fn c_cos(a: C64) -> C64 {
 /// K(m) = R_F(0, 1 - m, 1) for complex m.
 pub(crate) fn elliptic_k_c64(m: C64) -> C64 {
   carlson_rf_complex((0.0, 0.0), (1.0 - m.0, -m.1), (1.0, 0.0))
+}
+
+/// The complete integral `E(m) = R_F(0, 1 - m, 1) - (m/3) R_D(0, 1 - m, 1)`
+/// for complex m.
+fn elliptic_e_c64(m: C64) -> C64 {
+  use crate::functions::math_ast::carlson::carlson_rd_complex;
+  let one_minus_m = (1.0 - m.0, -m.1);
+  let rf = carlson_rf_complex((0.0, 0.0), one_minus_m, (1.0, 0.0));
+  let rd = carlson_rd_complex((0.0, 0.0), one_minus_m, (1.0, 0.0));
+  let rd_term = c_mul((m.0 / 3.0, m.1 / 3.0), rd);
+  (rf.0 - rd_term.0, rf.1 - rd_term.1)
+}
+
+/// The nome `exp(-Pi K(1 - m)/K(m))` for complex m.
+fn elliptic_nome_c64(m: C64) -> C64 {
+  let k = elliptic_k_c64(m);
+  let other = elliptic_k_c64((1.0 - m.0, -m.1));
+  let size = k.0 * k.0 + k.1 * k.1;
+  let ratio = (
+    (other.0 * k.0 + other.1 * k.1) / size,
+    (other.1 * k.0 - other.0 * k.1) / size,
+  );
+  let pi = std::f64::consts::PI;
+  let scale = (-pi * ratio.0).exp();
+  let phase = -pi * ratio.1;
+  (scale * phase.cos(), scale * phase.sin())
 }
 
 /// F(phi, m) for complex phi and m:
@@ -597,12 +688,7 @@ fn elliptic_e_complex(phi: C64, m: C64) -> C64 {
   if k == 0.0 {
     return value;
   }
-  // Complete E(m) = R_F(0, 1 - m, 1) - (m/3) R_D(0, 1 - m, 1).
-  let one_minus_m = (1.0 - m.0, -m.1);
-  let rf0 = carlson_rf_complex((0.0, 0.0), one_minus_m, (1.0, 0.0));
-  let rd0 = carlson_rd_complex((0.0, 0.0), one_minus_m, (1.0, 0.0));
-  let rd_term = c_mul((m.0 / 3.0, m.1 / 3.0), rd0);
-  let complete = (rf0.0 - rd_term.0, rf0.1 - rd_term.1);
+  let complete = elliptic_e_c64(m);
   (
     value.0 + 2.0 * k * complete.0,
     value.1 + 2.0 * k * complete.1,
@@ -1190,8 +1276,50 @@ pub fn elliptic_theta_prime_ast(
   if let (Some(z_f), Some(q_f)) = (expr_to_f64(z), expr_to_f64(q)) {
     return Ok(Expr::Real(elliptic_theta_prime_numeric(a_val, z_f, q_f)));
   }
+  if (expr_is_inexact(z) || expr_is_inexact(q))
+    && let (Some(z_c), Some(q_c)) =
+      (try_extract_complex_float(z), try_extract_complex_float(q))
+  {
+    let (re, im) = elliptic_theta_prime_complex(a_val, z_c, q_c);
+    return Ok(
+      crate::functions::math_ast::build_complex_float_expr_keep_real(re, im),
+    );
+  }
 
   Ok(unevaluated("EllipticThetaPrime", args))
+}
+
+/// The derivative of [`elliptic_theta_complex`] in `z`.
+fn elliptic_theta_prime_complex(a: u32, z: C64, q: C64) -> C64 {
+  let lq = c_ln(q);
+  let mut sum = (0.0, 0.0);
+  for n in 0..100 {
+    let (order, exponent) = if a <= 2 {
+      let half = n as f64 + 0.5;
+      (2.0 * half, half * half)
+    } else {
+      let whole = n as f64 + 1.0;
+      (2.0 * whole, whole * whole)
+    };
+    let angle = (order * z.0, order * z.1);
+    // (The sign of -Sin, and that of (-1)^n.)
+    let (trig, sign) = if a == 1 {
+      (c_cos(angle), if n % 2 == 0 { 1.0 } else { -1.0 })
+    } else if a == 4 {
+      (c_sin(angle), if n % 2 == 0 { 1.0 } else { -1.0 })
+    } else {
+      (c_sin(angle), -1.0)
+    };
+    let power = c_exp((lq.0 * exponent, lq.1 * exponent));
+    let term = c_mul(power, trig);
+    let scale = 2.0 * sign * order;
+    sum.0 += scale * term.0;
+    sum.1 += scale * term.1;
+    if order * term.0.hypot(term.1) < 1e-17 {
+      break;
+    }
+  }
+  sum
 }
 
 /// Compute derivative of Jacobi theta function numerically via series expansion
@@ -2028,6 +2156,73 @@ fn neville_theta_numeric(kind: char, z: f64, m: f64) -> Option<f64> {
   })
 }
 
+/// Neville theta for complex z, or a parameter outside [0, 1].
+fn neville_theta_complex(kind: char, z: C64, m: f64) -> Option<C64> {
+  let pi = std::f64::consts::PI;
+  let k = elliptic_k_c64((m, 0.0));
+  // (Beyond 1 the quarter period below the cut is the one in use.)
+  let k = if m > 1.0 { (k.0, -k.1.abs()) } else { k };
+  let other = elliptic_k_c64((1.0 - m, 0.0));
+  let other = if m < 0.0 {
+    (other.0, -other.1.abs())
+  } else {
+    other
+  };
+  let quotient = |a: C64, b: C64| -> C64 {
+    let size = b.0 * b.0 + b.1 * b.1;
+    (
+      (a.0 * b.0 + a.1 * b.1) / size,
+      (a.1 * b.0 - a.0 * b.1) / size,
+    )
+  };
+  let exponential =
+    |a: C64| -> C64 { (a.0.exp() * a.1.cos(), a.0.exp() * a.1.sin()) };
+  let ratio = quotient(other, k);
+  let log_nome = (-pi * ratio.0, -pi * ratio.1);
+  if log_nome.0 >= 0.0 {
+    return None;
+  }
+  let v = quotient((pi * z.0 / 2.0, pi * z.1 / 2.0), k);
+  // The powers of the nome in front of the waves, relative to the first.
+  let sum = |first: i32, shift: f64, term: &dyn Fn(i32) -> C64| -> C64 {
+    let mut total = (0.0, 0.0);
+    for n in first..40 {
+      let e = f64::from(n) + shift;
+      let e = e * e - shift * shift;
+      let weight = exponential((log_nome.0 * e, log_nome.1 * e));
+      let part = c_mul(weight, term(n));
+      total = (total.0 + part.0, total.1 + part.1);
+    }
+    total
+  };
+  let sign = |n: i32| if n % 2 == 0 { 1.0 } else { -1.0 };
+  let scaled = |a: C64, s: f64| (a.0 * s, a.1 * s);
+  let result = match kind {
+    's' => {
+      let above = sum(0, 0.5, &|n| {
+        scaled(c_sin(scaled(v, f64::from(2 * n + 1))), sign(n))
+      });
+      let below = sum(0, 0.5, &|n| (f64::from(2 * n + 1) * sign(n), 0.0));
+      c_mul(scaled(k, 2.0 / pi), quotient(above, below))
+    }
+    'c' => quotient(
+      sum(0, 0.5, &|n| c_cos(scaled(v, f64::from(2 * n + 1)))),
+      sum(0, 0.5, &|_| (1.0, 0.0)),
+    ),
+    _ => {
+      let series = |v: C64| {
+        let waves = sum(1, 0.0, &|n| {
+          let s = if kind == 'd' { 2.0 } else { 2.0 * sign(n) };
+          scaled(c_cos(scaled(v, f64::from(2 * n))), s)
+        });
+        (1.0 + waves.0, waves.1)
+      };
+      quotient(series(v), series((0.0, 0.0)))
+    }
+  };
+  (result.0.is_finite() && result.1.is_finite()).then_some(result)
+}
+
 /// NevilleThetaS/C/D/N[z, m]: exact special values at z == 0, m == 0,
 /// m == 1; odd/even parity extraction on literal negative arguments;
 /// machine evaluation for real z and m in [0, 1]; everything else stays
@@ -2109,6 +2304,18 @@ pub fn neville_theta_ast(
     && let Some(v) = neville_theta_numeric(kind, zv, mv)
   {
     return Ok(Expr::Real(v));
+  }
+  if (crate::syntax::contains_inexact(z) || crate::syntax::contains_inexact(m))
+    && let Some(zv) = try_extract_complex_float(z)
+    && let Some(mv) = try_eval_to_f64(m)
+    && let Some((re, im)) = neville_theta_complex(kind, zv, mv)
+  {
+    // (Real arguments below 1 give real values.)
+    return Ok(if zv.1 == 0.0 && mv <= 1.0 {
+      Expr::Real(re)
+    } else {
+      crate::functions::math_ast::machine_complex_expr(re, im)
+    });
   }
   unevaluated()
 }

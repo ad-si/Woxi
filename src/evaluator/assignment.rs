@@ -41,6 +41,12 @@ thread_local! {
     std::collections::HashMap<String, Vec<(Expr, Expr, bool)>>,
   > = crate::epoch::EpochCell::new(std::collections::HashMap::new());
 
+  /// The messages that evaluating the value of `x = value` showed: reading
+  /// `x` does not repeat them.
+  static OWN_VALUE_MESSAGES: std::cell::RefCell<
+    std::collections::HashMap<String, Vec<String>>,
+  > = std::cell::RefCell::new(std::collections::HashMap::new());
+
   /// The symbols defined with `x := value`, with that value. An own value
   /// itself does not tell which of `=` and `:=` gave it.
   pub static DELAYED_OWN_VALUES: crate::epoch::EpochCell<
@@ -661,12 +667,7 @@ fn pattern_specificity_score(
   // literal among blanks (`f[l_, None, o___]`) only counts as one more
   // constraint below, or it would tie with `f[{}, None, o___]` and leave
   // the order to the definitions'.
-  let is_literal = !conditions.is_empty()
-    && conditions.iter().all(|c| {
-      c.as_ref()
-        .is_some_and(|c| condition_is_literal_arg(params, c))
-    });
-  if is_literal {
+  if has_only_literals(params, conditions) {
     return 0;
   }
   // Use the maximum blank_type as primary score (higher = less specific),
@@ -687,14 +688,26 @@ fn pattern_specificity_score(
         && matches!(operands.first(),
           Some(Expr::FunctionCall { name, .. }) if name == "Length") =>
       {
-        2
+        // `{___}` takes any list, `{__}` leaves out the empty one.
+        if matches!(operands.get(1), Some(Expr::Integer(0))) {
+          3
+        } else {
+          2
+        }
       }
       _ => 0,
     };
-    crate::syntax::expr_children(e)
+    let nested = crate::syntax::expr_children(e)
       .into_iter()
       .map(nested_max_blank)
-      .fold(own, u8::max)
+      .fold(own, u8::max);
+    // What follows the first entries of a list (`y___` in `{x_, y___}`):
+    // the length of the list already tells how general the pattern is.
+    let is_list_rest = matches!(e, Expr::FunctionCall { name, args }
+      if name == "MatchQ"
+        && matches!(args.first(), Some(Expr::FunctionCall { name, .. })
+          if name == "Drop"));
+    if is_list_rest { nested.min(2) } else { nested }
   }
   // A slot holding a structure (`{a, ___}`, `g[x_]`) is more specific than
   // a plain blank in that slot however general the blanks inside it are:
@@ -763,7 +776,33 @@ fn pattern_specificity_score(
     })
     .count() as u32;
   // Score: higher blank_type dominates, head/condition constraints reduce score
-  level.saturating_sub(head_bonus + cond_bonus + rule_cond_bonus + repeat_bonus)
+  // So does a structure in one slot beside plain blanks in others.
+  let structure_bonus = if level >= 10 {
+    params
+      .iter()
+      .zip(conditions)
+      .filter(|(p, c)| {
+        p.starts_with("_lp")
+          && c
+            .as_ref()
+            .is_some_and(|c| count_specificity_clauses(c) == 0)
+      })
+      .count() as u32
+  } else {
+    0
+  };
+  level.saturating_sub(
+    head_bonus + cond_bonus + rule_cond_bonus + repeat_bonus + structure_bonus,
+  )
+}
+
+/// Whether every argument of a rule is a literal (`f[0, "a"]`).
+fn has_only_literals(params: &[String], conditions: &[Option<Expr>]) -> bool {
+  !conditions.is_empty()
+    && conditions.iter().all(|c| {
+      c.as_ref()
+        .is_some_and(|c| condition_is_literal_arg(params, c))
+    })
 }
 
 /// Whether a rule carries a user-written `/;` guard, as opposed to only the
@@ -967,6 +1006,12 @@ fn slot_patterns(
       out.push(operands[1].clone());
       continue;
     }
+    // An anonymous blank is stored under a made-up name.
+    let name = if name.starts_with(ANONYMOUS_BLANK) {
+      String::new()
+    } else {
+      name.clone()
+    };
     let head = heads.get(i).cloned().flatten();
     let blank_type = blank_types.get(i).copied().unwrap_or(1);
     out.push(match defaults.get(i).and_then(|d| d.as_ref()) {
@@ -1140,8 +1185,12 @@ fn freeze_patterns(patterns: &[Expr]) -> Option<Vec<Expr>> {
   patterns.iter().map(|p| freeze(p, &unnamed)).collect()
 }
 
+/// What precedes the head of a frozen `x_h`: `_h` matches an expression with
+/// this head, but no pattern like `h[___]` does.
+pub(crate) const FROZEN_HEAD: &str = "Woxi`FrozenHead`";
+
 /// The frozen form of `pattern`. `x_` becomes `Woxi`Frozen[x]`, `x_h` becomes
-/// `h[x]`, and the tests of `x_h?t` follow as `h[x, t]`, where
+/// `Woxi`FrozenHead`h[x]`, and the tests of `x_h?t` follow as in `h[x, t]`, where
 /// [`accept_frozen`] looks for them. Only `x_Symbol` is a symbol. The same
 /// variable freezes to the same expression, so a pattern that repeats it
 /// (`x_` twice in `(c_.+d_.*x_)^m_ sin[e_.+f_.*x_]`) can still be matched by
@@ -1168,7 +1217,10 @@ fn freeze(pattern: &Expr, unnamed: &Cell<usize>) -> Option<Expr> {
       }
       let mut parts = vec![symbol];
       parts.extend(test.cloned());
-      Some(call(head.unwrap_or("Woxi`Frozen"), parts))
+      Some(match head {
+        Some(head) => call(&format!("{FROZEN_HEAD}{head}"), parts),
+        None => call("Woxi`Frozen", parts),
+      })
     };
   let blank_head = |args: &[Expr]| match args {
     [Expr::Identifier(head)] => Some(head.clone()),
@@ -1460,7 +1512,21 @@ pub fn rule_dominates(
     {
       return false;
     }
-    return pattern_specificity_score(a_params, a_bt, a_heads, a_conds, a_body)
+    let a_score =
+      pattern_specificity_score(a_params, a_bt, a_heads, a_conds, a_body);
+    // Definitions for different numbers of arguments have nothing in common;
+    // only one without any pattern still goes ahead.
+    let fixed = |bt: &[u8], defaults: &[Option<Expr>]| {
+      bt.iter().all(|b| *b <= 1) && defaults.iter().all(Option::is_none)
+    };
+    if !has_only_literals(a_params, a_conds)
+      && a_params.len() != b_params.len()
+      && fixed(a_bt, a_defaults)
+      && fixed(b_bt, b_defaults)
+    {
+      return false;
+    }
+    return a_score
       < pattern_specificity_score(b_params, b_bt, b_heads, b_conds, b_body);
   }
   if !positions_cover(&b_pos, &a_pos) {
@@ -1545,6 +1611,21 @@ fn count_specificity_clauses(c: &Expr) -> u32 {
       // checks count instead.
       u32::from(matches!(operands.get(1), Some(Expr::Integer(0))))
     }
+    // `{_, __}` asks for one entry more than `{__}`.
+    Expr::Comparison {
+      operators,
+      operands,
+    } if operators.first() == Some(&ComparisonOp::GreaterEqual)
+      && matches!(
+        operands.first(),
+        Some(Expr::FunctionCall { name, .. }) if name == "Length"
+      ) =>
+    {
+      match operands.get(1) {
+        Some(Expr::Integer(n)) if *n > 1 => (*n - 1).min(3) as u32,
+        _ => 0,
+      }
+    }
     // A nested structural pattern (`f[g[x_]]`) is stored as
     // `__StructuralPattern__[param, patternAST]`. Score it by how constrained
     // the pattern AST is, so a tighter inner pattern (`g[x_Integer]`) outranks a
@@ -1623,6 +1704,20 @@ fn collect_binary_children(
   }
 }
 
+/// The name of an argument slot for a blank without a name (`_`, `_h`) is
+/// this followed by its position. Only a slot that merely holds a guard has
+/// no name at all.
+const ANONYMOUS_BLANK: &str = "_blank";
+
+/// The name under which the `position`-th argument pattern is stored.
+pub(crate) fn slot_name(pattern_name: &str, position: usize) -> String {
+  if pattern_name.is_empty() {
+    format!("{ANONYMOUS_BLANK}{position}")
+  } else {
+    pattern_name.to_string()
+  }
+}
+
 /// Whether `name` is a synthetic parameter slot invented while lowering a
 /// definition (list destructuring, structural patterns, options, pattern
 /// tests, upvalue/downvalue placeholders) rather than a pattern variable the
@@ -1674,6 +1769,7 @@ pub fn pattern_blank_type(pattern: &Expr) -> u8 {
 
 fn is_synthetic_param(name: &str) -> bool {
   name.is_empty()
+    || name.starts_with(ANONYMOUS_BLANK)
     || name.starts_with("_lp")
     || name.starts_with("__sp")
     || name.starts_with("__opts")
@@ -2026,6 +2122,58 @@ fn is_call_pattern(p: &Expr) -> bool {
 /// refuses the definition: its arguments evaluated, except those the head
 /// holds and those holding patterns (`Sin[Range[2]] := 1` names
 /// `Sin[{1, 2}]`).
+/// The protected head of a symbol's value, and the value, if that is no symbol
+/// but a number, a string or a call of a protected function.
+pub(crate) fn protected_value(symbol: &str) -> Option<(String, Expr)> {
+  let has_value = crate::ENV.with(|env| env.borrow().contains_key(symbol));
+  if !has_value {
+    return None;
+  }
+  let value = evaluate_expr_to_expr(&id_expr(symbol)).ok()?;
+  let head = match &value {
+    Expr::Integer(_) | Expr::BigInteger(_) => "Integer".to_string(),
+    Expr::Real(_) | Expr::BigFloat(..) => "Real".to_string(),
+    Expr::String(_) => "String".to_string(),
+    Expr::Function { .. } => "Function".to_string(),
+    Expr::List(_)
+    | Expr::Rule { .. }
+    | Expr::BinaryOp { .. }
+    | Expr::UnaryOp { .. }
+    | Expr::Comparison { .. } => {
+      crate::evaluator::pattern_matching::get_expr_head(&value)
+    }
+    Expr::FunctionCall { name, .. }
+      if matches!(
+        name.as_str(),
+        "Plus" | "Times" | "Power" | "Rational" | "Complex"
+      ) =>
+    {
+      name.clone()
+    }
+    _ => return None,
+  };
+  Some((head, value))
+}
+
+/// [`protected_value`] of the head of a call, and the call with it in place.
+pub(crate) fn protected_value_call(
+  symbol: &str,
+  lhs: &Expr,
+) -> Option<(String, Expr)> {
+  let (head, value) = protected_value(symbol)?;
+  let evaluated = lhs_with_evaluated_args(lhs);
+  let Expr::FunctionCall { args, .. } = &evaluated else {
+    return None;
+  };
+  Some((
+    head,
+    Expr::CurriedCall {
+      func: Box::new(value),
+      args: args.to_vec(),
+    },
+  ))
+}
+
 fn lhs_with_evaluated_args(lhs: &Expr) -> Expr {
   let Expr::FunctionCall { name, args } = lhs else {
     return lhs.clone();
@@ -2196,7 +2344,7 @@ pub fn get_attributes(expr: &Expr) -> Option<u32> {
       }
     } else {
       // Non-symbol attribute — emit warning
-      let attr_str = expr_to_string(attr_expr);
+      let attr_str = crate::syntax::expr_to_output(attr_expr);
       crate::emit_message(&format!(
         "Attributes::attnf: {attr_str} is not a known attribute."
       ));
@@ -2225,7 +2373,7 @@ fn set_attributes_from_value(sym_name: &str, rhs_value: &Expr) -> Expr {
   }
 
   let Some(valid_attrs) = get_attributes(rhs_value) else {
-    return fail_expr();
+    return rhs_value.clone();
   };
 
   // The assignment replaces every attribute, built-in ones included:
@@ -2402,6 +2550,43 @@ fn set_upvalues_from_rules(
 
 /// Install `rules` as the own value of `sym` — the single
 /// `HoldPattern[sym] :> value` rule `OwnValues` reports.
+/// Report a value that is no list of rules where `head[sym] = value` needs
+/// one.
+fn refuses_rule_list(head: &str, sym: &str, value: &Expr) -> bool {
+  let target = call1(head, id_expr(sym));
+  let Expr::List(items) = value else {
+    if crate::syntax::is_rule_expr(value) {
+      return false;
+    }
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{head}::vlist: Cannot set {{}} to {{}}; value must be a list of rules."
+      ),
+      &[&target, value],
+    ));
+    return true;
+  };
+  let Some(bad) = items.iter().find(|i| !crate::syntax::is_rule_expr(i)) else {
+    return false;
+  };
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!(
+      "{head}::vrule: Cannot set {{}} to {{}}; value contains {{}}, which is \
+       not a rule."
+    ),
+    &[&target, value, bad],
+  ));
+  true
+}
+
+/// A key on the way to the entry to set that the association lacks.
+fn report_missing_key(head: &str, key: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!("{head}::kval: The value for the key {{}} does not exist."),
+    &[key],
+  ));
+}
+
 fn set_ownvalues_from_rules(
   sym: &str,
   value: &Expr,
@@ -2413,10 +2598,25 @@ fn set_ownvalues_from_rules(
   // The assignment names the whole list, so an empty one leaves the symbol
   // with no own value at all.
   crate::ENV.with(|e| e.borrow_mut().remove(sym));
+  // Only a rule for the symbol itself says anything about its value.
+  let names_symbol = |pattern: &Expr| match pattern {
+    Expr::FunctionCall { name, args } if name == "HoldPattern" => {
+      matches!(args.as_slice(), [Expr::Identifier(s)] if s == sym)
+    }
+    Expr::Identifier(s) => s == sym,
+    // (A rule given evaluated holds the value the symbol had.)
+    _ => false,
+  };
   for rule in &rules {
     let replacement = match rule {
-      Expr::Rule { replacement, .. }
-      | Expr::RuleDelayed { replacement, .. } => (**replacement).clone(),
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if names_symbol(pattern) => (**replacement).clone(),
       _ => continue,
     };
     set_ast(&id_expr(sym), &replacement)?;
@@ -2592,19 +2792,31 @@ fn expr_references_identifier(expr: &Expr, name: &str) -> bool {
   }
 }
 
-/// AST-based Set implementation to handle Part assignment on associations and lists
-/// `Symbol["x"]` on the left-hand side of an assignment denotes the symbol
-/// `x` itself, so rewrite it to a plain `Identifier` before storing. This
-/// lets `Set[Symbol["x"], v]` (and `Symbol["x"] = v`) bind the same `x` that a
-/// later bare `x` lookup resolves, matching wolframscript.
-fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
-  if let Expr::FunctionCall { name, args } = lhs
-    && name == "Symbol"
-    && args.len() == 1
-    && let Expr::String(s) = &args[0]
-  {
-    return Expr::Identifier(s.clone());
+/// Whether `lhs` is `Default[e, …]` for an `e` that cannot have a default
+/// value, which is reported.
+fn reports_default_of_no_symbol(lhs: &Expr) -> bool {
+  let no_symbol = matches!(lhs, Expr::FunctionCall { name, args }
+  if name == "Default"
+    && matches!(args.first(), Some(
+      Expr::Integer(_)
+        | Expr::Real(_)
+        | Expr::List(_)
+        | Expr::FunctionCall { .. }
+    )));
+  if no_symbol {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Default::fnsym: The first argument in {} is not a symbol or a string \
+       naming a symbol.",
+      &[lhs],
+    ));
   }
+  no_symbol
+}
+
+/// AST-based Set implementation to handle Part assignment on associations and lists
+/// The left-hand side of an assignment, evaluated as far as wolframscript
+/// does before it is stored. (`Symbol["x"]` is none: `Symbol` is protected.)
+fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
   // `List[a, b]` built by a rewrite (`h[g] /. h -> List`) is the same
   // target list as a written `{a, b}`.
   if let Expr::FunctionCall { name, args } = lhs
@@ -2614,8 +2826,21 @@ fn normalize_symbol_lhs(lhs: &Expr) -> Expr {
       args.iter().cloned().collect::<Vec<_>>().into(),
     ));
   }
-  let lhs = crate::evaluator::pattern_matching::with_short_form_blanks(lhs)
+  let mut lhs = crate::evaluator::pattern_matching::with_short_form_blanks(lhs)
     .into_owned();
+  // A string names the symbol: `Default["f"]` is `Default[f]`.
+  if let Expr::FunctionCall { name, args } = &lhs
+    && name == "Default"
+    && let Some(Expr::String(symbol)) = args.first()
+    && symbol.starts_with(|c: char| c.is_alphabetic() || c == '$')
+    && symbol
+      .chars()
+      .all(|c| c.is_alphanumeric() || matches!(c, '$' | '`'))
+  {
+    let mut named = args.to_vec();
+    named[0] = Expr::Identifier(symbol.clone());
+    lhs = call("Default", named);
+  }
   // `f[Sequence[a__]]` is `f[a__]`: the left-hand side is evaluated far
   // enough to splice sequences into its head's arguments.
   let lhs = match &lhs {
@@ -2846,21 +3071,144 @@ fn is_downvalue_head_protected(name: &str) -> bool {
     || crate::func_attrs_contains(name, Attributes::Protected)
 }
 
-/// Flatten a left-associative chain of `BinaryOp { op: Times, .. }` into
-/// its factors, in left-to-right source order. A non-`Times` expression
-/// flattens to the single-element list `[expr]`.
-fn flatten_times_chain(expr: &Expr) -> Vec<Expr> {
-  match expr {
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => {
-      let mut factors = flatten_times_chain(left);
-      factors.push((**right).clone());
-      factors
+/// The head of `e`, where a fraction is a `Rational`, `2 I` is `Complex` and
+/// an expression kept as an operator has the head of its call.
+fn written_head(e: &Expr) -> String {
+  if crate::functions::predicate_ast::is_numeric_q(e)
+    && let Ok(value) = evaluate_expr_to_expr(e)
+  {
+    if crate::functions::predicate_ast::is_complex_number(&value) {
+      return "Complex".to_string();
     }
-    other => vec![other.clone()],
+    if !matches!(value, Expr::Integer(_) | Expr::BigInteger(_))
+      && crate::functions::math_ast::expr_to_rational(&value).is_some()
+    {
+      return "Rational".to_string();
+    }
+  }
+  match crate::functions::predicate_ast::head_ast(std::slice::from_ref(e)) {
+    Ok(Expr::Identifier(ref head)) => head.clone(),
+    _ => crate::evaluator::pattern_matching::get_expr_head(e),
+  }
+}
+
+/// The head of the number, string, list or arithmetic expression that `lhs`
+/// applies to something, as in `(a + b)[x]`.
+fn protected_operator_tag(lhs: &Expr) -> Option<String> {
+  let mut inner = lhs;
+  while let Expr::CurriedCall { func, .. } = inner {
+    inner = func;
+  }
+  match inner {
+    Expr::Identifier(_) | Expr::CurriedCall { .. } => return None,
+    Expr::FunctionCall { name, .. }
+      if !matches!(
+        name.as_str(),
+        "Plus" | "Times" | "Power" | "Rational" | "Complex" | "List"
+      ) =>
+    {
+      // (Definitions for a protected symbol, unless it was unprotected.)
+      return is_symbol_protected(name).then(|| name.clone());
+    }
+    _ => {}
+  }
+  let head = written_head(inner);
+  get_builtin_attributes(&head)
+    .contains(Attributes::Protected)
+    .then_some(head)
+}
+
+/// The left-hand side `a - b/c` of an assignment as a sum, product or power
+/// whose arguments are evaluated and in order, the way the messages about it
+/// show it.
+pub(crate) fn evaluated_arithmetic_lhs(lhs: &Expr) -> Expr {
+  fn collect(e: &Expr, head: &str, out: &mut Vec<Expr>) {
+    use BinaryOperator as B;
+    match (head, e) {
+      (
+        "Plus",
+        Expr::BinaryOp {
+          op: op @ (B::Plus | B::Minus),
+          left,
+          right,
+        },
+      ) => {
+        collect(left, head, out);
+        if matches!(op, B::Minus) {
+          out.push(neg((**right).clone()));
+        } else {
+          collect(right, head, out);
+        }
+      }
+      (
+        "Times",
+        Expr::BinaryOp {
+          op: op @ (B::Times | B::Divide),
+          left,
+          right,
+        },
+      ) => {
+        // (A product is flattened on the left alone: `y c` with `y = a b`
+        // is `(a b) c`.)
+        collect(left, head, out);
+        if matches!(op, B::Divide) {
+          out.push(pow((**right).clone(), Expr::Integer(-1)));
+        } else {
+          out.push((**right).clone());
+        }
+      }
+      _ => out.push(e.clone()),
+    }
+  }
+  let Expr::BinaryOp { op, left, right } = lhs else {
+    return lhs_with_evaluated_args(lhs);
+  };
+  let (head, mut args) = match op {
+    BinaryOperator::Plus | BinaryOperator::Minus => ("Plus", Vec::new()),
+    BinaryOperator::Times | BinaryOperator::Divide => ("Times", Vec::new()),
+    BinaryOperator::Power => {
+      ("Power", vec![(**left).clone(), (**right).clone()])
+    }
+    _ => return lhs.clone(),
+  };
+  if head != "Power" {
+    collect(lhs, head, &mut args);
+  }
+  let mut args: Vec<Expr> = args
+    .iter()
+    .map(|a| {
+      if crate::evaluator::pattern_matching::contains_pattern(a) {
+        a.clone()
+      } else {
+        evaluate_expr_to_expr(a).unwrap_or_else(|_| a.clone())
+      }
+    })
+    .collect();
+  if head != "Power" {
+    // Fractions come apart above: `5/2 b` is `Rational[5, 2] b`.
+    let (numbers, mut others): (Vec<Expr>, Vec<Expr>) = args
+      .iter()
+      .cloned()
+      .partition(|a| crate::functions::math_ast::expr_to_rational(a).is_some());
+    if head == "Times"
+      && numbers.len() > 1
+      && numbers.iter().any(|n| !matches!(n, Expr::Integer(_)))
+      && let Ok(number) = evaluate_expr_to_expr(&call("Times", numbers))
+    {
+      others.insert(0, number);
+      args = others;
+    }
+    if head == "Times" && args.len() > 1 {
+      args.retain(|a| !matches!(a, Expr::Integer(1)));
+    }
+    crate::functions::list_helpers_ast::sort_by_tolerant(
+      &mut args,
+      crate::functions::list_helpers_ast::sorting::canonical_cmp,
+    );
+  }
+  match <[Expr; 1]>::try_from(args) {
+    Ok([single]) => single,
+    Err(args) => call(head, args),
   }
 }
 
@@ -3600,7 +3948,7 @@ fn downvalue_arg_info(
           && head.is_none()
           && matches!(arg, Expr::Identifier(name) if name.starts_with('_'));
         if is_anonymous_pattern {
-          let param_name = format!("_dv{i}");
+          let param_name = format!("{ANONYMOUS_BLANK}{i}");
           params.push(param_name);
           conditions.push(None);
           blank_types.push(blank_type);
@@ -3654,7 +4002,7 @@ fn downvalue_arg_info(
             blank_types.push(1);
           }
         } else {
-          params.push(pat_name);
+          params.push(slot_name(&pat_name, i));
           conditions.push(None);
           blank_types.push(blank_type);
         }
@@ -3773,6 +4121,26 @@ fn chained_key_target(lhs: &Expr) -> Option<(&str, Vec<&Expr>)> {
   keys.push(key);
   keys.reverse();
   Some((name.as_str(), keys))
+}
+
+/// What an assignment to `a[k1]…[kn]` of an association `a` is about when
+/// `a[k1]…` is no association: that value applied to the last key.
+fn target_in_value(lhs: &Expr) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::CurriedCall { func, args } = lhs else {
+    return Ok(None);
+  };
+  let value = evaluate_expr_to_expr(func)?;
+  Ok(match value {
+    Expr::Association(_) => None,
+    Expr::Identifier(ref name) => Some(Expr::FunctionCall {
+      name: name.clone(),
+      args: args.clone().into(),
+    }),
+    other => Some(Expr::CurriedCall {
+      func: Box::new(other),
+      args: args.clone(),
+    }),
+  })
 }
 
 fn assign_part(
@@ -3973,12 +4341,38 @@ fn assign_part(
     return Ok(rhs_value);
   }
 
+  // What cannot be a part specification is reported whatever the target.
+  if let Some(bad) = eval_indices.iter().find(|i| !is_part_specification(i)) {
+    let template = if matches!(bad, Expr::String(_)) {
+      "Set::pspec1: Part specification {} is not applicable."
+    } else {
+      "Set::pkspec1: The expression {} cannot be used as a part specification."
+    };
+    emit_part_message(&crate::syntax::format_message_slots(template, &[bad]));
+    return Ok(rhs_value);
+  }
+
   // Matching wolframscript: if the target has no value at all, emit a
   // 'Set::noval' warning and return the RHS (the assignment is a no-op).
   emit_part_message(&format!(
     "Set::noval: Symbol {var_name} in part assignment does not have an immediate value."
   ));
   Ok(rhs_value)
+}
+
+/// Whether `e` can name parts: a position, `All`, a span or a list of
+/// positions. (A string is one only for an association.)
+fn is_part_specification(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().all(is_part_specification),
+    Expr::Identifier(s) => matches!(s.as_str(), "All" | "None"),
+    Expr::Constant(_) | Expr::String(_) => false,
+    Expr::FunctionCall { name, .. } => {
+      matches!(name.as_str(), "Span" | "Key" | "UpTo")
+    }
+    Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => false,
+    _ => true,
+  }
 }
 
 /// The symbol whose NValues hold `N[target, …]`: a bare symbol, or the
@@ -3997,12 +4391,13 @@ fn n_value_tag(lhs_args: &[Expr]) -> Option<String> {
 /// Store `N[target] → rhs` (or `N[target, p] → rhs`) under the target's
 /// NValues with the canonical left side Wolfram reports: `N[target]` is
 /// `N[target, {MachinePrecision, MachinePrecision}]` and a numeric `p`
-/// becomes `N[target, {p., Infinity}]`. A same-LHS rule is replaced.
+/// becomes `N[target, {p., Infinity}]`. A same-LHS rule is replaced. False
+/// for a target whose symbol is protected, which is reported.
 fn store_n_value(
   lhs_args: &[Expr],
   rhs: Expr,
   delayed: bool,
-) -> Result<(), InterpreterError> {
+) -> Result<bool, InterpreterError> {
   // `N` holds nothing, so the target evaluates first: with `F[x_] = G[x]`
   // in effect, `N[F[x_]] = v` is an NValue of `G`.
   let target = match &lhs_args[0] {
@@ -4011,15 +4406,14 @@ fn store_n_value(
     {
       normalize_structural_pattern(call)
     }
-    call @ Expr::FunctionCall { .. } => evaluate_expr_to_expr(call)?,
+    call @ (Expr::FunctionCall { .. } | Expr::BinaryOp { .. }) => {
+      evaluate_expr_to_expr(call)?
+    }
     other => other.clone(),
   };
   let mut lhs_args = lhs_args.to_vec();
   lhs_args[0] = target;
   let lhs_args = &lhs_args[..];
-  let Some(tag) = n_value_tag(lhs_args) else {
-    return Ok(());
-  };
   let prec_part = if lhs_args.len() == 2 {
     let prec_eval = evaluate_expr_to_expr(&lhs_args[1])?;
     match &prec_eval {
@@ -4039,6 +4433,26 @@ fn store_n_value(
     )
   };
   let canonical_lhs = call("N", vec![lhs_args[0].clone(), prec_part]);
+  let protected = match &lhs_args[0] {
+    Expr::Identifier(name) | Expr::Constant(name) => {
+      is_symbol_protected(name).then(|| name.clone())
+    }
+    target => protected_operator_tag(target),
+  };
+  if let Some(tag) = protected {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!(
+        "{}::write: Tag {tag} in ",
+        if delayed { "SetDelayed" } else { "Set" }
+      ),
+      &canonical_lhs,
+      " is Protected.",
+    ));
+    return Ok(false);
+  }
+  let Some(tag) = n_value_tag(lhs_args) else {
+    return Ok(true);
+  };
   N_VALUES.with(|m| {
     let mut map = m.borrow_mut();
     let entries = map.entry(tag).or_default();
@@ -4047,7 +4461,7 @@ fn store_n_value(
     });
     entries.push((canonical_lhs, rhs, delayed));
   });
-  Ok(())
+  Ok(true)
 }
 
 pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
@@ -4101,6 +4515,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     UpvalueOutcome::NotClaimed(value) => value,
   };
   let rhs = evaluated_rhs.as_ref().unwrap_or(rhs);
+  if reports_default_of_no_symbol(lhs) {
+    return evaluate_expr_to_expr(rhs);
+  }
 
   // Handle Entity property mutation: Entity["type", "name"]["property"] = value
   if let Expr::CurriedCall { func, args } = lhs
@@ -4127,14 +4544,23 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     name: head_name,
     args: head_args,
   } = lhs
-    && head_args.len() == 1
+    && !head_args.is_empty()
   {
     seed_system_variable(head_name);
     if crate::symbol_holds_association(head_name) {
-      let key_expr = evaluate_expr_to_expr(&head_args[0])?;
+      let keys = head_args
+        .iter()
+        .map(evaluate_expr_to_expr)
+        .collect::<Result<Vec<_>, _>>()?;
       let rhs_value = evaluate_expr_to_expr(rhs)?;
-      crate::set_association_entry(head_name, &key_expr, rhs_value.clone());
-      return Ok(rhs_value);
+      match crate::set_association_path(head_name, &keys, rhs_value.clone()) {
+        crate::KeyPath::Set => return Ok(rhs_value),
+        crate::KeyPath::Missing(key) => {
+          report_missing_key("Set", &key);
+          return Ok(rhs_value);
+        }
+        crate::KeyPath::NoAssociation => {}
+      }
     }
   }
 
@@ -4144,6 +4570,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   if let Some((root, keys)) = chained_key_target(lhs)
     && crate::symbol_holds_association(root)
   {
+    if let Some(target) = target_in_value(lhs)? {
+      return set_ast(&target, rhs);
+    }
     let mut part_args = vec![Expr::Identifier(root.to_string())];
     part_args.extend(keys.into_iter().map(|k| call("Key", vec![k.clone()])));
     return assign_part(&call("Part", part_args), rhs, false);
@@ -4204,6 +4633,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       }
     }
 
+    let shown = crate::shown_message_count();
     let mut rhs_value = evaluate_expr_to_expr(rhs)?;
 
     // Check Protected attribute
@@ -4214,6 +4644,8 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       return Ok(rhs_value);
     }
     forget_old_value();
+    let messages = crate::messages_shown_since(shown);
+    note_own_value_messages(var_name, messages);
 
     // `$MessageList` (once unprotected) takes the list as its contents, and
     // the messages issued afterwards are appended to it.
@@ -4389,7 +4821,7 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     args: lhs_args,
   } = lhs
     && func_name == "N"
-    && n_value_tag(lhs_args).is_some()
+    && (1..=2).contains(&lhs_args.len())
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
     store_n_value(lhs_args, rhs_value.clone(), false)?;
@@ -4421,6 +4853,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && let Expr::Identifier(sym_name) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
+    if refuses_rule_list(func_name, sym_name, &rhs_value) {
+      return Ok(rhs_value);
+    }
     let clear_head = clear_replaced_values(func_name, sym_name);
     return set_downvalues_from_rules(&rhs_value, clear_head);
   }
@@ -4456,7 +4891,29 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && let Expr::Identifier(sym) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
-    return set_upvalues_from_rules(sym, &rhs_value);
+    if !refuses_rule_list(func_name, sym, &rhs_value) {
+      set_upvalues_from_rules(sym, &rhs_value)?;
+    }
+    return Ok(rhs_value);
+  }
+
+  // `DownValues[sym, 8] = rules` defines nothing.
+  if let Expr::FunctionCall {
+    name: func_name,
+    args: lhs_args,
+  } = lhs
+    && matches!(
+      func_name.as_str(),
+      "DownValues" | "OwnValues" | "UpValues" | "SubValues"
+    )
+    && lhs_args.len() > 1
+  {
+    crate::emit_message(&format!(
+      "{func_name}::argx: {func_name} called with {} arguments; 1 argument is \
+       expected.",
+      lhs_args.len()
+    ));
+    return evaluate_expr_to_expr(rhs);
   }
 
   // Handle OwnValues[sym] = rules — the value the single rule carries
@@ -4470,7 +4927,10 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && let Expr::Identifier(sym) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
-    return set_ownvalues_from_rules(sym, &rhs_value);
+    if !refuses_rule_list(func_name, sym, &rhs_value) {
+      set_ownvalues_from_rules(sym, &rhs_value)?;
+    }
+    return Ok(rhs_value);
   }
 
   // Handle DefaultValues[sym] = rules — same machinery as DownValues but
@@ -4505,6 +4965,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     && let Expr::Identifier(sym_name) = &lhs_args[0]
   {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
+    if refuses_rule_list(func_name, sym_name, &rhs_value) {
+      return Ok(rhs_value);
+    }
     // Filter MessageName DownValues, keeping only entries whose slot-0
     // SameQ literal does NOT equal `sym_name`.
     crate::FUNC_DEFS.with(|m| {
@@ -4601,6 +5064,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   {
     let wrapped_rhs = wrap_rule_lhs_in_holdpattern(rhs);
     let rhs_value = evaluate_expr_to_expr(&wrapped_rhs)?;
+    if refuses_rule_list(func_name, sym_name, &rhs_value) {
+      return Ok(rhs_value);
+    }
     let rule_items: Vec<Expr> = match &rhs_value {
       Expr::List(items) => items.to_vec(),
       _ => vec![],
@@ -4644,6 +5110,19 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   {
     // Resolve Module-scoped unique symbols (e.g. f → f$1)
     let func_name = &resolve_func_name(func_name);
+
+    // An argument that is no valid pattern is reported and matches nothing.
+    crate::evaluator::pattern_matching::report_invalid_repetition(lhs);
+    // A symbol that stands for `2.5` or `a + b` names no function.
+    if let Some((head, shown)) = protected_value_call(func_name, lhs) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("Set::write: Tag {head} in "),
+        &shown,
+        " is Protected.",
+      ));
+      let value = evaluate_expr_to_expr(rhs)?;
+      return Ok(value);
+    }
 
     // A DownValue may not be attached to a Protected head — wolframscript
     // emits `Set::write` (naming the tag and the whole left-hand side) and
@@ -4883,6 +5362,15 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     } else {
       None
     };
+    if let Some(tag) = protected_operator_tag(&evaluated_lhs) {
+      let rhs_value = evaluate_expr_to_expr(rhs)?;
+      emit_part_message(&crate::syntax::format_message_with_expr(
+        &format!("Set::write: Tag {tag} in "),
+        &evaluated_lhs,
+        " is Protected.",
+      ));
+      return Ok(rhs_value);
+    }
     if let Some(head) = outer_head {
       let rhs_value = evaluate_expr_to_expr(rhs)?;
       SUB_VALUES.with(|m| {
@@ -4921,25 +5409,13 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     // when a factor has side effects: in `q = 0; While[q < 3, q++] z = q`
     // the `q` on the right is still 0.
     let rhs_value = evaluate_expr_to_expr(rhs)?;
-    let factors = flatten_times_chain(lhs);
     // The factors are sorted (Times is Orderless) but neither multiplied
     // out nor flattened: `8 50. Sin[x] = 3` names `8 50. Sin[x]`, and with
     // `y = a b`, `y c = 1` names `(a b) c`.
-    let mut evaluated = Vec::with_capacity(factors.len());
-    for factor in &factors {
-      evaluated.push(evaluate_expr_to_expr(factor)?);
-    }
-    crate::functions::list_helpers_ast::sort_by_tolerant(
-      &mut evaluated,
-      crate::functions::list_helpers_ast::sorting::canonical_cmp,
-    );
-    let shown = Expr::FunctionCall {
-      name: "Times".to_string(),
-      args: evaluated.into(),
-    };
-    emit_part_message(&format!(
-      "Set::write: Tag Times in {} is Protected.",
-      expr_to_string(&shown)
+    emit_part_message(&crate::syntax::format_message_with_expr(
+      "Set::write: Tag Times in ",
+      &evaluated_arithmetic_lhs(lhs),
+      " is Protected.",
     ));
     return Ok(rhs_value);
   }
@@ -4966,10 +5442,10 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
       && get_builtin_attributes(t).contains(Attributes::Protected)
     {
       let rhs_value = evaluate_expr_to_expr(rhs)?;
-      emit_part_message(&format!(
-        "Set::write: Tag {} in {} is Protected.",
-        t,
-        expr_to_string(lhs)
+      emit_part_message(&crate::syntax::format_message_with_expr(
+        &format!("Set::write: Tag {t} in "),
+        &evaluated_arithmetic_lhs(lhs),
+        " is Protected.",
       ));
       return Ok(rhs_value);
     }
@@ -4991,15 +5467,15 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   if raw || get_builtin_attributes(&head).contains(Attributes::Protected) {
     let rhs_value = evaluate_expr_to_expr(rhs)?;
     crate::emit_message(&if raw {
-      format!(
+      crate::syntax::format_message_slots(
         "Set::setraw: Cannot assign to raw object {}.",
-        expr_to_string(lhs)
+        &[lhs],
       )
     } else {
-      format!(
-        "Set::write: Tag {} in {} is Protected.",
-        head,
-        expr_to_string(&lhs_with_evaluated_args(lhs))
+      crate::syntax::format_message_with_expr(
+        &format!("Set::write: Tag {head} in "),
+        &lhs_with_evaluated_args(lhs),
+        " is Protected.",
       )
     });
     return Ok(rhs_value);
@@ -5096,6 +5572,9 @@ fn store_definition(
       if failed { "$Failed" } else { "Null" }.to_string(),
     ));
   }
+  if reports_default_of_no_symbol(lhs) {
+    return Ok(Expr::Identifier("$Failed".to_string()));
+  }
   // A number or string is a raw object, and a slot has the Protected head
   // Slot: nothing is defined.
   if matches!(
@@ -5158,10 +5637,20 @@ fn store_definition(
     args: lhs_args,
   } = lhs
     && func_name == "N"
-    && n_value_tag(lhs_args).is_some()
+    && (1..=2).contains(&lhs_args.len())
   {
-    store_n_value(lhs_args, body.clone(), delayed)?;
-    return Ok(null_expr());
+    return Ok(if store_n_value(lhs_args, body.clone(), delayed)? {
+      null_expr()
+    } else {
+      id_expr("$Failed")
+    });
+  }
+
+  if let Some((root, _)) = chained_key_target(lhs)
+    && crate::symbol_holds_association(root)
+    && let Some(target) = target_in_value(lhs)?
+  {
+    return set_delayed_ast(&target, body);
   }
 
   // Single-bracket part assignment on an existing Association:
@@ -5174,16 +5663,26 @@ fn store_definition(
     name: head_name,
     args: head_args,
   } = lhs
-    && head_args.len() == 1
+    && let [.., last] = head_args.as_slice()
   {
     seed_system_variable(head_name);
     if crate::symbol_holds_association(head_name) {
-      let key_expr = evaluate_expr_to_expr(&head_args[0])?;
+      let keys = head_args
+        .iter()
+        .map(evaluate_expr_to_expr)
+        .collect::<Result<Vec<_>, _>>()?;
       // The value carries the `key :> value` marker so every lookup
       // evaluates it afresh, the way a delayed entry is meant to.
-      let entry = rule_delayed_expr(key_expr.clone(), body.clone());
-      crate::set_association_entry(head_name, &key_expr, entry);
-      return Ok(null_expr());
+      let entry =
+        rule_delayed_expr(keys.last().unwrap_or(last).clone(), body.clone());
+      match crate::set_association_path(head_name, &keys, entry) {
+        crate::KeyPath::Set => return Ok(null_expr()),
+        crate::KeyPath::Missing(key) => {
+          report_missing_key("SetDelayed", &key);
+          return Ok(fail_expr());
+        }
+        crate::KeyPath::NoAssociation => {}
+      }
     }
   }
 
@@ -5206,7 +5705,7 @@ fn store_definition(
     {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         &format!("SetDelayed::write: Tag {t} in "),
-        lhs,
+        &evaluated_arithmetic_lhs(lhs),
         " is Protected.",
       ));
       return Ok(fail_expr());
@@ -5289,11 +5788,12 @@ fn store_definition(
   {
     // SetDelayed still evaluates the RHS for Attributes
     let rhs_value = evaluate_expr_to_expr(body)?;
+    // SetDelayed returns Null, or $Failed where the value names no
+    // attributes.
+    let known = crate::quietly(|| get_attributes(&rhs_value)).is_some();
     let result = set_attributes_from_value(sym_name, &rhs_value);
-    // On success, SetDelayed returns Null (no visible output) — matching
-    // wolframscript. Error paths (`$Failed`) are preserved as-is.
-    if matches!(&result, Expr::Identifier(s) if s == "$Failed") {
-      return Ok(result);
+    if !known || matches!(&result, Expr::Identifier(s) if s == "$Failed") {
+      return Ok(fail_expr());
     }
     return Ok(null_expr());
   }
@@ -5463,6 +5963,19 @@ fn store_definition(
   {
     // Resolve Module-scoped unique symbols (e.g. f → f$1)
     let func_name = &resolve_func_name(func_name);
+
+    // An argument that is no valid pattern is reported and matches nothing.
+    crate::evaluator::pattern_matching::report_invalid_repetition(lhs);
+    // A symbol that stands for `2.5` or `a + b` names no function.
+    if let Some((head, shown)) = protected_value_call(func_name, lhs) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("SetDelayed::write: Tag {head} in "),
+        &shown,
+        " is Protected.",
+      ));
+      return Ok(fail_expr());
+    }
+
     // A DownValue may not be attached to a Protected head, whether the
     // attribute is built in (`Sin`, `C`, …) or was set by `Protect`.
     // wolframscript emits `SetDelayed::write` (not `::wrsym`) naming the
@@ -5471,9 +5984,10 @@ fn store_definition(
     // Messages, Format rules, …) are exempt — see
     // `is_value_redirect_head`.
     if is_downvalue_head_protected(func_name) {
-      let lhs_str = expr_to_string(&lhs_with_evaluated_args(lhs));
-      crate::emit_message(&format!(
-        "SetDelayed::write: Tag {func_name} in {lhs_str} is Protected."
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("SetDelayed::write: Tag {func_name} in "),
+        &lhs_with_evaluated_args(lhs),
+        " is Protected.",
       ));
       return Ok(fail_expr());
     }
@@ -5659,6 +6173,14 @@ fn store_definition(
     } else {
       None
     };
+    if let Some(tag) = protected_operator_tag(&evaluated_lhs) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("SetDelayed::write: Tag {tag} in "),
+        &evaluated_lhs,
+        " is Protected.",
+      ));
+      return Ok(fail_expr());
+    }
     if let Some(head) = outer_head {
       // The `/;` guard (from either side) wraps the stored body, which the
       // lookup checks with the bindings in place.
@@ -5676,6 +6198,17 @@ fn store_definition(
     }
   }
 
+  // Any other operator node names a protected head.
+  let head = written_head(lhs);
+  if get_builtin_attributes(&head).contains(Attributes::Protected) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("SetDelayed::write: Tag {head} in "),
+      lhs,
+      " is Protected.",
+    ));
+    return Ok(fail_expr());
+  }
+
   // Fallback: return symbolic form
   Ok(call("SetDelayed", vec![lhs.clone(), body.clone()]))
 }
@@ -5686,9 +6219,23 @@ fn store_definition(
 /// unconditional value.
 pub(crate) const CONDITIONAL_OWN_VALUES: &str = "Internal`ConditionalOwnValues";
 
+/// Remember the messages that evaluating the new value of a symbol showed.
+pub(crate) fn note_own_value_messages(name: &str, messages: Vec<String>) {
+  if !messages.is_empty() {
+    OWN_VALUE_MESSAGES
+      .with(|m| m.borrow_mut().insert(name.to_string(), messages));
+  }
+}
+
+/// The messages that evaluating the current value of a symbol showed.
+pub(crate) fn own_value_messages(name: &str) -> Vec<String> {
+  OWN_VALUE_MESSAGES.with(|m| m.borrow().get(name).cloned().unwrap_or_default())
+}
+
 /// Remember that `name := value` gave the own value, or with no `value` that
 /// the next one is given by `name = …`.
 pub(crate) fn note_delayed_own_value(name: &str, value: Option<&Expr>) {
+  OWN_VALUE_MESSAGES.with(|m| m.borrow_mut().remove(name));
   DELAYED_OWN_VALUES.with(|m| match value {
     Some(value) => {
       m.borrow_mut_unversioned()
@@ -6174,6 +6721,7 @@ fn list_pattern_needs_structural_match(
         || crate::evaluator::pattern_matching::is_optional_slot(p)
         || is_options_or_repeated_element(p)
         || is_ordered_or_inner_sequence(p, idx + 1 < patterns.len())
+        || holds_inner_sequence(p)
         // A PatternSequence element (tested or named) spans several
         // elements, which the per-element Part accessors cannot express.
         || matches!(p, Expr::FunctionCall { name, args }
@@ -6214,6 +6762,36 @@ fn is_ordered_or_inner_sequence(p: &Expr, has_following: bool) -> bool {
     }
     _ => false,
   }
+}
+
+/// Whether a call or a list within the element pattern `p` has a sequence
+/// pattern in front of other arguments that has a name, or several of them:
+/// `foo[a__, z_]`, `foo[__, __, z_]`. Where those end is not known before
+/// the whole is matched.
+fn holds_inner_sequence(p: &Expr) -> bool {
+  let args = match p {
+    Expr::List(items) => items,
+    Expr::FunctionCall { name, args } if !is_pattern_construct_head(name) => {
+      args
+    }
+    Expr::FunctionCall { args, .. } => {
+      return args.iter().any(holds_inner_sequence);
+    }
+    _ => return false,
+  };
+  let sequences: Vec<(usize, String)> = args
+    .iter()
+    .enumerate()
+    .filter_map(|(i, a)| {
+      let (name, _, blanks) = extract_pattern_info(a);
+      (blanks >= 2).then_some((i, name))
+    })
+    .collect();
+  sequences.len() > 1
+    || sequences
+      .iter()
+      .any(|(i, name)| i + 1 < args.len() && !name.is_empty())
+    || args.iter().any(holds_inner_sequence)
 }
 
 fn is_options_or_repeated_element(p: &Expr) -> bool {
@@ -6717,7 +7295,7 @@ pub fn tag_set_delayed_ast(
           }
           params.push(param_name);
         } else {
-          params.push(pat_name);
+          params.push(slot_name(&pat_name, i));
           conditions.push(None);
         }
         heads.push(head);
@@ -6872,6 +7450,57 @@ pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
     ));
   };
 
+  let failed = |message: String| {
+    crate::emit_message(&message);
+    Ok(id_expr("$Failed"))
+  };
+  if matches!(
+    lhs,
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_)
+  ) {
+    return failed(crate::syntax::format_message_with_expr(
+      "TagUnset::usraw: Cannot unset raw object ",
+      lhs,
+      ".",
+    ));
+  }
+  if !crate::syntax::mentions_symbol(lhs, &tag_name)
+    && !crate::functions::dsolve_tools::mentions_head(lhs, &tag_name)
+  {
+    return failed(crate::syntax::format_message_slots(
+      "TagUnset::tagnf: Tag {} not found in {}.",
+      &[tag, lhs],
+    ));
+  }
+  // Of a curried call only the head itself and the last arguments are
+  // looked at for a rule.
+  if let Expr::CurriedCall { func, args } = lhs {
+    let mut head = func.as_ref();
+    while let Expr::CurriedCall { func, .. } = head {
+      head = func.as_ref();
+    }
+    let carries = |e: &Expr| {
+      matches!(e, Expr::FunctionCall { name, .. } if *name == tag_name)
+        || matches!(e, Expr::Identifier(name) if *name == tag_name)
+    };
+    if !carries(head) && !args.iter().any(carries) {
+      return failed(crate::syntax::format_message_slots(
+        "TagUnset::tagpos: Tag {} in {} is too deep for an assigned rule to \
+         be found.",
+        &[tag, lhs],
+      ));
+    }
+  }
+  // The tag of its own call: an ordinary definition.
+  if matches!(lhs, Expr::FunctionCall { name, .. } if *name == tag_name)
+    && crate::FUNC_DEFS.with(|m| m.borrow().contains_key(&tag_name))
+  {
+    return evaluate_expr_to_expr(&call("Unset", vec![lhs.clone()]));
+  }
   let outer_func = match lhs {
     Expr::FunctionCall { name, .. } => name.clone(),
     Expr::CurriedCall { func, .. } => {
@@ -6921,6 +7550,11 @@ pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
         }
       }
     });
+  } else if matches!(lhs, Expr::FunctionCall { .. }) {
+    return failed(crate::syntax::format_message_slots(
+      "TagUnset::norep: Assignment on {} for {} not found.",
+      &[tag, lhs],
+    ));
   }
 
   Ok(null_expr())
@@ -6931,22 +7565,55 @@ pub fn tag_unset_ast(tag: &Expr, lhs: &Expr) -> Result<Expr, InterpreterError> {
 /// so the UpSet/UpSetDelayed handlers can extract head + args uniformly.
 fn normalize_lhs_for_upset(lhs: &Expr) -> Expr {
   match lhs {
-    Expr::BinaryOp { op, left, right } => {
-      let head = match op {
-        BinaryOperator::Plus | BinaryOperator::Minus => "Plus",
-        BinaryOperator::Times | BinaryOperator::Divide => "Times",
-        BinaryOperator::Power => "Power",
-        _ => return lhs.clone(),
-      };
-      let right_expr = match op {
-        BinaryOperator::Minus => neg((**right).clone()),
-        BinaryOperator::Divide => pow((**right).clone(), Expr::Integer(-1)),
-        _ => (**right).clone(),
-      };
-      call(head, vec![(**left).clone(), right_expr])
+    Expr::BinaryOp {
+      op:
+        BinaryOperator::Plus
+        | BinaryOperator::Minus
+        | BinaryOperator::Times
+        | BinaryOperator::Divide
+        | BinaryOperator::Power,
+      ..
+    } => evaluated_arithmetic_lhs(lhs),
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => call("Times", vec![Expr::Integer(-1), (**operand).clone()]),
+    Expr::BinaryOp { .. }
+    | Expr::UnaryOp { .. }
+    | Expr::Rule { .. }
+    | Expr::RuleDelayed { .. } => call(
+      &written_head(lhs),
+      crate::functions::list_helpers_ast::expr_children(lhs)
+        .unwrap_or_else(|| vec![lhs.clone()]),
+    ),
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operators.windows(2).all(|w| w[0] == w[1]) => {
+      call(&written_head(lhs), operands.clone())
     }
     // A list is a `List[…]` call, whose elements give the tags.
     Expr::List(items) => call("List", items.to_vec()),
+    // The arguments of a call are evaluated, but for the patterns.
+    Expr::FunctionCall { name, .. }
+      if !matches!(
+        name.as_str(),
+        "Condition" | "HoldPattern" | "Format" | "N" | "MakeBoxes"
+      ) =>
+    {
+      // (Of a sum with a pattern, `x_ + 0`, too.)
+      let evaluated = lhs_with_evaluated_args(lhs);
+      let Expr::FunctionCall { name, args } = &evaluated else {
+        return evaluated;
+      };
+      let simplified = |a: &Expr| match a {
+        Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => {
+          evaluate_expr_to_expr(a).unwrap_or_else(|_| a.clone())
+        }
+        _ => a.clone(),
+      };
+      call(name, args.iter().map(simplified).collect())
+    }
     _ => lhs.clone(),
   }
 }
@@ -6974,6 +7641,7 @@ fn upvalue_tags(lhs_args: &[Expr]) -> Vec<String> {
   for arg in lhs_args {
     let tag =
       pattern_head_tag(arg).or_else(|| match strip_pattern_wrappers(arg) {
+        Expr::Identifier(s) if s == "I" => Some("Complex".to_string()),
         Expr::Identifier(s) => Some(s.clone()),
         Expr::FunctionCall { name, .. }
           if !matches!(
@@ -6989,9 +7657,13 @@ fn upvalue_tags(lhs_args: &[Expr]) -> Vec<String> {
               | "Pattern"
           ) =>
         {
-          Some(name.clone())
+          Some(written_head(arg))
         }
         Expr::FunctionCall { .. } => None,
+        // (A complex number, a fraction or a product kept as an operator.)
+        number @ (Expr::BinaryOp { .. }
+        | Expr::UnaryOp { .. }
+        | Expr::Constant(_)) => Some(written_head(number)),
         // An atom or a list names its (protected) head: `k[1] ^= v`
         // tries the tag Integer.
         atom @ (Expr::Integer(_)
@@ -7023,6 +7695,14 @@ fn writable_upvalue_tags(
   lhs: &Expr,
   lhs_args: &[Expr],
 ) -> Vec<String> {
+  // (A symbol that stands for a number is shown as that number.)
+  let shown = match lhs {
+    Expr::FunctionCall { name, .. } => {
+      protected_value_call(name, lhs).map(|(_, shown)| shown)
+    }
+    _ => None,
+  };
+  let lhs = shown.as_ref().unwrap_or(lhs);
   let tags = upvalue_tags(lhs_args);
   if tags.is_empty() {
     crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -7128,12 +7808,11 @@ pub fn upset_delayed_ast(
       return Ok(call("UpSetDelayed", vec![lhs.clone(), rhs.clone()]));
     };
     let lhs = call("Condition", vec![inner.clone(), args[1].clone()]);
-    let all_tags = upvalue_tags(inner_args).len();
     let tags = writable_upvalue_tags("UpSetDelayed", &lhs, inner_args);
     for tag in &tags {
       tag_set_delayed_ast(&Expr::Identifier(tag.clone()), &lhs, rhs, false)?;
     }
-    if tags.is_empty() || tags.len() < all_tags {
+    if tags.is_empty() {
       return Ok(Expr::Identifier("$Failed".to_string()));
     }
     return Ok(null_expr());
@@ -7162,15 +7841,14 @@ pub fn upset_delayed_ast(
   };
   let lhs = &normalized_lhs;
 
-  let all_tags = upvalue_tags(&lhs_args).len();
   let tags = writable_upvalue_tags("UpSetDelayed", lhs, &lhs_args);
   // Store delayed upvalue for each tag (evaluate_rhs=false for delayed)
   for tag in &tags {
     tag_set_delayed_ast(&Expr::Identifier(tag.clone()), lhs, rhs, false)?;
   }
 
-  // UpSetDelayed returns Null, or $Failed when a tag could not be written.
-  if tags.is_empty() || tags.len() < all_tags {
+  // UpSetDelayed returns Null, or $Failed when no tag could be written.
+  if tags.is_empty() {
     return Ok(Expr::Identifier("$Failed".to_string()));
   }
   Ok(null_expr())

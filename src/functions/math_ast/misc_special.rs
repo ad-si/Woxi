@@ -65,7 +65,12 @@ pub fn q_pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // (a; q)_0 = 1, and (a; q)_1 = 1 - a, as is every count when q = 0.
   if n == 0 {
-    return Ok(Expr::Integer(1));
+    let inexact = args.iter().any(crate::syntax::contains_inexact);
+    return Ok(if inexact {
+      Expr::Real(1.0)
+    } else {
+      Expr::Integer(1)
+    });
   }
   if n > 0 && is_zero(a) {
     return eval(plus(vec![
@@ -125,6 +130,13 @@ fn q_pochhammer_infinite(a: &Expr, q: &Expr) -> Result<Expr, InterpreterError> {
   // QPochhammer[0, q] = 1 (every factor is 1).
   if matches!(a, Expr::Integer(0)) {
     return Ok(Expr::Integer(1));
+  }
+  // Only the first factor is left for q = 0.
+  if matches!(q, Expr::Integer(0)) || matches!(q, Expr::Real(f) if *f == 0.0) {
+    return crate::evaluator::evaluate_expr_to_expr(&minus2(
+      Expr::Integer(1),
+      a.clone(),
+    ));
   }
   // a = 1 with an explicit number q: the first factor 1 - a is 0.
   if (matches!(a, Expr::Integer(1)) || matches!(a, Expr::Real(f) if *f == 1.0))
@@ -305,8 +317,44 @@ fn mittag_leffler_two_arg(
   if let Some(v) = mittag_leffler_inexact(&[alpha.clone(), z.clone()]) {
     return Ok(v);
   }
+  // Machine arguments out of reach of the series stay.
+  if matches!(z, Expr::Real(x) if *x < 0.0) {
+    return Ok(mittag_leffler_unevaluated(vec![alpha.clone(), z.clone()]));
+  }
 
-  Ok(mittag_leffler_unevaluated(vec![alpha.clone(), z.clone()]))
+  // Integer orders are averages of exponentials of the roots of `z`, or a
+  // hypergeometric series from 7 on; order 1/2 is an error function.
+  let template = match alpha {
+    Expr::Integer(3) => {
+      "E^(z$^(1/3))/3 + 2 Cos[Sqrt[3] z$^(1/3)/2]/(3 E^(z$^(1/3)/2))"
+    }
+    Expr::Integer(4) => "(Cos[z$^(1/4)] + Cosh[z$^(1/4)])/2",
+    Expr::Integer(5) => {
+      "(E^(z$^(1/5))
+        + 2 E^((-1 - Sqrt[5]) z$^(1/5)/4) Cos[Sqrt[5/8 - Sqrt[5]/8] z$^(1/5)]
+        + 2 E^((-1 + Sqrt[5]) z$^(1/5)/4) Cos[Sqrt[5/8 + Sqrt[5]/8] z$^(1/5)]
+       )/5"
+    }
+    Expr::Integer(6) => {
+      "(E^(-z$^(1/6)) + E^(z$^(1/6))
+        + 2 Cos[Sqrt[3] z$^(1/6)/2]/E^(z$^(1/6)/2)
+        + 2 E^(z$^(1/6)/2) Cos[Sqrt[3] z$^(1/6)/2])/6"
+    }
+    Expr::Integer(7..=1000) => {
+      "HypergeometricPFQ[{}, Range[n$ - 1]/n$, z$/n$^n$]"
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Rational"
+        && matches!(args[..], [Expr::Integer(1), Expr::Integer(2)]) =>
+    {
+      "E^(z$^2) Erfc[-z$]"
+    }
+    _ => return Ok(mittag_leffler_unevaluated(vec![alpha.clone(), z.clone()])),
+  };
+  Ok(crate::functions::primitive_rules::form(
+    template,
+    &[("z$", z), ("n$", alpha)],
+  ))
 }
 
 fn mittag_leffler_three_arg(
@@ -328,11 +376,77 @@ fn mittag_leffler_three_arg(
     return Ok(v);
   }
 
+  if let Some(closed) = mittag_leffler_closed_form(alpha, beta, z) {
+    return crate::evaluator::evaluate_expr_to_expr(&closed);
+  }
   Ok(mittag_leffler_unevaluated(vec![
     alpha.clone(),
     beta.clone(),
     z.clone(),
   ]))
+}
+
+/// `E_{alpha,beta}(z)` for the orders 0, 1 and 2 in elementary functions and
+/// incomplete Gamma functions.
+fn mittag_leffler_closed_form(
+  alpha: &Expr,
+  beta: &Expr,
+  z: &Expr,
+) -> Option<Expr> {
+  let exp = |e: Expr| pow(const_expr("E"), e);
+  let root = || call1("Sqrt", z.clone());
+  let minus = |e: Expr| times(vec![Expr::Integer(-1), e]);
+  Some(match (alpha, beta) {
+    (Expr::Integer(0), _) => pow(
+      times(vec![
+        plus(vec![Expr::Integer(1), minus(z.clone())]),
+        call1("Gamma", beta.clone()),
+      ]),
+      Expr::Integer(-1),
+    ),
+    (Expr::Integer(1), Expr::Integer(b)) if *b < 1 => {
+      times(vec![exp(z.clone()), pow(z.clone(), Expr::Integer(1 - b))])
+    }
+    (Expr::Integer(1), Expr::Integer(2)) => times(vec![
+      exp(z.clone()),
+      plus(vec![Expr::Integer(1), minus(exp(minus(z.clone())))]),
+      pow(z.clone(), Expr::Integer(-1)),
+    ]),
+    (Expr::Integer(1), _)
+      if !crate::functions::predicate_ast::is_numeric_q(beta)
+        || matches!(beta, Expr::Integer(_)) =>
+    {
+      let order = plus(vec![Expr::Integer(-1), beta.clone()]);
+      times(vec![
+        exp(z.clone()),
+        pow(z.clone(), plus(vec![Expr::Integer(1), minus(beta.clone())])),
+        call("GammaRegularized", vec![order, Expr::Integer(0), z.clone()]),
+      ])
+    }
+    (Expr::Integer(2), Expr::Integer(0)) => {
+      times(vec![root(), call1("Sinh", root())])
+    }
+    (Expr::Integer(2), Expr::Integer(2)) => {
+      times(vec![call1("Sinh", root()), pow(root(), Expr::Integer(-1))])
+    }
+    // `E_{2, b}(z)` is `(E_{2, b - 2}(z) - 1/(b - 3)!)/z`.
+    (Expr::Integer(2), Expr::Integer(b @ 3..=34)) => {
+      let z_to = |n: i128, d: i128| pow(z.clone(), make_rational(n, d));
+      let falling = exp(minus(root()));
+      let waves = plus(vec![
+        if b % 2 == 0 { minus(falling) } else { falling },
+        exp(root()),
+      ]);
+      let mut terms =
+        vec![times(vec![make_rational(1, 2), z_to(1 - b, 2), waves])];
+      for j in 1..=(b - 1) / 2 {
+        let factorial: i128 = (1..b - 2 * j).product();
+        terms.push(times(vec![make_rational(-1, factorial), z_to(-j, 1)]));
+      }
+      plus(terms)
+    }
+    _ => return None,
+  })
 }
 
 /// `MittagLefflerE[α, (β,) z]` once an argument is inexact: real arguments
@@ -419,8 +533,10 @@ fn mittag_leffler_small_order(a: f64, z: f64) -> Option<Expr> {
   if t < 700.0 {
     return None;
   }
-  // log10 of $MaxNumber, as in Power's overflow check.
-  if t * std::f64::consts::LOG10_E > 1.3557185762996092e15 {
+  // Past the arbitrary-precision range, as in Power's overflow check.
+  if t * std::f64::consts::LOG10_E
+    > super::numerical::MAX_BIGFLOAT_DECIMAL_EXPONENT
+  {
     crate::emit_message("General::ovfl: Overflow occurred in computation.");
     return Some(call0("Overflow"));
   }
@@ -651,6 +767,10 @@ pub(crate) fn lambert_w0(x: f64) -> f64 {
   if x < -1.0 / std::f64::consts::E {
     return f64::NAN;
   }
+  // The branch point.
+  if x <= -1.0 / std::f64::consts::E + 1e-16 {
+    return -1.0;
+  }
   let mut w = if x < 1.0 { x } else { x.ln() };
   for _ in 0..50 {
     let ew = w.exp();
@@ -727,6 +847,35 @@ pub fn product_log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(-1));
   }
 
+  // `ProductLog[n Log[n]]` is `Log[n]`.
+  let (mut coefficient, mut logarithm) = (Vec::new(), None);
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&args[0])
+  {
+    match &factor {
+      Expr::FunctionCall { name, args: of }
+        if name == "Log" && of.len() == 1 && logarithm.is_none() =>
+      {
+        logarithm = Some(of[0].clone());
+      }
+      _ => coefficient.push(factor),
+    }
+  }
+  if let Some(n @ Expr::Integer(2..)) = &logarithm
+    && matches!(coefficient.as_slice(), [c] if crate::evaluator::expr_equal(c, n))
+  {
+    return Ok(call1("Log", n.clone()));
+  }
+  // (And that of 1/2 is above -1, still on this branch.)
+  if let Some(Expr::Integer(2)) = &logarithm
+    && matches!(coefficient.as_slice(), [c]
+      if crate::functions::math_ast::expr_to_rational(c) == Some((-1, 2)))
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&neg1(call1(
+      "Log",
+      Expr::Integer(2),
+    )));
+  }
   match &args[0] {
     // ProductLog[0] = 0
     Expr::Integer(0) => return Ok(Expr::Integer(0)),
@@ -909,6 +1058,22 @@ fn meijer_g_closed_form(
   }
   let m = make_rational(m_num, m_den);
   let unit = m_num == 1 && m_den == 1;
+  // G^{0,1}_{1,0}(z | a) = z^(a - 1) E^(-1/z).
+  if unit
+    && let [a] = &an[..]
+    && ap.is_empty()
+    && bm.is_empty()
+    && bq.is_empty()
+  {
+    return eval(&times2(
+      pow(z.clone(), plus2(Expr::Integer(-1), a.clone())),
+      pow(
+        const_expr("E"),
+        times2(Expr::Integer(-1), pow(z.clone(), Expr::Integer(-1))),
+      ),
+    ))
+    .map(Some);
+  }
   // z^(m k).
   let zpow = |k: Expr| -> Expr {
     if unit {
@@ -980,9 +1145,103 @@ fn meijer_g_closed_form(
           ])
         }
       }
+      // One series of residues, in a regularized hypergeometric function.
+      (an, ap, [b], bq)
+        if (1..=2).contains(&bq.len())
+          && an.len() + ap.len() <= 1 + bq.len()
+          && (ap.is_empty() && !an.is_empty()
+            || an.is_empty() && ap.len() == 1) =>
+      {
+        let from = |c: &Expr| {
+          eval(&plus(vec![Expr::Integer(1), b.clone(), neg(c.clone())]))
+        };
+        let upper = an
+          .iter()
+          .chain(ap)
+          .map(from)
+          .collect::<Result<Vec<_>, _>>()?;
+        let lower = bq.iter().map(from).collect::<Result<Vec<_>, _>>()?;
+        let argument = if an.is_empty() { w } else { neg(w) };
+        // (The Gamma function of a number is taken out.)
+        let regular = lower.iter().all(|c| {
+          try_eval_to_f64(c).is_some_and(|v| v > 0.0 || v.fract() != 0.0)
+        });
+        let function = match (&upper[..], &lower[..]) {
+          ([a], [c]) if regular => div2(
+            call("Hypergeometric1F1", vec![a.clone(), c.clone(), argument]),
+            call1("Gamma", c.clone()),
+          ),
+          ([a, d], [c]) if regular => div2(
+            call(
+              "Hypergeometric2F1",
+              vec![a.clone(), d.clone(), c.clone(), argument],
+            ),
+            call1("Gamma", c.clone()),
+          ),
+          ([a], [c]) => call(
+            "Hypergeometric1F1Regularized",
+            vec![a.clone(), c.clone(), argument],
+          ),
+          ([a, d], [c]) => call(
+            "Hypergeometric2F1Regularized",
+            vec![a.clone(), d.clone(), c.clone(), argument],
+          ),
+          _ => call(
+            "HypergeometricPFQRegularized",
+            vec![
+              Expr::List(upper.clone().into()),
+              Expr::List(lower.into()),
+              argument,
+            ],
+          ),
+        };
+        let mut factors = vec![zpow(b.clone())];
+        if an.is_empty() {
+          factors.push(pow2(
+            call1("Gamma", plus(vec![ap[0].clone(), neg(b.clone())])),
+            Expr::Integer(-1),
+          ));
+        } else {
+          factors.extend(upper.iter().map(|a| call1("Gamma", a.clone())));
+        }
+        factors.push(function);
+        times(factors)
+      }
       _ => return Ok(None),
     };
   Ok(Some(eval(&result)?))
+}
+
+/// The value of `G^{1,0}_{0,1}` and `G^{1,1}_{1,1}` at a machine number, from
+/// their closed forms: the residue series diverges for `|z| >= 1`.
+fn meijer_g_machine_closed_form(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let sizes = |e: &Expr| match e {
+    Expr::List(v) => match &v[..] {
+      [Expr::List(x), Expr::List(y)] => Some((x.len(), y.len())),
+      _ => None,
+    },
+    _ => None,
+  };
+  let one_or_none = matches!(sizes(&args[0]), Some((0 | 1, 0)))
+    && sizes(&args[1]) == Some((1, 0));
+  if !one_or_none || !matches!(&args[2], Expr::Real(z) if *z > 0.0) {
+    return Ok(None);
+  }
+  let z = "MeijerG$z";
+  let Some(closed) =
+    meijer_g_closed_form(&args[0], &args[1], &id_expr(z), (1, 1))?
+  else {
+    return Ok(None);
+  };
+  let value = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "N",
+      crate::syntax::substitute_variable(&closed, z, &args[2]),
+    ))
+  })?;
+  Ok(try_extract_complex_float(&value).map(|_| value))
 }
 
 pub fn meijer_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -992,10 +1251,29 @@ pub fn meijer_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Ok(unevaluated("MeijerG", args));
   }
+  // `z^b E^(-z)` at the origin is the power alone.
+  if let [Expr::List(a), Expr::List(b), Expr::Integer(0)] = args
+    && matches!(&a[..], [Expr::List(p), Expr::List(q)]
+      if p.is_empty() && q.is_empty())
+    && let [Expr::List(first), Expr::List(second)] = &b[..]
+    && let [exponent] = &first[..]
+    && second.is_empty()
+    && !matches!(exponent, Expr::Integer(0))
+  {
+    return crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&pow2(
+        Expr::Integer(0),
+        exponent.clone(),
+      ))
+    });
+  }
   if let Some(closed) =
     meijer_g_closed_form(&args[0], &args[1], &args[2], (1, 1))?
   {
     return Ok(closed);
+  }
+  if let Some(value) = meijer_g_machine_closed_form(args)? {
+    return Ok(value);
   }
   // wolframscript emits `MeijerG::hdiv` when the upper/lower parameter
   // arguments aren't both nested length-2 lists. Trigger the same warning
@@ -1003,7 +1281,12 @@ pub fn meijer_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // matching message.
   let upper_ok = matches!(&args[0], Expr::List(v) if v.len() == 2 && matches!(&v[0], Expr::List(_)) && matches!(&v[1], Expr::List(_)));
   let lower_ok = matches!(&args[1], Expr::List(v) if v.len() == 2 && matches!(&v[0], Expr::List(_)) && matches!(&v[1], Expr::List(_)));
-  if !upper_ok || !lower_ok {
+  // Without a parameter in either first list there is no contour.
+  let no_contour = |e: &Expr| {
+    matches!(e, Expr::List(v)
+      if matches!(v.first(), Some(Expr::List(l)) if l.is_empty()))
+  };
+  if !upper_ok || !lower_ok || no_contour(&args[0]) && no_contour(&args[1]) {
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       crate::syntax::MessagePiece::Text("MeijerG::hdiv: MeijerG[".to_string()),
       crate::syntax::MessagePiece::Expr(&args[0]),
@@ -2225,6 +2508,21 @@ pub fn associated_anger_weber_ast(
   {
     return Ok(Expr::Real(v));
   }
+  // At the origin only the power of the sine is left.
+  if let [nu, mu, Expr::Integer(0)] = args
+    && (!is_weber || matches!(nu, Expr::Integer(n) if n % 2 == 0))
+  {
+    // (The sine of the Weber function vanishes for even orders.)
+    if is_weber {
+      return Ok(Expr::Integer(0));
+    }
+    return crate::evaluator::evaluate_expr_to_expr(
+      &crate::functions::primitive_rules::form(
+        "(Cos[(n$ Pi)/2] m$!)/(Gamma[1 + (m$ - n$)/2] Gamma[1 + (m$ + n$)/2])",
+        &[("n$", nu), ("m$", mu)],
+      ),
+    );
+  }
   Ok(unevaluated(name, args))
 }
 
@@ -2427,17 +2725,15 @@ fn weber_e_integer_closed_form(
 fn anger_j_at_zero_symbolic(nu: &Expr) -> Expr {
   let pi = const_expr("Pi");
   let nu_pi = times2(nu.clone(), pi.clone());
-  let sin_nu_pi = call1("Sin", nu_pi.clone());
-  div2(sin_nu_pi, nu_pi)
+  call1("Sinc", nu_pi)
 }
 
-/// WeberE[ν, 0] closed form: (1 - Cos[ν*Pi]) / (ν*Pi).
+/// WeberE[ν, 0] closed form: (1 - Cos[ν*Pi]) / (ν*Pi), written with `Sinc`.
 fn weber_e_at_zero_symbolic(nu: &Expr) -> Expr {
   let pi = const_expr("Pi");
   let nu_pi = times2(nu.clone(), pi.clone());
-  let cos_nu_pi = call1("Cos", nu_pi.clone());
-  let one_minus_cos = minus2(Expr::Integer(1), cos_nu_pi);
-  div2(one_minus_cos, nu_pi)
+  let half = div2(nu_pi, Expr::Integer(2));
+  times2(half.clone(), pow2(call1("Sinc", half), Expr::Integer(2)))
 }
 
 /// Compute WeberE[nu, z] numerically using Gauss-Legendre quadrature.
@@ -2906,6 +3202,8 @@ fn norlund_b_poly_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let a = &args[1];
   let x = &args[2];
 
+  // The coefficients of every order up to n, each in k^2 steps.
+  crate::evaluator::reserve_memory((n as u128 + 1).saturating_pow(3) * 16)?;
   let mut terms: Vec<Expr> = Vec::with_capacity(n + 1);
   for k in 0..=n {
     let binom = call(
@@ -3074,6 +3372,32 @@ pub fn appell_f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(appell_f1_numeric(a, b1, b2, c, x, y)));
   }
 
+  let zero = |e: &Expr| matches!(e, Expr::Integer(0));
+  let same = exprs_structurally_equal;
+  let gauss = |a: &Expr, b: Expr, c: Expr, z: Expr| {
+    call("Hypergeometric2F1", vec![a.clone(), b, c, z])
+  };
+  let [a, b1, b2, c, x, y] = args else {
+    return Ok(unevaluated("AppellF1", args));
+  };
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  if zero(a) && zero(c) {
+    return Ok(unevaluated("AppellF1", args));
+  }
+  if matches!(a, Expr::Integer(0) | Expr::Real(0.0)) {
+    return Ok(match a {
+      Expr::Real(_) => Expr::Real(1.0),
+      _ => Expr::Integer(1),
+    });
+  }
+  // A variable or parameter that drops out leaves a Hypergeometric2F1.
+  if zero(b1) || zero(x) {
+    return eval(&gauss(a, b2.clone(), c.clone(), y.clone()));
+  }
+  if zero(b2) || zero(y) {
+    return eval(&gauss(a, b1.clone(), c.clone(), x.clone()));
+  }
+
   // Symbolic reduction: F1(a, b1, b2; a; x, y) = 1 / ((1-x)^b1 * (1-y)^b2)
   if exprs_structurally_equal(&args[0], &args[3]) {
     let one = Expr::Integer(1);
@@ -3084,6 +3408,24 @@ pub fn appell_f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let denom = times2(factor_x, factor_y);
     let result = div2(one, denom);
     return crate::evaluator::evaluate_expr_to_expr(&result);
+  }
+  if same(x, y) {
+    let b = plus2(b1.clone(), b2.clone());
+    return eval(&gauss(a, b, c.clone(), x.clone()));
+  }
+  if matches!(x, Expr::Integer(1)) {
+    return eval(&times2(
+      gauss(a, b1.clone(), c.clone(), Expr::Integer(1)),
+      gauss(a, b2.clone(), minus2(c.clone(), b1.clone()), y.clone()),
+    ));
+  }
+  if same(&eval(&plus2(b1.clone(), b2.clone()))?, c) {
+    let one_minus_y = minus2(Expr::Integer(1), y.clone());
+    let z = div2(minus2(x.clone(), y.clone()), one_minus_y.clone());
+    return eval(&div2(
+      gauss(a, b1.clone(), c.clone(), z),
+      pow(one_minus_y, a.clone()),
+    ));
   }
 
   // Unevaluated
@@ -3885,6 +4227,14 @@ pub fn entropy_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  if let Some(base @ Expr::List(_)) = base {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Entropy::scalar: Argument ",
+      base,
+      " at position 1 is not a scalar.",
+    ));
+    return Ok(unevaluated("Entropy", args));
+  }
   let Expr::List(items) = list else {
     // A sparse array has the entropy of its elements, a string that of
     // its characters.
