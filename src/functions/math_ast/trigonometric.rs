@@ -222,7 +222,27 @@ fn pi_fraction_wide(expr: &Expr) -> Option<(i128, i128)> {
       None
     }
 
-    // Rational[k, n] * Pi handled via BinaryOp(Times, Rational[k,n], Pi)
+    // A sum of such multiples, which stays unevaluated when it mixes `Pi`
+    // and `Degree`: `90 Degree - 3 Pi/4` is -Pi/4.
+    Expr::FunctionCall { name, args } if name == "Plus" && !args.is_empty() => {
+      let mut total: (i128, i128) = (0, 1);
+      for a in args {
+        let (k, n) = pi_fraction_wide(a)?;
+        let num = total
+          .0
+          .checked_mul(n)?
+          .checked_add(k.checked_mul(total.1)?)?;
+        let den = total.1.checked_mul(n)?;
+        total = reduce(num, den);
+        if total.0.unsigned_abs() > i128::MAX as u128 / 1024
+          || total.1.unsigned_abs() > i128::MAX as u128 / 1024
+        {
+          return None;
+        }
+      }
+      Some(total)
+    }
+
     // FunctionCall("Rational", [k, n]) as a standalone — not a Pi fraction
     _ => None,
   }
