@@ -1412,12 +1412,44 @@ fn outer_iteration_values(specs: &[Expr]) -> Option<(String, Vec<Expr>)> {
   dependent.then_some((var, values))
 }
 
+/// A sum or a product of anything but nothing that starts at `Infinity`
+/// stays.
+fn from_infinity(head: &str, args: &[Expr]) -> Option<Expr> {
+  use crate::functions::calculus_ast::is_infinity;
+  let [body, Expr::List(spec)] = args else {
+    return None;
+  };
+  let [Expr::Identifier(_), start, end] = &spec[..] else {
+    return None;
+  };
+  if !is_infinity(start)
+    || matches!(
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body)),
+      Ok(Expr::Integer(0))
+    )
+  {
+    return None;
+  }
+  if head == "Sum" && is_infinity(end) {
+    for _ in 0..2 {
+      crate::emit_message(
+        "Infinity::indet: Indeterminate expression -Infinity + Infinity \
+         encountered.",
+      );
+    }
+  }
+  Some(unevaluated(head, args))
+}
+
 pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(value) = over_symbolic_steps("Product", args) {
     return Ok(value);
   }
   if is_list_over_nothing(args) {
     return Ok(Expr::Integer(1));
+  }
+  if let Some(whole) = from_infinity("Product", args) {
+    return Ok(whole);
   }
   if let Some(result) = trivial_iteration(args, "Product")? {
     return Ok(result);
@@ -4028,6 +4060,9 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if is_list_over_nothing(args) {
     return Ok(Expr::Integer(0));
+  }
+  if let Some(whole) = from_infinity("Sum", args) {
+    return Ok(whole);
   }
   // Nothing adds up to nothing, however often.
   if let [body, Expr::List(spec)] = args

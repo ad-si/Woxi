@@ -1153,6 +1153,19 @@ pub fn dispatch_linear_algebra_functions(
           Expr::Identifier(s) if s == "Automatic" => "Automatic",
           _ => return Some(Ok(unevaluated(name, args))),
         };
+      // (The message shows the call with its option.)
+      if name == "DiagonalMatrix"
+        && let [Expr::List(_), offset, _, ..] = args
+        && !matches!(offset, Expr::Integer(_))
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "DiagonalMatrix::intm: Machine-sized integer expected at position \
+           2 in ",
+          &call(name, args.to_vec()),
+          ".",
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       let result = match crate::evaluator::evaluate_function_call_ast(
         name,
         &args[..args.len() - 1],
@@ -1160,6 +1173,15 @@ pub fn dispatch_linear_algebra_functions(
         Ok(d) => d,
         Err(e) => return Some(Err(e)),
       };
+      if matches!(&result, Expr::FunctionCall { name: head, .. }
+        if head == name)
+        && crate::functions::linear_algebra_ast::structured_matrix_to_dense(
+          &result,
+        )
+        .is_none()
+      {
+        return Some(Ok(unevaluated(name, args)));
+      }
       // A structured result (VandermondeMatrix[StructuredData[…]]) is made
       // dense for "Dense" and a SparseArray for "Sparse".
       if let Some(dense) =
@@ -2445,6 +2467,35 @@ pub fn dispatch_linear_algebra_functions(
     // (via its eigenvalues). Reuses the MatrixExp machinery: clean for diagonal
     // matrices, Sylvester form for a 2x2 with distinct eigenvalues. A pure
     // function or a shape it cannot handle is left unevaluated.
+    // A matrix with machine numbers has no exact ones.
+    "MatrixFunction"
+      if args.len() == 2
+        && matches!(&args[0], Expr::Function { .. })
+        && crate::syntax::contains_inexact(&args[0])
+        && !crate::syntax::contains_inexact(&args[1]) =>
+    {
+      let exact = crate::evaluator::evaluate_expr_to_expr(&call(
+        name,
+        vec![
+          // (The function under a name does not come back here.)
+          Expr::NamedFunction {
+            params: vec!["matrix$Entry".to_string()],
+            body: Box::new(Expr::CurriedCall {
+              func: Box::new(args[0].clone()),
+              args: vec![id_expr("matrix$Entry")],
+            }),
+            bracketed: true,
+          },
+          args[1].clone(),
+        ],
+      ));
+      return Some(exact.and_then(|matrix| match &matrix {
+        Expr::List(_) => {
+          crate::evaluator::evaluate_function_call_ast("N", &[matrix])
+        }
+        _ => Ok(unevaluated(name, args)),
+      }));
+    }
     "MatrixFunction" if args.len() == 2 => {
       let uneval = || Some(Ok(unevaluated("MatrixFunction", args)));
       // An expression that is no function: `MatrixFunction[f[x], m]`.
@@ -2763,6 +2814,23 @@ pub fn dispatch_linear_algebra_functions(
         let power = Expr::Function {
           body: Box::new(call("Power", vec![Expr::Slot(1), args[1].clone()])),
         };
+        // The entries of an exact matrix without enough eigenvectors come
+        // from its Jordan form, where the number is put in.
+        if crate::functions::math_ast::contains_inexact_real(&args[1])
+          && !crate::functions::math_ast::contains_inexact_real(&args[0])
+          && lacks_eigenvectors(&args[0])
+          && let Some(Ok(result)) = crate::quietly(|| {
+            symbolic_matrix_power(&args[0], &id_expr("matrix$Power"))
+          })
+        {
+          return Some(crate::evaluator::evaluate_expr_to_expr(
+            &crate::syntax::substitute_variable(
+              &result,
+              "matrix$Power",
+              &args[1],
+            ),
+          ));
+        }
         let result =
           if crate::functions::math_ast::contains_inexact_real(&args[0]) {
             crate::functions::linear_algebra_ast::inexact_matrix_function(
@@ -7812,6 +7880,20 @@ const SYMBOLIC_MATRIX_POWER_WL: &str = r#"Function[{m$mp, k$mp}, Module[{dim$mp 
 
 /// `MatrixPower[m, k]` for a symbolic `k` through
 /// [`SYMBOLIC_MATRIX_POWER_WL`]; `None` when that declines.
+/// Whether the exact matrix `m` has fewer independent eigenvectors than
+/// rows (`Eigenvectors` fills up with zero vectors).
+fn lacks_eigenvectors(m: &Expr) -> bool {
+  let vectors = crate::quietly(|| {
+    crate::evaluator::evaluate_function_call_ast(
+      "Eigenvectors",
+      std::slice::from_ref(m),
+    )
+  });
+  matches!(vectors, Ok(Expr::List(ref vectors))
+    if vectors.iter().any(|v| matches!(v, Expr::List(parts)
+      if parts.iter().all(|p| matches!(p, Expr::Integer(0))))))
+}
+
 fn symbolic_matrix_power(
   m: &Expr,
   k: &Expr,

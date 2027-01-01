@@ -450,9 +450,18 @@ pub fn gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Wolfram keeps this symbolic; only a few special cases reduce.
   if args.len() == 3 {
     let (a, z0, z1) = (&args[0], &args[1], &args[2]);
-    // Gamma[a, z, z] = 0
+    // Gamma[a, z, z] = 0, from 0 on only where the integral has a value
+    // there.
     if expr_to_string(z0) == expr_to_string(z1) {
-      return Ok(Expr::Integer(0));
+      let at_zero = try_eval_to_f64(z0) == Some(0.0);
+      if at_zero && try_eval_to_f64(a).is_none_or(|a| a <= 0.0) {
+        return Ok(unevaluated("Gamma", args));
+      }
+      return Ok(if contains_inexact_real(z0) || contains_inexact_real(a) {
+        Expr::Real(0.0)
+      } else {
+        Expr::Integer(0)
+      });
     }
     // Gamma[a, z0, Infinity] = Gamma[a, z0]   (Gamma[a, Infinity] = 0)
     if matches!(z1, Expr::Identifier(s) if s == "Infinity") {
@@ -471,7 +480,12 @@ pub fn gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && (matches!(z0, Expr::Integer(0)) || matches!(z1, Expr::Integer(0)))
       && [z0, z1].into_iter().all(|z| try_eval_to_f64(z).is_some())
     {
-      return Ok(id_expr("ComplexInfinity"));
+      // (The integral of `E^(-t)/t` grows without bound to one side.)
+      return Ok(match (a, z0) {
+        (Expr::Integer(0), Expr::Integer(0)) => id_expr("Infinity"),
+        (Expr::Integer(0), _) => neg(id_expr("Infinity")),
+        _ => id_expr("ComplexInfinity"),
+      });
     }
     // Numeric when any argument is an inexact (machine) real. Otherwise
     // Wolfram keeps the symbolic Gamma[a, z0, z1] form (it does NOT expand

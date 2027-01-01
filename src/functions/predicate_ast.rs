@@ -495,7 +495,6 @@ pub fn is_atomic_object(expr: &Expr) -> bool {
       if name == "NumericArray" && args.len() == 2)
     || crate::functions::linear_algebra_ast::is_structured_matrix(expr)
     || is_fully_atomic_object(expr)
-    || crate::functions::boolean_ast::bdd_from_object(expr).is_some()
 }
 
 /// Objects that are atoms through and through, despite their compound head:
@@ -519,6 +518,9 @@ pub fn is_fully_atomic_object(expr: &Expr) -> bool {
       if name == "MeshRegion" || name == "BoundaryMeshRegion" =>
     {
       args.len() >= 2 && matches!(args[0], Expr::List(_))
+    }
+    Expr::FunctionCall { name, .. } if name == "BooleanFunction" => {
+      crate::functions::boolean_ast::bdd_from_object(expr).is_some()
     }
     _ => false,
   }

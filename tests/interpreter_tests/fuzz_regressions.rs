@@ -120678,4 +120678,783 @@ mod mutated_test_snippets {
       ],
     );
   }
+
+  #[test]
+  fn seed_1168_1() {
+    for (input, expected) in [
+      ("AllTrue[# > 2 &, {1, 3}]", "{1, 3}[#1 > 2]"),
+      ("AllTrue[#1 > 2 &, h, 2]", "h[#1] && h[2]"),
+      ("AllTrue[f[1, 2], EvenQ]", "False"),
+      ("AllTrue[f[2, 4], EvenQ]", "True"),
+      (r#"AnyTrue["abc", EvenQ]"#, "False"),
+      ("AnyTrue[# &, h]", "h[#1]"),
+      ("AnyTrue[# > 2 &, {1, (3/2), 3}]", "{1, 3/2, 3}[#1 > 2]"),
+      ("AnyTrue[# > 2 &, {1, 3/2, 3}]", "{1, 3/2, 3}[#1 > 2]"),
+      ("AnyTrue[1/2, EvenQ]", "False"),
+      ("AnyTrue[5, EvenQ]", "False"),
+      ("AnyTrue[<|a -> 2|>, EvenQ]", "True"),
+      ("AnyTrue[a + b, h]", "h[a] || h[b]"),
+      ("AnyTrue[a -> 2, EvenQ]", "True"),
+      ("AnyTrue[f[1, 2], EvenQ]", "True"),
+      ("AnyTrue[f[], EvenQ]", "False"),
+      ("AnyTrue[f[{1, 2}], EvenQ, 2]", "True"),
+      ("AnyTrue[x + y, EvenQ]", "False"),
+      ("AnyTrue[x, EvenQ]", "False"),
+      ("AnyTrue[{1, 3/2}, # > 2 &]", "False"),
+      ("AnyTrue[{1, 3}, g]", "g[1] || g[3]"),
+      (
+        "Apply[h, BooleanFunction[7, 2]]",
+        "BooleanFunction[BDD -> {-2, 0, 2, -1, 1, 1, -1}]",
+      ),
+      ("AtomQ[BooleanCountingFunction[{1}, 2]]", "False"),
+      ("AtomQ[BooleanFunction[7, 2]]", "True"),
+      ("BooleanCountingFunction[{0}, 1][a]", " !a"),
+      ("BooleanCountingFunction[{1}, 1][a, b]", "a"),
+      ("BooleanCountingFunction[{1}, 1][a]", "a"),
+      (
+        "BooleanCountingFunction[{1}, 2][a, b, c]",
+        "BooleanCountingFunction[{1}, 2][a, b]",
+      ),
+      (
+        "BooleanCountingFunction[{1}, 2][a, b]",
+        "BooleanCountingFunction[{1}, 2][a, b]",
+      ),
+      (
+        "BooleanFunction[7, 2] /. 2 -> 3",
+        "BooleanFunction[BDD -> {-2, 0, 2, -1, 1, 1, -1}]",
+      ),
+      ("Cases[BooleanFunction[7, 2], _Integer, Infinity]", "{}"),
+      ("Cases[BooleanFunction[7, 2],_Integer,Infinity]", "{}"),
+      ("Cases[Graph[{1 -> 2}], _Integer, Infinity]", "{}"),
+      ("Cases[Tree[a, {b}], _Symbol, Infinity]", "{}"),
+      (
+        "DSolve[2. y''[x] + 8 y[x] == 0, y[x], x]",
+        "{{y[x] -> 1.*C[1]*Cos[2.*x] + 1.*C[2]*Sin[2.*x]}}",
+      ),
+      (
+        "DSolve[y''''[t] + 5 y''[t] + 4 y[t] == 10, y[t], t]",
+        "{{y[t] -> 5/2 + C[3]*Cos[t] + C[1]*Cos[2*t] + C[4]*Sin[t] + C[2]*Sin[2*t]}}",
+      ),
+      (
+        "DSolve[y''[t] + 2.25 y[t] == 0, y[t], t]",
+        "{{y[t] -> 1.*C[1]*Cos[1.5*t] + 1.*C[2]*Sin[1.5*t]}}",
+      ),
+      (
+        "DSolve[y''[t] + 2.25 y[t] == 10, y[t], t]",
+        "{{y[t] -> 4.444444444444445 + 1.*C[1]*Cos[1.5*t] + 1.*C[2]*Sin[1.5*t]}}",
+      ),
+      (
+        "DSolve[y''[t] + 3. y'[t] + 2 y[t] == 0, y[t], t]",
+        "{{y[t] -> C[1]/E^(2.*t) + C[2]/E^(1.*t)}}",
+      ),
+      (
+        "DSolve[y''[x] + 2. y[x] == x, y[x], x]",
+        "{{y[x] -> 0.5*x + 1.*C[1]*Cos[1.4142135623730951*x] + 1.*C[2]*Sin[1.4142135623730951*x]}}",
+      ),
+      (
+        "DSolve[y''[x] + 2.25 y[x] == 1, y[x], x]",
+        "{{y[x] -> 0.4444444444444444 + 1.*C[1]*Cos[1.5*x] + 1.*C[2]*Sin[1.5*x]}}",
+      ),
+      (
+        "DSolve[y''[x] + 2.5 y'[x] + y[x] == 0, y[x], x]",
+        "{{y[x] -> C[1]/E^(2.*x) + C[2]/E^(0.5*x)}}",
+      ),
+      (
+        "DSolve[y''[x] + 3. y'[x] + 2 y[x] == 1, y[x], x]",
+        "{{y[x] -> 0.5 + C[1]/E^(2.*x) + C[2]/E^(1.*x)}}",
+      ),
+      (
+        "DSolve[y''[x] + 3. y'[x] + 2 y[x] == x, y[x], x]",
+        "{{y[x] -> -0.75 + 0.5*x + C[1]/E^(2.*x) + C[2]/E^(1.*x)}}",
+      ),
+      (
+        "DSolve[y''[x] + 3. y'[x] == 0, y[x], x]",
+        "{{y[x] -> (-0.3333333333333333*C[1])/E^(3.*x) + C[2]}}",
+      ),
+      (
+        "DSolve[y''[x] + 3. y[x] == x^2, y[x], x]",
+        "{{y[x] -> -0.2222222222222222 + 0.3333333333333333*x^2 + 1.*C[1]*Cos[1.7320508075688772*x] + 1.*C[2]*Sin[1.7320508075688772*x]}}",
+      ),
+      (
+        "DSolve[y''[x] + 4 y[x] == 1.5, y[x], x]",
+        "{{y[x] -> 0.375 + 1.*C[1]*Cos[2.*x] + 1.*C[2]*Sin[2.*x]}}",
+      ),
+      (
+        "DSolve[y''[x] + 4. y[x] == 0, y[x], x]",
+        "{{y[x] -> 1.*C[1]*Cos[2.*x] + 1.*C[2]*Sin[2.*x]}}",
+      ),
+      (
+        "DSolve[y''[x] + 4. y[x] == 3, y[x], x]",
+        "{{y[x] -> 0.75 + 1.*C[1]*Cos[2.*x] + 1.*C[2]*Sin[2.*x]}}",
+      ),
+      (
+        "DSolve[y''[x] - 2. y'[x] + 5 y[x] == 0, y[x], x]",
+        "{{y[x] -> E^(1.*x)*C[2]*Cos[2.*x] + E^(1.*x)*C[1]*Sin[2.*x]}}",
+      ),
+      (
+        "DSolve[y''[x] - 2.25 y[x] == 0, y[x], x]",
+        "{{y[x] -> E^(1.5*x)*C[1] + C[2]/E^(1.5*x)}}",
+      ),
+      (
+        "DSolve[y''[x] - 3. y'[x] + 2 y[x] == 0, y[x], x]",
+        "{{y[x] -> E^(1.*x)*C[1] + E^(2.*x)*C[2]}}",
+      ),
+      (
+        "DSolve[y''[x] - 4. y[x] == 0, y[x], x]",
+        "{{y[x] -> E^(2.*x)*C[1] + C[2]/E^(2.*x)}}",
+      ),
+      (
+        "DSolve[y''[x] == 2.5, y[x], x]",
+        "{{y[x] -> 1.25*x^2 + C[1] + x*C[2]}}",
+      ),
+      (
+        "DSolve[y'[t] + 2.5 y[t] == 10, y[t], t]",
+        "{{y[t] -> 4. + C[1]/E^(2.5*t)}}",
+      ),
+      ("DSolve[y'[t] == 2.5, y[t], t]", "{{y[t] -> 2.5*t + C[1]}}"),
+      (
+        "DSolve[y'[x] + 2.5 y[x] == 0, y[x], x]",
+        "{{y[x] -> C[1]/E^(2.5*x)}}",
+      ),
+      (
+        "DSolve[{y''[x] + 2.25 y[x] == 0, y[0] == 1, y'[0] == 0}, y[x], x]",
+        "{{y[x] -> 1.*Cos[1.5*x]}}",
+      ),
+      ("Depth[BooleanFunction[7, 2]]", "1"),
+      ("DifferenceDelta[(-1), x, {}]", "DifferenceDelta[-1, x, {}]"),
+      ("DifferenceDelta[-1, x, {}]", "DifferenceDelta[-1, x, {}]"),
+      ("DifferenceDelta[-1, {}]", "DifferenceDelta[-1, {}]"),
+      ("DifferenceDelta[x, x, {}]", "DifferenceDelta[x, x, {}]"),
+      ("Dimensions[BooleanFunction[7, 2]]", "{}"),
+      (
+        "FactorList[Sin[x] + Sin[y], Trig -> True]",
+        "{{2, 1}, {Cos[x/2 - y/2], 1}, {Sin[x/2 + y/2], 1}}",
+      ),
+      ("FindInstance[Negative[x] && x^2 == 4, x]", "{{x -> -2}}"),
+      ("FindInstance[Positive[x], x]", "{{x -> 27}}"),
+      ("FreeQ[BooleanFunction[7, 2], 2]", "True"),
+      ("Gamma[-1, 0, 2]", "ComplexInfinity"),
+      ("Gamma[-1, 1, 0]", "ComplexInfinity"),
+      ("Gamma[-1, 2, 2]", "0"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1168_2() {
+    for (input, expected) in [
+      ("Gamma[-1., 0, 1]", "ComplexInfinity"),
+      ("Gamma[-2, 0, 1]", "ComplexInfinity"),
+      ("Gamma[0, 0, 0]", "Gamma[0, 0, 0]"),
+      ("Gamma[0, 0, 1]", "Infinity"),
+      ("Gamma[0, 0, 2.]", "Infinity"),
+      ("Gamma[0, 1, 0]", "-Infinity"),
+      ("Gamma[0, 1, 1]", "0"),
+      ("Gamma[0, 2, 0]", "-Infinity"),
+      ("Gamma[0., 0, 1]", "Infinity"),
+      ("Gamma[1, 0, 0]", "0"),
+      ("Gamma[1/2, 0, 0]", "0"),
+      ("Gamma[2, 0, 0]", "0"),
+      ("Gamma[2, 3, 3.]", "0."),
+      ("Gamma[2, 3, 3]", "0"),
+      ("Gamma[2, 3., 3.]", "0."),
+      ("Gamma[3/2, 2., 2.]", "0."),
+      ("Gamma[a, 0, 0]", "Gamma[a, 0, 0]"),
+      ("Gamma[a, 2., 2.]", "0."),
+      ("Gamma[a, z, z]", "0"),
+      ("Gamma[x, 0., 0.]", "Gamma[x, 0., 0.]"),
+      ("Gamma[x, 0., 0]", "Gamma[x, 0., 0]"),
+      ("GaussianWindow[1/2, Infinity]", "1"),
+      ("GaussianWindow[1/3, -Infinity]", "1"),
+      ("GaussianWindow[1/3, 0]", "GaussianWindow[1/3, 0]"),
+      ("GaussianWindow[1/3, Infinity]", "1"),
+      ("GaussianWindow[2/3, Infinity]", "0"),
+      ("Graph[{1 -> 2}] /. 2 -> 3", "Graph[<2>, <1>]"),
+      ("Head[BooleanFunction[7, 2]]", "BooleanFunction"),
+      (
+        "KaiserWindow[-1/2, Infinity]",
+        "KaiserWindow[-1/2, Infinity]",
+      ),
+      ("KaiserWindow[0, Infinity]", "1"),
+      ("KaiserWindow[1, Infinity]", "0"),
+      ("KaiserWindow[1/2, Infinity]", "KaiserWindow[1/2, Infinity]"),
+      ("KaiserWindow[1/3, -Infinity]", "1"),
+      ("KaiserWindow[1/3, 0]", "1"),
+      ("KaiserWindow[1/3, Infinity]", "1"),
+      ("KaiserWindow[1/3, x]", "KaiserWindow[1/3, x]"),
+      (
+        "KaiserWindow[1/4]; KaiserWindow[1/2, 2]; KaiserWindow[1/3, Infinity]",
+        "1",
+      ),
+      ("KaiserWindow[3/4, Infinity]", "0"),
+      ("KaiserWindow[x, Infinity]", "KaiserWindow[x, Infinity]"),
+      ("LeafCount[BooleanFunction[7, 2]]", "1"),
+      ("Length[BooleanCountingFunction[{1}, 2]]", "2"),
+      ("Length[BooleanFunction[7, 2]]", "0"),
+      ("Level[# > 2 &, {1}]", "{#1 > 2}"),
+      ("Level[BooleanFunction[7, 2], {1}]", "{}"),
+      (r#"Limit["abc", x -> Infinity]"#, "abc"),
+      ("Limit[ToString[x], x -> Infinity]", "x"),
+      ("Map[h, # > 2 &]", "h[#1 > 2] & "),
+      (
+        "Map[h, BooleanFunction[7, 2]]",
+        "BooleanFunction[BDD -> {-2, 0, 2, -1, 1, 1, -1}]",
+      ),
+      (
+        "MatrixExp[{{2., 1}, {0, 2}}]",
+        "{{7.38905609893065, 7.38905609893065}, {0., 7.38905609893065}}",
+      ),
+      (
+        "MatrixFunction[#^1.5 &, {{2, 0}, {0, 3}}]",
+        "{{2.8284271247461903, 0.}, {0., 5.196152422706632}}",
+      ),
+      (
+        "MatrixFunction[#^1.5 &, {{2, 1}, {0, 2}}]",
+        "{{2.8284271247461903, 2.121320343559643}, {0., 2.8284271247461903}}",
+      ),
+      (
+        "MatrixFunction[#^1.5 &, {{2, 1}, {0, 3}}]",
+        "{{2.8284271247461903, 2.3677252979604417}, {0., 5.196152422706632}}",
+      ),
+      ("MatrixPower[{{1, 1}, {0, 1}}, 2.]", "{{1, 2.}, {0, 1}}"),
+      (
+        "MatrixPower[{{1, 1}, {0, 1}}, n]; MatrixPower[{{2, 1}, {0, 2}}, n]; MatrixPower[{{1, 1, 0}, {0, 1, 1}, {0, 0, 1}}, n]; MatrixPower[{{2, 1, 0}, {0, 2, 1}, {0, 0, 2}}, (-1.5)]",
+        "{{0.3535533905932738, -0.26516504294495535, 0.16572815184059708}, {0, 0.3535533905932738, -0.26516504294495535}, {0, 0, 0.3535533905932738}}",
+      ),
+      (
+        "MatrixPower[{{1/2, 1}, {0, 1/2}}, 2.]",
+        "{{0.25, 1.}, {0, 0.25}}",
+      ),
+      (
+        "MatrixPower[{{2, 0}, {0, 3}}, 1.5]",
+        "{{2.8284271247461903, 0.}, {0., 5.196152422706632}}",
+      ),
+      ("MatrixPower[{{2, 0}, {0, 3}}, 2.]", "{{4., 0.}, {0., 9.}}"),
+      (
+        "MatrixPower[{{2, 0}, {1, 2}}, 1.5]",
+        "{{2.8284271247461903, 0}, {2.121320343559643, 2.8284271247461903}}",
+      ),
+      (
+        "MatrixPower[{{2, 1, 0}, {0, 2, 0}, {0, 0, 3}}, 1.5]",
+        "{{2.8284271247461903, 2.121320343559643, 0}, {0, 2.8284271247461903, 0}, {0, 0, 5.196152422706632}}",
+      ),
+      (
+        "MatrixPower[{{2, 1, 0}, {0, 2, 0}, {0, 0, 3}}, 2.]",
+        "{{4., 4., 0}, {0, 4., 0}, {0, 0, 9.}}",
+      ),
+      (
+        "MatrixPower[{{2, 1, 0}, {0, 2, 1}, {0, 0, 2}}, -1.5]",
+        "{{0.3535533905932738, -0.26516504294495535, 0.16572815184059708}, {0, 0.3535533905932738, -0.26516504294495535}, {0, 0, 0.3535533905932738}}",
+      ),
+      ("MatrixPower[{{2, 1}, {0, 2}}, 0.]", "{{1., 0.}, {0, 1.}}"),
+      (
+        "MatrixPower[{{2, 1}, {0, 2}}, 1.5]",
+        "{{2.8284271247461903, 2.121320343559643}, {0, 2.8284271247461903}}",
+      ),
+      (
+        "MatrixPower[{{2, 1}, {0, 3}}, 1.5]",
+        "{{2.8284271247461903, 2.3677252979604417}, {0., 5.196152422706632}}",
+      ),
+      ("MatrixPower[{{2, 1}, {0, 3}}, 2.]", "{{4., 5.}, {0., 9.}}"),
+      ("MatrixPower[{{2, 1}, {1, 2}}, 2.]", "{{5., 4.}, {4., 5.}}"),
+      ("MatrixPower[{{2., 1}, {0, 3}}, 2]", "{{4., 5.}, {0., 9.}}"),
+      (
+        "MatrixPower[{{3, 1}, {-1, 1}}, 2.]",
+        "{{8., 4.}, {-4., 0.}}",
+      ),
+      ("Maximize[{x, NonPositive[x]}, x]", "{0, {x -> 0}}"),
+      ("NoneTrue[f[1, 2], EvenQ]", "False"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1168_3() {
+    for (input, expected) in [
+      ("Position[BooleanFunction[7, 2], 2]", "{}"),
+      (
+        "Product[2, {k, Infinity, n}]",
+        "Product[2, {k, Infinity, n}]",
+      ),
+      (
+        "Product[f[k], {k, Infinity, n}]",
+        "Product[f[k], {k, Infinity, n}]",
+      ),
+      (
+        "Product[k, {k, Infinity, 5}]",
+        "Product[k, {k, Infinity, 5}]",
+      ),
+      (
+        "Product[k, {k, Infinity, n}]",
+        "Product[k, {k, Infinity, n}]",
+      ),
+      ("Reduce[!Positive[x], x]", "x <= 0"),
+      ("Reduce[Negative[x] && x^2 == 4, x]", "x == -2"),
+      ("Reduce[NonNegative[x^2 - 1], x]", "x <= -1 || x >= 1"),
+      ("Reduce[NonPositive[x], x]", "x <= 0"),
+      (
+        "Reduce[Positive[x y], {x, y}]",
+        "(x < 0 && y < 0) || (x > 0 && y > 0)",
+      ),
+      (
+        "Reduce[Positive[x] && Negative[x - 3], x, Integers]",
+        "x == 1 || x == 2",
+      ),
+      (
+        "Reduce[Positive[x] && Negative[x - 3], x]",
+        "Inequality[0, Less, x, Less, 3]",
+      ),
+      ("Reduce[Positive[x], x]", "x > 0"),
+      ("Refine[((x - 3)^4)^(1/4), x < 1]", "3 - x"),
+      ("Refine[Abs[x + 1], x > -2]", "Abs[1 + x]"),
+      ("Refine[Abs[x + 1], x >= -1]", "1 + x"),
+      ("Refine[Abs[x - 1.5], x < 1]", "1.5 - x"),
+      ("Refine[Abs[x - 1/2], 0 < x < 1]", "Abs[-1/2 + x]"),
+      ("Refine[Abs[x - 1] + Abs[x - 2], x > 3]", "-3 + 2*x"),
+      ("Refine[Abs[x - 2], 0 < x < 1]", "2 - x"),
+      ("Refine[Abs[x - 3/2], x < 1]", "3/2 - x"),
+      ("Refine[Abs[x - y], x < y]", "-x + y"),
+      ("Refine[Abs[x - y], x > y]", "x - y"),
+      ("Refine[Abs[x^2 + 1], Element[x, Reals]]", "1 + x^2"),
+      ("Refine[Abs[x^2 - 1], x > 1]", "-1 + x^2"),
+      ("Refine[Arg[(x+(-1.5))], x < 1]", "Pi"),
+      ("Refine[Arg[-x], x > 0]", "Pi"),
+      ("Refine[Arg[2 x + 1], x > 0]", "0"),
+      ("Refine[Arg[3 x], x < 0]", "Pi"),
+      ("Refine[Arg[x + 1], x >= -1]", "0"),
+      ("Refine[Arg[x - 1.5], x < 1]", "Pi"),
+      ("Refine[Arg[x - 1], x < 2]", "Arg[-1 + x]"),
+      ("Refine[Arg[x - 1], x > 2]", "0"),
+      ("Refine[Arg[x - 3/2], x < 1]", "Pi"),
+      ("Refine[Arg[x y z], x < 0 && y > 0]", "Arg[-z]"),
+      ("Refine[Arg[x y], x < 0 && y < 0]", "0"),
+      ("Refine[Arg[x y], x < 0 && y > 0]", "Pi"),
+      ("Refine[Arg[x/y], x < 0 && y > 0]", "Pi"),
+      ("Refine[Arg[x], x < 0]", "Pi"),
+      ("Refine[Arg[x^2], x < 0]", "0"),
+      ("Refine[Floor[x - 1], 1 < x < 2]", "0"),
+      ("Refine[Log[(x - 1)^2], x < 0]", "Log[(-1 + x)^2]"),
+      ("Refine[Max[0, x - y], x > y]", "x - y"),
+      ("Refine[Max[x - 1, x], Element[x, Reals]]", "x"),
+      ("Refine[Max[x, 2], x < 1]", "2"),
+      ("Refine[Max[x, 2], x < 2]", "2"),
+      ("Refine[Max[x, 2], x <= 2]", "2"),
+      ("Refine[Max[x, y], x < y]", "y"),
+      ("Refine[Min[x, 2], x < 1]", "x"),
+      ("Refine[Sign[2 x - y], x > y && y > 0]", "1"),
+      ("Refine[Sign[x + 1], x >= -1]", "Sign[1 + x]"),
+      ("Refine[Sign[x + y], x > 0 && y > 0]", "1"),
+      ("Refine[Sign[x + y], x > 0 && y >= 0]", "1"),
+      ("Refine[Sign[x - 1.5], x < 1]", "-1"),
+      ("Refine[Sign[x - y], x > y]", "1"),
+      ("Refine[Sign[x^2 - 1], x > 2]", "1"),
+      ("Refine[Sqrt[(x + 1)^2], x > 0]", "1 + x"),
+      ("Refine[Sqrt[(x - 1.5)^2], x < 1]", "1.5 - x"),
+      ("Refine[Sqrt[(x - 3/2)^2], x < 1]", "3/2 - x"),
+      ("Refine[Sqrt[(x - y)^2], x < y]", "-x + y"),
+      ("Refine[Sqrt[(x - y)^2], x > y]", "x - y"),
+      ("Refine[UnitStep[x - 3/2], x < 1]", "0"),
+      (
+        "ReplacePart[BooleanFunction[7, 2], 1 -> 3]",
+        "BooleanFunction[BDD -> {-2, 0, 2, -1, 1, 1, -1}]",
+      ),
+      (
+        "Replace[BooleanFunction[7, 2], 2 -> 3, Infinity]",
+        "BooleanFunction[BDD -> {-2, 0, 2, -1, 1, 1, -1}]",
+      ),
+      ("Resolve[Exists[x, Positive[x]]]", "True"),
+      ("Resolve[ForAll[x, Positive[x^2 + 1]], Reals]", "True"),
+      ("Series[2 f[1/x], {x, 0, 2}]", "2*f[x^(-1)]"),
+      (
+        "Series[FullForm[(a*Sqrt[x])^-3],{x,0,2}]",
+        "FullForm[1/(a^3*x^(3/2))]",
+      ),
+      ("Series[FullForm[1/x], {x, 0, 2}]", "FullForm[x^(-1)]"),
+      (
+        "Series[FullForm[x], {x, 0, 2}]",
+        "SeriesData[x, 0, {FullForm[0], Derivative[1][FullForm][0], Derivative[2][FullForm][0]/2}, 0, 3, 1]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1168_4() {
+    for (input, expected) in [
+      (
+        "Series[FullForm[x^2 + 1], {x, 0, 2}]",
+        "SeriesData[x, 0, {FullForm[1], 0, Derivative[1][FullForm][1]}, 0, 3, 1]",
+      ),
+      (
+        "Series[Hold[x], {x, 0, 2}]",
+        "SeriesData[x, 0, {Hold[0], Derivative[1][Hold][0], Derivative[2][Hold][0]/2}, 0, 3, 1]",
+      ),
+      ("Series[InputForm[1/x], {x, 0, 2}]", "InputForm[x^(-1)]"),
+      (
+        "Series[InputForm[Sin[x]], {x, 0, 2}]",
+        "SeriesData[x, 0, {InputForm[0], Derivative[1][InputForm][0], Derivative[2][InputForm][0]/2}, 0, 3, 1]",
+      ),
+      ("Series[Sin[f[1/x]], {x, 0, 2}]", "Sin[f[x^(-1)]]"),
+      (
+        "Series[TableForm[{x}], {x, 0, 2}]",
+        "SeriesData[x, 0, {TableForm[{0}], Derivative[{1}][TableForm][{0}], Derivative[{2}][TableForm][{0}]/2}, 0, 3, 1]",
+      ),
+      ("Series[f[1/(x - 1)], {x, 1, 2}]", "f[(-1 + x)^(-1)]"),
+      ("Series[f[1/x, x], {x, 0, 2}]", "f[x^(-1), x]"),
+      (
+        "Series[f[1/x] + 1/x, {x, 0, 2}]",
+        "f[x^(-1)] + SeriesData[x, 0, {1}, -1, 3, 1]",
+      ),
+      (
+        "Series[f[1/x] + Exp[x], {x, 0, 1}]",
+        "f[x^(-1)] + SeriesData[x, 0, {1, 1}, 0, 2, 1]",
+      ),
+      (
+        "Series[f[1/x] + g[x], {x, 0, 1}]",
+        "f[x^(-1)] + SeriesData[x, 0, {g[0], Derivative[1][g][0]}, 0, 2, 1]",
+      ),
+      (
+        "Series[f[1/x] + x, {x, 0, 2}]",
+        "f[x^(-1)] + SeriesData[x, 0, {1}, 1, 3, 1]",
+      ),
+      (
+        "Series[f[1/x] Exp[x], {x, 0, 2}]",
+        "f[x^(-1)]*SeriesData[x, 0, {1, 1, 1/2}, 0, 3, 1]",
+      ),
+      ("Series[f[1/x], {x, 0, 2}]", "f[x^(-1)]"),
+      ("Series[f[1/x]^2, {x, 0, 2}]", "f[x^(-1)]^2"),
+      ("Series[f[Cot[x]], {x, 0, 2}]", "f[Cot[x]]"),
+      (
+        "Series[f[Log[x]], {x, 0, 2}]",
+        "SeriesData[x, 0, {f[Log[x]]}, 0, 3, 1]",
+      ),
+      ("Series[f[x^(-1/2)], {x, 0, 2}]", "f[1/Sqrt[x]]"),
+      (
+        "Series[x f[1/x], {x, 0, 2}]",
+        "f[x^(-1)]*SeriesData[x, 0, {1}, 1, 3, 1]",
+      ),
+      (
+        "Series[{1/x, FullForm[1/x]}, {x, 0, 1}]",
+        "{SeriesData[x, 0, {1}, -1, 2, 1], FullForm[x^(-1)]}",
+      ),
+      ("Simplify[1 + Abs[x - 3], x < 1]", "4 - x"),
+      ("Simplify[Abs[1 - x], x > 2]", "-1 + x"),
+      ("Simplify[Abs[2 x - 3], x < 1]", "3 - 2*x"),
+      ("Simplify[Abs[a b - 1], a b > 1]", "-1 + a*b"),
+      ("Simplify[Abs[x + 1], x > 0]", "1 + x"),
+      ("Simplify[Abs[x - 1/2], x < 0]", "Abs[-1/2 + x]"),
+      ("Simplify[Abs[x - 3/2], x < 1]", "Abs[-3/2 + x]"),
+      ("Simplify[Abs[x - 3/2], x > 2]", "-3/2 + x"),
+      ("Simplify[Abs[x - 3], x < 1]", "Abs[-3 + x]"),
+      ("Simplify[Abs[x - 3], x > 4]", "-3 + x"),
+      ("Simplify[Abs[x - y], x < y]", "-x + y"),
+      ("Simplify[Abs[x - y], x > y]", "x - y"),
+      ("Simplify[Arg[x - 3/2], x < 1]", "Pi"),
+      ("Simplify[Positive[x], x > 1]", "True"),
+      ("Simplify[Sign[x - 3/2], x < 1]", "-1"),
+      ("Solve[!Positive[x] && x^2 == 4, x]", "{{x -> -2}}"),
+      ("Solve[IntegerQ[x], x]", "{}"),
+      ("Solve[Negative[x] && x^2 == 4, x]", "{{x -> -2}}"),
+      ("Solve[Negative[x] && x^3 == x, x]", "{{x -> -1}}"),
+      (
+        "Solve[NonPositive[x] && x^2 + x == 0, x, Integers]",
+        "{{x -> -1}, {x -> 0}}",
+      ),
+      ("Solve[Positive[x - 1] && x^2 == 9, x]", "{{x -> 3}}"),
+      (
+        "Solve[Positive[y] && x^2 == 4, x]",
+        "{{x -> ConditionalExpression[-2, y > 0]}, {x -> ConditionalExpression[2, y > 0]}}",
+      ),
+      ("Solve[x > 0 && x^2 == 4, x]", "{{x -> 2}}"),
+      ("Solve[{Positive[x], x^2 == 4}, x]", "{{x -> 2}}"),
+      (
+        "SparseArray[{1, 2}] /. 2 -> 3",
+        "SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {1, 2}}]",
+      ),
+      ("Subsets[f[x, y]]", "{f[], f[x], f[y], f[x, y]}"),
+      ("Sum[0, {k, Infinity, n}]", "0"),
+      ("Sum[1, {k, Infinity, n}]", "Sum[1, {k, Infinity, n}]"),
+      ("Sum[2^k, {k, -Infinity, n}]", "2^(1 + n)"),
+      ("Sum[2^k, {k, Infinity, n}]", "Sum[2^k, {k, Infinity, n}]"),
+      (
+        "Sum[Fibonacci[k], {k, Infinity, n}]",
+        "Sum[Fibonacci[k], {k, Infinity, n}]",
+      ),
+      ("Sum[a, {k, Infinity, 5}]", "Sum[a, {k, Infinity, 5}]"),
+      ("Sum[f[k], {k, Infinity, 5}]", "Sum[f[k], {k, Infinity, 5}]"),
+      ("Sum[k, {k, Infinity, 5}]", "Sum[k, {k, Infinity, 5}]"),
+      ("Sum[k, {k, Infinity, n}]", "Sum[k, {k, Infinity, n}]"),
+      (
+        "ToString[BooleanCountingFunction[{1}, 1][a, b], InputForm]",
+        "a",
+      ),
+      ("Tree[a, {b}] /. b -> c", "Tree[a, {Tree[b, None]}]"),
+      (
+        "TrigFactor[-Sin[VertexCount[g]] - Sin[y]]",
+        "-2*Cos[y/2 - VertexCount[g]/2]*Sin[y/2 + VertexCount[g]/2]",
+      ),
+      (
+        "TrigFactor[-Sin[x] - Sin[y]]",
+        "-2*Cos[x/2 - y/2]*Sin[x/2 + y/2]",
+      ),
+      ("TrigFactor[1 + Cos[x^2]]", "2*Cos[x^2/2]^2"),
+      (
+        "TrigFactor[Cos[f[x]] - Cos[g[y]]]",
+        "-2*Sin[f[x]/2 - g[y]/2]*Sin[f[x]/2 + g[y]/2]",
+      ),
+      ("TrigFactor[Cos[x] + Cos[x + 2]]", "2*Cos[1]*Cos[1 + x]"),
+      ("TrigFactor[Cos[x] - Cos[x + 1]]", "2*Sin[1/2]*Sin[1/2 + x]"),
+      (
+        "TrigFactor[Cos[x^2] + Cos[Sqrt[y]]]",
+        "2*Cos[x^2/2 - Sqrt[y]/2]*Cos[x^2/2 + Sqrt[y]/2]",
+      ),
+      (
+        "TrigFactor[Sin[1/x] + Sin[x]]",
+        "2*Cos[1/(2*x) - x/2]*Sin[1/(2*x) + x/2]",
+      ),
+      ("TrigFactor[Sin[2 f[x]]]", "2*Cos[f[x]]*Sin[f[x]]"),
+      (
+        "TrigFactor[Sin[a b] + Sin[c]]",
+        "2*Cos[(a*b)/2 - c/2]*Sin[(a*b)/2 + c/2]",
+      ),
+      (
+        "TrigFactor[Sin[f[x]] + Sin[y]]",
+        "2*Cos[y/2 - f[x]/2]*Sin[y/2 + f[x]/2]",
+      ),
+      (
+        "TrigFactor[Sin[f[x]]^2 - Sin[y]^2]",
+        "-(Sin[y - f[x]]*Sin[y + f[x]])",
+      ),
+      (
+        "TrigFactor[Sin[x + 1] + Sin[x + 2]]",
+        "2*Cos[1/2]*Sin[3/2 + x]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1168_5() {
+    for (input, expected) in [
+      (
+        "TrigFactor[Sin[x + 1] + Sin[y + 2]]",
+        "2*Cos[1/2 - x/2 + y/2]*Sin[3/2 + x/2 + y/2]",
+      ),
+      (
+        "TrigFactor[Sin[x y] + Sin[x]]",
+        "2*Cos[x/2 - (x*y)/2]*Sin[x/2 + (x*y)/2]",
+      ),
+      ("TrigFactor[Sin[x] + Sin[x + 2]]", "2*Cos[1]*Sin[1 + x]"),
+      ("TrigFactor[Sin[x] + Sin[x + a]]", "2*Cos[a/2]*Sin[a/2 + x]"),
+      (
+        "TrigFactor[Sin[x] + Sin[y]]; TrigFactor[Sin[x] - Sin[y]]; TrigFactor[Sin[a] + Sin[b]]; TrigFactor[Sin[a] - Sin[b]]; TrigFactor[-Sin[VertexCount[g]] - Sin[y]]",
+        "-2*Cos[y/2 - VertexCount[g]/2]*Sin[y/2 + VertexCount[g]/2]",
+      ),
+      ("TrigFactor[Sin[x] - Sin[x + 2]]", "-2*Cos[1 + x]*Sin[1]"),
+      (
+        "TrigFactor[Sin[x^2] + Sin[x^2 + 2]]",
+        "2*Cos[1]*Sin[1 + x^2]",
+      ),
+      (
+        "TrigFactor[Sin[x^2] + Sin[y]]",
+        "2*Cos[x^2/2 - y/2]*Sin[x^2/2 + y/2]",
+      ),
+      (
+        "TrigFactor[Sin[x^2] - Sin[y^2]]",
+        "2*Cos[x^2/2 + y^2/2]*Sin[x^2/2 - y^2/2]",
+      ),
+      (
+        "TrigFactor[Sinh[f[x]] + Sinh[y]]",
+        "2*Cosh[y/2 - f[x]/2]*Sinh[y/2 + f[x]/2]",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1168_messages_1() {
+    reports(
+      "BooleanCountingFunction[{1}, 2][a]",
+      "BooleanCountingFunction[{1}, 2][a]",
+      &[
+        "BooleanCountingFunction::argr: BooleanCountingFunction[{1}, 2] called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      r#"DiagonalMatrix[{1, 2}, x, TargetStructure -> "Dense"]"#,
+      "DiagonalMatrix[{1, 2}, x, TargetStructure -> Dense]",
+      &[
+        "DiagonalMatrix::intm: Machine-sized integer expected at position 2 in DiagonalMatrix[{1, 2}, x, TargetStructure -> Dense].",
+      ],
+    );
+    reports(
+      r#"DiagonalMatrix[{1, 2}, {1, 2}, TargetStructure -> "Dense"]"#,
+      "DiagonalMatrix[{1, 2}, {1, 2}, TargetStructure -> Dense]",
+      &[
+        "DiagonalMatrix::intm: Machine-sized integer expected at position 2 in DiagonalMatrix[{1, 2}, {1, 2}, TargetStructure -> Dense].",
+      ],
+    );
+    reports(
+      "Do[i, 2 a]",
+      "Do[i, 2*a]",
+      &[
+        "Do::nliter: Nonlist iterator 2 a at position 2 does not evaluate to a real numeric value.",
+      ],
+    );
+    reports(
+      "Minimize[{x^2, Positive[x - 1]}, x]",
+      "{1, {x -> 1}}",
+      &[
+        "Minimize::wksol: Warning: there is no minimum in the region in which the objective function is defined and the constraints are satisfied; returning a result on the boundary.",
+      ],
+    );
+    reports(
+      "Solve[NonNegative[x], x]",
+      "{{}}",
+      &[
+        "Solve::fulldim: The solution set contains a full-dimensional component; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "Solve[Positive[x], x, Integers]",
+      "Solve[Positive[x], x, Integers]",
+      &[
+        "Solve::nsmet: This system cannot be solved with the methods available to Solve. Try Reduce or FindInstance instead.",
+      ],
+    );
+    reports(
+      "Solve[Positive[x], x]",
+      "{{}}",
+      &[
+        "Solve::fulldim: The solution set contains a full-dimensional component; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "Solve[Sqrt[x] == -6, x]; Solve[Positive[x], x]",
+      "{{}}",
+      &[
+        "Solve::fulldim: The solution set contains a full-dimensional component; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "Solve[x > 0, x]",
+      "{{}}",
+      &[
+        "Solve::fulldim: The solution set contains a full-dimensional component; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "Subsets[x]",
+      "Subsets[x]",
+      &[
+        "Subsets::normal: Nonatomic expression expected at position 1 in Subsets[x].",
+      ],
+    );
+    reports(
+      "Sum[i, 2 a]",
+      "Sum[i, 2*a]",
+      &[
+        "Sum::vloc: The variable 2 a cannot be localized so that it can be assigned to numerical values.",
+      ],
+    );
+    reports(
+      "Sum[k, {k, -Infinity, 5}]",
+      "Sum[k, {k, -Infinity, 5}]",
+      &["Sum::div: Sum does not converge."],
+    );
+    reports(
+      "Sum[k, {k, Infinity, 2, -1}]",
+      "Sum[k, {k, Infinity, 2, -1}]",
+      &["Sum::div: Sum does not converge."],
+    );
+    reports(
+      "Sum[k, {k, Infinity, Infinity}]",
+      "Sum[k, {k, Infinity, Infinity}]",
+      &[
+        "Infinity::indet: Indeterminate expression -Infinity + Infinity encountered.",
+        "Infinity::indet: Indeterminate expression -Infinity + Infinity encountered.",
+      ],
+    );
+    reports(
+      "Table[i, a b]",
+      "Table[i, a*b]",
+      &[
+        "Table::nliter: Nonlist iterator a b at position 2 does not evaluate to a real numeric value.",
+      ],
+    );
+    reports(
+      "Table[{i, 7}, 2*i]",
+      "Table[{i, 7}, 2*i]",
+      &[
+        "Table::nliter: Nonlist iterator 2 i at position 2 does not evaluate to a real numeric value.",
+      ],
+    );
+    reports(
+      "ToString[NumberForm[-1234.5, {12, 2}, x, y]]",
+      "NumberForm[-1234.5, {12, 2}, x, y]",
+      &["NumberForm::argct: NumberForm called with 4 arguments."],
+    );
+    reports(
+      r#"ToeplitzMatrix[{1, 2}, TargetStructure -> "Sparse"]; Head[HankelMatrix[2, TargetStructure -> "Sparse"]]; Head[DiagonalMatrix[{1, 2}, {1, 2}, TargetStructure -> "Sparse"]]"#,
+      "DiagonalMatrix",
+      &[
+        "ToeplitzMatrix::badts: Sparse is not a valid target structure.",
+        "HankelMatrix::badts: Sparse is not a valid target structure.",
+        "DiagonalMatrix::intm: Machine-sized integer expected at position 2 in DiagonalMatrix[{1, 2}, {1, 2}, TargetStructure -> Sparse].",
+      ],
+    );
+    reports(
+      "f[a, b][[x + 1]]",
+      "f[a, b][[1 + x]]",
+      &[
+        "Part::pkspec1: The expression 1 + x cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "{a, b, c, d}[[1 ;; UpTo[3, 3]]]",
+      "{a, b, c, d}[[Span[1, UpTo[3, 3]]]]",
+      &[
+        "UpTo::argx: UpTo called with 2 arguments; 1 argument is expected.",
+        "Part::span: 1 ;; UpTo[3, 3] is not a valid Span specification. A Span specification should be 1, 2 or 3 machine-sized integers separated by ;;. (Any of the integers can be omitted or replaced with All.)",
+      ],
+    );
+    reports(
+      "{a, b, c, d}[[1 ;; x]]",
+      "{a, b, c, d}[[Span[1, x]]]",
+      &[
+        "Part::span: 1 ;; x is not a valid Span specification. A Span specification should be 1, 2 or 3 machine-sized integers separated by ;;. (Any of the integers can be omitted or replaced with All.)",
+      ],
+    );
+    reports(
+      "{a, b, c, d}[[UpTo[x] ;; 2]]",
+      "{a, b, c, d}[[Span[UpTo[x], 2]]]",
+      &[
+        "Part::span: UpTo[x] ;; 2 is not a valid Span specification. A Span specification should be 1, 2 or 3 machine-sized integers separated by ;;. (Any of the integers can be omitted or replaced with All.)",
+      ],
+    );
+    reports(
+      "{a, b, c}[[2 I]]",
+      "{a, b, c}[[2*I]]",
+      &[
+        "Part::pkspec1: The expression 2 I cannot be used as a part specification.",
+      ],
+    );
+    reports(
+      "{a, b, c}[[{1, 2 I}]]",
+      "{a, b, c}[[{1, 2*I}]]",
+      &[
+        "Part::pkspec1: The expression {1, 2 I} cannot be used as a part specification.",
+      ],
+    );
+  }
 }

@@ -3196,6 +3196,22 @@ body,
       {
         return Ok(bool_expr(counts.contains(&true_count)));
       }
+      // Of one variable it is the variable or its negation.
+      if let [variable] = args
+        && let Some(counts) =
+          crate::functions::boolean_ast::counting_spec_counts(&func_args[0], 1)
+      {
+        match counts[..] {
+          [1] => return Ok(variable.clone()),
+          [0] => {
+            return evaluate_function_call_ast(
+              "Not",
+              std::slice::from_ref(variable),
+            );
+          }
+          _ => {}
+        }
+      }
       Ok(Expr::CurriedCall {
         func: Box::new(func.clone()),
         args: args.to_vec(),

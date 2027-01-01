@@ -18465,3 +18465,21 @@ Found with seed 1167:
 - `ListCorrelate::depth` is missing for ragged kernels.
 - `LaplaceTransform` of a sum with a derivative that `D` rejects is the sum of the transforms.
 - `Length[PolyhedronData["Johnson", -6]]` is 3.
+
+Found with seed 1168:
+
+- `DSolve` of equations of third and higher order with machine numbers keeps exact rates and numbers its constants in another order; with initial conditions damped solutions are one product.
+- `Refine[Abs[a b - 1], a > 1 && b > 1]` is `-1 + a*b`, and `Refine[Max[x, y, 3], x < y]` is `Max[3, y]`.
+- `Simplify[Sqrt[(x - 3)^2], x < 1]` is `3 - x`, though `Abs[-3 + x]` stays.
+- `Solve[Positive[x] || x == -1, x]` lists the component without a rule first.
+- `BooleanFunction` objects are shown as `BooleanFunction[<2>]` in messages.
+- `Interpolation` and `ListInterpolation` of exact values without a point are stored in another form.
+- `Subsets[StableDistribution[0, a, b, m, s]]` evaluates the short distributions it builds.
+- `Root::deg` names the contents of a wrapper: `5` for `TableForm[5]`.
+- `LinearSolve[{{3, 8}}, Method -> "Cholesky"]` is a `LinearSolveFunction` after `LinearSolve::sqmat1`.
+- `Volume[CapsuleShape[I]]` is computed with the complex radius.
+- `Hold[Rational[1, 2]]` keeps the call; Woxi shows `Hold[1/2]`.
+- `FactorList[Sin[x] + Sec[y], Trig -> True]` factors over half angles.
+- `Integrate[1/(Sqrt[-1 + x^2]*Sqrt[8 - 4*x^2]), x]` is over the root of the product.
+- `MusicDuration[1/8, {14, 17}]` is refused with `MusicDuration::pvinv2`.
+- Quotients of polynomials in `FullSimplify` keep the expanded form where the nested one is as long.

@@ -7520,11 +7520,15 @@ fn is_replacement_atom(expr: &Expr) -> bool {
   crate::functions::predicate_ast::is_atomic_number(expr) || is_array_atom(expr)
 }
 
-/// A sparse or structured array, an atom for every rule.
+/// A sparse or structured array, a graph, a tree or a Boolean function, an
+/// atom for every rule.
 fn is_array_atom(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { .. })
     && (crate::functions::list_helpers_ast::is_sparse_array_object(expr)
-      || crate::functions::linear_algebra_ast::is_structured_matrix(expr))
+      || crate::functions::linear_algebra_ast::is_structured_matrix(expr)
+      || matches!(expr, Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "Graph" | "Tree" | "BooleanFunction"))
+        && crate::functions::predicate_ast::is_fully_atomic_object(expr))
 }
 
 /// Apply ReplaceAll with multiple rules at the AST level.

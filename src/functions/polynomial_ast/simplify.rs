@@ -80,6 +80,18 @@ pub fn refine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Recursively simplify the expression under the assumption
   let split = split_signed_powers(&refine_plane_angles(expr, &info), &info);
   let result = refine_expr(&split, &info, assumption);
+  // (A root leaves the magnitude of its base.)
+  let result = if crate::functions::dsolve_tools::mentions_head(&result, "Abs")
+  {
+    crate::functions::string_ast::map_expr_tree(&result, &|e| match e {
+      Expr::FunctionCall { name, args } if name == "Abs" && args.len() == 1 => {
+        by_implied_sign(name, &args[0], assumption)
+      }
+      _ => None,
+    })
+  } else {
+    result
+  };
 
   Ok(evaluate_refined(normalize_refined_arith(
     &fold_refine_zeros(&result),
@@ -1397,7 +1409,9 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
       if (name == "Max" || name == "Min") && args.len() == 2 =>
     {
       // ordering: Some(1) if a >= b, Some(-1) if a <= b, None if unknown.
-      match compare_operands(&args[0], &args[1], info) {
+      match compare_operands(&args[0], &args[1], info)
+        .or_else(|| implied_order(&args[0], &args[1], assumption))
+      {
         Some(ord) => {
           // For Max the larger argument wins; for Min the smaller.
           let pick_first =
@@ -1586,6 +1600,20 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
         refine_expr(outer_base, info, assumption),
         refine_expr(outer_exp, info, assumption),
       )
+    }
+
+    // The magnitude, sign or argument of a sum or product whose sign the
+    // assumptions imply as a whole: `Abs[x - y]` for `x < y`.
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Abs" | "Sign" | "Arg")
+        && args.len() == 1
+        && let Some(value) = by_implied_sign(
+          name,
+          &refine_expr(&args[0], info, assumption),
+          assumption,
+        ) =>
+    {
+      value
     }
 
     // Abs[var] → var when var > 0, -var when var < 0
@@ -2459,6 +2487,47 @@ fn make_power_or_identity(base: &Expr, exp: i128) -> Expr {
 /// out: `Abs[a x]` is `x Abs[a]` for a positive `x`, `Sign[a x]` is
 /// `Sign[a]`, and `Re[a x]` is `x Re[a]` for a real one. `None` when no factor
 /// (or every one) is known.
+/// Whether the assumptions put `a` above (1) or below (-1) `b`.
+fn implied_order(
+  a: &Expr,
+  b: &Expr,
+  assumption: &Expr,
+) -> Option<std::primitive::i32> {
+  let mut signs = crate::functions::assumed_sign::AssumedSigns::default();
+  signs.assume(assumption);
+  if signs.is_empty() {
+    return None;
+  }
+  let difference =
+    crate::evaluator::evaluate_expr_to_expr(&minus2(a.clone(), b.clone()))
+      .ok()?;
+  signs.sign(&difference).map(std::primitive::i32::from)
+}
+
+/// `Abs`, `Sign` or `Arg` of `e` where the assumptions imply its sign.
+fn by_implied_sign(head: &str, e: &Expr, assumption: &Expr) -> Option<Expr> {
+  if matches!(e, Expr::Identifier(_))
+    || crate::functions::predicate_ast::is_numeric_q(e)
+  {
+    return None;
+  }
+  let mut signs = crate::functions::assumed_sign::AssumedSigns::default();
+  signs.assume(assumption);
+  if signs.is_empty() {
+    return None;
+  }
+  let sign = signs.sign(e);
+  let evaluated = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  match (head, sign) {
+    ("Abs", Some(-1)) => evaluated(call1("Expand", neg(e.clone()))),
+    ("Abs", _) => signs.is_nonnegative(e).then(|| e.clone()),
+    ("Sign", Some(sign)) => Some(Expr::Integer(i128::from(sign))),
+    ("Arg", Some(-1)) => Some(const_expr("Pi")),
+    ("Arg", _) => signs.is_nonnegative(e).then_some(Expr::Integer(0)),
+    _ => None,
+  }
+}
+
 fn pull_factors_of_known_sign(
   head: &str,
   product: &Expr,
@@ -10557,6 +10626,13 @@ fn simplify_with_assumptions(expr: &Expr, opts: &Expr, full: bool) -> Expr {
   let info = extract_assumption_info(&combined);
   let mut result =
     normalize_refined_arith(&refine_expr(&simplified, &info, &combined));
+  // A magnitude alone is as simple as a longer difference.
+  if matches!(&simplified, Expr::FunctionCall { name, .. } if name == "Abs")
+    && let Ok(evaluated) = crate::evaluator::evaluate_expr_to_expr(&result)
+    && wl_simplify_count(&evaluated) > wl_simplify_count(&simplified)
+  {
+    result = simplified.clone();
+  }
 
   // The refinement can expose new simplifications (`Conjugate[Cos[x]]` →
   // `Cos[x]` for real x leaves `Cos[x]^2 + Sin[x]^2`): simplify once more,

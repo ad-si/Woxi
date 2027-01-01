@@ -2182,8 +2182,12 @@ fn gegenbauer_c_two_arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // we use an exact rational; for symbolic n we keep 2/n unevaluated so the
   // result matches Wolfram's general form (2*ChebyshevT[n, x])/n.
   let prefactor = match &args[0] {
+    // (`2/0`, with its message.)
     Expr::Integer(0) => {
-      return Ok(id_expr("ComplexInfinity"));
+      return crate::evaluator::evaluate_expr_to_expr(&pow2(
+        Expr::Integer(0),
+        Expr::Integer(-1),
+      ));
     }
     Expr::Integer(n) => make_rational(2, *n),
     other => div2(Expr::Integer(2), other.clone()),

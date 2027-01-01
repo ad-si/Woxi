@@ -14515,7 +14515,9 @@ fn sparse_rules_rank(rules: &[&Expr]) -> usize {
 fn is_graph_object(e: &Expr) -> bool {
   matches!(e, Expr::FunctionCall { name, args }
     if name == "Graph"
-      && matches!(&args[..], [Expr::List(_), Expr::List(_), ..]))
+      && matches!(&args[..], [Expr::List(_), Expr::List(_), ..])
+      || name == "BooleanFunction"
+        && crate::functions::predicate_ast::is_fully_atomic_object(e))
 }
 
 /// The dimensions `SparseArray::posd` reports: a scalar dimension is

@@ -11862,6 +11862,10 @@ pub fn kaiser_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some(xf) = try_eval_to_f64(x) else {
     return Ok(unevaluated());
   };
+  // Without bound the parameter leaves nothing of the decay inside.
+  if is_infinite(&alpha) && xf.abs() != 0.5 {
+    return Ok(Expr::Integer(i128::from(xf.abs() < 0.5)));
+  }
   if try_eval_to_f64(&alpha).is_none() {
     return Ok(unevaluated());
   }
@@ -11887,6 +11891,12 @@ pub fn kaiser_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let numer = call("BesselI", vec![Expr::Integer(0), bessel_arg]);
   let denom = call("BesselI", vec![Expr::Integer(0), alpha]);
   crate::evaluator::evaluate_expr_to_expr(&div2(numer, denom))
+}
+
+/// Whether `e` is `Infinity` or `-Infinity`.
+fn is_infinite(e: &Expr) -> bool {
+  use crate::functions::calculus_ast::{is_infinity, is_negative_infinity};
+  is_infinity(e) || is_negative_infinity(e)
 }
 
 /// True if `e` contains an inexact (machine) number, so a window function
@@ -11965,6 +11975,11 @@ pub fn gaussian_window_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let x = &args[0];
   let sigma = args.get(1).cloned().unwrap_or_else(|| make_rational(3, 10));
+  if is_infinite(&sigma)
+    && let Some(xf) = try_eval_to_f64(x)
+  {
+    return Ok(Expr::Integer(i128::from(xf.abs() <= 0.5)));
+  }
   let (Some(xf), Some(sf)) = (try_eval_to_f64(x), try_eval_to_f64(&sigma))
   else {
     return Ok(unevaluated());

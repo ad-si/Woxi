@@ -548,11 +548,12 @@ fn table_iterator_failure_message(
       }
       // A non-list, non-numeric iterator such as the `i` in `Table[i, i]`.
       _ => {
-        return Some(format!(
-          "{}::nliter: Nonlist iterator {} at position {} does not evaluate to a real numeric value.",
-          name,
-          crate::syntax::format_expr(iter, crate::syntax::ExprForm::Output),
-          position
+        return Some(crate::syntax::format_message_slots(
+          &format!(
+            "{name}::nliter: Nonlist iterator {{}} at position {position} \
+             does not evaluate to a real numeric value."
+          ),
+          &[iter],
         ));
       }
     }

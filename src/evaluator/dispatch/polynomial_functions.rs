@@ -1492,11 +1492,107 @@ fn find_without_variables(
   .unwrap_or_else(|| unevaluated(name, args))))
 }
 
+/// `system` with the inequalities `Positive[x]`, `Negative[x]`, … stand for
+/// in place of them; `None` where there are none.
+fn signs_as_inequalities(system: &Expr) -> Option<Expr> {
+  use crate::syntax::ComparisonOp;
+  let changed = std::cell::Cell::new(false);
+  fn go(e: &Expr, changed: &std::cell::Cell<bool>) -> Expr {
+    match e {
+      Expr::FunctionCall { name, args } if args.len() == 1 => {
+        let operator = match name.as_str() {
+          "Positive" => ComparisonOp::Greater,
+          "Negative" => ComparisonOp::Less,
+          "NonNegative" => ComparisonOp::GreaterEqual,
+          "NonPositive" => ComparisonOp::LessEqual,
+          "Not" => {
+            return crate::syntax::map_children(e, &|c| go(c, changed));
+          }
+          _ => return e.clone(),
+        };
+        changed.set(true);
+        Expr::Comparison {
+          operands: vec![args[0].clone(), Expr::Integer(0)],
+          operators: vec![operator],
+        }
+      }
+      Expr::FunctionCall { name, .. }
+        if !matches!(
+          name.as_str(),
+          "And"
+            | "Or"
+            | "Not"
+            | "Xor"
+            | "Nand"
+            | "Nor"
+            | "Implies"
+            | "Equivalent"
+            | "Exists"
+            | "ForAll"
+        ) =>
+      {
+        e.clone()
+      }
+      Expr::FunctionCall { .. }
+      | Expr::List(_)
+      | Expr::BinaryOp { .. }
+      | Expr::UnaryOp { .. } => {
+        crate::syntax::map_children(e, &|c| go(c, changed))
+      }
+      _ => e.clone(),
+    }
+  }
+  let written = go(system, &changed);
+  changed.get().then_some(written)
+}
+
 pub fn dispatch_polynomial_functions(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   let args = &*strip_default_domain(name, args);
+  // `Positive[x]` is the inequality `x > 0` to what solves or optimizes.
+  if matches!(
+    name,
+    "Solve"
+      | "SolveValues"
+      | "NSolve"
+      | "NSolveValues"
+      | "Reduce"
+      | "Resolve"
+      | "FindInstance"
+      | "Minimize"
+      | "Maximize"
+      | "MinValue"
+      | "MaxValue"
+      | "ArgMin"
+      | "ArgMax"
+      | "NMinimize"
+      | "NMaximize"
+      | "NMinValue"
+      | "NMaxValue"
+      | "NArgMin"
+      | "NArgMax"
+  ) && let [system, rest @ ..] = args
+    && let Some(written) = signs_as_inequalities(system)
+  {
+    let mut given =
+      vec![match crate::evaluator::evaluate_expr_to_expr(&written) {
+        Ok(system) => system,
+        Err(e) => return Some(Err(e)),
+      }];
+    given.extend(rest.iter().cloned());
+    return Some(
+      crate::evaluator::evaluate_function_call_ast(name, &given).map(|value| {
+        if matches!(&value, Expr::FunctionCall { name: head, .. } if head == name)
+        {
+          unevaluated(name, args)
+        } else {
+          value
+        }
+      }),
+    );
+  }
   // A variable named twice is one.
   if matches!(name, "Minimize" | "Maximize")
     && let [f, Expr::List(variables), rest @ ..] = args

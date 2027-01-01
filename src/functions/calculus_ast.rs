@@ -30744,6 +30744,9 @@ fn numeric_polynomial_series(
 }
 
 pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(series) = series_beside_singular_calls(args)? {
+    return Ok(series);
+  }
   let series = series_of(args)?;
   // A series at infinity up to a negative order that finds nothing to leave
   // out is the expression.
@@ -30756,6 +30759,72 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(f.clone());
   }
   Ok(with_simple_numbers(series, args))
+}
+
+/// Functions without a definition (and wrappers) of something singular at the
+/// point have no series and stay factors: `Series[f[1/x] + x, {x, 0, 2}]` is
+/// `f[1/x]` beside the series of `x`.
+fn series_beside_singular_calls(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let [f, Expr::List(spec)] = args else {
+    return Ok(None);
+  };
+  let [Expr::Identifier(var), point, _] = &spec[..] else {
+    return Ok(None);
+  };
+  if is_infinity(point) || is_negative_infinity(point) {
+    return Ok(None);
+  }
+  let singular_at_point = |e: &Expr| {
+    !is_constant_wrt(e, var)
+      && crate::quietly(|| {
+        crate::evaluator::evaluate_expr_to_expr(
+          &crate::syntax::substitute_variable(e, var, point),
+        )
+      })
+      .is_ok_and(|value| {
+        matches!(&value, Expr::Identifier(s)
+          if s == "ComplexInfinity" || s == "Indeterminate")
+      })
+  };
+  fn holds_singular_call(e: &Expr, singular: &dyn Fn(&Expr) -> bool) -> bool {
+    matches!(e, Expr::FunctionCall { name, args }
+      if (matches!(name.as_str(), "FullForm" | "InputForm")
+        || !crate::evaluator::functions::is_builtin_symbol(name))
+        && args.iter().any(singular))
+      || crate::syntax::expr_children(e)
+        .into_iter()
+        .any(|c| holds_singular_call(c, singular))
+  }
+  if matches!(f, Expr::List(_)) || !holds_singular_call(f, &singular_at_point) {
+    return Ok(None);
+  }
+  let (beside, regular): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_additive_terms(f)
+      .into_iter()
+      .partition(|t| holds_singular_call(t, &singular_at_point));
+  let series_of_rest = |e: Expr| -> Result<Expr, InterpreterError> {
+    let e = crate::evaluator::evaluate_expr_to_expr(&e)?;
+    if is_constant_wrt(&e, var) {
+      return Ok(e);
+    }
+    series_ast(&[e, args[1].clone()])
+  };
+  let mut terms = Vec::new();
+  for term in beside {
+    let (singular, rest): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&term)
+        .into_iter()
+        .partition(|t| holds_singular_call(t, &singular_at_point));
+    let mut factors = singular;
+    factors.push(series_of_rest(times(rest))?);
+    terms.push(times(factors));
+  }
+  if !regular.is_empty() {
+    terms.push(series_of_rest(plus(regular))?);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&plus(terms)).map(Some)
 }
 
 /// The coefficients of a series around a number in simplest form where they
@@ -41215,6 +41284,10 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let expr = &args[0];
+  // (An empty list is refused without a word.)
+  if matches!(args.get(1), Some(Expr::List(spec)) if spec.is_empty()) {
+    return Ok(unevaluated("DifferenceDelta", args));
+  }
   // What does not depend on the variable has no differences.
   if let Some(Expr::List(items)) = args.get(1)
     && let [var, order, ..] = &items[..]

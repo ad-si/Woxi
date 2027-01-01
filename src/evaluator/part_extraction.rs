@@ -101,7 +101,11 @@ fn extract_span_from_items(
     Expr::Integer(_) | Expr::BigInteger(_) => true,
     Expr::Real(f) => f.fract() == 0.0,
     Expr::Identifier(s) => s == "All",
-    Expr::FunctionCall { name, .. } => name == "UpTo",
+    Expr::FunctionCall { name, args } => {
+      name == "UpTo"
+        && matches!(&args[..], [n] if matches!(n, Expr::Integer(0..))
+          || crate::functions::calculus_ast::is_infinity(n))
+    }
     _ => false,
   };
   if [Some(start_expr), Some(end_expr), step_expr]

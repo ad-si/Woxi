@@ -15595,6 +15595,77 @@ fn solve_constant_coefficient_ode(
   max_order: usize,
   x_name: &str,
 ) -> Result<Expr, InterpreterError> {
+  let solution = constant_coefficient_solution(terms, max_order, x_name)?;
+  // Machine numbers in an equation of second order are in its rates and its
+  // particular solution.
+  let inexact = terms
+    .iter()
+    .any(|t| crate::functions::math_ast::contains_inexact_real(&t.coefficient));
+  let polynomial = terms.iter().filter(|t| t.order < 0).all(|t| {
+    crate::functions::polynomial_ast::is_polynomial(&t.coefficient, x_name)
+  });
+  if max_order == 2 && inexact && polynomial {
+    return with_machine_rates(&solution, x_name);
+  }
+  Ok(solution)
+}
+
+/// The general solution of an equation of second order with machine numbers
+/// as the rates of its exponentials and waves: `1.*C[1]*Cos[1.5*t] + …`.
+fn with_machine_rates(
+  solution: &Expr,
+  x_name: &str,
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::polynomial_ast as poly;
+  let x = id_expr(x_name);
+  let machine = |angle: &Expr| {
+    let rate =
+      crate::evaluator::evaluate_expr_to_expr(&div2(angle.clone(), x.clone()))
+        .ok()?;
+    let rate = crate::functions::math_ast::try_eval_to_f64(&rate)?;
+    Some(times2(Expr::Real(rate), x.clone()))
+  };
+  let is_exponential = |e: &Expr| {
+    crate::functions::symbolic_sums::as_power(e)
+      .filter(|(base, _)| expr_to_string(base) == "E")
+      .map(|(_, exponent)| exponent)
+  };
+  let mut terms = Vec::new();
+  for term in poly::collect_additive_terms(solution) {
+    if !crate::functions::dsolve_tools::mentions_head(&term, "C") {
+      terms.push(call1("N", call1("Expand", term)));
+      continue;
+    }
+    let exponential = std::cell::Cell::new(false);
+    let wave = std::cell::Cell::new(false);
+    let written = crate::functions::string_ast::map_expr_tree(&term, &|e| {
+      if let Expr::FunctionCall { name, args } = e
+        && matches!(name.as_str(), "Cos" | "Sin")
+        && args.len() == 1
+      {
+        wave.set(true);
+        return Some(call1(name, machine(&args[0])?));
+      }
+      let exponent = is_exponential(e)?;
+      exponential.set(true);
+      Some(pow(const_expr("E"), machine(&exponent)?))
+    });
+    terms.push(if wave.get() && !exponential.get() {
+      let mut factors = poly::collect_multiplicative_factors(&written);
+      factors.insert(0, Expr::Real(1.0));
+      times(factors)
+    } else {
+      written
+    });
+  }
+  crate::evaluator::evaluate_expr_to_expr(&plus(terms))
+}
+
+fn constant_coefficient_solution(
+  terms: &[OdeTerm],
+  max_order: usize,
+  x_name: &str,
+) -> Result<Expr, InterpreterError> {
   // Symbolic coefficients (`y'' + k^2 y == 0`) have symbolic roots.
   if max_order == 2
     && (terms
@@ -17772,6 +17843,20 @@ fn with_initial_conditions(
     // Simplify the result
     let result =
       crate::evaluator::evaluate_expr_to_expr(&result).unwrap_or(result);
+    // (A machine zero that is left of a term is none.)
+    if let Expr::FunctionCall { name, args } = &result
+      && name == "Plus"
+      && args.len() > 1
+      && args.iter().any(|t| matches!(t, Expr::Real(0.0)))
+    {
+      return crate::evaluator::evaluate_expr_to_expr(&plus(
+        args
+          .iter()
+          .filter(|t| !matches!(t, Expr::Real(0.0)))
+          .cloned()
+          .collect(),
+      ));
+    }
     return Ok(result);
   }
 

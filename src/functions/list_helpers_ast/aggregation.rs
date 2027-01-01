@@ -79,6 +79,8 @@ fn collect_at_level(expr: &Expr, level: usize, result: &mut Vec<Expr>) {
         collect_at_level(value, level - 1, result);
       }
     }
+    // The body of a pure function.
+    Expr::Function { body } => collect_at_level(body, level - 1, result),
     // The parts of any other head (`x -> 1`, `x^2`), atoms having none.
     _ => {
       for item in expr_children(expr).unwrap_or_default() {

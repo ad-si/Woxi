@@ -545,6 +545,7 @@ fn is_atomic_number(expr: &Expr) -> bool {
       || name == "ByteArray"
       || name == "NumericArray")
     || crate::functions::predicate_ast::is_complex_number(expr)
+    || crate::functions::predicate_ast::is_fully_atomic_object(expr)
 }
 
 fn position_depth(expr: &Expr) -> i64 {
