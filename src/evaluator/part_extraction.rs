@@ -97,6 +97,31 @@ fn extract_span_from_items(
   step_expr: Option<&Expr>,
   rebuild: impl FnOnce(Vec<Expr>) -> Expr,
 ) -> Result<Expr, InterpreterError> {
+  let whole = |e: &Expr| match e {
+    Expr::Integer(_) | Expr::BigInteger(_) => true,
+    Expr::Real(f) => f.fract() == 0.0,
+    Expr::Identifier(s) => s == "All",
+    Expr::FunctionCall { name, args } => {
+      name == "UpTo"
+        && matches!(&args[..], [n] if matches!(n, Expr::Integer(0..))
+          || crate::functions::calculus_ast::is_infinity(n))
+    }
+    _ => false,
+  };
+  if [Some(start_expr), Some(end_expr), step_expr]
+    .into_iter()
+    .flatten()
+    .any(|e| !whole(e))
+  {
+    crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+      "Part::span: ",
+      index,
+      " is not a valid Span specification. A Span specification should be 1, \
+       2 or 3 machine-sized integers separated by ;;. (Any of the integers \
+       can be omitted or replaced with All.)",
+    ));
+    return Ok(part_take_unevaluated(expr, index));
+  }
   let len = items.len() as i64;
   let start_raw = if matches!(start_expr, Expr::Identifier(s) if s == "All") {
     1
@@ -148,7 +173,20 @@ fn extract_span_from_items(
       i128::from(step),
     )
   else {
-    part_take_warn(expr, start_raw, end_shown);
+    // (The number of an `UpTo` is shown as given.)
+    let shown = |e: &Expr, value: i64| match e {
+      Expr::FunctionCall { name, args }
+        if name == "UpTo" && args.len() == 1 =>
+      {
+        expr_to_i64(&args[0]).unwrap_or(value)
+      }
+      _ => value,
+    };
+    part_take_warn(
+      expr,
+      shown(start_expr, start_raw),
+      shown(end_expr, end_shown),
+    );
     return Ok(part_take_unevaluated(expr, index));
   };
   if positions.is_empty() {
@@ -358,6 +396,17 @@ pub fn try_apply_part_indices(
   }
   // A SparseArray, likewise, indexes the dense array it stands for — `All`
   // included — and an array part of it is a SparseArray again.
+  // (Its heads are those of the array, except for its own.)
+  if let Expr::FunctionCall { name, args: sa } = expr
+    && name == "SparseArray"
+    && sa.len() == 4
+    && indices.len() > 1
+    && indices[1..].iter().any(|i| matches!(i, Expr::Integer(0)))
+    && let dense = crate::functions::list_helpers_ast::sparse_array_ast(sa)?
+    && matches!(dense, Expr::List(_))
+  {
+    return try_apply_part_indices(&dense, indices);
+  }
   if let Expr::FunctionCall { name, args: sa } = expr
     && name == "SparseArray"
     && sa.len() == 4
@@ -365,6 +414,9 @@ pub fn try_apply_part_indices(
     && let Some(part) = sparse_array_part(sa, indices)
   {
     return part.map(Ok);
+  }
+  if let Some(call) = sparse_part_missing(expr, indices) {
+    return Ok(Ok(call));
   }
   if let Expr::FunctionCall { name, args: sa } = expr
     && name == "SparseArray"
@@ -432,6 +484,17 @@ pub fn try_apply_part_indices(
     // Part[expr, {i1, i2, ...}, rest...] → {Part[expr, i1, rest...], ...}
     // (map remaining indices over each extracted element, like All does)
     if rest.is_empty() {
+      return take_part_step(expr, idx);
+    }
+    // A position the expression lacks fails the whole list, which reports
+    // it.
+    if let Some(len) = positional_length(expr)
+      && let Some(positions) = sub_indices
+        .iter()
+        .map(simple_position)
+        .collect::<Option<Vec<i64>>>()
+      && positions.iter().any(|p| p.unsigned_abs() > len as u64)
+    {
       return take_part_step(expr, idx);
     }
     let mut results = Vec::with_capacity(sub_indices.len());
@@ -575,6 +638,36 @@ pub fn eval_part_base(e: &Expr) -> Result<Expr, InterpreterError> {
   evaluate_expr_to_expr(e)
 }
 
+/// Whether the leading integers of `indices` address parts of nested lists.
+pub fn integer_path_exists(expr: &Expr, indices: &[Expr]) -> bool {
+  let mut current = expr;
+  for index in indices {
+    let Expr::Integer(i) = index else {
+      return true;
+    };
+    let items = match current {
+      Expr::List(items) => items,
+      Expr::Integer(_) | Expr::Real(_) | Expr::Identifier(_) => return *i == 0,
+      _ => return true,
+    };
+    let Some(at) = usize::try_from(i.unsigned_abs())
+      .ok()
+      .filter(|at| *at <= items.len())
+    else {
+      return false;
+    };
+    if at == 0 {
+      return true;
+    }
+    current = if *i > 0 {
+      &items[at - 1]
+    } else {
+      &items[items.len() - at]
+    };
+  }
+  true
+}
+
 /// Number of positionally-indexable parts of `expr`, or `None` for atoms and
 /// expressions (like ByteArray) whose part count differs from their argument
 /// count. Used to validate a list-of-positions spec atomically.
@@ -676,6 +769,14 @@ pub fn extract_part_ast(
   // Alternatives[a, b, c] so positional access matches wolframscript.
   if let Some(flat) = flatten_alternatives_binop(expr) {
     return extract_part_ast(&flat, index);
+  }
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Times"
+    && let Some(factors) =
+      crate::functions::expr_form::with_complex_coefficient(args)
+  {
+    return extract_part_ast(&crate::helpers::call(name, factors), index)
+      .map(|part| crate::functions::expr_form::split_complex_factors(&part));
   }
 
   // A slot outside a function is the compound `Slot[n]`: `#[[1]]` is `1`
@@ -779,6 +880,11 @@ pub fn extract_part_ast(
   // A tree is an atom: Part cannot reach inside it, so the call stays
   // unevaluated and the caller reports Part::partd.
   if crate::functions::predicate_ast::is_fully_atomic_object(expr) {
+    if matches!(index, Expr::Integer(0))
+      && let Expr::FunctionCall { name, .. } = expr
+    {
+      return Ok(Expr::Identifier(name.clone()));
+    }
     return Ok(Expr::Part {
       expr: Box::new(expr.clone()),
       index: Box::new(index.clone()),
@@ -1478,6 +1584,65 @@ fn sparse_array_part(
   ))
 }
 
+/// Reports a position outside the dimensions of a sparse array, for the
+/// array and for the lists it stands for.
+pub(crate) fn sparse_part_missing(
+  array: &Expr,
+  indices: &[Expr],
+) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = array else {
+    return None;
+  };
+  let [_, Expr::List(dimensions), ..] = &args[..] else {
+    return None;
+  };
+  if name != "SparseArray" || args.len() != 4 {
+    return None;
+  }
+  let missing = indices.iter().zip(dimensions).find_map(|(i, d)| {
+    let Expr::Integer(d) = d else {
+      return None;
+    };
+    let is_missing = |i: &Expr| matches!(i, Expr::Integer(i) if i.abs() > *d);
+    match i {
+      Expr::List(positions) => positions
+        .iter()
+        .find(|p| is_missing(p))
+        .map(expr_to_string)
+        .map(Ok),
+      Expr::FunctionCall { name, args } if name == "Span" => {
+        match (args.first(), args.get(1)) {
+          (Some(Expr::Integer(from)), Some(Expr::Integer(to)))
+            if args.len() == 2 && (from.abs() > *d || to.abs() > *d) =>
+          {
+            Some(Err((*from as i64, *to as i64)))
+          }
+          _ => None,
+        }
+      }
+      _ => is_missing(i).then(|| Ok(expr_to_string(i))),
+    }
+  })?;
+  let whole = Expr::Part {
+    expr: Box::new(array.clone()),
+    index: Box::new(indices[0].clone()),
+  };
+  let whole = indices[1..].iter().fold(whole, |inner, i| Expr::Part {
+    expr: Box::new(inner),
+    index: Box::new(i.clone()),
+  });
+  let warn = |e: &Expr| match &missing {
+    Ok(position) => part_missing_warn(position, e),
+    Err((from, to)) => part_take_warn(e, *from, *to),
+  };
+  warn(&whole);
+  if let Ok(dense) = crate::functions::list_helpers_ast::sparse_array_ast(args)
+  {
+    warn(&dense);
+  }
+  Some(whole)
+}
+
 /// The rest of `extract_part_ast`, after the graphics and Tree atoms have
 /// been handled.
 fn extract_part_ast_rest(
@@ -1493,9 +1658,19 @@ fn extract_part_ast_rest(
   if let Expr::FunctionCall { name, args: sa } = expr
     && name == "SparseArray"
     && sa.len() == 4
+    && matches!(index, Expr::Integer(0))
+  {
+    return Ok(Expr::Identifier(name.clone()));
+  }
+  if let Expr::FunctionCall { name, args: sa } = expr
+    && name == "SparseArray"
+    && sa.len() == 4
     && let Some(part) = sparse_array_part(sa, std::slice::from_ref(index))
   {
     return part;
+  }
+  if let Some(call) = sparse_part_missing(expr, std::slice::from_ref(index)) {
+    return Ok(call);
   }
   if let Expr::FunctionCall { name, args: sa } = expr
     && name == "SparseArray"
@@ -1736,9 +1911,16 @@ fn extract_part_ast_rest(
           &args[0],
           &args[1],
           args.get(2),
-          |selected| Expr::FunctionCall {
-            name: name.clone(),
-            args: selected.into(),
+          |mut selected| {
+            // A single term or factor stands for itself.
+            if selected.len() == 1 && matches!(name.as_str(), "Plus" | "Times")
+            {
+              return selected.remove(0);
+            }
+            Expr::FunctionCall {
+              name: name.clone(),
+              args: selected.into(),
+            }
           },
         );
       }
@@ -1926,38 +2108,18 @@ fn extract_part_ast_rest(
     }
     // Strings are atoms in Wolfram Language — Part[string, n] for n ≠ 0
     // returns unevaluated (handled by the fallback arm below).
-    Expr::BinaryOp { op, left, right } => {
-      // Decompose BinaryOp into head + args consistent with Head[]
-      let (head_name, parts): (&str, Vec<Expr>) = match op {
-        BinaryOperator::Plus => ("Plus", vec![*left.clone(), *right.clone()]),
-        BinaryOperator::Minus => {
-          // a - b = Plus[a, Times[-1, b]]
-          let neg_right = neg(*right.clone());
-          ("Plus", vec![*left.clone(), neg_right])
-        }
-        BinaryOperator::Times => ("Times", vec![*left.clone(), *right.clone()]),
-        BinaryOperator::Divide => {
-          if matches!(left.as_ref(), Expr::Integer(1)) {
-            // 1/b = Power[b, -1]
-            ("Power", vec![*right.clone(), Expr::Integer(-1)])
-          } else {
-            // a/b = Times[a, Power[b, -1]]
-            let inv_right = pow(*right.clone(), Expr::Integer(-1));
-            ("Times", vec![*left.clone(), inv_right])
-          }
-        }
-        BinaryOperator::Power => ("Power", vec![*left.clone(), *right.clone()]),
-        BinaryOperator::And => ("And", vec![*left.clone(), *right.clone()]),
-        BinaryOperator::Or => ("Or", vec![*left.clone(), *right.clone()]),
-        BinaryOperator::StringJoin => {
-          ("StringJoin", vec![*left.clone(), *right.clone()])
-        }
-        BinaryOperator::Alternatives => {
-          ("Alternatives", vec![*left.clone(), *right.clone()])
-        }
+    Expr::BinaryOp { .. } => {
+      // The parts of the call the operators stand for: `a - b + c` is
+      // `Plus[a, Times[-1, b], c]`.
+      let crate::functions::expr_form::ExprForm::Composite {
+        head: head_name,
+        children: parts,
+      } = crate::functions::expr_form::decompose_expr(expr)
+      else {
+        return Ok(part_take_unevaluated(expr, index));
       };
       if idx == 0 {
-        return Ok(id_expr(head_name));
+        return Ok(id_expr(&head_name));
       }
       let len = parts.len() as i64;
       let actual_idx = if idx < 0 { len + idx } else { idx - 1 };

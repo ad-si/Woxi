@@ -24,9 +24,22 @@ pub fn is_interval(expr: &Expr) -> Option<Vec<(&Expr, &Expr)>> {
   None
 }
 
-/// Check if any expression in the slice is an Interval
+/// Check if any expression in the slice is an Interval to calculate with:
+/// one with a symbolic end among them leaves them all as they are.
 fn has_interval(args: &[Expr]) -> bool {
-  args.iter().any(|a| is_interval(a).is_some())
+  let known = |spans: &[(&Expr, &Expr)]| {
+    spans
+      .iter()
+      .all(|(a, b)| expr_to_f64(a).is_some() && expr_to_f64(b).is_some())
+  };
+  let mut found = false;
+  for spans in args.iter().filter_map(is_interval) {
+    if !known(&spans) {
+      return false;
+    }
+    found = true;
+  }
+  found
 }
 
 /// Apply a monotonic function (`Floor`, `Ceiling`, `Round`, `IntegerPart`,
@@ -353,18 +366,29 @@ pub fn tan_cot_interval(head: &str, expr: &Expr) -> Option<Expr> {
       out.push((neg_inf(), inf()));
       continue;
     }
-    let fa = crate::evaluator::evaluate_function_call_ast(
-      head,
-      std::slice::from_ref(a),
-    )
-    .ok()?;
-    let fb = crate::evaluator::evaluate_function_call_ast(
-      head,
-      std::slice::from_ref(b),
-    )
-    .ok()?;
-    expr_to_f64(&fa)?;
-    expr_to_f64(&fb)?;
+    // An end at a pole is the infinity that the branch inside runs to.
+    let at_pole = |x: f64| {
+      let turns = (x - offset) / period;
+      (turns - turns.round()).abs() < 1e-9
+    };
+    let image = |end: &Expr, x: f64, lower: bool| {
+      if af < bf && at_pole(x) {
+        return Some(if lower == increasing {
+          neg_inf()
+        } else {
+          inf()
+        });
+      }
+      let value = crate::evaluator::evaluate_function_call_ast(
+        head,
+        std::slice::from_ref(end),
+      )
+      .ok()?;
+      expr_to_f64(&value)?;
+      Some(value)
+    };
+    let fa = image(a, af, true)?;
+    let fb = image(b, bf, false)?;
     match count_poles_in(offset, period, af, bf) {
       0 => out.push((fa, fb)), // monotonic; normalize sorts the endpoints
       1 => {
@@ -513,6 +537,9 @@ pub fn sec_csc_interval(head: &str, expr: &Expr) -> Option<Expr> {
 /// own evaluation. Each delegates to the range rule its shape needs, so the
 /// radian and degree forms (and `Abs`/`RealAbs`) share one implementation.
 pub fn interval_function(name: &str, args: &[Expr]) -> Option<Expr> {
+  if let ("ArcTan", [x, y]) = (name, args) {
+    return angle_interval(x, y);
+  }
   let [x] = args else {
     return None;
   };
@@ -538,6 +565,69 @@ pub fn interval_function(name: &str, args: &[Expr]) -> Option<Expr> {
     "SecDegrees" | "CscDegrees" => sec_csc_interval(name, x),
     _ => None,
   }
+}
+
+/// `ArcTan[x, y]` with intervals: the directions of the points of the box,
+/// which lie between those of its corners unless it meets the negative real
+/// axis or the origin.
+fn angle_interval(x: &Expr, y: &Expr) -> Option<Expr> {
+  if !has_interval(&[x.clone(), y.clone()]) {
+    return None;
+  }
+  let spans = |e: &Expr| -> Option<Vec<(Expr, Expr)>> {
+    if let Some(spans) = is_interval(e) {
+      Some(
+        spans
+          .into_iter()
+          .map(|(a, b)| (a.clone(), b.clone()))
+          .collect(),
+      )
+    } else {
+      expr_to_f64(e)?;
+      Some(vec![(e.clone(), e.clone())])
+    }
+  };
+  let angle = |x: &Expr, y: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(
+      "ArcTan",
+      &[x.clone(), y.clone()],
+    )
+    .ok()
+  };
+  let half_turn = |sign: i128| -> Option<Expr> {
+    angle(&Expr::Integer(-1), &Expr::Integer(0)).and_then(|pi| {
+      crate::functions::math_ast::times_ast(&[Expr::Integer(sign), pi]).ok()
+    })
+  };
+  let mut out = Vec::new();
+  for (x0, x1) in spans(x)? {
+    for (y0, y1) in spans(y)? {
+      let value = |e: &Expr| expr_to_f64(e).filter(|v| v.is_finite());
+      let (xl, yl, yh) = (value(&x0)?, value(&y0)?, value(&y1)?);
+      value(&x1)?;
+      let around_axis = yl <= 0.0 && yh >= 0.0 && xl <= 0.0;
+      if around_axis && (xl == 0.0 || value(&x1)? >= 0.0 || yl == 0.0) {
+        return None;
+      }
+      let mut low = Vec::new();
+      for corner_x in [&x0, &x1] {
+        for corner_y in [&y0, &y1] {
+          low.push(angle(corner_x, corner_y)?);
+        }
+      }
+      if around_axis {
+        // Up to a half turn from both sides.
+        out.push((half_turn(-1)?, numeric_max(&low[0], &low[2])));
+        out.push((numeric_min(&low[1], &low[3]), half_turn(1)?));
+      } else {
+        out.push((
+          min_of_four(&low[0], &low[1], &low[2], &low[3]),
+          max_of_four(&low[0], &low[1], &low[2], &low[3]),
+        ));
+      }
+    }
+  }
+  Some(make_interval(normalize_intervals(out)))
 }
 
 /// `Sign[Interval[...]]` of an interval lying on one side of 0 is that side's
@@ -583,7 +673,8 @@ fn arg_interval(expr: &Expr) -> Option<Expr> {
     } else if bf < 0.0 {
       (pi(), pi())
     } else {
-      (Expr::Integer(0), pi())
+      // (wolframscript has no answer across 0.)
+      return None;
     });
   }
   Some(make_interval(normalize_intervals(out)))
@@ -744,6 +835,9 @@ pub fn interval_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && pair.len() == 2
     {
       spans.push((pair[0].clone(), pair[1].clone()));
+    } else if crate::functions::math_ast::is_real_numeric(arg) {
+      // A number is the interval of that one point.
+      spans.push((arg.clone(), arg.clone()));
     } else {
       // Invalid argument — return unevaluated
       return Ok(unevaluated("Interval", args));
@@ -755,6 +849,32 @@ pub fn interval_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 // ─── Set Operations ─────────────────────────────────────────────────────────
+
+/// The arguments with each exact real number `n` beside an interval as
+/// `Interval[{n, n}]`; `None` when there is none.
+fn numbers_as_intervals(args: &[Expr]) -> Option<Vec<Expr>> {
+  let exact = |e: &Expr| {
+    is_interval(e).is_none()
+      && !crate::syntax::contains_inexact(e)
+      && crate::functions::predicate_ast::is_numeric_q(e)
+      && expr_to_f64(e).is_some()
+  };
+  if !args.iter().any(exact) || !args.iter().any(|a| is_interval(a).is_some()) {
+    return None;
+  }
+  Some(
+    args
+      .iter()
+      .map(|a| {
+        if exact(a) {
+          span_interval(a.clone(), a.clone())
+        } else {
+          a.clone()
+        }
+      })
+      .collect(),
+  )
+}
 
 /// IntervalUnion[i1, i2, ...] — union of intervals.
 pub fn interval_union_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -788,6 +908,9 @@ pub fn interval_union_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(c) => interval_union_ast(&c),
       None => Ok(unevaluated("IntervalUnion", args)),
     };
+  }
+  if let Some(converted) = numbers_as_intervals(args) {
+    return interval_union_ast(&converted);
   }
   let mut all_spans = Vec::new();
   for arg in args {
@@ -838,6 +961,10 @@ pub fn interval_intersection_ast(
         None => a.clone(),
       })
       .collect();
+    return interval_intersection_ast(&converted);
+  }
+
+  if let Some(converted) = numbers_as_intervals(args) {
     return interval_intersection_ast(&converted);
   }
 
@@ -974,6 +1101,10 @@ pub fn interval_member_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Interval arithmetic only absorbs numeric scalars: `Interval[{1, 2}] + Pi`
 /// is `Interval[{1 + Pi, 2 + Pi}]`, but `Interval[{1, 2}] + z` stays a sum.
 fn is_numeric_scalar(a: &Expr) -> bool {
+  // (An interval is one of real numbers.)
+  if crate::functions::predicate_ast::is_complex_number(a) {
+    return false;
+  }
   matches!(
     crate::evaluator::evaluate_expr_to_expr(&call1("NumericQ", a.clone())),
     Ok(Expr::Identifier(ref t)) if t == "True"
@@ -984,11 +1115,33 @@ fn is_numeric_scalar(a: &Expr) -> bool {
 /// arithmetic absorbs (intervals and numeric scalars) and the symbolic
 /// scalars it leaves alone. `None` when there is nothing to combine: a
 /// single interval among symbolic scalars is already the canonical form.
-fn split_symbolic_scalars(args: &[Expr]) -> Option<(Vec<Expr>, Vec<Expr>)> {
-  let (numeric, symbolic): (Vec<Expr>, Vec<Expr>) = args
+fn split_symbolic_scalars(
+  args: &[Expr],
+  head: &str,
+) -> Option<(Vec<Expr>, Vec<Expr>)> {
+  // Complex numbers can make up a real one.
+  let (intervals, scalars): (Vec<Expr>, Vec<Expr>) =
+    args.iter().cloned().partition(|a| is_interval(a).is_some());
+  if scalars.len() > 1
+    && scalars
+      .iter()
+      .any(crate::functions::predicate_ast::is_complex_number)
+    && let Ok(combined) =
+      crate::evaluator::evaluate_function_call_ast(head, &scalars)
+    && crate::functions::math_ast::expr_to_rational(&combined).is_some()
+  {
+    let mut all = vec![combined];
+    all.extend(intervals);
+    return Some((all, Vec::new()));
+  }
+  // (The numbers beside a complex one belong to it.)
+  let complex = args
     .iter()
-    .cloned()
-    .partition(|a| is_interval(a).is_some() || is_numeric_scalar(a));
+    .any(crate::functions::predicate_ast::is_complex_number);
+  let (numeric, symbolic): (Vec<Expr>, Vec<Expr>) =
+    args.iter().cloned().partition(|a| {
+      is_interval(a).is_some() || !complex && is_numeric_scalar(a)
+    });
   if symbolic.is_empty() {
     return Some((numeric, symbolic));
   }
@@ -1024,7 +1177,7 @@ pub fn try_interval_plus(
     return None;
   }
   let flat = flatten_nested(args, "Plus");
-  let (args, symbolic) = split_symbolic_scalars(&flat)?;
+  let (args, symbolic) = split_symbolic_scalars(&flat, "Plus")?;
   if !symbolic.is_empty() {
     let combined = match try_interval_plus(&args)? {
       Ok(e) => e,
@@ -1083,7 +1236,7 @@ pub fn try_interval_times(
     return None;
   }
   let flat = flatten_nested(args, "Times");
-  let (args, symbolic) = split_symbolic_scalars(&flat)?;
+  let (args, symbolic) = split_symbolic_scalars(&flat, "Times")?;
   if !symbolic.is_empty() {
     let combined = match try_interval_times(&args)? {
       Ok(e) => e,
@@ -1149,7 +1302,7 @@ pub fn try_interval_divide(
   let a_int = is_interval(a);
   let b_int = is_interval(b);
 
-  if a_int.is_none() && b_int.is_none() {
+  if !has_interval(&[a.clone(), b.clone()]) {
     return None;
   }
 
@@ -1228,6 +1381,9 @@ pub fn try_interval_power(
   exp: &Expr,
 ) -> Option<Result<Expr, InterpreterError>> {
   let spans = is_interval(base)?;
+  if !has_interval(&[base.clone(), exp.clone()]) {
+    return None;
+  }
 
   // Interval ^ Interval. For a non-negative base, x^y is monotonic in each
   // variable separately (∂/∂x = y x^(y-1) and ∂/∂y = x^y ln x each keep a
@@ -1319,6 +1475,10 @@ pub fn try_interval_power(
         }
       }
     } else {
+      // A root of a negative number is not real, so the image is no interval.
+      if exp_int.is_none() && expr_to_f64(lo)? < 0.0 {
+        return None;
+      }
       // Odd power or non-integer: lo^n .. hi^n (preserves order)
       match (eval_binop(lo, exp, "Power"), eval_binop(hi, exp, "Power")) {
         (Ok(r_lo), Ok(r_hi)) => {

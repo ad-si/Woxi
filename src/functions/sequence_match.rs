@@ -149,6 +149,39 @@ fn prefers_short(pattern: &Expr) -> bool {
     }))
 }
 
+/// The number of ways in which the blanks of a list of patterns share a run.
+fn ways_to_match(run: &[Expr], pattern: &Expr) -> usize {
+  let Expr::List(items) = pattern else {
+    return 1;
+  };
+  let open = items
+    .iter()
+    .filter(|e| {
+      let (min, max) = element_lengths(e);
+      min != max
+    })
+    .count();
+  if open < 2 {
+    return 1;
+  }
+  let count = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Length",
+      call(
+        "ReplaceList",
+        vec![
+          Expr::List(run.to_vec().into()),
+          rule_expr(pattern.clone(), Expr::Integer(1)),
+        ],
+      ),
+    ))
+  });
+  match count {
+    Ok(Expr::Integer(n)) if n > 1 => n as usize,
+    _ => 1,
+  }
+}
+
 /// The matches of the rules in `list`, at most `limit`. At each position the
 /// rules are tried in order, and longer runs before shorter ones.
 fn matches_in(
@@ -212,6 +245,50 @@ fn matches_in(
           }
           None => None,
         };
+        // Every way in which the parts share the run counts.
+        if mode == Overlaps::All
+          && let Some(replacement) = rule.replacement
+          && ways_to_match(run, rule.pattern) > 1
+        {
+          let all = crate::evaluator::evaluate_function_call_ast(
+            "ReplaceList",
+            &[
+              Expr::List(run.to_vec().into()),
+              Expr::RuleDelayed {
+                pattern: Box::new(rule.pattern.clone()),
+                replacement: Box::new(replacement.clone()),
+              },
+            ],
+          )?;
+          if let Expr::List(values) = &all {
+            for value in values.iter().rev() {
+              found.push(SequenceMatch {
+                start,
+                len,
+                value: Some(value.clone()),
+              });
+              if found.len() >= limit {
+                return Ok(found);
+              }
+            }
+            continue;
+          }
+        }
+        let ways = if mode == Overlaps::All && value.is_none() {
+          ways_to_match(run, rule.pattern)
+        } else {
+          1
+        };
+        for _ in 1..ways {
+          found.push(SequenceMatch {
+            start,
+            len,
+            value: None,
+          });
+          if found.len() >= limit {
+            return Ok(found);
+          }
+        }
         found.push(SequenceMatch { start, len, value });
         if found.len() >= limit {
           return Ok(found);

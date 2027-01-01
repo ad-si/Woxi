@@ -2011,9 +2011,17 @@ mod numeric_integrals_with_peaks_near_an_end {
 mod numeric_integrals_with_a_working_precision {
   use super::*;
 
+  fn check(cases: &[(&str, &str)]) {
+    for (code, expected) in cases {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), *expected, "{code}");
+    }
+  }
+
+  // (In several tests: together they take long on a busy computer.)
   #[test]
-  fn matches_wolframscript() {
-    for (code, expected) in [
+  fn over_finite_ranges() {
+    check(&[
       (
         "Precision[NIntegrate[Boole[x^2 + y^2 < 1], {x, 0, 1}, {y, 0, 1}, WorkingPrecision -> 20]]",
         "20.",
@@ -2050,6 +2058,12 @@ mod numeric_integrals_with_a_working_precision {
         "Precision[NIntegrate[Sin[x], {x, 0, 1}, WorkingPrecision -> 40]]",
         "40.",
       ),
+    ]);
+  }
+
+  #[test]
+  fn over_infinite_ranges_and_singularities() {
+    check(&[
       (
         "Round[NIntegrate[1/(1 + x^2), {x, 0, Infinity}, WorkingPrecision -> 25], 10^-15]",
         "1570796326794897/1000000000000000",
@@ -2070,6 +2084,12 @@ mod numeric_integrals_with_a_working_precision {
         "Round[NIntegrate[Abs[x - 1/3], {x, 0, 1}, WorkingPrecision -> 25], 10^-15]",
         "138888888888889/500000000000000",
       ),
+    ]);
+  }
+
+  #[test]
+  fn over_several_variables() {
+    check(&[
       (
         "Round[NIntegrate[E^(x y), {x, 0, 1}, {y, 0, x}, WorkingPrecision -> 20], 10^-12]",
         "658951075727/1000000000000",
@@ -2083,6 +2103,12 @@ mod numeric_integrals_with_a_working_precision {
         "1",
       ),
       ("Precision[NIntegrate[x, {x, 0, 1}]]", "MachinePrecision"),
+    ]);
+  }
+
+  #[test]
+  fn of_further_functions() {
+    check(&[
       (
         "Round[NIntegrate[BesselJ[0, x], {x, 0, 5}, WorkingPrecision -> 20], 10^-12]",
         "143062383557/200000000000",
@@ -2099,10 +2125,7 @@ mod numeric_integrals_with_a_working_precision {
         "Round[NIntegrate[Boole[x > 1/3] x, {x, 0, 1}, WorkingPrecision -> 20], 10^-12]",
         "111111111111/250000000000",
       ),
-    ] {
-      clear_state();
-      assert_eq!(interpret(code).unwrap(), expected, "{code}");
-    }
+    ]);
   }
 }
 
