@@ -52,6 +52,122 @@ fn filter_count_limit(
   Err(call(name, args))
 }
 
+/// `Select[list, crit -> prop]` and `Discard`: what `prop` asks for of the
+/// chosen elements — the elements themselves, their positions, or an
+/// association of several such properties.
+pub fn select_properties_ast(
+  name: &str,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let (Expr::Rule {
+    pattern,
+    replacement,
+  }
+  | Expr::RuleDelayed {
+    pattern,
+    replacement,
+  }) = &args[1]
+  else {
+    return Ok(unevaluated(name, args));
+  };
+  if let Err(call) = filter_count_limit(name, &args[0], &args[1], args.get(2)) {
+    return Ok(call);
+  }
+  const PROPERTIES: [&str; 3] = ["Element", "Index", "BitVectorMask"];
+  let property =
+    |e: &Expr| matches!(e, Expr::String(p) if PROPERTIES.contains(&p.as_str()));
+  let valid = match replacement.as_ref() {
+    Expr::Identifier(all) => all == "All",
+    Expr::List(items) => items.iter().all(property),
+    single => property(single),
+  };
+  if !valid {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{name}::oprop: The output property given in the right-hand side of \
+         {{}} should be All; one of \"Element\", \"Index\" or \
+         \"BitVectorMask\"; or a list of these properties."
+      ),
+      &[&args[1]],
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  let choose = |subject: Expr, criterion: &Expr| {
+    if name == "Select" {
+      select_ast(&subject, criterion, args.get(2))
+    } else {
+      discard_ast(&subject, criterion, args.get(2))
+    }
+  };
+  let value = |wanted: &str| -> Result<Option<Expr>, InterpreterError> {
+    match wanted {
+      "Element" => choose(args[0].clone(), pattern).map(Some),
+      "Index" => {
+        let items: Vec<Expr> = match &args[0] {
+          Expr::Association(pairs) => {
+            pairs.iter().map(|(_, v)| v.clone()).collect()
+          }
+          Expr::List(items) | Expr::FunctionCall { args: items, .. } => {
+            items.to_vec()
+          }
+          _ => return Ok(None),
+        };
+        let flags = items
+          .iter()
+          .map(|item| {
+            apply_func_ast(pattern, item)
+              .map(|r| expr_to_bool(&r) == Some(true))
+          })
+          .collect::<Result<Vec<_>, _>>()?;
+        let limit = match args.get(2) {
+          Some(Expr::Integer(n)) => usize::try_from(*n).unwrap_or(0),
+          _ => usize::MAX,
+        };
+        let mut found = 0usize;
+        let mut positions = Vec::new();
+        for (i, chosen) in flags.into_iter().enumerate() {
+          if chosen {
+            found += 1;
+          }
+          // `Discard` keeps what comes after the last one it may drop.
+          let kept = if name == "Select" {
+            chosen && found <= limit
+          } else {
+            !chosen || found > limit
+          };
+          if kept {
+            positions.push(Expr::Integer(i as i128 + 1));
+          }
+        }
+        Ok(Some(Expr::List(positions.into())))
+      }
+      _ => Ok(None),
+    }
+  };
+  let wanted: Vec<&str> = match replacement.as_ref() {
+    Expr::Identifier(_) => PROPERTIES.to_vec(),
+    Expr::List(items) => PROPERTIES
+      .into_iter()
+      .filter(|p| items.iter().any(|i| matches!(i, Expr::String(s) if s == p)))
+      .collect(),
+    Expr::String(single) => {
+      return Ok(value(single)?.unwrap_or_else(|| unevaluated(name, args)));
+    }
+    _ => unreachable!(),
+  };
+  let mut pairs = Vec::with_capacity(wanted.len());
+  for property in wanted {
+    let Some(v) = value(property)? else {
+      return Ok(unevaluated(name, args));
+    };
+    pairs.push((Expr::String(property.to_string()), v));
+  }
+  Ok(match <[(Expr, Expr); 1]>::try_from(pairs) {
+    Ok([(_, single)]) => single,
+    Err(pairs) => Expr::Association(pairs),
+  })
+}
+
 /// AST-based Select: filter elements where predicate returns True.
 /// Select[{a, b, c}, pred] -> elements where pred[elem] is True
 /// Select[{a, b, c}, pred, n] -> first n elements where pred[elem] is True
@@ -72,7 +188,7 @@ pub fn select_ast(
       if limit.is_some_and(|lim| kept.len() >= lim) {
         break;
       }
-      let result = apply_func_value(pred, val)?;
+      let result = apply_func_ast(pred, val)?;
       if expr_to_bool(&result) == Some(true) {
         kept.push((key.clone(), val.clone()));
       }
@@ -133,7 +249,7 @@ pub fn select_ast(
     if limit.is_some_and(|lim| kept.len() >= lim) {
       break;
     }
-    let result = apply_func_value(pred, item)?;
+    let result = apply_func_ast(pred, item)?;
     if expr_to_bool(&result) == Some(true) {
       kept.push(item.clone());
     }
@@ -429,6 +545,7 @@ fn is_atomic_number(expr: &Expr) -> bool {
       || name == "ByteArray"
       || name == "NumericArray")
     || crate::functions::predicate_ast::is_complex_number(expr)
+    || crate::functions::predicate_ast::is_fully_atomic_object(expr)
 }
 
 fn position_depth(expr: &Expr) -> i64 {
@@ -789,9 +906,10 @@ pub fn cases_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(b) = parsed {
         b
       } else {
-        crate::emit_message(&format!(
-          "Cases::level: Level specification {} is not of the form n, {{n}} or {{m, n}}.",
-          show(spec)
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Cases::level: Level specification ",
+          spec,
+          " is not of the form n, {n} or {m, n}.",
         ));
         return Ok(original());
       }
@@ -1441,9 +1559,10 @@ pub fn position_unified_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(e) => match strict_int(e) {
       Some(n) if n >= 0 => Some(n as usize),
       _ => {
-        crate::emit_message(&format!(
-          "Position::innf: Non-negative integer or Infinity expected at position 4 in {}.",
-          show(&original())
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Position::innf: Non-negative integer or Infinity expected at \
+           position 4 in {}.",
+          &[&original()],
         ));
         return Ok(original());
       }
@@ -1870,13 +1989,16 @@ pub fn peak_detect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .iter()
     .take_while(|a| !matches!(a, Expr::Rule { .. }))
     .count();
-  if positional < args.len() || positional > 2 {
+  if (positional < args.len() || positional > 2)
+    && !matches!(args.first(), Some(Expr::List(items))
+      if items.iter().any(|e| matches!(e, Expr::Identifier(_))))
+  {
     return Ok(
       peak_detect_unsmoothed(args, positional)
         .unwrap_or_else(|| unevaluated("PeakDetect", args)),
     );
   }
-  if args.is_empty() || args.len() > 2 {
+  if args.is_empty() {
     return Err(InterpreterError::EvaluationError(
       "PeakDetect expects 1 or 2 arguments".into(),
     ));

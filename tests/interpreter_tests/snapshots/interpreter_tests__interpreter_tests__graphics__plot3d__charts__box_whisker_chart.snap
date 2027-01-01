@@ -18,9 +18,9 @@ expression: "export_svg(\"BoxWhiskerChart[{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}]\")"
 <polyline points="184.89,19.35 159.49,19.35" fill="none" stroke="rgb(128,128,128)" stroke-width="1.00" stroke-linejoin="round" stroke-linecap="butt"/>
 </g>
 <rect x="0" y="0" width="344.38" height="212.84" fill="none" stroke="#666666" stroke-width="0.5"/>
-<line x1="172.19" y1="212.84" x2="172.19" y2="208.84" stroke="#666666" stroke-width="0.5"/>
+<line x1="172.19" y1="212.84" x2="172.19" y2="210.08" stroke="#666666" stroke-width="0.5"/>
 <text x="172.19" y="224.89" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
-<line x1="172.19" y1="0" x2="172.19" y2="4.00" stroke="#666666" stroke-width="0.5"/>
+<line x1="172.19" y1="0" x2="172.19" y2="2.76" stroke="#666666" stroke-width="0.5"/>
 <text x="172.19" y="-5.12" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="middle"></text>
 <line x1="0" y1="212.84" x2="4.00" y2="212.84" stroke="#666666" stroke-width="0.5"/>
 <text x="-3.00" y="216.30" fill="#404040" font-size="10" font-family="Atkinson Hyperlegible Next, sans-serif" text-anchor="end">0</text>

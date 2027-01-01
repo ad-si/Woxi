@@ -923,8 +923,7 @@ fn legacy_builtin_attributes(name: &str) -> Attributes {
     "Message" | "AddTo" | "SubtractFrom" | "TimesBy" | "DivideBy"
     | "ClearAttributes" | "AssociateTo" | "KeyDropFrom" | "Inactivate"
     | "AppendTo" | "PrependTo"
-    // Refresh has HoldFirst in wolframscript, but this breaks tests so fix later.
-    // | "Refresh"
+    | "Refresh"
     // `Context` reports the context a *symbol* belongs to, so it must not
     // look at the symbol's value: `x = 1; Context[x]` is `Global``.
     | "Context"

@@ -74,16 +74,89 @@ fn apply_query_inner(
   let op = &key_extractor_strings(op);
   match op {
     Expr::Identifier(s) if s == "All" => map_rest(rest, data),
-    Expr::Integer(_) => {
+    Expr::FunctionCall { name, .. } if name == "Span" => {
+      let part = eval(&call("Part", vec![data.clone(), op.clone()]))?;
+      map_rest(rest, &part)
+    }
+    // A part or key that is not there ends the query.
+    Expr::Integer(n) => {
+      let len = match data {
+        Expr::List(items) => items.len(),
+        Expr::Association(pairs) => pairs.len(),
+        _ => return Ok(missing("PartInvalid", op)),
+      };
+      if *n != 0 && resolve_index(*n, len).is_none() {
+        return Ok(missing("PartAbsent", op));
+      }
       let part = eval(&call("Part", vec![data.clone(), op.clone()]))?;
       apply_query_inner(rest, &part)
     }
     Expr::String(_) => {
+      if !holds_keys(data) {
+        return Ok(missing("PartInvalid", op));
+      }
       let value = eval(&call("Lookup", vec![data.clone(), op.clone()]))?;
+      if exprs_equal(&value, &missing("KeyAbsent", op)) {
+        return Ok(value);
+      }
+      apply_query_inner(rest, &value)
+    }
+    Expr::FunctionCall { name, args } if name == "Key" && args.len() == 1 => {
+      if !holds_keys(data) {
+        return Ok(missing("PartInvalid", op));
+      }
+      let value = eval(&call("Lookup", vec![data.clone(), args[0].clone()]))?;
+      if exprs_equal(&value, &missing("KeyAbsent", &args[0])) {
+        return Ok(missing("KeyAbsent", op));
+      }
       apply_query_inner(rest, &value)
     }
     // `Query[{s1, s2, …}]` picks several parts at this level, keeping the
     // container type, then queries on inside each of them.
+    // Rules pick a part each and go on with their own operator.
+    Expr::List(specs)
+      if !specs.is_empty()
+        && holds_keys(data)
+        && specs.iter().all(|s| {
+          matches!(s, Expr::Rule { pattern, .. }
+            if matches!(pattern.as_ref(), Expr::String(_)))
+        }) =>
+    {
+      let mut results = Vec::with_capacity(specs.len());
+      for spec in specs {
+        let Expr::Rule {
+          pattern,
+          replacement,
+        } = spec
+        else {
+          unreachable!("only rules come here")
+        };
+        let mut inner = vec![(**pattern).clone(), (**replacement).clone()];
+        inner.extend(rest.iter().cloned());
+        results.push(((**pattern).clone(), apply_query_inner(&inner, data)?));
+      }
+      Ok(Expr::Association(results))
+    }
+    // An association of operators gives one of their results.
+    Expr::Association(specs) => {
+      let mut results = Vec::with_capacity(specs.len());
+      for (key, operator) in specs {
+        let mut inner = vec![operator.clone()];
+        inner.extend(rest.iter().cloned());
+        results.push((key.clone(), apply_query_inner(&inner, data)?));
+      }
+      Ok(Expr::Association(results))
+    }
+    // Operators among the parts are each applied to what is there.
+    Expr::List(specs) if specs.iter().any(|s| !names_one_part(s)) => {
+      let mut results = Vec::with_capacity(specs.len());
+      for spec in specs {
+        let mut inner = vec![spec.clone()];
+        inner.extend(rest.iter().cloned());
+        results.push(apply_query_inner(&inner, data)?);
+      }
+      Ok(Expr::List(results.into()))
+    }
     Expr::List(specs) => {
       if let Some(picked) = query_take_parts(data, specs) {
         map_rest(rest, &picked)
@@ -124,14 +197,53 @@ fn apply_query_inner(
       map_rest(rest, &transformed)
     }
     _ => {
-      // Ascending: deeper levels first, then apply the operator
-      let deeper = map_rest(rest, data)?;
+      // Ascending: deeper levels first, then apply the operator. (What has
+      // no parts gives none.)
+      let mut deeper = map_rest(rest, data)?;
+      if matches!(rest.first(), Some(Expr::Integer(_)))
+        && let Expr::List(items) = &deeper
+        && let kept = items
+          .iter()
+          .filter(|i| !exprs_equal(i, &missing("PartInvalid", &rest[0])))
+          .cloned()
+          .collect::<Vec<_>>()
+        && kept.len() < items.len()
+      {
+        deeper = Expr::List(kept.into());
+      }
       eval(&Expr::CurriedCall {
         func: Box::new(op.clone()),
         args: vec![deeper],
       })
     }
   }
+}
+
+/// Whether an operator of a query names a single part: a position or a key.
+fn names_one_part(op: &Expr) -> bool {
+  match op {
+    Expr::FunctionCall { name, args } => name == "Key" && args.len() == 1,
+    _ => matches!(op, Expr::Integer(_) | Expr::String(_)),
+  }
+}
+
+/// Whether keys can be looked up in `data`: an association or a nonempty
+/// list of rules.
+fn holds_keys(data: &Expr) -> bool {
+  match data {
+    Expr::Association(_) => true,
+    Expr::List(items) => {
+      !items.is_empty()
+        && items
+          .iter()
+          .all(|i| matches!(i, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    }
+    _ => false,
+  }
+}
+
+fn exprs_equal(a: &Expr, b: &Expr) -> bool {
+  crate::evaluator::pattern_matching::expr_equal(a, b)
 }
 
 /// `Missing[tag, detail]`.
@@ -185,6 +297,14 @@ fn query_take_parts(data: &Expr, specs: &[Expr]) -> Option<Expr> {
             }
           }
         } else {
+          let s = match s {
+            Expr::FunctionCall { name, args }
+              if name == "Key" && args.len() == 1 =>
+            {
+              &args[0]
+            }
+            s => s,
+          };
           let found = pairs
             .iter()
             .find(|(k, _)| expr_to_string(k) == expr_to_string(s))

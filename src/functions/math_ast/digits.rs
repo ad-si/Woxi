@@ -226,7 +226,13 @@ pub fn digit_sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let count: Option<i128> = match args.get(2) {
     None => None,
     Some(Expr::Integer(k)) => Some(*k),
-    Some(_) => return Ok(unevaluated("DigitSum", args)),
+    Some(bad) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "DigitSum::invpos: {} is not a valid position specification.",
+        &[bad],
+      ));
+      return Ok(unevaluated("DigitSum", args));
+    }
   };
   let add_digit = |sum: &mut BigInt, d: BigInt| {
     *sum += d;
@@ -237,6 +243,18 @@ pub fn digit_sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("DigitSum", args));
     }
   };
+  if let Some(spec @ Expr::FunctionCall { name, args: margs }) = args.get(1)
+    && name == "MixedRadix"
+    && !matches!(&margs[..], [Expr::List(bases)]
+      if bases.iter().all(|b| matches!(b, Expr::Integer(n) if *n > 0)))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "DigitSum::imxrds: The mixed radix specification {} must contain a \
+       list of positive machine integers.",
+      &[spec],
+    ));
+    return Ok(unevaluated("DigitSum", args));
+  }
   // DigitSum[n, MixedRadix[{b1, b2, ..., bk}]]
   if args.len() == 2
     && let Expr::FunctionCall {
@@ -972,8 +990,29 @@ pub fn continued_fraction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Only a number of terms cuts the expansion off.
+  if let Some(count) = args.get(1)
+    && !matches!(count, Expr::Integer(n) if *n > 0)
+    && !matches!(count, Expr::Identifier(s) if s == "Infinity")
+  {
+    if matches!(count, Expr::Integer(_) | Expr::Real(_))
+      || matches!(count, Expr::FunctionCall { name, .. } if name == "Rational")
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ContinuedFraction::intpm: Positive machine-sized integer expected at \
+         position 2 in ",
+        &unevaluated("ContinuedFraction", args),
+        ".",
+      ));
+    }
+    return Ok(unevaluated("ContinuedFraction", args));
+  }
+
   // Handle Rational[p, q] or Integer
   match &args[0] {
+    Expr::Identifier(name) if name == "Infinity" && args.len() == 1 => {
+      return Ok(Expr::List(Vec::new().into()));
+    }
     Expr::Integer(n) => {
       return Ok(finalize_exact_continued_fraction(
         vec![Expr::Integer(*n)],
@@ -1195,6 +1234,18 @@ pub fn continued_fraction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // A real number that is no root of a quadratic equation.
+  if args.len() == 1
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && try_eval_to_f64(&args[0]).is_some()
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ContinuedFraction::noterms: ",
+      &args[0],
+      " does not have a terminating or periodic continued fraction \
+       expansion; specify an explicit number of terms to generate.",
+    ));
+  }
   Ok(unevaluated("ContinuedFraction", args))
 }
 
@@ -1466,9 +1517,9 @@ pub fn from_continued_fraction_ast(
         return Ok(unevaluated("FromContinuedFraction", args));
       }
       let eval = crate::evaluator::evaluate_expr_to_expr;
-      let (mut p_prev, mut p) = (Expr::Integer(0), Expr::Integer(1));
-      let (mut q_prev, mut q) = (Expr::Integer(1), Expr::Integer(0));
-      for e in elements {
+      let (mut p_prev, mut p) = (Expr::Integer(1), elements[0].clone());
+      let (mut q_prev, mut q) = (Expr::Integer(0), Expr::Integer(1));
+      for e in &elements[1..] {
         let p_next = eval(&plus2(times2(e.clone(), p.clone()), p_prev))?;
         let q_next = eval(&plus2(times2(e.clone(), q.clone()), q_prev))?;
         p_prev = std::mem::replace(&mut p, p_next);
@@ -2161,6 +2212,81 @@ fn machine_number_in_base(x: f64, base: i128) -> Option<(BigInt, BigInt)> {
   })
 }
 
+/// How many digits in `base` a number of `precision` decimal digits is known
+/// to: those in front of the point, and those after it that its error
+/// `10^-precision` of the value leaves.
+fn known_bigfloat_digits(digits: &str, precision: f64, base: i128) -> usize {
+  let log_base = (base as f64).log10();
+  let magnitude = super::numerical::log10_abs_of_digits(digits)
+    .filter(|m| m.is_finite())
+    .unwrap_or(0.0)
+    / log_base;
+  let in_front = (magnitude + 1e-13).floor() + 1.0;
+  let after = (precision / log_base - magnitude + 1e-13).floor();
+  ((in_front + after) as usize).max(1)
+}
+
+/// The digits in `base` of a stored digit string that its `precision` leaves,
+/// with the number of digits in front of the point: those of the value
+/// rounded to whole bits, or the rounded digits in a binary base.
+fn rounded_bigfloat_digits(
+  digits: &str,
+  precision: f64,
+  base: i128,
+) -> Option<(Vec<i128>, i128)> {
+  let (num, den) = super::complex::bigfloat_exact_ratio(digits)?;
+  let num = num.abs();
+  if num.is_zero() {
+    return None;
+  }
+  let count = known_bigfloat_digits(digits, precision, base);
+  let binary = (base as u128).is_power_of_two();
+  let bits = (precision * std::f64::consts::LOG2_10).floor().max(1.0) as i128;
+  let exponent_in = |num: &BigInt, den: &BigInt, base: i128| {
+    big_rational_exponent(&(num / den), &(num % den), den, base).0
+  };
+  let bits = if binary {
+    // (Past the digits asked for, which are rounded below.)
+    bits + 64
+  } else {
+    bits
+  };
+  // Round[num/den 2^shift] has `bits` binary digits.
+  let shift = bits - exponent_in(&num, &den, 2);
+  let scale = BigInt::from(2).pow(u32::try_from(shift.abs()).ok()?);
+  let (num, den): (BigInt, BigInt) = if shift >= 0 {
+    ((num * &scale * 2 + &den) / (den * 2), scale)
+  } else {
+    let den = den * &scale;
+    ((num * 2 + &den) / (den * 2) * scale, BigInt::from(1))
+  };
+  let exponent = exponent_in(&num, &den, base);
+  // Its digits up to base^(exponent - count)
+  let shift = count as i128 - exponent;
+  let scale = BigInt::from(base).pow(u32::try_from(shift.abs()).ok()?);
+  let (num, den) = if shift >= 0 {
+    (num * scale, den)
+  } else {
+    (num, den * scale)
+  };
+  let mut n: BigInt = if binary {
+    (num * 2 + &den) / (den * 2)
+  } else {
+    num / den
+  };
+  let mut out = Vec::with_capacity(count + 1);
+  let base = BigInt::from(base);
+  while !n.is_zero() {
+    out.push((&n % &base).to_i128()?);
+    n /= &base;
+  }
+  out.reverse();
+  // (All digits rounded up to the next power of the base.)
+  let carried = out.len() > count;
+  out.truncate(count);
+  Some((out, exponent + i128::from(carried)))
+}
+
 pub fn real_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 4 {
     return Err(InterpreterError::EvaluationError(
@@ -2240,11 +2366,11 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     // is used instead.
     let ratio = 53.0_f64 / (base as f64).log2();
     (ratio.ceil() as usize).max(1)
-  } else if let Expr::BigFloat(_, prec) = &args[0] {
+  } else if let Expr::BigFloat(digits, prec) = &args[0] {
     // An arbitrary-precision number returns as many digits as it carries,
     // in the target base: RealDigits[N[Pi, 20]] lists 20, and a 25-digit
     // number has 83 binary or 21 hexadecimal digits.
-    ((prec * 10f64.ln() / (base as f64).ln()).round() as usize).max(1)
+    known_bigfloat_digits(digits, *prec, base)
   } else {
     // Default: use machine-precision (~16 digits)
     16
@@ -2354,6 +2480,30 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       .collect();
     return Ok(Expr::List(
       vec![Expr::List(digits.into()), Expr::Integer(first + 1)].into(),
+    ));
+  }
+
+  // An arbitrary-precision number has the digits it is known to, the last one
+  // rounded; what an explicit length asks for beyond them is Indeterminate.
+  if let Expr::BigFloat(digits, prec) = expr
+    && let Some((digits, exponent)) =
+      rounded_bigfloat_digits(digits, *prec, base)
+  {
+    let first = start_pos.unwrap_or(exponent - 1);
+    let shown: Vec<Expr> = (0..num_digits as i128)
+      .map(|k| {
+        let index = exponent - 1 - first + k;
+        if index < 0 {
+          return Expr::Integer(0);
+        }
+        usize::try_from(index)
+          .ok()
+          .and_then(|i| digits.get(i))
+          .map_or_else(|| id_expr("Indeterminate"), |d| Expr::Integer(*d))
+      })
+      .collect();
+    return Ok(Expr::List(
+      vec![Expr::List(shown.into()), Expr::Integer(first + 1)].into(),
     ));
   }
 
@@ -2496,7 +2646,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           digits.push(0);
         }
         if digits.len() + leading_pad > num_digits {
-          digits.truncate(num_digits - leading_pad);
+          digits.truncate(num_digits.saturating_sub(leading_pad));
         }
         let mut digit_exprs: Vec<Expr> =
           std::iter::repeat_n(0i128, leading_pad)
@@ -2679,6 +2829,63 @@ pub fn from_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(10)
   };
 
+  // The digits and the exponent `RealDigits` gives.
+  if let [Expr::List(form)] = args
+    && let [Expr::List(digits), exponent] = &form[..]
+    && !digits.is_empty()
+    && !digits.iter().any(|d| matches!(d, Expr::List(_)))
+    && !matches!(exponent, Expr::Integer(_) | Expr::BigInteger(_))
+    && (!matches!(exponent, Expr::List(_))
+      || digits
+        .iter()
+        .any(|d| !matches!(d, Expr::Integer(_) | Expr::BigInteger(_))))
+  {
+    let number = from_digits_ast(&form[..1])?;
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      number,
+      pow2(
+        Expr::Integer(10),
+        plus2(exponent.clone(), Expr::Integer(-(digits.len() as i128))),
+      ),
+    ));
+  }
+
+  // A list of bases reads the digits in each.
+  if let [digits @ Expr::List(items), Expr::List(bases)] = args
+    && !(items.is_empty() && bases.is_empty())
+  {
+    return bases
+      .iter()
+      .map(|base| from_digits_ast(&[digits.clone(), base.clone()]))
+      .collect::<Result<Vec<_>, _>>()
+      .map(|numbers| Expr::List(numbers.into()));
+  }
+  // Digits and an exponent in a symbolic base.
+  if let [Expr::List(form), base] = args
+    && let [Expr::List(digits), exponent] = &form[..]
+    && !digits.is_empty()
+    && !digits.iter().any(|d| matches!(d, Expr::List(_)))
+    && (crate::evaluator::has_free_symbols(base)
+      || crate::evaluator::has_free_symbols(exponent))
+  {
+    let number = from_digits_ast(&[Expr::List(digits.clone()), base.clone()])?;
+    return crate::evaluator::evaluate_expr_to_expr(&times2(
+      number,
+      pow2(
+        base.clone(),
+        plus2(exponent.clone(), Expr::Integer(-(digits.len() as i128))),
+      ),
+    ));
+  }
+
+  // No digits in each of no bases are no numbers.
+  if let [Expr::List(digits), Expr::List(bases)] = args
+    && digits.is_empty()
+    && bases.is_empty()
+  {
+    return Ok(args[0].clone());
+  }
+
   // FromDigits["XVII", "Roman"] reads a Roman numeral.
   if args.len() == 2
     && matches!(&args[0], Expr::String(_))
@@ -2739,6 +2946,40 @@ pub fn from_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     let sum = plus(terms);
     return crate::evaluator::evaluate_expr_to_expr(&sum);
+  }
+
+  if args.len() == 2
+    && let Expr::FunctionCall {
+      name: mr,
+      args: mr_args,
+    } = &args[1]
+    && mr == "MixedRadix"
+  {
+    if let [Expr::List(radices)] = &mr_args[..]
+      && let Expr::List(digits) = &args[0]
+    {
+      // Symbolic radices: each digit weighs the product of the radices
+      // behind it, and one with no radix left has no weight.
+      let terms = digits
+        .iter()
+        .rev()
+        .enumerate()
+        .take(radices.len() + 1)
+        .map(|(k, digit)| {
+          let mut factors = vec![digit.clone()];
+          factors.extend(radices.iter().rev().take(k).cloned());
+          times(factors)
+        })
+        .collect();
+      return crate::evaluator::evaluate_expr_to_expr(&plus(terms));
+    }
+    if !matches!(&mr_args[..], [Expr::List(_)]) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "FromDigits::mxrds: The mixed radix specification {} must contain a \
+         list of radices.",
+        &[&args[1]],
+      ));
+    }
   }
 
   // Any other base: a number b with 1 <= |b| and |b|^n < 2^64 (n digits)
@@ -2992,6 +3233,12 @@ pub fn integer_length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(unevaluated("IntegerLength", args));
       }
       None => {
+        if crate::functions::predicate_ast::is_numeric_q(&args[1]) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "IntegerLength::ibase: Base {} is not an integer greater than 1.",
+            &[&args[1]],
+          ));
+        }
         return Ok(unevaluated("IntegerLength", args));
       }
     }
@@ -3023,6 +3270,15 @@ pub fn integer_length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(count));
   }
 
+  if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+    || crate::functions::predicate_ast::is_complex_number(&args[0])
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "IntegerLength::int: Integer expected at position 1 in {}.",
+      &[&unevaluated("IntegerLength", args)],
+    ));
+  }
   Ok(unevaluated("IntegerLength", args))
 }
 
@@ -3039,6 +3295,17 @@ pub fn integer_reverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let uneval = || Ok(unevaluated("IntegerReverse", args));
+
+  if crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && !matches!(&args[0], Expr::Integer(_) | Expr::BigInteger(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "IntegerReverse::int: Integer expected at position 1 in ",
+      &unevaluated("IntegerReverse", args),
+      ".",
+    ));
+    return uneval();
+  }
 
   // A mixed-radix base: the digits in that radix, reversed and read back.
   if args.len() == 2
@@ -3060,7 +3327,10 @@ pub fn integer_reverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let base = if args.len() >= 2 {
     match expr_to_i128(&args[1]) {
       Some(b) if b >= 2 => b,
-      Some(_) => {
+      bad
+        if bad.is_some()
+          || crate::functions::predicate_ast::is_numeric_q(&args[1]) =>
+      {
         // wolframscript says "at position 2 of", not "in".
         crate::emit_message(&crate::syntax::format_message_pieces(&[
 crate::syntax::MessagePiece::Text("IntegerReverse::ibmr: Positive integer greater than 1 or mixed radix specification expected at position 2 of ".to_string()),
@@ -3069,7 +3339,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
 ]));
         return uneval();
       }
-      None => return uneval(),
+      _ => return uneval(),
     }
   } else {
     10
@@ -3811,7 +4081,8 @@ pub fn integer_name_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => false,
   };
   let non_integer = matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
-    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational");
+    || !matches!(&args[0], Expr::Integer(_) | Expr::BigInteger(_))
+      && crate::functions::predicate_ast::is_numeric_q(&args[0]);
   if non_integer && plain_english {
     let Some(x) = crate::functions::math_ast::try_eval_to_f64(&args[0]) else {
       return unevaluated();
@@ -3962,6 +4233,13 @@ pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => return Ok(unevaluated("Convergents", args)),
     },
     Expr::List(_) => args[0].clone(),
+    _ if args.get(1).is_some_and(|n| {
+      crate::functions::predicate_ast::is_numeric_q(n)
+        && !matches!(n, Expr::Integer(k) if *k > 0)
+    }) =>
+    {
+      return Ok(unevaluated("Convergents", args));
+    }
     _ => continued_fraction_ast(args)?,
   };
 
@@ -3982,9 +4260,18 @@ pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     match elem {
       Expr::Integer(n) => ints.push(num_bigint::BigInt::from(*n)),
       Expr::BigInteger(n) => ints.push(n.clone()),
-      _ => {
+      // The period of a continued fraction that does not end.
+      Expr::List(_) if !matches!(elements.last(), Some(Expr::List(_))) => {
         return Ok(unevaluated("Convergents", args));
       }
+      Expr::List(_) => {
+        crate::emit_message(
+          "FromContinuedFraction::root: Unable to determine the appropriate \
+           root for the periodic continued fraction.",
+        );
+        return Ok(unevaluated("Convergents", args));
+      }
+      _ => return convergents_of_terms(elements),
     }
   }
 
@@ -4016,6 +4303,27 @@ pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(Expr::List(result.into()))
 }
 
+/// The convergents of a continued fraction whose terms are any expressions,
+/// by the same recurrence.
+fn convergents_of_terms(terms: &[Expr]) -> Result<Expr, InterpreterError> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+  let (mut h, mut k) = (Expr::Integer(1), Expr::Integer(0));
+  let (mut h_before, mut k_before) = (Expr::Integer(0), Expr::Integer(1));
+  let mut result = Vec::with_capacity(terms.len());
+  for a in terms {
+    let next_h = eval(plus2(times2(a.clone(), h.clone()), h_before))?;
+    let next_k = eval(plus2(times2(a.clone(), k.clone()), k_before))?;
+    // (Two machine numbers are divided, not multiplied by the reciprocal.)
+    result.push(match (&next_h, &next_k) {
+      (Expr::Real(h), Expr::Real(k)) => Expr::Real(h / k),
+      _ => eval(div2(next_h.clone(), next_k.clone()))?,
+    });
+    h_before = std::mem::replace(&mut h, next_h);
+    k_before = std::mem::replace(&mut k, next_k);
+  }
+  Ok(Expr::List(result.into()))
+}
+
 fn make_rational_expr(num: i128, den: i128) -> Expr {
   if den == 1 {
     Expr::Integer(num)
@@ -4035,6 +4343,65 @@ fn make_rational_expr(num: i128, den: i128) -> Expr {
       div2(Expr::Integer(n), Expr::Integer(d))
     }
   }
+}
+
+/// The digits of a number at the given positions in a base that is no
+/// integer: as many of its largest power as fit into the number, of the next
+/// into the rest, and so on, as far as a machine number tells them.
+fn digits_in_real_base(
+  x: &Expr,
+  spec: &Expr,
+  positions: &[i128],
+  base: &Expr,
+) -> Option<Expr> {
+  let b = crate::functions::math_ast::try_eval_to_f64(base)?;
+  let mut rest = crate::functions::math_ast::try_eval_to_f64(x)?.abs();
+  if b <= 1.0
+    || !rest.is_finite()
+    || positions.is_empty()
+    || matches!(base, Expr::Integer(_))
+  {
+    return None;
+  }
+  let known = (53.0 * std::f64::consts::LN_2 / b.ln()).round() as i128;
+  let mut top = if rest == 0.0 {
+    0
+  } else {
+    (rest.ln() / b.ln()).floor() as i128
+  };
+  while rest >= b.powi(top as i32 + 1) {
+    top += 1;
+  }
+  while rest > 0.0 && rest < b.powi(top as i32) {
+    top -= 1;
+  }
+  let digits: Vec<i128> = (0..known)
+    .map(|i| {
+      let power = b.powi((top - i) as i32);
+      let digit = (rest / power).floor();
+      rest -= digit * power;
+      digit as i128
+    })
+    .collect();
+  let at = |position: i128| {
+    if position > top {
+      Expr::Integer(0)
+    } else {
+      match usize::try_from(top - position)
+        .ok()
+        .and_then(|i| digits.get(i))
+      {
+        Some(d) => Expr::Integer(*d),
+        None => id_expr("Indeterminate"),
+      }
+    }
+  };
+  Some(match spec {
+    Expr::List(_) => {
+      Expr::List(positions.iter().map(|&p| at(p)).collect::<Vec<_>>().into())
+    }
+    _ => at(positions[0]),
+  })
 }
 
 /// NumberDigit[x, n] — returns the digit at position n of a real number x.
@@ -4071,21 +4438,6 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     return Ok(unevaluated());
   }
-  // Base (default 10); integers below 2 emit ::rbase
-  let base: u32 = if args.len() == 3 {
-    match &args[2] {
-      Expr::Integer(b) if *b >= 2 && *b <= 1_000_000 => *b as u32,
-      Expr::Integer(b) => {
-        crate::emit_message(&format!(
-          "NumberDigit::rbase: Base {b} is not a real number greater than 1."
-        ));
-        return Ok(unevaluated());
-      }
-      _ => return Ok(unevaluated()),
-    }
-  } else {
-    10
-  };
   // Position: an integer or a list of integers
   let positions: Vec<i128> = match &args[1] {
     Expr::Integer(k) => vec![*k],
@@ -4102,8 +4454,8 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         })
         .collect()
     }
-    // A symbol may still name one.
-    Expr::Identifier(_) => return Ok(unevaluated()),
+    // A symbol may still name one (the base is checked nevertheless).
+    Expr::Identifier(_) => Vec::new(),
     other => {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "NumberDigit::badspec: Argument ",
@@ -4113,7 +4465,42 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated());
     }
   };
-  if positions.iter().any(|k| k.unsigned_abs() > 10_000) {
+  // Base (default 10); integers below 2 emit ::rbase
+  let base: u32 = if args.len() == 3 {
+    match &args[2] {
+      Expr::Integer(b) if *b >= 2 && *b <= 1_000_000 => *b as u32,
+      Expr::Integer(b) => {
+        crate::emit_message(&format!(
+          "NumberDigit::rbase: Base {b} is not a real number greater than 1."
+        ));
+        return Ok(unevaluated());
+      }
+      base => {
+        let size = crate::functions::math_ast::try_eval_to_f64(base);
+        if size.is_some_and(|b| b <= 1.0) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "NumberDigit::rbase: Base {} is not a real number greater than 1.",
+            &[base],
+          ));
+          return Ok(unevaluated());
+        }
+        if size.is_some() && matches!(&args[0], Expr::Integer(0)) {
+          crate::emit_message(
+            "NumberDigit::realx: The value 0 is not a real number.",
+          );
+          return Ok(unevaluated());
+        }
+        return Ok(
+          digits_in_real_base(&args[0], &args[1], &positions, base)
+            .unwrap_or_else(unevaluated),
+        );
+      }
+    }
+  } else {
+    10
+  };
+  if positions.is_empty() || positions.iter().any(|k| k.unsigned_abs() > 10_000)
+  {
     return Ok(unevaluated());
   }
 

@@ -3,9 +3,100 @@ use crate::functions::calculus_ast::simplify;
 
 // ─── Expand ─────────────────────────────────────────────────────────
 
+/// `expand` of an expression with infinities in it, which are single factors:
+/// `(1 + x) (-Infinity)` is `-Infinity + x (-Infinity)`. `None` without any.
+fn around_infinities(
+  args: &[Expr],
+  expand: fn(&[Expr]) -> Result<Expr, InterpreterError>,
+) -> Option<Result<Expr, InterpreterError>> {
+  fn named(e: &Expr, infinities: &std::cell::RefCell<Vec<Expr>>) -> Expr {
+    if crate::functions::math_ast::infinity_direction(e).is_none() {
+      return crate::syntax::map_children(e, &|c| named(c, infinities));
+    }
+    let mut known = infinities.borrow_mut();
+    let at = known
+      .iter()
+      .position(|k| expr_to_string(k) == expr_to_string(e))
+      .unwrap_or_else(|| {
+        known.push(e.clone());
+        known.len() - 1
+      });
+    id_expr(&format!("Expand`infinity{at}"))
+  }
+  let (first, rest) = args.split_first()?;
+  if !["Infinity", "ComplexInfinity"].iter().any(|infinity| {
+    crate::functions::polynomial_ast::expr_mentions_symbol(first, infinity)
+  }) && !crate::functions::math_ast::expr_contains_head(
+    first,
+    "DirectedInfinity",
+  ) {
+    return None;
+  }
+  let infinities = std::cell::RefCell::default();
+  let mut inner = vec![named(first, &infinities)];
+  inner.extend(rest.iter().cloned());
+  Some(expand(&inner).and_then(|expanded| {
+    let back = infinities.borrow().iter().enumerate().fold(
+      expanded,
+      |e, (at, infinity)| {
+        crate::syntax::substitute_variable(
+          &e,
+          &format!("Expand`infinity{at}"),
+          infinity,
+        )
+      },
+    );
+    crate::evaluator::evaluate_expr_to_expr(&back)
+  }))
+}
+
+/// Whether a factor or term of `e` is a sum to a power of 2^20 or more, which
+/// wolframscript's `Expand` refuses.
+pub(crate) fn has_boundless_power(e: &Expr) -> bool {
+  let boundless = |n: &Expr| match n {
+    Expr::Integer(n) => *n >= 1 << 20,
+    Expr::BigInteger(n) => n.sign() == num_bigint::Sign::Plus,
+    _ => false,
+  };
+  let terms = super::collect_additive_terms(e);
+  if terms.len() > 1 {
+    return terms.iter().any(has_boundless_power);
+  }
+  let factors = super::collect_multiplicative_factors(e);
+  let sum = |e: &Expr| super::collect_additive_terms(e).len() > 1;
+  factors.iter().any(|factor| {
+    match crate::functions::symbolic_sums::as_power(factor) {
+      Some((base, exponent)) => boundless(&exponent) && sum(&base),
+      None => factors.len() > 1 && sum(factor) && has_boundless_power(factor),
+    }
+  })
+}
+
+pub(crate) fn report_boundless_power() {
+  crate::emit_message(
+    "Expand::lrgexp: Exponent is out of bounds for function Expand.",
+  );
+}
+
 /// Expand[expr] - Expands products and positive integer powers
 /// Expand[expr, Modulus -> n] - Expands and reduces coefficients modulo n
 pub fn expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(e) = args.first()
+    && has_boundless_power(e)
+  {
+    report_boundless_power();
+    return Ok(unevaluated("Expand", args));
+  }
+  if let Some(expanded) = around_infinities(args, expand_ast) {
+    return expanded;
+  }
+  if let [e] = args
+    && !matches!(e, Expr::Rule { .. })
+    && let Some(threaded) =
+      super::through_statements(e, &|e| expand_ast(std::slice::from_ref(e)))
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&threaded?);
+  }
   expand_ast_inner(args).map(|e| match e {
     Expr::List(ref items) => Expr::List(
       items
@@ -49,7 +140,7 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Parse options from second argument
   let modulus = if args.len() == 2 {
-    extract_modulus_option(&args[1])
+    super::polynomial_gcd::extract_modulus_option(&args[1])
   } else {
     None
   };
@@ -94,6 +185,12 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
+  if let Some(m) = modulus
+    && let Some(expanded) = expand_over_sums_modulo(&args[0], m)?
+  {
+    return Ok(expanded);
+  }
+
   // Calls of undefined functions are opaque generators too, unless the
   // result is reduced modulo n below without being evaluated again.
   if modulus.is_none()
@@ -110,7 +207,9 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut expanded = match polynomial {
     // Exact rational coefficients only: no radicals or numeric factors to fold.
     Some(polynomial) => polynomial,
-    None => fold_term_numerics(&expand_and_combine(&args[0])),
+    None => fold_term_numerics(&splitting_fractional_powers(|| {
+      expand_and_combine(&args[0])
+    })),
   };
   if trig {
     // Apply trig expansion: Sin[a+b] → Sin[a]Cos[b] + Cos[a]Sin[b], etc.
@@ -120,6 +219,8 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     expanded = expand_and_combine(&expanded);
   }
   if let Some(m) = modulus {
+    let expanded = super::polynomial_mod::without_fractions(&expanded, m)
+      .unwrap_or(expanded);
     Ok(reduce_coefficients_mod(&expanded, m))
   } else {
     // The distributed terms are assembled in multiplication order; one
@@ -127,6 +228,53 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // `c*Sin[2*x] + Sin[x]*Sin[2*x]`, not `… + Sin[2*x]*Sin[x]`.
     Ok(crate::evaluator::evaluate_expr_to_expr(&expanded).unwrap_or(expanded))
   }
+}
+
+/// Fractions over sums are not split modulo `m`: those with the same
+/// denominator are added, and both sides are expanded.
+fn expand_over_sums_modulo(
+  e: &Expr,
+  m: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let is_sum = |f: &Expr| {
+    let base = crate::functions::symbolic_sums::as_power(f)
+      .map_or_else(|| f.clone(), |(base, _)| base);
+    collect_additive_terms(&base).len() > 1
+  };
+  let modulus =
+    || rule_expr(Expr::Identifier("Modulus".to_string()), Expr::Integer(m));
+  let reduced = |e: Expr| expand_ast(&[e, modulus()]);
+  let mut rest = Vec::new();
+  let mut fractions: Vec<(Expr, Vec<Expr>)> = Vec::new();
+  for term in collect_additive_terms(e) {
+    let (num, den) = super::together::extract_num_den(&term);
+    if !collect_multiplicative_factors(&den).iter().any(is_sum) {
+      rest.push(term);
+      continue;
+    }
+    let same = fractions
+      .iter_mut()
+      .find(|(d, _)| crate::evaluator::expr_equal(d, &den));
+    match same {
+      Some((_, numerators)) => numerators.push(num),
+      None => fractions.push((den, vec![num])),
+    }
+  }
+  if fractions.is_empty() {
+    return Ok(None);
+  }
+  let mut terms = Vec::new();
+  if !rest.is_empty() {
+    terms.push(reduced(plus(rest))?);
+  }
+  for (den, numerators) in fractions {
+    let den = reduced(den)?;
+    if is_zero_expr(&den) {
+      return Ok(None);
+    }
+    terms.push(div2(reduced(plus(numerators))?, den));
+  }
+  crate::evaluator::evaluate_expr_to_expr(&plus(terms)).map(Some)
 }
 
 /// Terms equal but for a radical of one integer, `b^r` against `b^s` with
@@ -401,32 +549,6 @@ fn extract_trig_option(opt: &Expr) -> bool {
   false
 }
 
-/// Extract Modulus -> n from an option argument
-fn extract_modulus_option(opt: &Expr) -> Option<i128> {
-  // Handle Expr::Rule { pattern, replacement } form (from -> syntax)
-  if let Expr::Rule {
-    pattern,
-    replacement,
-  } = opt
-    && let Expr::Identifier(s) = pattern.as_ref()
-    && s == "Modulus"
-  {
-    return crate::functions::math_ast::expr_to_i128(replacement)
-      .filter(|&m| m > 1);
-  }
-  // Handle FunctionCall form (Rule[...])
-  if let Expr::FunctionCall { name, args } = opt
-    && (name == "Rule" || name == "RuleDelayed")
-    && args.len() == 2
-    && let Expr::Identifier(s) = &args[0]
-    && s == "Modulus"
-  {
-    return crate::functions::math_ast::expr_to_i128(&args[1])
-      .filter(|&m| m > 1);
-  }
-  None
-}
-
 /// Reduce all integer coefficients in an expression modulo m,
 /// dropping terms where coefficient becomes 0. Recurses into Times and Power
 /// arguments so `Modulus -> m` also applies to denominator coefficients
@@ -687,7 +809,13 @@ pub fn expand_expr(expr: &Expr) -> Expr {
       }
     }
 
-    // A power with a non-integer exponent is no product to multiply out:
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if let Some(expanded) = expand_fractional_power(left, right) => expanded,
+
+    // Any other power with a non-integer exponent is no product to multiply out:
     // its base stays as written (`((1 - p)/p)^n`, `Sqrt[a (b + c)]`), and
     // nor is a denominator, a negative power (`(2 (a + b) + c)^-2`).
     Expr::BinaryOp {
@@ -814,6 +942,13 @@ pub fn expand_expr(expr: &Expr) -> Expr {
           result = distribute_product(&result, a);
         }
         result
+      }
+      "Power"
+        if args.len() == 2
+          && let Some(expanded) =
+            expand_fractional_power(&args[0], &args[1]) =>
+      {
+        expanded
       }
       "Power"
         if args.len() == 2
@@ -1216,6 +1351,46 @@ pub(super) fn claim_power_expansion(n: u128) -> bool {
       .saturating_mul(std::mem::size_of::<Expr>() as u128),
   )
   .is_ok()
+}
+
+thread_local! {
+  /// Whether [`expand_fractional_power`] applies: only `Expand` itself takes
+  /// fractional powers apart, not the functions that collect terms by it.
+  static SPLIT_FRACTIONAL_POWERS: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+fn splitting_fractional_powers<T>(expand: impl FnOnce() -> T) -> T {
+  let before = SPLIT_FRACTIONAL_POWERS.with(|s| s.replace(true));
+  let result = expand();
+  SPLIT_FRACTIONAL_POWERS.with(|s| s.set(before));
+  result
+}
+
+/// `(1 + s)^(9/4)` as `(1 + s)^2 (1 + s)^(1/4)`, multiplied out: the whole
+/// part of a fractional exponent beyond 1 of a sum.
+fn expand_fractional_power(base: &Expr, exponent: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = exponent else {
+    return None;
+  };
+  let ("Rational", [Expr::Integer(p), Expr::Integer(q)]) =
+    (name.as_str(), args.as_slice())
+  else {
+    return None;
+  };
+  if p <= q || !SPLIT_FRACTIONAL_POWERS.with(std::cell::Cell::get) {
+    return None;
+  }
+  let base = expand_expr(base);
+  if !is_sum(&base) {
+    return None;
+  }
+  let root = crate::evaluator::evaluate_expr_to_expr(&pow2(
+    base.clone(),
+    crate::functions::math_ast::make_rational(p % q, *q),
+  ))
+  .ok()?;
+  Some(distribute_product(&expand_power(&base, p / q), &root))
 }
 
 /// Expand (sum)^n by repeated distribution.
@@ -1661,13 +1836,16 @@ pub fn build_product(factors: Vec<Expr>) -> Expr {
 /// ExpandAll[expr, Modulus -> n] - Expands and reduces integer coefficients
 /// modulo n, like Expand's Modulus option.
 pub fn expand_all_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(expanded) = around_infinities(args, expand_all_ast) {
+    return expanded;
+  }
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
       "ExpandAll expects 1 or 2 arguments".into(),
     ));
   }
   let modulus = if args.len() == 2 {
-    extract_modulus_option(&args[1])
+    super::polynomial_gcd::extract_modulus_option(&args[1])
   } else {
     None
   };
@@ -1676,7 +1854,8 @@ pub fn expand_all_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let pattern =
     (args.len() == 2 && modulus.is_none() && !trig && is_pattern_arg(&args[1]))
       .then(|| &args[1]);
-  let mut expanded = expand_all_recursive(&args[0], pattern);
+  let mut expanded =
+    splitting_fractional_powers(|| expand_all_recursive(&args[0], pattern));
   if trig {
     // After the recursive Power/Times expansion, apply trig identities
     // to every Sin/Cos/Tan etc. that survives. Re-expand the result so
@@ -1702,6 +1881,9 @@ fn expand_all_recursive(expr: &Expr, pat: Option<&Expr>) -> Expr {
   if let Some(p) = pat
     && !contains_pattern(expr, p)
   {
+    return expr.clone();
+  }
+  if crate::functions::math_ast::is_neg_infinity(expr) {
     return expr.clone();
   }
   match expr {
@@ -1976,21 +2158,13 @@ fn expand_numerator_recursive(expr: &Expr) -> Expr {
       div2(expanded_num, *right.clone())
     }
 
-    // a * b : expand factors with positive power
+    // a * b : multiply out what is above the fraction bar
     Expr::BinaryOp {
       op: BinaryOperator::Times,
-      left,
-      right,
-    } => {
-      let left_result = expand_numerator_in_product(left);
-      let right_result = expand_numerator_in_product(right);
-      times2(left_result, right_result)
-    }
-
-    Expr::FunctionCall { name, args } if name == "Times" => {
-      let new_args: Vec<Expr> =
-        args.iter().map(expand_numerator_in_product).collect();
-      times(new_args)
+      ..
+    } => expand_numerator_of_product(expr),
+    Expr::FunctionCall { name, .. } if name == "Times" => {
+      expand_numerator_of_product(expr)
     }
 
     // base^n where n > 0: expand
@@ -2014,41 +2188,44 @@ fn expand_numerator_recursive(expr: &Expr) -> Expr {
   }
 }
 
-/// Expand numerator parts in a product factor.
-fn expand_numerator_in_product(factor: &Expr) -> Expr {
-  match factor {
-    // base^n where n > 0: expand
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      left: _base,
-      right: exp,
-    } if matches!(exp.as_ref(), Expr::Integer(n) if *n > 0) => {
-      expand_and_combine(factor)
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Power"
-        && args.len() == 2
-        && matches!(&args[1], Expr::Integer(n) if *n > 0) =>
+/// The factors of a product that are no reciprocals multiplied out together:
+/// `(-1 + a) x/(1 + a)` is `(-x + a x)/(1 + a)`.
+fn expand_numerator_of_product(product: &Expr) -> Expr {
+  let mut above = Vec::new();
+  let mut below = Vec::new();
+  for factor in super::collect_multiplicative_factors(product) {
+    if let Some((n, d)) = crate::functions::math_ast::expr_to_rational(&factor)
     {
-      expand_and_combine(factor)
+      above.push(Expr::Integer(n));
+      if d != 1 {
+        below.push(crate::functions::math_ast::make_rational(1, d));
+      }
+      continue;
     }
-    // base^(-n): leave as-is (this is a denominator)
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      left: _,
-      right: exp,
-    } if is_negative_integer(exp) => factor.clone(),
-    // Nested product
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => times2(
-      expand_numerator_in_product(left),
-      expand_numerator_in_product(right),
-    ),
-    _ => factor.clone(),
+    let negative = crate::functions::symbolic_sums::as_power(&factor)
+      .is_some_and(|(_, e)| {
+        crate::functions::math_ast::negate_if_negative(&e).is_some()
+      });
+    if negative {
+      below.push(factor);
+    } else if let Some((n, d)) =
+      crate::functions::math_ast::split_exponent_sum(&factor)
+    {
+      if matches!(n, Expr::Integer(1)) {
+        below.push(factor);
+      } else {
+        above.push(n);
+        below.push(pow2(d, Expr::Integer(-1)));
+      }
+    } else {
+      above.push(factor);
+    }
   }
+  if below.is_empty() {
+    return expand_and_combine(product);
+  }
+  below.insert(0, expand_and_combine(&times(above)));
+  times(below)
 }
 
 // ─── ExpandDenominator ─────────────────────────────────────────────
