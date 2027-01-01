@@ -8807,7 +8807,6 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
         "Log" if args.len() == 1 => {
           // d/dx[ln(f(x))] = f'(x) * f(x)^(-1)
           let df = differentiate(&args[0], var)?;
-          let power_neg_one = pow(args[0].clone(), Expr::Integer(-1));
           // `Sqrt[2] x` has the same logarithmic derivative as `x`.
           if let Expr::FunctionCall {
             name,
