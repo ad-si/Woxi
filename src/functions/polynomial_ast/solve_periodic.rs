@@ -251,7 +251,7 @@ fn inverse_values(
 }
 
 /// Sort `values` canonically and drop repeated ones.
-fn sorted(values: Vec<Expr>) -> Vec<Expr> {
+pub(super) fn sorted(values: Vec<Expr>) -> Vec<Expr> {
   let sorted = crate::evaluator::evaluate_function_call_ast(
     "Sort",
     &[Expr::List(values.clone().into())],
@@ -351,6 +351,11 @@ fn solve_argument_in(
 }
 
 /// Whether `e` is built from `var` by arithmetic and numeric powers alone.
+fn algebraic_exponent(e: &Expr) -> bool {
+  crate::functions::math_ast::expr_to_rational(e).is_some()
+    || crate::syntax::contains_inexact(e)
+}
+
 fn is_algebraic_in(e: &Expr, var: &str) -> bool {
   if !contains_var(e, var) {
     return true;
@@ -362,19 +367,14 @@ fn is_algebraic_in(e: &Expr, var: &str) -> bool {
       op: BinaryOperator::Power,
       left,
       right,
-    } => {
-      is_algebraic_in(left, var)
-        && crate::functions::predicate_ast::is_numeric_q(right)
-    }
+    } => is_algebraic_in(left, var) && algebraic_exponent(right),
     Expr::BinaryOp { left, right, .. } => {
       is_algebraic_in(left, var) && is_algebraic_in(right, var)
     }
     Expr::FunctionCall { name, args } => match name.as_str() {
+      "Sqrt" if args.len() != 1 => false,
       "Plus" | "Times" | "Sqrt" => args.iter().all(|a| is_algebraic_in(a, var)),
-      "Power" => {
-        is_algebraic_in(&args[0], var)
-          && crate::functions::predicate_ast::is_numeric_q(&args[1])
-      }
+      "Power" => is_algebraic_in(&args[0], var) && algebraic_exponent(&args[1]),
       _ => false,
     },
     _ => false,
@@ -417,6 +417,44 @@ fn roots_of(polynomial: &Expr, unknown: &Expr) -> Option<Vec<Expr>> {
     }
   }
   Some(roots)
+}
+
+/// The roots of a polynomial, the rational ones first and in order, then
+/// those of its other factors, factor by factor.
+fn roots_by_factor(polynomial: &Expr, unknown: &Expr) -> Option<Vec<Expr>> {
+  let roots = roots_of(polynomial, unknown)?;
+  let Expr::List(ref factors) =
+    eval(&call("FactorList", vec![polynomial.clone()]))?
+  else {
+    return Some(roots);
+  };
+  let mut ordered = Vec::new();
+  let mut others = Vec::new();
+  for factor in factors {
+    let Expr::List(pair) = factor else {
+      return Some(roots);
+    };
+    let base = pair.first()?;
+    if !contains_var(base, &expr_to_string(unknown)) {
+      continue;
+    }
+    match roots_of(base, unknown)?.as_slice() {
+      [root] => ordered.push(root.clone()),
+      own => others.extend(own.to_vec()),
+    }
+  }
+  if ordered.iter().any(|r| try_eval_to_f64(r).is_none())
+    || ordered.len() + others.len() != roots.len()
+  {
+    return Some(roots);
+  }
+  ordered.sort_by(|a, b| {
+    try_eval_to_f64(a)
+      .partial_cmp(&try_eval_to_f64(b))
+      .unwrap_or(std::cmp::Ordering::Equal)
+  });
+  ordered.extend(others);
+  Some(ordered)
 }
 
 /// How a factor depends on the unknown: on the functions `heads` of one
@@ -726,6 +764,190 @@ pub(super) fn periodic_solutions(
   equation: &Expr,
   var: &str,
 ) -> Option<PeriodicSolutions> {
+  wave_solutions(equation, var)
+    .or_else(|| nonlinear_exponential_solutions(equation, var))
+}
+
+/// `Solve` for such an equation: the solutions in one exponential `b^g` alone, where `g` is
+/// a rational function that is not linear: those of `g == (Log[c] +
+/// 2 I Pi C[1])/Log[b]`.
+pub(crate) fn solve_nonlinear_exponential(
+  equation: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  let found = nonlinear_exponential_solutions(equation, var)?;
+  Some(families_of(var, found.values))
+}
+
+/// The same over the reals, where `b^g == c` is `g == Log[c]/Log[b]`.
+pub(crate) fn solve_real_nonlinear_exponential(
+  equation: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  nonlinear_exponential_solutions(equation, var)?;
+  let (exponential, value) = single_exponential(equation, var)?;
+  let (base, exponent) =
+    crate::functions::symbolic_sums::as_power(&exponential)?;
+  let number = crate::functions::math_ast::try_eval_to_f64;
+  if number(&base)? <= 0.0 {
+    return None;
+  }
+  if number(&value)? <= 0.0 {
+    return Some(Expr::List(vec![].into()));
+  }
+  // (The logarithm of a number over its primes: `2*Log[2] + Log[3]`.)
+  let value = eval(&call1("PowerExpand", call1("Log", value)))?;
+  let logarithm = eval(&div2(value, call1("Log", base)))?;
+  let solved = eval(&call(
+    "Solve",
+    vec![
+      Expr::Comparison {
+        operands: vec![exponent, logarithm],
+        operators: vec![ComparisonOp::Equal],
+      },
+      id_expr(var),
+      id_expr("Reals"),
+    ],
+  ))?;
+  matches!(solved, Expr::List(_)).then_some(solved)
+}
+
+fn nonlinear_exponential_solutions(
+  equation: &Expr,
+  var: &str,
+) -> Option<PeriodicSolutions> {
+  if contains_inexact_real(equation) {
+    return None;
+  }
+  let (exponential, value) = single_exponential(equation, var)?;
+  let (base, exponent) =
+    crate::functions::symbolic_sums::as_power(&exponential)?;
+  if is_zero(&value)
+    || crate::functions::symbolic_sums::linear(&exponent, var).is_some()
+    || !super::exact_optimize::is_rational_in(&exponent, &[var.to_string()])
+  {
+    return None;
+  }
+  let symbol = "WoxiSolveLogarithm";
+  let turns = times(vec![
+    Expr::Integer(2),
+    id_expr("I"),
+    const_expr("Pi"),
+    constant(),
+  ]);
+  let multiple = super::collect_multiplicative_factors(&exponent)
+    .iter()
+    .find_map(|f| match f {
+      Expr::Integer(n) if n.abs() > 1 => Some(*n),
+      _ => None,
+    });
+  let natural = matches!(&base, Expr::Constant(b) if b == "E");
+  let (exponent, targets) = match (multiple, &value) {
+    // `E^(2/x) == 1` has the families of `E^(1/x) == 1` and `== -1`.
+    (Some(m), Expr::Integer(c @ (1 | -1))) if natural => {
+      let count = m.abs();
+      let offset = i128::from(*c == -1);
+      let targets = (0..count)
+        .map(|k| {
+          // (The angles lie above `-Pi` and up to `Pi`.)
+          let part = 2 * k + offset;
+          let part = if part > count { part - 2 * count } else { part };
+          eval(&plus2(
+            times(vec![
+              crate::functions::math_ast::make_rational(part, count),
+              id_expr("I"),
+              const_expr("Pi"),
+            ]),
+            turns.clone(),
+          ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+      (eval(&div2(exponent, Expr::Integer(m)))?, targets)
+    }
+    _ => {
+      let logarithm = super::solve::with_logarithms_of_primes(
+        eval(&call1("Log", value.clone()))?,
+        true,
+      );
+      let rate = eval(&pow(call1("Log", base), Expr::Integer(-1)))?;
+      let target =
+        eval(&plus2(times2(turns, rate.clone()), times2(logarithm, rate)))?;
+      (exponent, vec![target])
+    }
+  };
+  // (Solved for a symbol, so that the logarithm stays as it is.)
+  let solved =
+    solve_ast(&[equals(exponent, id_expr(symbol)), id_expr(var)]).ok()?;
+  let roots = rule_values(&solved)?;
+  let values: Vec<Expr> = targets
+    .iter()
+    .flat_map(|target| {
+      roots.iter().filter_map(move |v| {
+        eval(&crate::syntax::substitute_variable(v, symbol, target))
+      })
+    })
+    .collect();
+  let values = if targets.len() > 1 {
+    sorted(values)
+  } else {
+    values
+  };
+  if values.is_empty() || !values.iter().all(holds_constant) {
+    return None;
+  }
+  Some(PeriodicSolutions {
+    values,
+    conditions: exponential_is_nonzero(equation, var).into_iter().collect(),
+    identity: None,
+  })
+}
+
+/// The one exponential `b^g` an equation is linear in, where the unknown is
+/// nowhere else, and its value.
+fn single_exponential(equation: &Expr, var: &str) -> Option<(Expr, Expr)> {
+  fn collect(e: &Expr, var: &str, out: &mut Vec<Expr>) {
+    if !contains_var(e, var) {
+      return;
+    }
+    let exponential = match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        ..
+      } => !contains_var(left, var),
+      Expr::FunctionCall { name, args } if name == "Power" => {
+        !contains_var(&args[0], var)
+      }
+      _ => false,
+    };
+    if exponential {
+      if !out.iter().any(|o| same(o, e)) {
+        out.push(e.clone());
+      }
+      return;
+    }
+    for child in crate::syntax::expr_children(e) {
+      collect(child, var, out);
+    }
+  }
+  let (lhs, rhs) = sides(equation)?;
+  let difference = eval(&minus2(lhs, rhs))?;
+  let mut exponentials = Vec::new();
+  collect(&difference, var, &mut exponentials);
+  let [exponential] = &exponentials[..] else {
+    return None;
+  };
+  let power = "WoxiSolveExponential";
+  let linear = substitute_expr(&difference, exponential, &id_expr(power));
+  if contains_var(&linear, var) {
+    return None;
+  }
+  let (slope, offset) = super::apart::extract_linear_coeffs(&linear, power)?;
+  let value = eval(&div2(neg1(offset), slope))?;
+  Some((exponential.clone(), value))
+}
+
+fn wave_solutions(equation: &Expr, var: &str) -> Option<PeriodicSolutions> {
   if contains_inexact_real(equation) {
     return None;
   }
@@ -806,6 +1028,87 @@ pub(super) fn periodic_solutions(
   })
 }
 
+/// The real solutions of an equation in one sine or cosine that holds for
+/// some numbers as its values, in the order of these numbers as the roots of
+/// a polynomial; those beyond -1 and 1 are none.
+fn real_values_of_waves(equation: &Expr, var: &str) -> Option<Vec<Expr>> {
+  let mut wave: Option<(String, Expr, FunctionPolynomial)> = None;
+  let mut product = Vec::new();
+  for factor in factors_of(equation, var)? {
+    let function = FunctionPolynomial::of(&factor, var)?;
+    let (head, symbol, polynomial) = function.in_one_function()?;
+    if !matches!(head.as_str(), "Sin" | "Cos")
+      || !contains_var(&polynomial, &expr_to_string(&symbol))
+      || wave.as_ref().is_some_and(|(h, _, f)| {
+        *h != head || !same(&f.argument, &function.argument)
+      })
+    {
+      return None;
+    }
+    product.push(polynomial);
+    wave.get_or_insert((head, symbol, function));
+  }
+  let (head, symbol, function) = wave?;
+  let roots = roots_by_factor(&eval(&times(product))?, &symbol)?;
+  if roots.len() < 2
+    || !roots
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+  {
+    return None;
+  }
+  let mut values: Vec<Expr> = Vec::new();
+  for root in roots {
+    // (A complex number is no value of a real sine either.)
+    match try_eval_to_f64(&root) {
+      Some(value) if value.abs() <= 1.0 => {}
+      Some(_) => continue,
+      None => {
+        crate::functions::math_ast::try_extract_complex_f64(&root)?;
+        continue;
+      }
+    }
+    let (at, period) = inverse_values(&head, &root, &mut Vec::new())?;
+    values.extend(solve_argument(
+      &function.argument,
+      with_period(at, &period),
+      var,
+    )?);
+  }
+  Some(values)
+}
+
+/// An equation in circular functions of `var` with machine numbers, with
+/// these made exact: wolframscript solves that one and turns the solutions
+/// into numbers (`ratnz`).
+pub(super) fn rationalized_periodic_equation(
+  equation: &Expr,
+  var: &str,
+  over_reals: bool,
+) -> Option<Expr> {
+  if !contains_inexact_real(equation) {
+    return None;
+  }
+  let exact = eval(&call(
+    "Rationalize",
+    vec![equation.clone(), Expr::Integer(0)],
+  ))?;
+  if contains_inexact_real(&exact) {
+    return None;
+  }
+  let circular = factors_of(&exact, var)?.iter().all(|f| {
+    FunctionPolynomial::of(f, var).is_some_and(|p| {
+      !p.heads.is_empty() && !p.heads.iter().any(|h| h.ends_with('h'))
+    })
+  });
+  let found = if over_reals {
+    real_periodic_solutions(&exact, var)
+  } else {
+    periodic_solutions(&exact, var)
+  };
+  (circular && found.is_some()).then_some(exact)
+}
+
 /// The solutions over the reals of an equation linear in one circular or
 /// hyperbolic function, with the bounds the parameters have to keep:
 /// `-1 <= c <= 1` for `Sin[x] == c`. The hyperbolic functions have no real
@@ -816,6 +1119,13 @@ pub(super) fn real_periodic_solutions(
 ) -> Option<PeriodicSolutions> {
   if contains_inexact_real(equation) {
     return None;
+  }
+  if let Some(values) = real_values_of_waves(equation, var) {
+    return Some(PeriodicSolutions {
+      values,
+      conditions: Vec::new(),
+      identity: None,
+    });
   }
   let [factor] = &factors_of(equation, var)?[..] else {
     return None;
@@ -1135,7 +1445,7 @@ pub(super) fn solve_system_stepwise(
 
 /// Whether some equation holds an unknown in anything but arithmetic and
 /// numeric powers.
-pub(super) fn is_transcendental_system(
+pub(crate) fn is_transcendental_system(
   equations: &[Expr],
   unknowns: &[String],
 ) -> bool {
@@ -1254,45 +1564,7 @@ pub(super) fn exponential_is_nonzero(
   equation: &Expr,
   var: &str,
 ) -> Option<Expr> {
-  fn collect(e: &Expr, var: &str, out: &mut Vec<Expr>) {
-    if !contains_var(e, var) {
-      return;
-    }
-    let exponential = match e {
-      Expr::BinaryOp {
-        op: BinaryOperator::Power,
-        left,
-        ..
-      } => !contains_var(left, var),
-      Expr::FunctionCall { name, args } if name == "Power" => {
-        !contains_var(&args[0], var)
-      }
-      _ => false,
-    };
-    if exponential {
-      if !out.iter().any(|o| same(o, e)) {
-        out.push(e.clone());
-      }
-      return;
-    }
-    for child in crate::syntax::expr_children(e) {
-      collect(child, var, out);
-    }
-  }
-  let (lhs, rhs) = sides(equation)?;
-  let difference = eval(&minus2(lhs, rhs))?;
-  let mut exponentials = Vec::new();
-  collect(&difference, var, &mut exponentials);
-  let [exponential] = &exponentials[..] else {
-    return None;
-  };
-  let power = "WoxiSolveExponential";
-  let linear = substitute_expr(&difference, exponential, &id_expr(power));
-  if contains_var(&linear, var) {
-    return None;
-  }
-  let (slope, offset) = super::apart::extract_linear_coeffs(&linear, power)?;
-  let value = eval(&div2(neg1(offset), slope))?;
+  let (_, value) = single_exponential(equation, var)?;
   if crate::functions::predicate_ast::is_numeric_q(&value) {
     return None;
   }
@@ -1360,7 +1632,7 @@ pub(super) fn solve_bounded_product(args: &[Expr]) -> Option<Expr> {
 }
 
 /// Whether `var` stands in an exponent somewhere in `e`.
-fn has_exponential(e: &Expr, var: &str) -> bool {
+pub(crate) fn has_exponential(e: &Expr, var: &str) -> bool {
   match e {
     Expr::BinaryOp {
       op: BinaryOperator::Power,

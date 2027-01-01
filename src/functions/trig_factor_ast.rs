@@ -12,10 +12,831 @@
 use super::*;
 
 pub fn trig_factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  if args.len() != 1 {
+  let [sum] = args else {
     return Ok(unevaluated("TrigFactor", args));
+  };
+  if let Some(product) = over_named_angles(sum) {
+    return Ok(product);
   }
-  Ok(factor(&args[0]).unwrap_or_else(|| args[0].clone()))
+  if let Some(product) = one_and_odd_sine(sum) {
+    return Ok(product);
+  }
+  let factored =
+    crate::evaluator::evaluate_expr_to_expr(&trig_factor_once(args)?)?;
+  // The half of a multiple angle may be one itself: `1 - Cos[3 a]` is
+  // `2*Sin[3 a/2]^2`, a product of functions of `a` and `a/2`.
+  if crate::functions::polynomial_ast::collect_additive_terms(sum).len() == 2
+    && crate::functions::polynomial_ast::collect_additive_terms(&factored).len()
+      == 1
+    && let Some(product) = factor_multiple_angles(&factored)
+  {
+    return Ok(product);
+  }
+  Ok(factored)
+}
+
+/// `TrigFactor` with a symbol for every function or power in the angles, which
+/// are as good as symbols: `Sin[x^2] + Sin[f[y]]`.
+fn over_named_angles(e: &Expr) -> Option<Expr> {
+  const HEADS: [&str; 12] = [
+    "Sin", "Cos", "Tan", "Cot", "Sec", "Csc", "Sinh", "Cosh", "Tanh", "Coth",
+    "Sech", "Csch",
+  ];
+  fn collect(e: &Expr, inside: bool, found: &mut Vec<Expr>) {
+    let circular = matches!(e, Expr::FunctionCall { name, .. }
+      if HEADS.contains(&name.as_str()));
+    if !inside {
+      for child in crate::syntax::expr_children(e) {
+        collect(child, circular, found);
+      }
+      return;
+    }
+    for term in crate::functions::polynomial_ast::collect_additive_terms(e) {
+      let symbolic: Vec<Expr> =
+        crate::functions::polynomial_ast::collect_multiplicative_factors(&term)
+          .into_iter()
+          .filter(|f| !crate::functions::predicate_ast::is_numeric_q(f))
+          .collect();
+      // (A multiple of a sum has the symbols of the sum.)
+      if let [] | [Expr::Identifier(_)] = &symbolic[..] {
+        continue;
+      }
+      if let [sum] = &symbolic[..]
+        && crate::functions::polynomial_ast::collect_additive_terms(sum).len()
+          > 1
+      {
+        continue;
+      }
+      let Some(unit) = eval(&times(symbolic)) else {
+        continue;
+      };
+      if !found.iter().any(|u| crate::evaluator::expr_equal(u, &unit)) {
+        found.push(unit);
+      }
+    }
+  }
+  let mut units = Vec::new();
+  collect(e, false, &mut units);
+  if units.is_empty() {
+    return None;
+  }
+  let names: Vec<String> =
+    (0..units.len()).map(|i| format!("trig$Unit{i}")).collect();
+  let named = eval(&units.iter().zip(&names).fold(
+    e.clone(),
+    |whole, (unit, name)| {
+      crate::functions::string_ast::map_expr_tree(&whole, &|part| {
+        let Expr::FunctionCall { name: head, args } = part else {
+          return None;
+        };
+        if !HEADS.contains(&head.as_str()) || args.len() != 1 {
+          return None;
+        }
+        let angle = plus(
+          crate::functions::polynomial_ast::collect_additive_terms(&args[0])
+            .into_iter()
+            .map(|term| {
+              let (numbers, symbolic): (Vec<Expr>, Vec<Expr>) =
+                crate::functions::polynomial_ast::collect_multiplicative_factors(
+                  &term,
+                )
+                .into_iter()
+                .partition(crate::functions::predicate_ast::is_numeric_q);
+              if !symbolic.is_empty()
+                && eval(&times(symbolic))
+                  .is_some_and(|u| crate::evaluator::expr_equal(&u, unit))
+              {
+                times(
+                  numbers
+                    .into_iter()
+                    .chain(std::iter::once(id_expr(name)))
+                    .collect(),
+                )
+              } else {
+                term
+              }
+            })
+            .collect(),
+        );
+        Some(call1(head, angle))
+      })
+    },
+  ))?;
+  let factored = trig_factor_ast(&[named]).ok()?;
+  eval(
+    &names
+      .iter()
+      .zip(&units)
+      .fold(factored, |whole, (name, unit)| {
+        crate::syntax::substitute_variable(&whole, name, unit)
+      }),
+  )
+}
+
+/// `k ± k Sin[n u]` with an odd `n` is `k ± k Cos[n v]` at `u = v + Pi/2`.
+fn one_and_odd_sine(sum: &Expr) -> Option<Expr> {
+  use crate::functions::math_ast::expr_to_rational;
+  let terms = crate::functions::polynomial_ast::collect_additive_terms(sum);
+  let [first, second] = terms.as_slice() else {
+    return None;
+  };
+  let (constant, wave) = if expr_to_rational(first).is_some() {
+    (first, second)
+  } else {
+    (second, first)
+  };
+  let (k, _) = expr_to_rational(constant)?;
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(wave);
+  let (sines, numbers): (Vec<_>, Vec<_>) = factors
+    .into_iter()
+    .partition(|f| expr_to_rational(f).is_none());
+  let [Expr::FunctionCall { name, args }] = sines.as_slice() else {
+    return None;
+  };
+  let [angle] = &args[..] else {
+    return None;
+  };
+  if name != "Sin" || k == 0 {
+    return None;
+  }
+  let ratio = eval(&div2(times(numbers), constant.clone()))?;
+  let sign = match ratio {
+    Expr::Integer(s @ (1 | -1)) => s,
+    _ => return None,
+  };
+  let mut n = None;
+  let mut unit = Vec::new();
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(angle)
+  {
+    match expr_to_rational(&factor) {
+      Some((top, 1)) if top >= 3 && n.is_none() => {
+        let twos = 1 << top.trailing_zeros();
+        n = Some(top / twos);
+        unit.push(Expr::Integer(twos));
+      }
+      Some(_) => return None,
+      None => unit.push(factor),
+    }
+  }
+  let n = n.filter(|n| *n > 1)?;
+  let unit = eval(&times(unit))?;
+  // Sin[n v + n Pi/2] is Cos[n v] or -Cos[n v].
+  let sign = if n % 4 == 1 { sign } else { -sign };
+  let shifted = "trig$Shifted";
+  let cosine = call1("Cos", times2(Expr::Integer(n), id_expr(shifted)));
+  let even = eval(&times2(
+    constant.clone(),
+    plus2(Expr::Integer(1), times2(Expr::Integer(sign), cosine)),
+  ))?;
+  let product = trig_factor_ast(&[eval(&call1("Expand", even))?]).ok()?;
+  let back = minus2(unit, div2(const_expr("Pi"), Expr::Integer(2)));
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&product)
+      .into_iter()
+      .map(|factor| {
+        // (Cos[v/2] is the sine of v/2 + Pi/2.)
+        let power = crate::functions::symbolic_sums::as_power(&factor);
+        let factor = match &power {
+          Some((Expr::FunctionCall { name, args }, exponent))
+            if name == "Cos" =>
+          {
+            pow(
+              call1(
+                "Sin",
+                plus2(
+                  args[0].clone(),
+                  div2(const_expr("Pi"), Expr::Integer(2)),
+                ),
+              ),
+              exponent.clone(),
+            )
+          }
+          _ => factor,
+        };
+        let factor =
+          crate::syntax::substitute_variable(&factor, shifted, &back);
+        let Some((base, exponent)) =
+          crate::functions::symbolic_sums::as_power(&factor)
+        else {
+          return Some(factor);
+        };
+        let base = eval(&with_expanded_angles(&base))?;
+        // (Every factor is a square.)
+        let base =
+          if crate::functions::polynomial_ast::collect_additive_terms(&base)
+            .len()
+            > 1
+            && negative_last_wave(&base)
+          {
+            eval(&call1("Expand", neg(base)))?
+          } else {
+            base
+          };
+        Some(pow(base, exponent))
+      })
+      .collect::<Option<Vec<_>>>()?;
+  eval(&times(factors))
+}
+
+/// Whether the term of the highest angle in `sum` is negative.
+fn negative_last_wave(sum: &Expr) -> bool {
+  let multiple = |term: &Expr| {
+    crate::functions::polynomial_ast::collect_multiplicative_factors(term)
+      .iter()
+      .find_map(|f| match f {
+        Expr::FunctionCall { name, args }
+          if matches!(name.as_str(), "Sin" | "Cos") && args.len() == 1 =>
+        {
+          Some(
+            crate::functions::polynomial_ast::collect_multiplicative_factors(
+              &args[0],
+            )
+            .iter()
+            .find_map(crate::functions::math_ast::expr_to_rational)
+            .map_or(1.0, |(top, bottom)| top as f64 / bottom as f64),
+          )
+        }
+        _ => None,
+      })
+      .unwrap_or(0.0)
+  };
+  crate::functions::polynomial_ast::collect_additive_terms(sum)
+    .iter()
+    .max_by(|a, b| multiple(a).total_cmp(&multiple(b)))
+    .is_some_and(|t| {
+      crate::functions::math_ast::negate_if_negative(t).is_some()
+    })
+}
+
+/// `e` with the arguments of its circular functions expanded.
+fn with_expanded_angles(e: &Expr) -> Expr {
+  match e {
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Sin" | "Cos") && args.len() == 1 =>
+    {
+      call1(name, call1("Expand", args[0].clone()))
+    }
+    _ => crate::syntax::map_children(e, &with_expanded_angles),
+  }
+}
+
+fn trig_factor_once(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(product) = factor_multiple_angles(&args[0]) {
+    return Ok(product);
+  }
+  if let Some(powers) =
+    crate::functions::math_ast::trig_powers::trig_sum_as_powers(&args[0], false)
+  {
+    return Ok(powers);
+  }
+  // With complex coefficients, the factors of the polynomial in the
+  // functions.
+  if crate::functions::polynomial_ast::gaussian_factor::has_complex_number(
+    &args[0],
+  ) && let Ok(factored) =
+    crate::evaluator::evaluate_function_call_ast("Factor", args)
+    && !matches!(&factored, Expr::FunctionCall { name, .. } if name == "Plus")
+  {
+    return Ok(factored);
+  }
+  if let Some(product) = factor_squares(&args[0]) {
+    return Ok(product);
+  }
+  if let Some(simpler) = combine_squares(&args[0]) {
+    return trig_factor_ast(&[simpler]);
+  }
+  if let Some((content, rest)) = numeric_content(&args[0])
+    && let Some(factored) = factor(&rest)
+    && let Some(product) = eval(&times(vec![content, factored]))
+  {
+    return Ok(product);
+  }
+  if let Some(factored) = factor(&args[0]) {
+    return Ok(factored);
+  }
+  if let Some(factored) = factor_reciprocal(&args[0]) {
+    return Ok(factored);
+  }
+  if let Some(linear) = linear_squares(&args[0]) {
+    return Ok(linear);
+  }
+  // A sum without circular functions is an ordinary polynomial.
+  if crate::functions::polynomial_ast::collect_additive_terms(&args[0]).len()
+    > 1
+    && !holds_circular(&args[0])
+  {
+    return crate::evaluator::evaluate_function_call_ast("Factor", args);
+  }
+  Ok(args[0].clone())
+}
+
+/// Products of functions of multiple angles by functions of the angle
+/// itself: `Sin[3 x]` is `(1 + 2*Cos[2*x])*Sin[x]`. `None` when there is no
+/// such angle.
+fn factor_multiple_angles(e: &Expr) -> Option<Expr> {
+  let mut changed = false;
+  let mut factors = Vec::new();
+  let all = crate::functions::polynomial_ast::collect_multiplicative_factors(e);
+  let several = all.len() > 1;
+  for factor in all {
+    let (base, exponent) = crate::functions::symbolic_sums::as_power(&factor)
+      .unwrap_or((factor.clone(), Expr::Integer(1)));
+    if let Some(product) = multiple_angle(&base) {
+      changed = true;
+      factors.extend(
+        product
+          .into_iter()
+          .map(|(f, n)| pow(f, times2(Expr::Integer(n), exponent.clone()))),
+      );
+    } else if several
+      && crate::functions::polynomial_ast::collect_additive_terms(&factor).len()
+        > 1
+    {
+      factors.push(trig_factor_ast(&[factor]).ok()?);
+    } else {
+      factors.push(factor);
+    }
+  }
+  if changed { eval(&times(factors)) } else { None }
+}
+
+/// The factors of `f[n u]`, with their powers. With `w = E^(2 I u)`,
+/// `Sin[n u]/Sin[u]` is the product of the cyclotomic polynomials of the
+/// divisors of `n` but 1, each over the power of `w` in its middle, and
+/// `2 Cos[n u]` that of the divisors of `2 n` which do not divide `n`.
+fn multiple_angle(f: &Expr) -> Option<Vec<(Expr, i128)>> {
+  let Expr::FunctionCall { name, args } = f else {
+    return None;
+  };
+  let [angle] = &args[..] else {
+    return None;
+  };
+  let (circular, hyperbolic) = match name.strip_suffix('h') {
+    Some(short) => (short, true),
+    None => (name.as_str(), false),
+  };
+  let (sine, cosine) = match circular {
+    "Sin" => (1, 0),
+    "Cos" => (0, 1),
+    "Tan" => (1, -1),
+    "Cot" => (-1, 1),
+    "Sec" => (0, -1),
+    "Csc" => (-1, 0),
+    _ => return None,
+  };
+  let number = crate::functions::math_ast::expr_to_rational(angle).is_some();
+  // (Hyperbolic functions of numbers are exponentials.)
+  if number && hyperbolic {
+    return None;
+  }
+  let mut n = 0;
+  for term in crate::functions::polynomial_ast::collect_additive_terms(angle) {
+    let coefficient = eval(&times(
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&term)
+        .into_iter()
+        .filter(|f| crate::functions::math_ast::expr_to_rational(f).is_some())
+        .collect(),
+    ))?;
+    let (top, _) = crate::functions::math_ast::expr_to_rational(&coefficient)?;
+    n = crate::functions::gcd_i128(n, top).abs();
+  }
+  if !(2..=200).contains(&n) {
+    return None;
+  }
+  let unit = eval(&call1("Expand", div2(angle.clone(), Expr::Integer(n))))?;
+  let head = |short: &str| {
+    if hyperbolic {
+      format!("{short}h")
+    } else {
+      short.to_string()
+    }
+  };
+  let wave = |short: &str, k: i128| {
+    let angle = times2(Expr::Integer(k), unit.clone());
+    // (`2*(a/2 + b/2)` is `a + b`.)
+    call1(
+      &head(short),
+      eval(&call1("Expand", angle.clone())).unwrap_or(angle),
+    )
+  };
+  let mut factors = Vec::new();
+  if sine != 0 {
+    factors.push((wave("Sin", 1), sine));
+    for d in (2..=n).filter(|d| n % d == 0) {
+      cyclotomic_wave(d, &wave, number, hyperbolic, sine, &mut factors)?;
+    }
+  }
+  if cosine != 0 {
+    factors.push((Expr::Integer(2), -cosine));
+    for d in (2..=2 * n).filter(|d| 2 * n % d == 0 && n % d != 0) {
+      cyclotomic_wave(d, &wave, number, hyperbolic, cosine, &mut factors)?;
+    }
+  }
+  Some(factors)
+}
+
+/// The cyclotomic polynomial of `d` at `E^(2 I u)` over the power in its
+/// middle, as factors in `wave(f, k) = f[k u]`.
+fn cyclotomic_wave(
+  d: i128,
+  wave: &impl Fn(&str, i128) -> Expr,
+  number: bool,
+  hyperbolic: bool,
+  power: i128,
+  factors: &mut Vec<(Expr, i128)>,
+) -> Option<()> {
+  if d == 2 {
+    factors.push((Expr::Integer(2), power));
+    factors.push((wave("Cos", 1), power));
+    return Some(());
+  }
+  // Those of multiples of 4 have two factors over the Gaussian integers.
+  let gaussian = d % 4 == 0;
+  let twos = d.trailing_zeros();
+  let (order, scale) = if gaussian {
+    (d >> twos, 1 << (twos - 2))
+  } else {
+    (d, 1)
+  };
+  let imaginary = |sign: i128, e: Expr| {
+    if hyperbolic {
+      times(vec![Expr::Integer(sign), id_expr("I"), e])
+    } else {
+      times2(Expr::Integer(sign), e)
+    }
+  };
+  if order == 1 {
+    factors.push((
+      Expr::Integer(if number || hyperbolic { 2 } else { 4 }),
+      power,
+    ));
+    for sign in [-1, 1] {
+      let factor = if number || hyperbolic {
+        plus2(wave("Cos", scale), imaginary(sign, wave("Sin", scale)))
+      } else {
+        let Expr::FunctionCall { ref args, .. } = wave("Sin", scale) else {
+          return None;
+        };
+        call1(
+          "Sin",
+          plus2(
+            div2(const_expr("Pi"), Expr::Integer(4)),
+            times2(Expr::Integer(sign), args[0].clone()),
+          ),
+        )
+      };
+      factors.push((factor, power));
+    }
+    return Some(());
+  }
+  let variable = id_expr("wave$Factor");
+  let Expr::List(ref coefficients) = eval(&call(
+    "CoefficientList",
+    vec![
+      call("Cyclotomic", vec![Expr::Integer(order), variable.clone()]),
+      variable,
+    ],
+  ))?
+  else {
+    return None;
+  };
+  let middle = coefficients.len() / 2;
+  // `c[k] (w^k + w^-k)`, with `w` turned a quarter for the two factors.
+  for turn in if gaussian { &[-1, 1][..] } else { &[0][..] } {
+    let mut terms = vec![coefficients[middle].clone()];
+    let (mut positive, mut on_sine) = (true, false);
+    for k in 1..=middle {
+      let Expr::Integer(c) = coefficients[middle + k] else {
+        return None;
+      };
+      let quarter = (turn * k as i128).rem_euclid(4);
+      let sign = if matches!(quarter, 1 | 2) { -1 } else { 1 };
+      let at = 2 * scale * k as i128;
+      positive = c * sign > 0;
+      on_sine = quarter % 2 != 0;
+      terms.push(if quarter % 2 == 0 {
+        times2(Expr::Integer(2 * c * sign), wave("Cos", at))
+      } else {
+        imaginary(2 * c * sign, wave("Sin", at))
+      });
+    }
+    let sum = plus(terms);
+    if hyperbolic && on_sine {
+      // `1 - 2 I Sinh[2 u]` is `-I (I + 2 Sinh[2 u])`.
+      let unit = imaginary(if positive { 1 } else { -1 }, Expr::Integer(1));
+      let sum = call1("Expand", times2(neg(unit.clone()), sum));
+      factors.push((unit, power));
+      factors.push((sum, power));
+    } else if gaussian && !positive {
+      factors.push((Expr::Integer(-1), power));
+      factors.push((neg(sum), power));
+    } else {
+      factors.push((sum, power));
+    }
+  }
+  Some(())
+}
+
+/// Whether `e` holds a circular or hyperbolic function of one argument.
+fn holds_circular(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+  if args.len() == 1
+    && matches!(
+      name.as_str(),
+      "Sin" | "Cos" | "Tan" | "Cot" | "Sec" | "Csc" | "Sinh" | "Cosh"
+        | "Tanh" | "Coth" | "Sech" | "Csch"
+    ))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(holds_circular)
+}
+
+/// A quotient of circular functions of an even multiple by its factored parts:
+/// `Csc[2 t]` is `(Csc[t] Sec[t])/2`, and so for its powers.
+fn factor_reciprocal(e: &Expr) -> Option<Expr> {
+  if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e)
+    && matches!(&exponent, Expr::Integer(n) if *n != 1)
+  {
+    let base = factor_reciprocal(&base)?;
+    return eval(&pow2(base, exponent));
+  }
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  let [u] = &args[..] else {
+    return None;
+  };
+  let (above, below) = match name.as_str() {
+    "Csc" => (None, "Sin"),
+    "Sec" => (None, "Cos"),
+    "Csch" => (None, "Sinh"),
+    "Tan" => (Some("Sin"), "Cos"),
+    "Cot" => (Some("Cos"), "Sin"),
+    _ => return None,
+  };
+  let denominator = factor(&call1(below, u.clone()))?;
+  let mut parts = vec![pow2(denominator, Expr::Integer(-1))];
+  if let Some(above) = above {
+    parts.push(factor(&call1(above, u.clone()))?);
+  }
+  eval(&times(parts))
+}
+
+/// The sum or difference of two squares of circular or hyperbolic functions
+/// of independent arguments as a product: `Sin[x]^2 - Sin[y]^2` is
+/// `Sin[x - y] Sin[x + y]`.
+fn factor_squares(sum: &Expr) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  let terms = collect_additive_terms(sum);
+  let [first, second] = &terms[..] else {
+    return None;
+  };
+  // The coefficient, the head and the argument of a term.
+  let split = |term: &Expr| -> Option<(Expr, String, Expr)> {
+    let mut coefficient = collect_multiplicative_factors(term);
+    let i = coefficient.iter().position(|f| {
+      crate::functions::symbolic_sums::as_power(f).is_some_and(|(base, e)| {
+        matches!(e, Expr::Integer(2))
+          && matches!(&base, Expr::FunctionCall { name, args }
+            if args.len() == 1
+              && matches!(name.as_str(), "Sin" | "Cos" | "Sinh" | "Cosh"))
+      })
+    })?;
+    let square = coefficient.remove(i);
+    let (Expr::FunctionCall { name, args }, _) =
+      &crate::functions::symbolic_sums::as_power(&square)?
+    else {
+      return None;
+    };
+    let coefficient = eval(&times(coefficient))?;
+    Some((coefficient, name.clone(), args[0].clone()))
+  };
+  let (mut a, mut b) = (split(first)?, split(second)?);
+  let names = |e: &Expr| {
+    let mut found = std::collections::HashSet::new();
+    crate::functions::polynomial_ast::collect_variables(e, &mut found);
+    found
+  };
+  if !names(&a.2).is_disjoint(&names(&b.2)) {
+    return None;
+  }
+  if crate::functions::list_helpers_ast::canonical_cmp(&a.2, &b.2).is_gt() {
+    std::mem::swap(&mut a, &mut b);
+  }
+  // `c` times the first square plus `c` or `-c` times the second.
+  let same = crate::evaluator::expr_equal(&a.0, &b.0);
+  let opposite = crate::evaluator::expr_equal(&a.0, &eval(&neg1(b.0.clone()))?);
+  let (head, sign) = match (a.1.as_str(), b.1.as_str()) {
+    ("Sin", "Sin") if opposite => ("Sin", 1),
+    ("Cos", "Cos") if opposite => ("Sin", -1),
+    ("Cos", "Sin") if opposite => ("Cos", 1),
+    ("Sin", "Cos") if opposite => ("Cos", -1),
+    ("Sinh", "Sinh") | ("Cosh", "Cosh") if opposite => ("Sinh", 1),
+    ("Sinh", "Cosh") | ("Cosh", "Sinh") if same => ("Cosh", 1),
+    _ => return None,
+  };
+  eval(&times(vec![
+    Expr::Integer(sign),
+    a.0,
+    call1(head, plus(vec![a.2.clone(), neg1(b.2.clone())])),
+    call1(head, plus(vec![a.2, b.2])),
+  ]))
+}
+
+fn eval(e: &Expr) -> Option<Expr> {
+  crate::evaluator::evaluate_expr_to_expr(e).ok()
+}
+
+/// The common factor of the coefficients of two or more terms, a number or
+/// what all terms share, and the rest. `None` when that is ±1.
+fn numeric_content(sum: &Expr) -> Option<(Expr, Expr)> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  let terms = collect_additive_terms(sum);
+  if terms.len() < 2 || !holds_circular(sum) {
+    return None;
+  }
+  let first = collect_multiplicative_factors(terms.last()?);
+  let content =
+    times(first.into_iter().filter(|f| !holds_circular(f)).collect());
+  let content = eval(&content)?;
+  if matches!(content, Expr::Integer(1 | -1)) {
+    return None;
+  }
+  let rest = eval(&plus(
+    terms
+      .iter()
+      .map(|t| div2(t.clone(), content.clone()))
+      .collect(),
+  ))?;
+  // (Only when it divides them all.)
+  crate::functions::polynomial_ast::collect_additive_terms(&rest)
+    .iter()
+    .all(|t| {
+      collect_multiplicative_factors(t)
+        .iter()
+        .all(|f| holds_circular(f) || matches!(f, Expr::Integer(1 | -1)))
+    })
+    .then_some((content, rest))
+}
+
+/// `a f[u]^2 + b g[u]^2` and `c + a f[u]^2` by `Sin[u]^2 + Cos[u]^2 == 1`
+/// and the like for the other functions. `None` when nothing combines.
+fn combine_squares(sum: &Expr) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  let terms = collect_additive_terms(sum);
+  if terms.len() < 2 {
+    return None;
+  }
+  let split = |term: &Expr| -> Option<(Expr, String, Expr)> {
+    let mut factors = collect_multiplicative_factors(term);
+    let i = factors.iter().position(|f| {
+      crate::functions::symbolic_sums::as_power(f).is_some_and(|(base, e)| {
+        matches!(e, Expr::Integer(2)) && holds_circular(&base)
+      })
+    })?;
+    let square = factors.remove(i);
+    let (Expr::FunctionCall { name, args }, _) =
+      &crate::functions::symbolic_sums::as_power(&square)?
+    else {
+      return None;
+    };
+    if factors.iter().any(holds_circular) || args.len() != 1 {
+      return None;
+    }
+    Some((eval(&times(factors))?, name.clone(), args[0].clone()))
+  };
+  let squares: Vec<Option<(Expr, String, Expr)>> =
+    terms.iter().map(split).collect();
+  let equal = crate::evaluator::expr_equal;
+  let negated =
+    |a: &Expr, b: &Expr| eval(&neg1(b.clone())).is_some_and(|b| equal(a, &b));
+  let without = |skip: &[usize], extra: Expr| {
+    let mut rest: Vec<Expr> = terms
+      .iter()
+      .enumerate()
+      .filter(|(i, _)| !skip.contains(i))
+      .map(|(_, t)| t.clone())
+      .collect();
+    rest.push(extra);
+    eval(&plus(rest))
+  };
+  for (i, first) in squares.iter().enumerate() {
+    let Some((a, f, u)) = first else { continue };
+    for (j, second) in squares.iter().enumerate() {
+      let Some((b, g, v)) = second else { continue };
+      if i == j || !equal(u, v) {
+        continue;
+      }
+      let one = match (f.as_str(), g.as_str()) {
+        ("Sin", "Cos") => equal(a, b),
+        ("Cosh", "Sinh")
+        | ("Sec", "Tan")
+        | ("Csc", "Cot")
+        | ("Coth", "Csch") => negated(a, b),
+        ("Sech", "Tanh") => equal(a, b),
+        _ => false,
+      };
+      if one {
+        return without(&[i, j], a.clone());
+      }
+    }
+    // `c - c Sin[u]^2` is `c Cos[u]^2`.
+    let other = match f.as_str() {
+      "Sin" => "Cos",
+      "Cos" => "Sin",
+      _ => continue,
+    };
+    if let Some(at) = terms.iter().position(|t| negated(t, a)) {
+      return if terms.len() == 2 {
+        // (Nothing is left to combine.)
+        None
+      } else {
+        without(
+          &[i, at],
+          times(vec![
+            terms[at].clone(),
+            pow2(call1(other, u.clone()), Expr::Integer(2)),
+          ]),
+        )
+      };
+    }
+  }
+  None
+}
+
+/// What two squares or a number and a square come to: `2 - 2 Sin[x]^2` is
+/// `2 Cos[x]^2`, `2 Sin[x]^2 + 3 Cos[x]^2` is `(5 + Cos[2 x])/2`.
+fn linear_squares(sum: &Expr) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  let number = crate::functions::predicate_ast::is_numeric_q;
+  let terms = collect_additive_terms(sum);
+  let mut twice = Vec::new();
+  let mut squares = 0;
+  for term in &terms {
+    if number(term) {
+      twice.push(times2(Expr::Integer(2), term.clone()));
+      continue;
+    }
+    let mut factors = collect_multiplicative_factors(term);
+    let i = factors.iter().position(|f| {
+      crate::functions::symbolic_sums::as_power(f).is_some_and(|(base, e)| {
+        matches!(e, Expr::Integer(2))
+          && matches!(&base, Expr::FunctionCall { name, args }
+            if args.len() == 1 && matches!(name.as_str(), "Sin" | "Cos"))
+      })
+    })?;
+    let square = factors.remove(i);
+    if !factors.iter().all(number) {
+      return None;
+    }
+    let (Expr::FunctionCall { name, args }, _) =
+      &crate::functions::symbolic_sums::as_power(&square)?
+    else {
+      return None;
+    };
+    squares += 1;
+    let sign = if name == "Sin" { -1 } else { 1 };
+    let coefficient = times(factors);
+    twice.push(coefficient.clone());
+    twice.push(times(vec![
+      Expr::Integer(sign),
+      coefficient,
+      call1("Cos", times2(Expr::Integer(2), args[0].clone())),
+    ]));
+  }
+  if let [c, s] = &terms[..]
+    && squares == 1
+  {
+    // `c - c Sin[u]^2`
+    let (c, s) = if number(c) { (c, s) } else { (s, c) };
+    let ratio = eval(&div2(s.clone(), c.clone()))?;
+    let factors = collect_multiplicative_factors(&ratio);
+    if let [Expr::Integer(-1), square] = &factors[..]
+      && let (Expr::FunctionCall { name, args }, _) =
+        &crate::functions::symbolic_sums::as_power(square)?
+    {
+      let other = if name == "Sin" { "Cos" } else { "Sin" };
+      return eval(&times2(
+        c.clone(),
+        pow2(call1(other, args[0].clone()), Expr::Integer(2)),
+      ));
+    }
+    return None;
+  }
+  if squares < 2 {
+    return None;
+  }
+  eval(&div2(plus(twice), Expr::Integer(2)))
 }
 
 fn div(a: Expr, b: i128) -> Expr {
@@ -25,7 +846,32 @@ fn div(a: Expr, b: i128) -> Expr {
 /// Half-angle term `e/2`, printed as `e/2` (Wolfram's distributed form,
 /// not the collapsed `(...)/2`).
 fn half(e: &Expr) -> Expr {
+  // An even coefficient is halved: `2*a` for `4*a`.
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(e);
+  if let [Expr::Integer(k), rest @ ..] = &factors[..]
+    && k % 2 == 0
+    && !rest.is_empty()
+  {
+    let mut all = rest.to_vec();
+    if *k != 2 {
+      all.insert(0, Expr::Integer(k / 2));
+    }
+    return if all.len() == 1 {
+      all.remove(0)
+    } else {
+      times(all)
+    };
+  }
   div(e.clone(), 2)
+}
+
+/// The argument of the circular function in `wave` or `-wave`.
+fn a_angle(wave: &Expr) -> &Expr {
+  match negated(wave).unwrap_or(wave) {
+    Expr::FunctionCall { args, .. } if args.len() == 1 => &args[0],
+    other => other,
+  }
 }
 
 /// `p/2 + q/2`.
@@ -219,7 +1065,69 @@ fn same(a: &Expr, b: &Expr) -> bool {
   expr_to_string(a) == expr_to_string(b)
 }
 
+/// `c T1 ± c T2` as `c` times the factored `T1 ± T2`, each `T` a trig call
+/// or 1, and a product as the product of its factored sums.
+fn factor_with_content(expr: &Expr) -> Option<Expr> {
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Times"
+  {
+    let mut changed = false;
+    let parts = args
+      .iter()
+      .map(|a| match a {
+        Expr::FunctionCall { name, .. } if name == "Plus" => factor(a)
+          .inspect(|_f| {
+            changed = true;
+          })
+          .unwrap_or_else(|| a.clone()),
+        _ => a.clone(),
+      })
+      .collect();
+    return changed.then(|| eval(&times(parts))).flatten();
+  }
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  let ("Plus", [a, b]) = (name.as_str(), &args[..]) else {
+    return None;
+  };
+  let split = |e: &Expr| -> (Expr, Expr) {
+    let factors = collect_multiplicative_factors(e);
+    match factors
+      .iter()
+      .position(|f| trig_of(f).is_some() || hyp_of(f).is_some())
+    {
+      Some(i) => {
+        let mut rest = factors.clone();
+        let call = rest.remove(i);
+        (times(rest), call)
+      }
+      None => (e.clone(), Expr::Integer(1)),
+    }
+  };
+  let (ca, ta) = split(a);
+  let (cb, tb) = split(b);
+  if matches!((&ta, &tb), (Expr::Integer(1), Expr::Integer(1))) {
+    return None;
+  }
+  let content = eval(&ca)?;
+  if matches!(content, Expr::Integer(1)) {
+    return None;
+  }
+  let ratio = eval(&div2(cb, content.clone()))?;
+  if !matches!(ratio, Expr::Integer(1 | -1)) {
+    return None;
+  }
+  let normal = eval(&plus(vec![ta, times2(ratio, tb)]))?;
+  eval(&times2(content, factor(&normal)?))
+}
+
 fn factor(expr: &Expr) -> Option<Expr> {
+  factor_plain(expr).or_else(|| factor_with_content(expr))
+}
+
+fn factor_plain(expr: &Expr) -> Option<Expr> {
   // Double angles: Sin[2 u] and Cos[2 u]
   if let Some((is_sin, arg)) = trig_of(expr)
     && let Some(u) = halved(&arg)
@@ -266,7 +1174,14 @@ fn factor(expr: &Expr) -> Option<Expr> {
 
   // 1 +- Cos[u] / 1 +- Sin[u]
   if matches!(a, Expr::Integer(1)) {
-    let half = |u: &Expr| halved(u).unwrap_or_else(|| div(u.clone(), 2));
+    let half = |u: &Expr| {
+      halved(u).unwrap_or_else(|| match u {
+        Expr::FunctionCall { name, args } if name == "Plus" => {
+          plus(args.iter().map(half).collect())
+        }
+        _ => half(u),
+      })
+    };
     if let Some((is_sin, u)) = trig_of(b) {
       let h = half(&u);
       return Some(if is_sin {
@@ -328,20 +1243,54 @@ fn factor(expr: &Expr) -> Option<Expr> {
   // (Cos and Sin), so Woxi's Times ordering already matches Wolfram.
   //   Sin[p] + Sin[q] = 2 Cos[p/2 - q/2] Sin[p/2 + q/2]
   //   Sin[p] - Sin[q] = 2 Cos[p/2 + q/2] Sin[p/2 - q/2]
+  let atom = |e: &Expr| {
+    matches!(e, Expr::Identifier(_) | Expr::Integer(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  // (At least one of the arguments holds a symbol; either may be a sum of
+  // atoms, `x + 2`.)
+  let terms_of = crate::functions::polynomial_ast::collect_additive_terms;
+  let atoms = |p: &Expr, q: &Expr| {
+    terms_of(p).iter().chain(&terms_of(q)).all(atom)
+      && terms_of(p)
+        .iter()
+        .chain(&terms_of(q))
+        .any(|t| matches!(t, Expr::Identifier(_)))
+      && !same(p, q)
+  };
+  let expanded = |e: Expr| {
+    if terms_of(a_angle(a)).len() + terms_of(a_angle(b)).len() > 2 {
+      call1("Expand", e)
+    } else {
+      e
+    }
+  };
+  let evaluated = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  //   Cos[p] + Cos[q] =  2 Cos[p/2 - q/2] Cos[p/2 + q/2]
+  //   Cos[p] - Cos[q] = -2 Sin[p/2 - q/2] Sin[p/2 + q/2]
+  if let (Some((false, na, ua)), Some((false, nb, ub))) =
+    (classify(a), classify(b))
+    && atoms(&ua, &ub)
+  {
+    let (head, sign) = if na == nb { ("Cos", 1) } else { ("Sin", -1) };
+    return evaluated(times(vec![
+      Expr::Integer(if na { -2 * sign } else { 2 * sign }),
+      call1(head, expanded(half_diff(&ua, &ub))),
+      call1(head, expanded(half_sum(&ua, &ub))),
+    ]));
+  }
   if let (Some((true, na, ua)), Some((true, nb, ub))) =
     (classify(a), classify(b))
-    && matches!(ua, Expr::Identifier(_))
-    && matches!(ub, Expr::Identifier(_))
-    && !same(&ua, &ub)
+    && atoms(&ua, &ub)
   {
-    let hd = half_diff(&ua, &ub);
-    let hs = half_sum(&ua, &ub);
+    let hd = expanded(half_diff(&ua, &ub));
+    let hs = expanded(half_sum(&ua, &ub));
     // Fold the overall sign into the leading coefficient (-2, not -(2 ...))
     // to match Wolfram's printed form.
     let cos_sin = |k: i128, c: Expr, s: Expr| {
       times(vec![Expr::Integer(k), call1("Cos", c), call1("Sin", s)])
     };
-    return Some(match (na, nb) {
+    return evaluated(match (na, nb) {
       (false, false) => cos_sin(2, hd, hs), // +Sin[p] +Sin[q]
       (false, true) => cos_sin(2, hs, hd),  // +Sin[p] -Sin[q]
       (true, false) => cos_sin(-2, hs, hd), // -Sin[p] +Sin[q]
@@ -396,6 +1345,19 @@ fn factor(expr: &Expr) -> Option<Expr> {
     }
     None
   };
+  let negated_cosh = |c: &Expr, other: &Expr| -> Option<(i128, Expr)> {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(other);
+    match factors.as_slice() {
+      [Expr::Integer(-1), wave] => const_and_cosh(c, wave),
+      _ => None,
+    }
+  };
+  if let Some((k, u)) = negated_cosh(a, b).or_else(|| negated_cosh(b, a)) {
+    let h = halved(&u).unwrap_or_else(|| div(u.clone(), 2));
+    let head = if k == 1 { "Sinh" } else { "Cosh" };
+    return Some(times(vec![Expr::Integer(-2), square(call1(head, h))]));
+  }
   if let Some((k, u)) = const_and_cosh(a, b).or_else(|| const_and_cosh(b, a)) {
     let h = halved(&u).unwrap_or_else(|| div(u.clone(), 2));
     return Some(if k == 1 {

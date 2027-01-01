@@ -426,6 +426,26 @@ enum VarMap {
   Free { pos: usize, neg: usize },
 }
 
+/// `::lpnn` for three arguments that are no numbers in the right shape.
+fn report_invalid_input(args: &[Expr]) {
+  let empty = || Expr::List(Vec::new().into());
+  crate::emit_message(&crate::syntax::format_message_slots(
+    "LinearProgramming::lpnn: Input data to linear programming algorithm \
+         {} contains elements that are empty matrices, invalid vectors or \
+         matrices or not real numbers.",
+    &[&Expr::List(
+      vec![
+        args[0].clone(),
+        args[1].clone(),
+        args[2].clone(),
+        Expr::List(vec![empty()].into()),
+        empty(),
+      ]
+      .into(),
+    )],
+  ));
+}
+
 pub fn linear_programming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let call = || Ok(unevaluated("LinearProgramming", args));
   let lpdim = || {
@@ -461,8 +481,106 @@ pub fn linear_programming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (Expr::List(c_items), Expr::List(m_rows), Expr::List(b_items)) =
     (&args[0], &args[1], &args[2])
   else {
+    let list = |e: &Expr| matches!(e, Expr::List(_));
+    let message = if !list(&args[0]) {
+      "LinearProgramming::lprank1: {} is not a vector."
+    } else if !list(&args[1]) {
+      "LinearProgramming::lprank2: {} is not a matrix."
+    } else {
+      "LinearProgramming::lprank12: {} must be a vector or a matrix with 2 \
+       columns."
+    };
+    let bad = args[..3].iter().find(|a| !list(a)).unwrap_or(&args[2]);
+    crate::emit_message(&crate::syntax::format_message_slots(message, &[bad]));
     return call();
   };
+  if !m_rows.is_empty() && !m_rows.iter().any(|r| matches!(r, Expr::List(_))) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "LinearProgramming::lprank2: {} is not a matrix.",
+      &[&args[1]],
+    ));
+    return call();
+  }
+  let rows = b_items
+    .iter()
+    .filter(|b| matches!(b, Expr::List(_)))
+    .count();
+  if rows > 0 {
+    let message = if rows < b_items.len() {
+      None
+    } else if b_items
+      .iter()
+      .any(|b| matches!(b, Expr::List(pair) if pair.len() != 2))
+    {
+      Some(crate::syntax::format_message_slots(
+        "LinearProgramming::lprank12: {} must be a vector or a matrix with 2 \
+         columns.",
+        &[&args[2]],
+      ))
+    } else {
+      Some(String::new())
+    };
+    match message {
+      Some(text) if text.is_empty() => {}
+      Some(text) => {
+        crate::emit_message(&text);
+        return call();
+      }
+      None if args.len() == 3 => {
+        report_invalid_input(args);
+        return call();
+      }
+      None => return call(),
+    }
+  }
+  // Symbols are no coefficients.
+  let symbolic = |e: &Expr| {
+    let entries: Vec<&Expr> = match e {
+      Expr::List(items) => items.iter().collect(),
+      one => vec![one],
+    };
+    entries
+      .into_iter()
+      .any(|e| !matches!(e, Expr::List(_)) && try_eval_to_f64(e).is_none())
+  };
+  if c_items
+    .iter()
+    .chain(m_rows.iter())
+    .chain(b_items.iter())
+    .any(symbolic)
+  {
+    if args.len() == 3 {
+      report_invalid_input(args);
+    }
+    return call();
+  }
+  if matches!(args.get(3), Some(Expr::Identifier(n))
+    if !matches!(n.as_str(), "Automatic" | "None" | "Infinity"))
+  {
+    crate::emit_message(
+      "LinearProgramming::lpbd: The input that specifies lower/upper bounds \
+       contains elements that are not real numbers, Infinity or -Infinity.",
+    );
+    return call();
+  }
+
+  let widths: Vec<Option<usize>> = m_rows
+    .iter()
+    .map(|row| match row {
+      Expr::List(entries) => Some(entries.len()),
+      _ => None,
+    })
+    .collect();
+  if widths.iter().any(Option::is_some)
+    && widths.iter().any(|width| *width != widths[0])
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "LinearProgramming::lprank2: ",
+      &args[1],
+      " is not a matrix.",
+    ));
+    return call();
+  }
 
   // `{{}}` with no right-hand sides is the empty constraint matrix.
   let no_constraints = m_rows.len() == 1
@@ -475,6 +593,19 @@ pub fn linear_programming_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return call();
   }
   if b_items.len() != k {
+    // (The warning about the numbers comes first.)
+    if args
+      .get(4)
+      .is_some_and(|d| parse_domains(d, n).contains(&true))
+      && !args[..args.len() - 1]
+        .iter()
+        .any(crate::functions::predicate_ast::contains_real_literal)
+    {
+      crate::emit_message(
+        "LinearProgramming::lpip: Warning: integer linear programming will \
+         use a machine-precision approximation of the inputs.",
+      );
+    }
     lpdim();
     return call();
   }

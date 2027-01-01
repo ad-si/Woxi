@@ -376,7 +376,14 @@ pub fn angular_gauge_ast(
   // The arc spans 2 across but only 1 + sin 60° up, so a vertical share of
   // the plot range is that much shorter.
   let ky = 2.0 / (1.0 + 60f64.to_radians().sin());
-  let mut parts = vec![dial_face(start, None, None)];
+  let mut parts = vec![dial_face(
+    start,
+    style_option(args, "GaugeFaceStyle").as_deref(),
+    style_option(args, "GaugeFrameStyle").as_deref(),
+  )];
+  // A ring of sectors keeps clear of the bezel, and the scale with it.
+  let sectors = has_interval_sectors(args);
+  let rim = if sectors { SECTOR_RING.1 } else { 1.0 };
   if let Ok(divisions) = scale_divisions(args) {
     let sc = scale(&lo, &hi, divisions);
     let major: Vec<f64> = sc.major.iter().map(|(t, _)| angle(*t)).collect();
@@ -389,16 +396,34 @@ pub fn angular_gauge_ast(
     parts.push(format!(
       "{{Directive[CapForm[\"Butt\"], Thickness[0.004], {GRAY_25}], {}, {}}}, \
        Style[{{{}}}, {GRAY_25}, {DIAL_FONT}]",
-      dial_ticks(&major, 1.0, 0.06, ky),
-      dial_ticks(&minor, 1.0, 0.04, ky),
-      dial_labels(&labels, 1.0, 0.06, ky)
+      dial_ticks(&major, rim, 0.06, ky),
+      dial_ticks(&minor, rim, 0.04, ky),
+      dial_labels(&labels, rim, 0.06, ky)
     ));
   }
   let values = values_of(&args[0]);
   let colors = marker_colors(args, values.len());
+  if sectors {
+    parts.push(format!(
+      "{{EdgeForm[None], GrayLevel[0.5], Opacity[1/3], {}}}",
+      interval_sectors(SECTOR_COUNT, &angle)
+    ));
+  }
   for (v, color) in values.iter().zip(&colors) {
     let Some(v) = v else { continue };
     let t = ((v - lo_f) / (hi_f - lo_f)).clamp(0.0, 1.0);
+    if sectors {
+      // Only the intervals the value has filled completely are lit.
+      let lit = (t * SECTOR_COUNT as f64 + 1e-9).floor() as usize;
+      if lit > 0 {
+        parts.push(format!(
+          "Tooltip[{{EdgeForm[None], {color}, {}}}, {}]",
+          interval_sectors(lit, &angle),
+          num(*v)
+        ));
+      }
+      continue;
+    }
     let a = angle(t);
     let (c, s) = (0.9 * a.cos(), 0.9 * a.sin());
     parts.push(format!(
@@ -409,10 +434,58 @@ pub fn angular_gauge_ast(
       pt(s, c)
     ));
   }
-  if let Some((label, side)) = gauge_label(args, &values) {
+  if let Some((label, side)) = gauge_label(args, &values, LabelSide::Bottom) {
     parts.push(dial_label_text(&label, side));
   }
   Ok(Some(graphics(&parts.join(", "), args, false, GRAY_25)?))
+}
+
+/// The inner and outer radius of a dial's ring of interval sectors.
+const SECTOR_RING: (f64, f64) = (0.855, 0.955);
+/// How many intervals the ring is divided into.
+const SECTOR_COUNT: usize = 20;
+
+/// Whether `GaugeMarkers -> Placed[marker, "DivisionInterval"]` asks for a
+/// sector in every interval of the scale, those up to the value lit, in
+/// place of a needle. The marker is `ChartElementData["Sector"]` or the
+/// `ChartElementDataFunction["Sector", …]` it stands for.
+fn has_interval_sectors(args: &[Expr]) -> bool {
+  let is_sector = |marker: &Expr| {
+    matches!(marker, Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "ChartElementData" | "ChartElementDataFunction")
+        && matches!(args.first(), Some(Expr::String(s)) if s == "Sector"))
+  };
+  matches!(&option(args, "GaugeMarkers"), Some(Expr::FunctionCall { name, args })
+    if name == "Placed"
+      && args.len() == 2
+      && is_sector(&args[0])
+      && matches!(&args[1], Expr::String(s) if s == "DivisionInterval"))
+}
+
+/// The first `count` interval sectors of a dial, a tenth of an interval
+/// short of its bounds at either end; `angle` places a fraction of the
+/// scale.
+fn interval_sectors(count: usize, angle: &dyn Fn(f64) -> f64) -> String {
+  const STEPS: usize = 6;
+  let (inner, outer) = SECTOR_RING;
+  let sectors: Vec<String> = (0..count)
+    .map(|k| {
+      let at = |step: usize| {
+        let within = 0.1 + 0.8 * step as f64 / STEPS as f64;
+        angle((k as f64 + within) / SECTOR_COUNT as f64)
+      };
+      let point = |r: f64, step: usize| {
+        let a = at(step);
+        pt(r * a.cos(), r * a.sin())
+      };
+      let points: Vec<String> = (0..=STEPS)
+        .map(|s| point(outer, s))
+        .chain((0..=STEPS).rev().map(|s| point(inner, s)))
+        .collect();
+      format!("Polygon[{{{}}}]", points.join(", "))
+    })
+    .collect();
+  sectors.join(", ")
 }
 
 /// The `Text` primitive of a dial's `GaugeLabels`: across the face just
@@ -985,7 +1058,7 @@ pub fn linear_gauge_ast(
       num(*v)
     ));
   }
-  if let Some(label) = gauge_label(args, &values) {
+  if let Some(label) = gauge_label(args, &values, LabelSide::Bottom) {
     parts.push(label_text(&label, &place, vertical));
   }
   Ok(Some(graphics(&parts.join(", "), args, false, GRAY_25)?))
@@ -1004,11 +1077,12 @@ enum LabelSide {
 
 /// A linear gauge's `GaugeLabels`: the label (as WL source) and its side.
 /// `"Value"` shows the values; `None`, `Automatic` and `Full` show nothing
-/// here. `Placed[label, side]` picks the side, which is otherwise the
-/// bottom.
+/// here. `Placed[label, side]` picks the side, which is otherwise
+/// `default_side`.
 fn gauge_label(
   args: &[Expr],
   values: &[Option<f64>],
+  default_side: LabelSide,
 ) -> Option<(String, LabelSide)> {
   let spec = option(args, "GaugeLabels")?;
   let (label, side) = match &spec {
@@ -1022,13 +1096,13 @@ fn gauge_label(
           "Left" | "Before" => LabelSide::Left,
           "Right" | "After" => LabelSide::Right,
           "Center" => LabelSide::Center,
-          _ => LabelSide::Bottom,
+          _ => default_side,
         },
-        _ => LabelSide::Bottom,
+        _ => default_side,
       };
       (p[0].clone(), side)
     }
-    other => (other.clone(), LabelSide::Bottom),
+    other => (other.clone(), default_side),
   };
   let text = match &label {
     Expr::Identifier(s)
@@ -1117,6 +1191,24 @@ fn hue_saturation((r, g, b): (f64, f64, f64)) -> (f64, f64) {
     (r - g) / d + 4.0
   };
   (h / 6.0, d / max)
+}
+
+/// The `Text` primitive of a thermometer's `GaugeLabels`: centered above
+/// the whole gauge, scale included (the default), below its bulb, or
+/// beside it for `Placed[label, Left | Right]`.
+fn thermometer_label_text(label: &str, side: LabelSide) -> String {
+  let ((x, y), align) = match side {
+    LabelSide::Top => ((-0.045, 1.075), (0.0, 0.0)),
+    LabelSide::Bottom => ((-0.045, -0.15), (0.0, 0.0)),
+    LabelSide::Left => ((-0.27, 0.5), (1.0, 0.0)),
+    LabelSide::Right => ((0.12, 0.5), (-1.0, 0.0)),
+    LabelSide::Center => ((0.0375, 0.5), (0.0, 0.0)),
+  };
+  format!(
+    "Style[Text[{label}, {}, {}], {GRAY_25}, {LINEAR_FONT}]",
+    pt(x, y),
+    pt(align.0, align.1)
+  )
 }
 
 /// `ThermometerGauge[value, {min, max}, opts]`: a scale on the left of a
@@ -1222,5 +1314,9 @@ pub fn thermometer_gauge_ast(
     h = num(hue),
     s = num(sat),
   ));
+  let label = gauge_label(args, &values_of(&args[0]), LabelSide::Top);
+  if let Some((label, side)) = label {
+    parts.push(thermometer_label_text(&label, side));
+  }
   Ok(Some(graphics(&parts.join(", "), args, false, "{}")?))
 }

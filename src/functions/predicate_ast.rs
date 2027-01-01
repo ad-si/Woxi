@@ -284,17 +284,8 @@ impl QuadNum {
 }
 
 /// Extract `k` and square-free `m` from `n = k^2 * m` for a positive integer.
-fn qi_square_free(mut n: i128) -> (i128, i128) {
-  let mut k = 1i128;
-  let mut f = 2i128;
-  while f * f <= n {
-    while n % (f * f) == 0 {
-      n /= f * f;
-      k *= f;
-    }
-    f += 1;
-  }
-  (k, n)
+fn qi_square_free(n: i128) -> (i128, i128) {
+  crate::functions::math_ast::numeric_utils::extract_square_factor_i128(n)
 }
 
 /// Check if an expression is Rational[-1, 2].
@@ -498,11 +489,12 @@ pub fn string_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn is_atomic_object(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, .. }
     if name == "ByteArray"
-      || name == "NumericArray"
       || name == "SparseArray")
+    // (Without a type it holds no valid data.)
+    || matches!(expr, Expr::FunctionCall { name, args }
+      if name == "NumericArray" && args.len() == 2)
     || crate::functions::linear_algebra_ast::is_structured_matrix(expr)
     || is_fully_atomic_object(expr)
-    || crate::functions::boolean_ast::bdd_from_object(expr).is_some()
 }
 
 /// Objects that are atoms through and through, despite their compound head:
@@ -526,6 +518,9 @@ pub fn is_fully_atomic_object(expr: &Expr) -> bool {
       if name == "MeshRegion" || name == "BoundaryMeshRegion" =>
     {
       args.len() >= 2 && matches!(args[0], Expr::List(_))
+    }
+    Expr::FunctionCall { name, .. } if name == "BooleanFunction" => {
+      crate::functions::boolean_ast::bdd_from_object(expr).is_some()
     }
     _ => false,
   }
@@ -699,7 +694,9 @@ pub fn is_numeric_q(expr: &Expr) -> bool {
             && matches!(a, Expr::List(items)
               if !items.is_empty() && items.iter().all(is_numeric_q)))
       };
-      is_numeric_function(name) && args.iter().all(numeric_arg)
+      (is_numeric_function(name)
+        || matches!((name.as_str(), &args[..]), ("StieltjesGamma", [_])))
+        && args.iter().all(numeric_arg)
     }
     Expr::BinaryOp { left, right, .. } => {
       is_numeric_q(left) && is_numeric_q(right)
@@ -908,15 +905,55 @@ fn is_known_negative(expr: &Expr) -> Option<bool> {
 /// zero and the sign is indeterminate), or `None` when `expr` is not such an
 /// interval. `name` selects Positive / Negative / NonNegative / NonPositive.
 fn interval_sign(expr: &Expr, name: &str) -> Option<Expr> {
+  // What is no interval has no sign: only `NonNegative` is then true.
+  let valid = |piece: &Expr| {
+    matches!(piece, Expr::List(ends) if ends.len() == 2
+    && ends.iter().all(|e| {
+      super::math_ast::try_eval_to_f64_with_infinity(e).is_some()
+    }))
+  };
+  if let Expr::FunctionCall { name: head, args } = expr
+    && head == "Interval"
+    && !args.is_empty()
+    && !args.iter().all(valid)
+  {
+    return Some(bool_expr(name == "NonNegative"));
+  }
+  // Every one of the pieces has to answer alike; nothing is in none.
+  if let Expr::FunctionCall { name: head, args } = expr
+    && head == "Interval"
+    && args.len() != 1
+  {
+    if args.is_empty() {
+      return Some(bool_expr(false));
+    }
+    let answers = args
+      .iter()
+      .map(|piece| interval_sign(&call1("Interval", piece.clone()), name))
+      .collect::<Option<Vec<_>>>()?;
+    let first = &answers[0];
+    let alike = matches!(first, Expr::Identifier(_))
+      && answers
+        .iter()
+        .all(|a| crate::evaluator::expr_equal(a, first));
+    return Some(if alike {
+      first.clone()
+    } else {
+      call1(name, expr.clone())
+    });
+  }
   let (a, b) = match expr {
     Expr::FunctionCall {
       name: head,
       args: iargs,
     } if head == "Interval" && iargs.len() == 1 => match &iargs[0] {
       Expr::List(seg) if seg.len() == 2 => {
-        let a = super::math_ast::try_eval_to_f64(&seg[0])?;
-        let b = super::math_ast::try_eval_to_f64(&seg[1])?;
-        (a, b)
+        let end = |e: &Expr| match e {
+          Expr::Identifier(s) if s == "Infinity" => Some(f64::INFINITY),
+          other if is_negative_infinity(other) => Some(f64::NEG_INFINITY),
+          other => super::math_ast::try_eval_to_f64(other),
+        };
+        (end(&seg[0])?, end(&seg[1])?)
       }
       _ => return None,
     },
@@ -971,6 +1008,31 @@ fn is_nonnegative_abs_form(expr: &Expr) -> bool {
   has_abs
 }
 
+/// The undecided sign test `name[product]`: the numbers of a product leave
+/// nothing but their sign, so `Positive[-3 x]` is `Positive[-x]`.
+fn sign_test_of_symbols(name: &str, product: &Expr) -> Expr {
+  let (numbers, symbols): (Vec<Expr>, Vec<Expr>) =
+    super::polynomial_ast::collect_multiplicative_factors(product)
+      .into_iter()
+      .partition(is_numeric_q);
+  let kept = || call1(name, product.clone());
+  if numbers.is_empty() || symbols.is_empty() {
+    return kept();
+  }
+  let value = numbers
+    .iter()
+    .map(super::math_ast::try_eval_to_f64)
+    .try_fold(1.0, |product, factor| Some(product * factor?));
+  let mut rest = match value {
+    Some(v) if v > 0.0 => vec![],
+    Some(v) if v < 0.0 => vec![Expr::Integer(-1)],
+    _ => return kept(),
+  };
+  rest.extend(symbols);
+  crate::evaluator::evaluate_expr_to_expr(&times(rest))
+    .map_or_else(|_| kept(), |e| call1(name, e))
+}
+
 /// Positive[x] - Tests if x is a positive number
 pub fn positive_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
@@ -992,7 +1054,7 @@ pub fn positive_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(b) = sign_via_numeric(&args[0], |f| f > 0.0) {
     return Ok(bool_expr(b));
   }
-  Ok(unevaluated("Positive", args))
+  Ok(sign_test_of_symbols("Positive", &args[0]))
 }
 
 /// Negative[x] - Tests if x is a negative number
@@ -1019,7 +1081,7 @@ pub fn negative_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(b) = sign_via_numeric(&args[0], |f| f < 0.0) {
     return Ok(bool_expr(b));
   }
-  Ok(unevaluated("Negative", args))
+  Ok(sign_test_of_symbols("Negative", &args[0]))
 }
 
 /// NonPositive[x] - Tests if x is <= 0
@@ -1048,7 +1110,7 @@ pub fn non_positive_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(b) = sign_via_numeric(&args[0], |f| f <= 0.0) {
     return Ok(bool_expr(b));
   }
-  Ok(unevaluated("NonPositive", args))
+  Ok(sign_test_of_symbols("NonPositive", &args[0]))
 }
 
 /// NonNegative[x] - Tests if x is >= 0
@@ -1081,7 +1143,7 @@ pub fn non_negative_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(b) = sign_via_numeric(&args[0], |f| f >= 0.0) {
     return Ok(bool_expr(b));
   }
-  Ok(unevaluated("NonNegative", args))
+  Ok(sign_test_of_symbols("NonNegative", &args[0]))
 }
 
 fn is_zero(expr: &Expr) -> bool {
@@ -1292,6 +1354,13 @@ pub fn prime_power_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         " in PrimePowerQ is not an exact number.",
       ));
       return Ok(unevaluated("PrimePowerQ", args));
+    }
+    // The reciprocal of a prime power is one as well.
+    Expr::FunctionCall { name, args: parts }
+      if name == "Rational"
+        && matches!(parts.first(), Some(Expr::Integer(1 | -1))) =>
+    {
+      return prime_power_q_ast(&parts[1..]);
     }
     // A Gaussian integer is tested over the Gaussian integers.
     other if is_complex_number(other) => {
@@ -1568,6 +1637,33 @@ fn parse_level_spec(spec: &Expr) -> (i64, i64) {
 pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(args) = with_graphic_form(args) {
     return free_q_ast(&args);
+  }
+  // FreeQ[…, Heads -> False] does not look at the heads.
+  if let Some((Expr::Identifier(option), heads, _)) = args
+    .last()
+    .and_then(crate::functions::expr_form::rule_parts)
+    && option == "Heads"
+    && args.len() >= 3
+  {
+    let levels = if args.len() > 3 {
+      args[2].clone()
+    } else {
+      Expr::List(vec![Expr::Integer(0), id_expr("Infinity")].into())
+    };
+    let parts = crate::evaluator::evaluate_function_call_ast(
+      "Level",
+      &[
+        args[0].clone(),
+        levels,
+        crate::helpers::rule_expr(id_expr("Heads"), heads.clone()),
+      ],
+    )?;
+    let Expr::List(parts) = &parts else {
+      return Ok(unevaluated("FreeQ", args));
+    };
+    return Ok(bool_expr(!parts.iter().any(|p| {
+      crate::functions::list_helpers_ast::matches_pattern_ast(p, &args[1])
+    })));
   }
   // FreeQ[expr, form, levelspec]: True when no part of expr at the
   // given levels matches form. Invalid specs emit ::level.
@@ -2070,6 +2166,23 @@ fn multivariate_square_free_q(
   Ok(Some(matches!(&free, Expr::Identifier(t) if t == "True")))
 }
 
+/// Whether a factor of a term of `e` is a negative power of something that
+/// is no number.
+fn has_symbolic_denominator(e: &Expr) -> bool {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  collect_additive_terms(e).iter().any(|term| {
+    collect_multiplicative_factors(term).iter().any(|factor| {
+      crate::functions::symbolic_sums::as_power(factor).is_some_and(
+        |(base, exponent)| {
+          matches!(exponent, Expr::Integer(n) if n < 0) && !is_numeric_q(&base)
+        },
+      )
+    })
+  })
+}
+
 pub fn square_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -2089,10 +2202,21 @@ pub fn square_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Ok(unevaluated("SquareFreeQ", args))
       }
     }
+    // A complex number that is no Gaussian integer is not either.
+    e if is_complex_number(e)
+      && !matches!(
+        crate::functions::math_ast::try_extract_complex_exact(e),
+        Some(((_, 1), (_, 1)))
+      ) =>
+    {
+      Ok(bool_expr(false))
+    }
     // An explicit real number is never square-free (SquareFreeQ[5.0] -> False).
     Expr::Real(_) => Ok(bool_expr(false)),
     // A string is an atom with no square factor, like a symbol.
     Expr::String(_) => Ok(bool_expr(true)),
+    // What has a variable in a denominator is no polynomial.
+    e if has_symbolic_denominator(e) => Ok(bool_expr(false)),
     Expr::BigInteger(n) => {
       use num_traits::Zero;
       let mut num = if n < &BigInt::from(0) {
@@ -2319,7 +2443,23 @@ pub fn divisible_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Exact::Rational(n, d) => bool_expr((n % d).is_zero()),
       _ => match crate::functions::math_ast::try_eval_to_f64(&quotient) {
         Some(q) if (q - q.round()).abs() > 1e-8 => bool_expr(false),
-        _ => unevaluated(),
+        Some(_) => unevaluated(),
+        None => match crate::evaluator::evaluate_function_call_ast(
+          "N",
+          std::slice::from_ref(&quotient),
+        )
+        .ok()
+        .as_ref()
+        .and_then(crate::functions::math_ast::try_extract_complex_float)
+        {
+          Some((re, im))
+            if (re - re.round()).abs() > 1e-8
+              || (im - im.round()).abs() > 1e-8 =>
+          {
+            bool_expr(false)
+          }
+          _ => unevaluated(),
+        },
       },
     });
   }
@@ -2393,6 +2533,11 @@ pub fn is_complex_number(expr: &Expr) -> bool {
     }
   }
   if !shaped_like_number(expr, 0) {
+    return false;
+  }
+  // A real rational has no imaginary part to look for; the extraction below
+  // would reduce it again, which is slow for huge numerators.
+  if super::math_ast::is_exact_rational(expr) {
     return false;
   }
   // Check exact complex extraction (integer/rational components)
@@ -2679,6 +2824,13 @@ pub fn length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.len() as i128,
     Expr::Association(items) => items.len() as i128,
     Expr::FunctionCall { name, .. } if name == "Rational" => 0,
+    Expr::FunctionCall { name, args }
+      if name == "NumericArray"
+        && args.len() == 1
+        && matches!(args[0], Expr::List(_)) =>
+    {
+      1
+    }
     // ByteArray["base64"] — length is number of bytes
     Expr::FunctionCall { name, args }
       if name == "ByteArray" && args.len() == 1 =>
@@ -2691,7 +2843,9 @@ pub fn length_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else {
           1
         }
-      } else if let Expr::List(items) = &args[0] {
+      } else if let Expr::List(items) = &args[0]
+        && items.iter().all(|e| matches!(e, Expr::Integer(0..=255)))
+      {
         items.len() as i128
       } else {
         1
@@ -2742,6 +2896,7 @@ pub fn depth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Depth[expr, Heads -> True] also counts the depth of compound heads.
   let heads = match args.get(1) {
     None => false,
+    Some(Expr::List(options)) if options.is_empty() => false,
     Some(opt) => match crate::functions::expr_form::rule_parts(opt) {
       Some((Expr::Identifier(lhs), rhs, _)) if lhs == "Heads" => match rhs {
         Expr::Identifier(s) if s == "True" => true,
@@ -2871,6 +3026,14 @@ pub fn leaf_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   fn count_leaves(expr: &Expr, heads: bool) -> i128 {
+    // (A `ByteArray` of something else than bytes is an ordinary call.)
+    if let Expr::FunctionCall { name, args } = expr
+      && name == "ByteArray"
+      && !matches!(args.first(), Some(Expr::List(_) | Expr::String(_)))
+    {
+      return heads as i128
+        + args.iter().map(|a| count_leaves(a, heads)).sum::<i128>();
+    }
     // A packed array object, a tree or a dataset is a single leaf.
     if is_atomic_traversal_object(expr) {
       return 1;
@@ -2990,6 +3153,8 @@ pub fn byte_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::BigFloat(s, _) => 16 + s.len() as i128,
       // Strings: 32-byte header + 8 bytes per 8 characters of content
       Expr::String(s) => 32 + ((s.len() / 8) * 8) as i128,
+      // Infinity is DirectedInfinity[1].
+      Expr::Identifier(s) if s == "Infinity" => 64,
       // Symbols and constants are shared, so 0 bytes
       Expr::Identifier(_) => 0,
       Expr::Constant(_) => 0,
@@ -3089,6 +3254,10 @@ pub fn construct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn leap_year_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A bare symbol or arbitrary function call cannot be interpreted as a date;
   // Wolfram emits LeapYearQ::date and leaves the call unevaluated.
+  // Neither is a fraction a date, but it is only no leap year.
+  if matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational") {
+    return Ok(bool_expr(false));
+  }
   if let Some(unevaluated) =
     crate::functions::datetime_ast::date_spec_error("LeapYearQ", args, args)
   {
@@ -3110,10 +3279,31 @@ pub fn leap_year_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(bool_expr(false));
     }
     // Accept list format: LeapYearQ[{year}] or LeapYearQ[{year, month, day}]
-    Expr::List(items) if !items.is_empty() => match extract_year(&items[0]) {
-      Some(y) => y,
-      None => return Ok(bool_expr(false)),
-    },
+    Expr::List(items) if !items.is_empty() => {
+      // Months and days beyond their range reach into other years.
+      let normalized = (items.len() > 1)
+        .then(|| {
+          crate::quietly(|| {
+            crate::evaluator::evaluate_function_call_ast("DateList", args)
+          })
+          .ok()
+        })
+        .flatten();
+      let year = match &normalized {
+        Some(Expr::List(parts)) => parts.first().and_then(extract_year),
+        _ => None,
+      };
+      if let Some(y) = year.or_else(|| extract_year(&items[0])) {
+        y
+      } else {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "LeapYearQ::date: Expression ",
+          &args[0],
+          " cannot be interpreted as a date specification.",
+        ));
+        return Ok(unevaluated("LeapYearQ", args));
+      }
+    }
     // Accept DateObject: LeapYearQ[DateObject[{year, ...}]]
     Expr::FunctionCall { name, args: dargs }
       if name == "DateObject" && !dargs.is_empty() =>
@@ -3747,6 +3937,27 @@ pub fn mandelbrot_set_member_q_ast(
     )
   };
 
+  // Lists of points and of iteration counts go together.
+  if let [Expr::List(points), Expr::List(counts)] = args
+    && points.len() == counts.len()
+    && !counts.iter().any(crate::syntax::is_rule_expr)
+  {
+    // (Nothing is said about reaching the given number of iterations.)
+    return crate::with_messages_dropped(
+      &["MandelbrotSetMemberQ::maxiter"],
+      || {
+        points
+          .iter()
+          .zip(counts)
+          .map(|(point, count)| {
+            mandelbrot_set_member_q_ast(&[point.clone(), count.clone()])
+          })
+          .collect::<Result<Vec<_>, _>>()
+      },
+    )
+    .map(|all| Expr::List(all.into()));
+  }
+
   let mut max_iter: usize = 1000;
   let mut rest_start = 1;
   // Undocumented positional form MandelbrotSetMemberQ[c, n]. A non-integer
@@ -3759,6 +3970,9 @@ pub fn mandelbrot_set_member_q_ast(
         rest_start = 2;
       }
       Expr::Real(_) | Expr::BigInteger(_) | Expr::BigFloat(..) => {
+        rest_start = 2;
+      }
+      Expr::List(items) if !items.iter().all(crate::syntax::is_rule_expr) => {
         rest_start = 2;
       }
       _ => {}
@@ -3790,7 +4004,9 @@ pub fn mandelbrot_set_member_q_ast(
         | Expr::List(_)
         | Expr::FunctionCall { .. }
     ) {
-      nonopt(arg, i + 1);
+      // (Of several ones the last is named.)
+      let last = args[i..].iter().rfind(|a| !crate::syntax::is_rule_expr(a));
+      nonopt(last.unwrap_or(arg), rest_start + 1);
       return unevaluated();
     }
   }
@@ -3909,7 +4125,13 @@ pub fn option_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   fn is_option(expr: &Expr) -> bool {
     match expr {
-      Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
+      // An option is named by a symbol or a string.
+      Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+        matches!(
+          pattern.as_ref(),
+          Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_)
+        )
+      }
       Expr::List(items) => items.iter().all(is_option),
       _ => false,
     }

@@ -693,6 +693,33 @@ mod graphics_primitives {
   }
 
   #[test]
+  fn styled_linear_syntax_in_text_row_is_typeset() {
+    // Linear syntax written as input (no `\*` box code) inside a styled
+    // `Row` part typesets like the same string on its own: a form prefix
+    // shows nothing, and `\^` raises its script.
+    let svg = svg_of(
+      "Graphics[Text[Style[Row[{Style[\"\\!\\(StandardForm\\`V\\)\", \
+Italic], \"(\", \"x\", \")\"}], 18], {0, 0}]]",
+    );
+    assert!(
+      svg.contains("<tspan font-style=\"italic\">V</tspan>(x)</text>"),
+      "{svg}"
+    );
+    assert!(!svg.contains("StandardForm"), "{svg}");
+    let svg = svg_of(
+      "Graphics[Text[Row[{Style[\"\\!\\(x\\^2\\)\", Italic], \"y\"}], {0, 0}]]",
+    );
+    assert!(
+      svg.contains(
+        "<tspan font-style=\"italic\">x</tspan>\
+<tspan font-style=\"italic\">²</tspan>y</text>"
+      ),
+      "{svg}"
+    );
+    assert!(!svg.contains("\\^"), "{svg}");
+  }
+
+  #[test]
   fn automatic_arrowhead_size_and_position_take_the_defaults() {
     // `{Automatic, Automatic, g}` draws `g` at the tip at the default head
     // size (4% of the drawing width) instead of dropping the whole
@@ -1349,6 +1376,21 @@ mod graphics_box_primitives {
     assert!(a.contains("<polyline"), "{a}");
   }
 
+  /// Options right after a Locator's position (`Background -> Yellow`) are
+  /// not its appearance: the default marker is drawn, not the option's
+  /// value as text.
+  #[test]
+  fn locator_options_are_not_its_appearance() {
+    let with_options = svg_of(
+      "Graphics[Locator[{0.5, 0.5}, Background -> Yellow, \
+       LocatorRegion -> Automatic], PlotRange -> {{0, 1}, {0, 1}}]",
+    );
+    let plain =
+      svg_of("Graphics[Locator[{0.5, 0.5}], PlotRange -> {{0, 1}, {0, 1}}]");
+    assert!(!with_options.contains("RGBColor"), "{with_options}");
+    assert_eq!(with_options, plain);
+  }
+
   /// A Locator whose appearance is a (rotated) graphic drawn from box
   /// primitives shows that graphic instead of an empty marker.
   #[test]
@@ -1362,5 +1404,33 @@ mod graphics_box_primitives {
     assert!(svg.contains("rotate("), "{svg}");
     assert!(svg.contains("<ellipse"), "{svg}");
     assert!(svg.contains("<polyline"), "{svg}");
+  }
+
+  /// The `dirs` slot of `Inset[Text[…], pos, opos, size, dirs]` turns the
+  /// label like `Text`'s direction does, whatever `opos` is.
+  #[test]
+  fn inset_of_text_follows_dirs() {
+    for opos in ["Automatic", "{0, 0}", "Center"] {
+      let inset = svg_of(&format!(
+        "Graphics[{{Circle[], Inset[Text[\"up\"], {{0, 0}}, {opos}, \
+         Automatic, {{0, 1}}]}}]"
+      ));
+      assert!(inset.contains("rotate(-90"), "{opos}: {inset}");
+      let text =
+        svg_of("Graphics[{Circle[], Text[\"up\", {0, 0}, {0, 0}, {0, 1}]}]");
+      assert_eq!(inset, text, "{opos}");
+    }
+    // The pair-of-axes form gives the x direction first.
+    let pair = svg_of(
+      "Graphics[{Circle[], Inset[Text[\"up\"], {0, 0}, Automatic, \
+       Automatic, {{0, 1}, {-1, 0}}]}]",
+    );
+    assert!(pair.contains("rotate(-90"), "{pair}");
+    // Without `dirs` the label stays horizontal.
+    let flat = svg_of(
+      "Graphics[{Circle[], Inset[Text[\"up\"], {0, 0}, Automatic, \
+       Automatic, Automatic]}]",
+    );
+    assert!(!flat.contains("rotate("), "{flat}");
   }
 }
