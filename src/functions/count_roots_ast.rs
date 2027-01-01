@@ -494,6 +494,17 @@ fn not_univariate_part(
     crate::functions::polynomial_ast::constraint_variables(e, &mut symbols);
     symbols.iter().any(|s| s != var)
   };
+  // An undefined function of the variable is not univariate either.
+  fn undefined_function(e: &Expr) -> bool {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if !crate::evaluator::is_builtin_symbol(name))
+      || crate::syntax::expr_children(e)
+        .iter()
+        .any(|c| undefined_function(c))
+  }
+  if undefined_function(f) {
+    return Ok(Some(f.clone()));
+  }
   if !has_other(f) {
     return Ok(None);
   }
@@ -571,11 +582,11 @@ pub fn count_roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // The bounds are Gaussian rationals or infinite.
   if let Expr::List(items) = &args[1]
-    && items.len() == 3
-    && items[1..].iter().any(|bound| {
-      parse_bound(bound).is_none()
-        && !crate::functions::predicate_ast::is_numeric_q(bound)
-    })
+    && (items.len() != 3
+      || items[1..].iter().any(|bound| {
+        parse_bound(bound).is_none()
+          && !crate::functions::predicate_ast::is_numeric_q(bound)
+      }))
   {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "CountRoots::vbds: The second argument ",
@@ -624,7 +635,13 @@ pub fn count_roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => return unevaluated(),
   };
 
-  let Some(poly) = poly_from(&args[0], &var) else {
+  // The imaginary unit is no variable: nothing is univariate in it.
+  let polynomial = if var == "I" {
+    None
+  } else {
+    poly_from(&args[0], &var)
+  };
+  let Some(poly) = polynomial else {
     // Another variable makes it not univariate (nuniv); a function of the
     // variable that is no polynomial has no method (nmet).
     let other_variable = not_univariate_part(&args[0], &var)?;

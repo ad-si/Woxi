@@ -288,6 +288,10 @@ static LANGUAGE_COUNTRIES: &[(&str, &[&str])] = &[
 #[rustfmt::skip]
 static COUNTRY_CLASSES: &[(&str, &[&str])] = &[
   ("EU", &["Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Czech Republic", "Denmark", "Estonia", "Finland", "France", "Germany", "Greece", "Hungary", "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg", "Malta", "Netherlands", "Poland", "Portugal", "Romania", "Slovakia", "Slovenia", "Spain", "Sweden"]),
+  ("EconomicAndMonetaryUnion", &["Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Estonia", "Finland", "France", "Germany", "Greece", "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg", "Malta", "Netherlands", "Portugal", "Slovakia", "Slovenia", "Spain"]),
+  ("G7", &["Canada", "France", "Germany", "Italy", "Japan", "United Kingdom", "United States"]),
+  ("G8", &["Canada", "France", "Germany", "Italy", "Japan", "Russia", "United Kingdom", "United States"]),
+  ("OrganizationOfPetroleumExportingCountries", &["Algeria", "Congo", "Equatorial Guinea", "Gabon", "Iran", "Iraq", "Kuwait", "Libya", "Nigeria", "Saudi Arabia", "United Arab Emirates", "Venezuela"]),
   ("Europe", &["Albania", "Andorra", "Austria", "Belarus", "Belgium", "Bosnia and Herzegovina", "Bulgaria", "Croatia", "Cyprus", "Czech Republic", "Denmark", "Estonia", "Finland", "France", "Germany", "Greece", "Hungary", "Iceland", "Ireland", "Italy", "Kosovo", "Latvia", "Liechtenstein", "Lithuania", "Luxembourg", "Malta", "Moldova", "Monaco", "Montenegro", "Netherlands", "North Macedonia", "Norway", "Poland", "Portugal", "Romania", "Russia", "San Marino", "Serbia", "Slovakia", "Slovenia", "Spain", "Sweden", "Switzerland", "Ukraine", "United Kingdom", "Vatican City"]),
 ];
 
@@ -556,6 +560,17 @@ fn record_property(
       Some(text) => str_expr(text),
       None => missing("NotAvailable", property),
     },
+    "InternationalOrganizations" => match ORGANIZATIONS.get(r.entity) {
+      Some(names) => Expr::List(
+        names
+          .split('|')
+          .filter(|n| !n.is_empty())
+          .map(str_expr)
+          .collect::<Vec<_>>()
+          .into(),
+      ),
+      None => missing("NotAvailable", property),
+    },
     _ => match indicator_unit(property) {
       Some(unit) => match indicator_value(r.entity, property) {
         Some(v) => indicator_quantity(unit, v)?,
@@ -754,6 +769,27 @@ static FLAG_DESCRIPTIONS: std::sync::LazyLock<
     .collect()
 });
 
+/// The international organizations each country belongs to, keyed by
+/// entity name and separated by `|`, from
+/// `crates/woxi-data/resources/country_organizations.tsv.gz` (the CIA World
+/// Factbook, see `scripts/gen_country_organizations.py`).
+static ORGANIZATIONS: std::sync::LazyLock<
+  std::collections::HashMap<&'static str, &'static str>,
+> = std::sync::LazyLock::new(|| {
+  use flate2::read::GzDecoder;
+  use std::io::Read;
+  let mut text = String::new();
+  GzDecoder::new(woxi_data::COUNTRY_ORGANIZATIONS_TSV_GZ)
+    .read_to_string(&mut text)
+    .expect("country_organizations.tsv.gz is valid gzip");
+  let text: &'static str = Box::leak(text.into_boxed_str());
+  text
+    .lines()
+    .filter(|l| !l.starts_with('#'))
+    .filter_map(|l| l.split_once('\t'))
+    .collect()
+});
+
 /// The decoded PNG bytes of a country's flag.
 fn flag_png(entity: &str) -> Option<Vec<u8>> {
   use base64::Engine as _;
@@ -786,7 +822,8 @@ fn continents() -> Vec<&'static str> {
 }
 
 /// Members of a class name: a continent, `"Countries"`, or one of the
-/// static classes (`"EU"`, `"Europe"`).
+/// static classes (`"EU"`, `"Europe"`, `"EconomicAndMonetaryUnion"`, `"G7"`,
+/// `"G8"`, `"OrganizationOfPetroleumExportingCountries"`).
 fn class_members(class: &str) -> Option<Vec<Expr>> {
   if class == "Countries" {
     return Some(country_entities());

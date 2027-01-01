@@ -54,7 +54,7 @@ pub fn dispatch_datetime_functions(
       return Some(result);
     }
     "DateList" => {
-      return Some(crate::functions::datetime_ast::date_list_ast(args));
+      return Some(crate::functions::datetime_ast::date_list(args, false));
     }
     // Date[]: the current date as {y, m, d, h, min, s}, the same list
     // DateList[] gives.
@@ -588,6 +588,13 @@ pub fn dispatch_datetime_functions(
         )
       {
         return Some(Ok(result));
+      }
+      if let Some(unevaluated) = crate::functions::datetime_ast::date_spec_error(
+        "DayCount",
+        args,
+        &args[..2],
+      ) {
+        return Some(Ok(unevaluated));
       }
       return Some(Ok(unevaluated("DayCount", args)));
     }

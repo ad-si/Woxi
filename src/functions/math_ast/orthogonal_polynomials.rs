@@ -528,26 +528,14 @@ pub fn jacobi_p_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return times_ast(&[half, numer]);
   }
 
-  // n >= 2 with rational (non-integer) a, b and a non-numeric x: build the
-  // (x - 1) expansion the way wolframscript prints it. Restricted to exact
-  // rational a, b because with those the Pochhammer coefficients collapse to
-  // numbers, so the sum keeps wolframscript's term/factor order; a fully
-  // symbolic a/b would reorder under Woxi's Times/Plus canonicalization.
-  let is_exact_rational = |e: &Expr| {
-    matches!(e, Expr::Integer(_))
-      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
-  };
-  if is_exact_rational(&args[1]) && is_exact_rational(&args[2]) {
-    return jacobi_p_rational_ab(n, &args[1], &args[2], &args[3]);
-  }
-  Ok(unevaluated("JacobiP", args))
+  // n >= 2: the (x - 1) expansion the way wolframscript prints it.
+  jacobi_p_expansion(n, &args[1], &args[2], &args[3])
 }
 
-/// P_n^{(a,b)}(x) for n >= 2 and exact rational order parameters, in
-/// wolframscript's factored (x - 1) form:
+/// P_n^{(a,b)}(x) for n >= 2 in wolframscript's factored (x - 1) form:
 ///   P_n^{(a,b)}(x) = Σ_{s=0}^{n} c_s (x - 1)^s,
 ///   c_s = Pochhammer[1+a+s, n-s] · Pochhammer[1+a+b+n, s] / (2^s s! (n-s)!).
-fn jacobi_p_rational_ab(
+fn jacobi_p_expansion(
   n: usize,
   a: &Expr,
   b: &Expr,
@@ -583,7 +571,11 @@ fn jacobi_p_rational_ab(
     }
     terms.push(times(factors));
   }
-  crate::evaluator::evaluate_expr_to_expr(&plus(terms))
+  let sum = crate::evaluator::evaluate_expr_to_expr(&plus(terms))?;
+  if [a, b, x].iter().any(|e| contains_inexact_real(e)) {
+    return n_ast(&[sum]);
+  }
+  Ok(sum)
 }
 
 /// Evaluate the Jacobi polynomial P_n^{(a,b)}(x) numerically using
@@ -636,6 +628,14 @@ pub fn legendre_p_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match &args[0] {
     Expr::Integer(n) if *n >= 0 => *n as usize,
     _ => {
+      // P_n(1) = 1 for every degree.
+      if matches!(&args[1], Expr::Integer(1)) || is_real_one(&args[1]) {
+        return Ok(if crate::syntax::contains_inexact(&args[0]) {
+          Expr::Real(1.0)
+        } else {
+          args[1].clone()
+        });
+      }
       if let Some(v) = legendre_p_singular(&args[0], None, &args[1])? {
         return Ok(v);
       }
@@ -1212,7 +1212,24 @@ pub fn spherical_harmonic_y_ast(
   )?;
   // Rewrite Sqrt[1 - Cos[θ]^2] → Sin[θ] in the result so the symbolic
   // form matches wolframscript's canonical Sin/Cos expression.
-  let plm = rewrite_sqrt_one_minus_cos_sq(&plm_raw, &args[2]);
+  let mut plm = rewrite_sqrt_one_minus_cos_sq(&plm_raw, &args[2]);
+  // An odd polynomial in the cosine is the cosine times an even one.
+  if m != 0 && (l - m) % 2 != 0 {
+    let mut factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(&plm);
+    if let Some(sum) = factors.iter_mut().find(|f| {
+      crate::functions::polynomial_ast::collect_additive_terms(f).len() > 1
+    }) {
+      *sum = times2(
+        cos_theta.clone(),
+        crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Expand",
+          div2(sum.clone(), cos_theta.clone()),
+        ))?,
+      );
+      plm = times(factors);
+    }
+  }
   // E^(I*m*φ)
   let imp = if m == 0 {
     Expr::Integer(1)
@@ -1804,10 +1821,10 @@ fn chebyshev_general_numeric(
   let final_expr = match kind {
     "T" => trig,
     "U" => {
-      // Divide by Sqrt[1 - x^2]
-      let denom = call1(
-        "Sqrt",
-        minus2(Expr::Integer(1), pow2(x_expr.clone(), Expr::Integer(2))),
+      // Divide by Sqrt[1 - x] Sqrt[1 + x]
+      let denom = times2(
+        call1("Sqrt", minus2(Expr::Integer(1), x_expr.clone())),
+        call1("Sqrt", plus2(Expr::Integer(1), x_expr.clone())),
       );
       div2(trig, denom)
     }
@@ -2165,8 +2182,12 @@ fn gegenbauer_c_two_arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // we use an exact rational; for symbolic n we keep 2/n unevaluated so the
   // result matches Wolfram's general form (2*ChebyshevT[n, x])/n.
   let prefactor = match &args[0] {
+    // (`2/0`, with its message.)
     Expr::Integer(0) => {
-      return Ok(id_expr("ComplexInfinity"));
+      return crate::evaluator::evaluate_expr_to_expr(&pow2(
+        Expr::Integer(0),
+        Expr::Integer(-1),
+      ));
     }
     Expr::Integer(n) => make_rational(2, *n),
     other => div2(Expr::Integer(2), other.clone()),
@@ -2198,8 +2219,10 @@ pub fn gegenbauer_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // λ = 1/2 and λ = 1 are the Legendre and second-kind Chebyshev
-  // polynomials, which a symbolic degree is rewritten to.
-  if !crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+  // polynomials, which a symbolic or fractional degree is rewritten to.
+  if !crate::functions::predicate_ast::is_numeric_q(&args[0])
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+  {
     let target = match &args[1] {
       Expr::Integer(1) => Some("ChebyshevU"),
       Expr::FunctionCall { name, args: r }
@@ -2583,6 +2606,14 @@ pub fn laguerre_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("LaguerreL", args));
   }
 
+  // L_n(0) = 1 whatever number the degree is.
+  if args.len() == 2
+    && matches!(args[1], Expr::Integer(0))
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    return Ok(Expr::Integer(1));
+  }
+
   // 3-argument form: LaguerreL[n, a, x] — generalized Laguerre polynomial
   if args.len() == 3 {
     return generalized_laguerre_l_ast(&args[0], &args[1], &args[2]);
@@ -2590,6 +2621,19 @@ pub fn laguerre_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let n = match &args[0] {
     Expr::Integer(n) if *n >= 0 => *n as usize,
+    // L_(-n)(x) is E^x L_(n-1)(-x), which only numbers are written as.
+    Expr::Integer(n)
+      if crate::functions::predicate_ast::is_numeric_q(&args[1])
+        && !contains_float(&args[1]) =>
+    {
+      return crate::evaluator::evaluate_expr_to_expr(&times2(
+        pow(Expr::Constant("E".to_string()), args[1].clone()),
+        call(
+          "LaguerreL",
+          vec![Expr::Integer(-n - 1), neg(args[1].clone())],
+        ),
+      ));
+    }
     _ => {
       // Non-negative integer n has the polynomial formula; everything else
       // (rational / Real / symbolic n) uses the identity
@@ -2683,27 +2727,38 @@ fn generalized_laguerre_l_ast(
       // Gamma[n+a+1]/(Gamma[n+1] Gamma[a+1]) Hypergeometric1F1[-n, a+1, x].
       if args.iter().any(contains_float) {
         let one = || Expr::Integer(1);
-        let rewrite = times(vec![
-          call1("Gamma", plus(vec![n_expr.clone(), a_expr.clone(), one()])),
-          pow(
-            call1("Gamma", plus(vec![n_expr.clone(), one()])),
-            Expr::Integer(-1),
-          ),
-          pow(
-            call1("Gamma", plus(vec![a_expr.clone(), one()])),
-            Expr::Integer(-1),
-          ),
-          call(
-            "Hypergeometric1F1",
-            vec![
-              neg(n_expr.clone()),
-              plus(vec![a_expr.clone(), one()]),
-              x_expr.clone(),
-            ],
-          ),
-        ]);
-        let evaluated = crate::evaluator::evaluate_expr_to_expr(&rewrite)?;
-        if is_inexact_complex(&evaluated) {
+        // (For a negative integer the Gamma functions have their poles.)
+        let scale = if matches!(n_expr, Expr::Integer(_)) {
+          vec![call(
+            "Binomial",
+            vec![plus2(n_expr.clone(), a_expr.clone()), n_expr.clone()],
+          )]
+        } else {
+          vec![
+            call1("Gamma", plus(vec![n_expr.clone(), a_expr.clone(), one()])),
+            pow(
+              call1("Gamma", plus(vec![n_expr.clone(), one()])),
+              Expr::Integer(-1),
+            ),
+            pow(
+              call1("Gamma", plus(vec![a_expr.clone(), one()])),
+              Expr::Integer(-1),
+            ),
+          ]
+        };
+        let mut rewrite = scale;
+        rewrite.push(call(
+          "Hypergeometric1F1",
+          vec![
+            neg(n_expr.clone()),
+            plus(vec![a_expr.clone(), one()]),
+            x_expr.clone(),
+          ],
+        ));
+        let evaluated =
+          crate::evaluator::evaluate_expr_to_expr(&times(rewrite))?;
+        if is_inexact_complex(&evaluated) || matches!(evaluated, Expr::Real(_))
+        {
           return Ok(evaluated);
         }
       }
@@ -2790,7 +2845,11 @@ fn generalized_laguerre_l_ast(
     ]));
   }
   let scaled = times(vec![n_fact.clone(), plus(sum_terms)]);
-  let result = div2(call1("Expand", scaled), n_fact);
+  let mut result = div2(call1("Expand", scaled), n_fact);
+  // Fractions in the arguments join that one.
+  if !contains_float(a_expr) && !contains_float(x_expr) {
+    result = call1("Together", result);
+  }
   distribute_inexact(&result)
 }
 
@@ -2984,6 +3043,27 @@ fn laguerre_scaled_coefficients(n: usize) -> (BigInt, Vec<BigInt>) {
   (n_fact, coeffs)
 }
 
+fn is_real_one(e: &Expr) -> bool {
+  matches!(e, Expr::Real(x) if *x == 1.0)
+}
+
+/// A polynomial whose degree is an inexact integer (`3.`) at a symbolic
+/// argument: the polynomial with inexact coefficients.
+pub fn inexact_degree(name: &str, args: &[Expr]) -> Option<Expr> {
+  let [Expr::Real(n), x] = args else {
+    return None;
+  };
+  if n.fract() != 0.0
+    || !(0.0..=1000.0).contains(n)
+    || try_eval_to_f64(x).is_some()
+    || crate::functions::predicate_ast::is_numeric_q(x)
+  {
+    return None;
+  }
+  let exact = call(name, vec![Expr::Integer(*n as i128), x.clone()]);
+  crate::evaluator::evaluate_expr_to_expr(&call1("N", exact)).ok()
+}
+
 /// HermiteH[n, x] - Hermite polynomial (physicist's convention)
 /// H_0(x) = 1, H_1(x) = 2x, H_{n+1}(x) = 2x*H_n(x) - 2n*H_{n-1}(x)
 pub fn hermite_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -2998,6 +3078,39 @@ pub fn hermite_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Any other degree (non-integer, or an inexact integer like `3.`) with
     // real inexact arguments: H_ν(x) through its Kummer 1F1 form.
     _ => {
+      if let Expr::Real(degree) = &args[0]
+        && degree.fract() == 0.0
+        && (0.0..1000.0).contains(degree)
+        && try_eval_to_f64(&args[1]).is_none()
+        && try_extract_complex_float(&args[1]).is_some()
+      {
+        if *degree == 0.0 {
+          return Ok(Expr::Integer(1));
+        }
+        let whole = Expr::Integer(*degree as i128);
+        return crate::evaluator::evaluate_expr_to_expr(&call1(
+          "N",
+          hermite_h_ast(&[whole, args[1].clone()])?,
+        ));
+      }
+      // H_ν(0) = 2^ν Sqrt[Pi]/Gamma[(1 - ν)/2]
+      let at_zero = match &args[1] {
+        Expr::Integer(0) => true,
+        Expr::Real(x) => *x == 0.0 && try_eval_to_f64(&args[0]).is_none(),
+        _ => false,
+      };
+      if at_zero {
+        return crate::evaluator::evaluate_expr_to_expr(&div2(
+          times2(
+            pow2(Expr::Integer(2), args[0].clone()),
+            call1("Sqrt", const_expr("Pi")),
+          ),
+          call1(
+            "Gamma",
+            div2(minus2(Expr::Integer(1), args[0].clone()), Expr::Integer(2)),
+          ),
+        ));
+      }
       if let Some(v) =
         crate::functions::math_ast::orthogonal_bigfloat::inexact_orthogonal_value(
           "HermiteH",
@@ -3009,7 +3122,7 @@ pub fn hermite_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // A machine complex argument: the same Kummer form, summed by the
       // complex Hypergeometric1F1.
       if crate::functions::math_ast::try_eval_to_f64(&args[0]).is_some()
-        && crate::syntax::contains_inexact(&args[1])
+        && args.iter().any(crate::syntax::contains_inexact)
         && crate::functions::list_helpers_ast::sorting::expr_to_complex_parts(
           &args[1],
         )

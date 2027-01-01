@@ -218,6 +218,7 @@ const STANDARD_DISTRIBUTION_CONTEXTS: &[&str] = &[
   "ComputationalGeometry",
   "ComputerArithmetic",
   "DatabaseLink",
+  "DemonstrationsTools",
   "Developer",
   "DifferentialEquations",
   "ErrorBarPlots",
@@ -260,6 +261,7 @@ const STANDARD_DISTRIBUTION_CONTEXTS: &[&str] = &[
   "VectorAnalysis",
   "VectorFieldPlots",
   "WaveletScalogram",
+  "WorldPlot",
 ];
 
 /// The symbol segments of a context name — `"Foo\`Bar\`"` gives

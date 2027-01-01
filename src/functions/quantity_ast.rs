@@ -19,6 +19,34 @@ enum Dimension {
   Money,
 }
 
+/// The radians of an angle `Quantity`: `Pi/6` for 30 degrees. `None` for
+/// anything else, a turn (`"Revolutions"`) included, as in Wolfram.
+pub(crate) fn angle_in_radians(
+  e: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let (magnitude, unit) = is_quantity(e)?;
+  let Expr::String(unit) = unit else {
+    return None;
+  };
+  // Units per half turn.
+  let half_turn = match unit.as_str() {
+    "Radians" => return Some(Ok(magnitude.clone())),
+    "AngularDegrees" | "Degrees" => 180,
+    "ArcMinutes" | "Arcminutes" => 180 * 60,
+    "ArcSeconds" | "Arcseconds" => 180 * 3600,
+    "Gradians" => 200,
+    "HoursOfRightAscension" => 12,
+    "MinutesOfRightAscension" => 12 * 60,
+    "SecondsOfRightAscension" => 12 * 3600,
+    _ => return None,
+  };
+  Some(crate::evaluator::evaluate_expr_to_expr(&times(vec![
+    magnitude.clone(),
+    const_expr("Pi"),
+    make_rational(1, half_turn),
+  ])))
+}
+
 /// Conversion factor to SI base unit as a rational (numerator, denominator).
 /// E.g. Kilometers → Meters is (1000, 1).
 struct UnitInfo {

@@ -39,6 +39,75 @@ pub fn polynomial_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(mapped?.into()));
   }
 
+  // Powers without an integer exponent are variables of their own.
+  let mut powers: Vec<Expr> = Vec::new();
+  let named = name_odd_powers(&args[0], &mut powers);
+  if !powers.is_empty() {
+    let reduced = polynomial_mod_ast(&[named, args[1].clone()])?;
+    if matches!(&reduced, Expr::FunctionCall { name, .. }
+      if name == "PolynomialMod")
+    {
+      return Ok(unevaluated("PolynomialMod", args));
+    }
+    let back = powers.iter().enumerate().fold(reduced, |e, (i, power)| {
+      crate::syntax::substitute_variable(&e, &odd_power_name(i), power)
+    });
+    return evaluate_expr_to_expr(&back);
+  }
+
+  // A quotient is reduced above and below.
+  {
+    use crate::evaluator::evaluate_function_call_ast as evaluated;
+    let (_, below) = super::together::extract_num_den(&args[0]);
+    let mut names = std::collections::HashSet::new();
+    super::collect_variables(&below, &mut names);
+    let has_reciprocal = |e: &Expr| {
+      super::coefficient::collect_additive_terms(e)
+        .iter()
+        .any(|t| {
+          let (_, below) = super::together::extract_num_den(t);
+          let mut names = std::collections::HashSet::new();
+          super::collect_variables(&below, &mut names);
+          !names.is_empty()
+        })
+    };
+    if !names.is_empty() || has_reciprocal(&args[0]) {
+      let together = evaluated("Together", &args[..1])?;
+      let above = polynomial_mod_ast(&[
+        evaluated("Numerator", std::slice::from_ref(&together))?,
+        args[1].clone(),
+      ])?;
+      let below = polynomial_mod_ast(&[
+        evaluated("Denominator", &[together])?,
+        args[1].clone(),
+      ])?;
+      if [&above, &below].iter().any(|e| {
+        matches!(e, Expr::FunctionCall { name, .. } if name == "PolynomialMod")
+      }) {
+        return Ok(unevaluated("PolynomialMod", args));
+      }
+      if matches!(below, Expr::Integer(0)) {
+        let shown = unevaluated("PolynomialMod", args);
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "PolynomialMod::polyi: {} is not valid input for PolynomialMod.",
+          &[&shown],
+        ));
+        return Ok(shown);
+      }
+      return evaluate_expr_to_expr(&evaluated(
+        "Cancel",
+        &[div2(above, below)],
+      )?);
+    }
+  }
+  polynomial_mod_by_terms(args)
+}
+
+/// `PolynomialMod[expr, m]` with each term reduced on its own, those with
+/// parameters in a denominator as well.
+pub(super) fn polynomial_mod_by_terms(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
   let moduli: Vec<Expr> = match &args[1] {
     Expr::List(items) => items.to_vec(),
     other => vec![other.clone()],
@@ -54,7 +123,34 @@ pub fn polynomial_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::Integer(n) => numeric_gcd = gcd_i128(numeric_gcd, *n),
       _ => {
         if crate::functions::math_ast::expr_to_f64(&modulus).is_some() {
-          // A non-integer numeric modulus is not supported.
+          // A numeric modulus has to be an integer.
+          let shown = match &modulus {
+            Expr::Real(_) => crate::evaluator::evaluate_function_call_ast(
+              "Rationalize",
+              std::slice::from_ref(&modulus),
+            )?,
+            _ => modulus.clone(),
+          };
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "PolynomialMod::polym: Modulus ",
+            &shown,
+            " is not a positive integer.",
+          ));
+          return Ok(unevaluated("PolynomialMod", args));
+        }
+        let mut names = std::collections::HashSet::new();
+        super::collect_variables(&modulus, &mut names);
+        let mut is_quotient = false;
+        for name in &names {
+          is_quotient |=
+            super::polynomial_division::has_denominator_in(&modulus, name)?;
+        }
+        if is_quotient {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "PolynomialMod::npoly: ",
+            &modulus,
+            " is not a polynomial with rational number coefficients.",
+          ));
           return Ok(unevaluated("PolynomialMod", args));
         }
         polynomial_moduli.push(modulus);
@@ -77,6 +173,18 @@ pub fn polynomial_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     // With an integer modulus too, divide over the integers mod it, where
     // a leading coefficient like the 2 of `2 x - 1` is invertible.
+    if numeric_gcd > 1
+      && !crate::functions::math_ast::is_prime_i128(numeric_gcd)
+    {
+      // Modulo a composite number only a leading coefficient without a
+      // common factor can be divided out.
+      let monic = monic_modulus(modulus, var, numeric_gcd)?;
+      result = crate::evaluator::evaluate_function_call_ast(
+        "PolynomialRemainder",
+        &[result, monic, var.clone()],
+      )?;
+      continue;
+    }
     if numeric_gcd > 1 {
       let modular = crate::evaluator::evaluate_function_call_ast(
         "PolynomialRemainder",
@@ -108,9 +216,221 @@ pub fn polynomial_mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(0));
   }
   if numeric_gcd > 1 {
+    match without_fractions(&result, numeric_gcd) {
+      Ok(whole) => result = whole,
+      Err(fraction) => {
+        if crate::functions::math_ast::is_prime_i128(numeric_gcd) {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "PolynomialMod::nmod: {} is not valid modulo {}.",
+            &[&fraction, &Expr::Integer(numeric_gcd)],
+          ));
+        }
+        let shown = unevaluated("PolynomialMod", args);
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "PolynomialMod::polyi: {} is not valid input for PolynomialMod.",
+          &[&shown],
+        ));
+        return Ok(shown);
+      }
+    }
     result = reduce_coefficients(&result, numeric_gcd)?;
   }
   evaluate_expr_to_expr(&result)
+}
+
+/// The name `name_odd_powers` gives to the power at `i`.
+fn odd_power_name(i: usize) -> String {
+  format!("woxi$power{i:04}")
+}
+
+/// `e` with names for its powers of variables that have no integer exponent,
+/// which are collected in `powers`.
+fn name_odd_powers(e: &Expr, powers: &mut Vec<Expr>) -> Expr {
+  let map_all = |items: &[Expr], powers: &mut Vec<Expr>| -> Vec<Expr> {
+    items.iter().map(|i| name_odd_powers(i, powers)).collect()
+  };
+  if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e) {
+    if matches!(exponent, Expr::Integer(_)) {
+      return pow2(name_odd_powers(&base, powers), exponent);
+    }
+    let mut names = std::collections::HashSet::new();
+    super::collect_variables(&base, &mut names);
+    super::collect_variables(&exponent, &mut names);
+    if names.is_empty() {
+      return e.clone();
+    }
+    let i = powers
+      .iter()
+      .position(|p| crate::evaluator::expr_equal(p, e))
+      .unwrap_or_else(|| {
+        powers.push(e.clone());
+        powers.len() - 1
+      });
+    return id_expr(&odd_power_name(i));
+  }
+  match e {
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Plus" | "Times") =>
+    {
+      call(name, map_all(args, powers))
+    }
+    Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+      op: *op,
+      left: Box::new(name_odd_powers(left, powers)),
+      right: Box::new(name_odd_powers(right, powers)),
+    },
+    other => other.clone(),
+  }
+}
+
+/// Whether a polynomial of `PolynomialGCD[…, Modulus -> m]` and the like has
+/// a fraction without a residue modulo `m`, which is reported.
+pub fn lacks_residues(name: &str, args: &[Expr]) -> bool {
+  let Some(m) = args.iter().find_map(|a| {
+    match crate::functions::expr_form::rule_parts(a) {
+      Some((Expr::Identifier(option), Expr::Integer(m @ 2..), false))
+        if option == "Modulus" =>
+      {
+        Some(*m)
+      }
+      _ => None,
+    }
+  }) else {
+    return false;
+  };
+  for polynomial in args
+    .iter()
+    .filter(|a| !crate::syntax::is_rule_expr(a))
+    // (Powers of whole polynomials can be long.)
+    .filter(|a| crate::functions::dsolve_tools::mentions_head(a, "Rational"))
+    .filter_map(|a| super::expand_ast(std::slice::from_ref(a)).ok())
+  {
+    let Err(fraction) = without_fractions(&polynomial, m) else {
+      continue;
+    };
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "PolynomialMod::nmod: {} is not valid modulo {}.",
+      &[&fraction, &Expr::Integer(m)],
+    ));
+    if !matches!(name, "PolynomialGCD" | "PolynomialLCM") {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "PolynomialMod::polyi: {} is not valid input for PolynomialMod.",
+        &[&call("PolynomialMod", vec![polynomial, Expr::Integer(m)])],
+      ));
+    }
+    return true;
+  }
+  false
+}
+
+/// `polynomial` with each fraction that is a coefficient replaced by its
+/// residue modulo `m`; the first one that has none otherwise.
+pub(super) fn without_fractions(
+  polynomial: &Expr,
+  m: i128,
+) -> Result<Expr, Expr> {
+  use crate::functions::math_ast::expr_to_rational;
+  let residue = |e: &Expr| -> Option<Result<Expr, Expr>> {
+    let (p, q) = expr_to_rational(e).filter(|(_, q)| *q != 1)?;
+    let inverse = (gcd_i128(q, m) == 1)
+      .then(|| {
+        crate::evaluator::evaluate_function_call_ast(
+          "PowerMod",
+          &[Expr::Integer(q), Expr::Integer(-1), Expr::Integer(m)],
+        )
+        .ok()
+      })
+      .flatten();
+    Some(match inverse {
+      Some(Expr::Integer(i)) => {
+        Ok(Expr::Integer(p.rem_euclid(m).checked_mul(i)?.rem_euclid(m)))
+      }
+      _ => Err(crate::functions::math_ast::make_rational(p.abs(), q)),
+    })
+  };
+  let mut terms = Vec::new();
+  let mut changed = false;
+  for term in super::collect_additive_terms(polynomial) {
+    let mut factors = Vec::new();
+    for factor in super::collect_multiplicative_factors(&term) {
+      match residue(&factor) {
+        Some(value) => {
+          changed = true;
+          factors.push(value?);
+        }
+        None => factors.push(factor),
+      }
+    }
+    terms.push(times(factors));
+  }
+  if !changed {
+    return Ok(polynomial.clone());
+  }
+  evaluate_expr_to_expr(&plus(terms)).map_err(|_| polynomial.clone())
+}
+
+/// `modulus` times the inverse of its leading coefficient in `var` modulo
+/// `m`, or `modulus` itself where there is none.
+fn monic_modulus(
+  modulus: &Expr,
+  var: &Expr,
+  m: i128,
+) -> Result<Expr, InterpreterError> {
+  let coefficients = crate::evaluator::evaluate_function_call_ast(
+    "CoefficientList",
+    &[modulus.clone(), var.clone()],
+  )?;
+  let Expr::List(coefficients) = &coefficients else {
+    return Ok(modulus.clone());
+  };
+  let integers: Option<Vec<i128>> = coefficients
+    .iter()
+    .map(|c| match c {
+      Expr::Integer(c) => Some(*c),
+      _ => None,
+    })
+    .collect();
+  let Some(integers) = integers else {
+    return Ok(modulus.clone());
+  };
+  let Some(inverse) = integers.last().and_then(|lead| {
+    if gcd_i128(*lead, m) != 1 {
+      return None;
+    }
+    let inverse = crate::evaluator::evaluate_function_call_ast(
+      "PowerMod",
+      &[
+        Expr::Integer(lead.rem_euclid(m)),
+        Expr::Integer(-1),
+        Expr::Integer(m),
+      ],
+    );
+    match inverse {
+      Ok(Expr::Integer(i)) => Some(i),
+      _ => None,
+    }
+  }) else {
+    // Without an inverse the higher powers are dropped.
+    return crate::evaluator::evaluate_expr_to_expr(&pow(
+      var.clone(),
+      Expr::Integer(integers.len() as i128 - 1),
+    ));
+  };
+  let terms = integers
+    .iter()
+    .enumerate()
+    .map(|(power, c)| {
+      let coefficient = c
+        .rem_euclid(m)
+        .checked_mul(inverse)
+        .map_or(Expr::Integer(*c), |c| Expr::Integer(c.rem_euclid(m)));
+      times2(
+        coefficient,
+        crate::helpers::pow(var.clone(), Expr::Integer(power as i128)),
+      )
+    })
+    .collect();
+  evaluate_expr_to_expr(&plus(terms))
 }
 
 /// Reduce every integer coefficient of an expanded polynomial modulo `m`,
