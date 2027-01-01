@@ -304,7 +304,21 @@ impl Symmetry {
         let mut slots: Vec<usize> = match &args[..] {
           [Expr::Identifier(all)] if all == "All" => (0..rank).collect(),
           [Expr::List(items)] => {
-            items.iter().map(slot).collect::<Result<_, _>>()?
+            let (mut slots, mut beyond) = (Vec::new(), None);
+            for item in items {
+              match slot(item) {
+                Ok(s) => slots.push(s),
+                // (The highest one is reported.)
+                Err(SymmetryError::BeyondRank(s)) => {
+                  beyond = beyond.max(Some(s));
+                }
+                Err(invalid) => return Err(invalid),
+              }
+            }
+            if let Some(s) = beyond {
+              return Err(SymmetryError::BeyondRank(s));
+            }
+            slots
           }
           _ => return Err(SymmetryError::Invalid),
         };
@@ -773,10 +787,67 @@ fn detect_symmetry(flat: &[Expr], dims: &[usize]) -> Symmetry {
   Symmetry::generated(&generators, rank)
 }
 
+/// `TensorSymmetry[t, slots]`, the symmetry under permutations of the given
+/// slots alone.
+pub fn tensor_symmetry_of_slots_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let stays = || unevaluated("TensorSymmetry", args);
+  let dims = match &args[0] {
+    Expr::List(_) => tensor_dims(&args[0]),
+    _ => None,
+  };
+  let Some(dims) = dims else {
+    return Ok(stays());
+  };
+  let rank = dims.len();
+  let slots: Option<Vec<usize>> = match &args[1] {
+    Expr::List(items) => items
+      .iter()
+      .map(|i| match i {
+        Expr::Integer(n) if (1..=rank as i128).contains(n) => Some(*n as usize),
+        _ => None,
+      })
+      .collect(),
+    _ => None,
+  };
+  let slots = slots
+    .filter(|s| s.iter().enumerate().all(|(i, slot)| !s[..i].contains(slot)));
+  let Some(slots) = slots else {
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(
+        "TensorSymmetry::slrank: The second argument, ".to_string(),
+      ),
+      MessagePiece::Expr(&args[1]),
+      MessagePiece::Text(format!(
+        ", should be a list of different integers not greater than the \
+         tensor rank {rank}."
+      )),
+    ]));
+    return Ok(stays());
+  };
+  if slots.len() < 2 {
+    return Ok(Expr::List(Vec::new().into()));
+  }
+  if slots.len() == rank {
+    return tensor_symmetry_ast(&args[0]);
+  }
+  Ok(stays())
+}
+
 /// `TensorSymmetry[t]`.
 pub fn tensor_symmetry_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(array) = Symmetrized::parse(expr) {
     return Ok(array.symmetry.tag());
+  }
+  if matches!(expr, Expr::FunctionCall { name, args }
+    if name == "IdentityMatrix" && args.len() == 1)
+  {
+    return Ok(call1(
+      "Symmetric",
+      Expr::List(vec![Expr::Integer(1), Expr::Integer(2)].into()),
+    ));
   }
   let nothing = || Expr::List(Vec::new().into());
   let dense = if matches!(expr, Expr::FunctionCall { name, .. }
@@ -823,6 +894,40 @@ pub fn symmetrize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     None => args[0].clone(),
   };
   let Some(dims) = tensor_dims(&dense) else {
+    if let Expr::List(rows) = &dense {
+      crate::emit_message(
+        "Symmetrize::rect: Nonrectangular array encountered.",
+      );
+      if args.len() == 1 {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "SymmetrizedArray::rect: Rectangular array or list of rules of \
+           homogeneous rank expected instead of {}.",
+          &[&dense],
+        ));
+      }
+      // Only the levels at which it is an array have slots.
+      let widths: Vec<Option<usize>> = rows
+        .iter()
+        .map(|r| match r {
+          Expr::List(row) => Some(row.len()),
+          _ => None,
+        })
+        .collect();
+      let rank = if widths.windows(2).all(|w| w[0] == w[1]) {
+        2
+      } else {
+        1
+      };
+      if let Some(spec) = args.get(1)
+        && let Err(SymmetryError::BeyondRank(slot)) =
+          Symmetry::parse(spec, rank)
+      {
+        crate::emit_message(&format!(
+          "Symmetrize::symmrank: Symmetry specification moves index {slot} \
+           beyond tensor rank {rank}."
+        ));
+      }
+    }
     return Ok(unevaluated());
   };
   // A scalar has no slots to permute, and no symmetry asks for nothing.
@@ -1796,6 +1901,65 @@ pub fn hodge_dual_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   levi_civita_contraction(&flat, &dims, &slots, n, divisor)
 }
 
+/// Whether an argument of `TensorWedge` has no tensor indices: a number, a
+/// sum with one, or an inactive function of numbers.
+fn is_scalar_factor(e: &Expr) -> bool {
+  use crate::functions::predicate_ast::is_numeric_q;
+  is_numeric_q(e)
+    || matches!(e, Expr::FunctionCall { name, args } if name == "Plus"
+      && args.iter().any(is_scalar_factor))
+    || matches!(e, Expr::CurriedCall { func, args }
+      if matches!(func.as_ref(), Expr::FunctionCall { name, .. }
+        if name == "Inactive")
+        && args.iter().all(is_numeric_q))
+}
+
+/// `TensorWedge` of arguments that hold symbols, with its scalar factors in
+/// front.
+fn wedge_without_scalars(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let mut scalars = Vec::new();
+  let mut tensors = Vec::new();
+  let mut removed = 0;
+  for arg in args {
+    if is_scalar_factor(arg) {
+      scalars.push(arg.clone());
+      removed += 1;
+      continue;
+    }
+    let (numbers, rest): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(arg)
+        .into_iter()
+        .partition(is_scalar_factor);
+    if numbers.is_empty() || rest.is_empty() {
+      tensors.push(arg.clone());
+    } else {
+      scalars.extend(numbers);
+      tensors.push(crate::evaluator::evaluate_expr_to_expr(&times(rest))?);
+    }
+  }
+  if scalars.is_empty() || args.len() == 1 {
+    return Ok(unevaluated("TensorWedge", args));
+  }
+  if scalars.iter().any(|s| matches!(s, Expr::Integer(0))) {
+    return Ok(Expr::Integer(0));
+  }
+  if tensors.is_empty() {
+    crate::emit_message(&format_message_pieces(&[MessagePiece::Text(
+      "TensorWedge::wedgea: Cannot take wedge product of arrays with \
+       different dimensions {}, respectively."
+        .to_string(),
+    )]));
+    return Ok(unevaluated("TensorWedge", args));
+  }
+  // (A lone factor beside a single number stands bare.)
+  scalars.push(if removed == 1 && tensors.len() == 1 {
+    tensors.remove(0)
+  } else {
+    call("TensorWedge", tensors)
+  });
+  crate::evaluator::evaluate_expr_to_expr(&times(scalars))
+}
+
 /// `TensorWedge[t1, t2, …]`: the antisymmetrized product of arrays over the
 /// same space, times any numbers among the factors.
 pub fn tensor_wedge_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -1812,7 +1976,7 @@ pub fn tensor_wedge_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       scalars.push(arg.clone());
     } else {
       // A symbol may stand for any tensor.
-      return Ok(unevaluated("TensorWedge", args));
+      return wedge_without_scalars(args);
     }
   }
   if arrays.is_empty() && args.len() == 1 {

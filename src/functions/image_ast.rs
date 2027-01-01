@@ -3101,13 +3101,12 @@ pub fn image_effect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// `ImageEffect[img, {"Comics", {t1, t2}}]`: a black-and-white "comic"
-/// rendering. Pixels whose luminance lies below `t1` turn black, those
-/// above `t2` turn white, and the band in between is dithered with an
-/// ordered 4×4 Bayer pattern so the density of black dots follows the
-/// darkness of the original. The result is a single-channel `"Bit"` image.
-/// A bare `"Comics"` uses the thresholds `{1/3, 2/3}`; a single number
-/// `t` uses `{t, 1 - t}` ordered. Invalid thresholds leave the call
-/// unevaluated. Wolfram's exact dither pattern is undecoded (see
+/// rendering. Pixels whose luminance lies above `t2` turn white, those not
+/// above `t1` black, and the band in between is white with one black dot in
+/// every five pixels, two columns further left on each next row. The result
+/// is a single-channel `"Byte"` image. A bare `"Comics"` uses the thresholds
+/// `{0.3, 0.6}`; anything but a pair of numbers leaves the call unevaluated.
+/// Wolfram also draws edges in black, by a filter that is not decoded (see
 /// `conformance_gaps.md`).
 fn comics_effect(
   args: &[Expr],
@@ -3119,23 +3118,16 @@ fn comics_effect(
 ) -> Expr {
   let num = crate::functions::math_ast::try_eval_to_f64;
   let thresholds = match params {
-    [] => Some((1.0 / 3.0, 2.0 / 3.0)),
+    [] => Some((0.3, 0.6)),
     [Expr::List(pair)] if pair.len() == 2 => num(&pair[0]).zip(num(&pair[1])),
-    [single] => num(single).map(|t| (t.min(1.0 - t), t.max(1.0 - t))),
     _ => None,
   };
   let Some((t1, t2)) =
-    thresholds.filter(|(a, b)| a.is_finite() && b.is_finite() && a <= b)
+    thresholds.filter(|(a, b)| a.is_finite() && b.is_finite())
   else {
     return unevaluated("ImageEffect", args);
   };
 
-  const BAYER: [[f64; 4]; 4] = [
-    [0.0, 8.0, 2.0, 10.0],
-    [12.0, 4.0, 14.0, 6.0],
-    [3.0, 11.0, 1.0, 9.0],
-    [15.0, 7.0, 13.0, 5.0],
-  ];
   let (w, h) = (width as usize, height as usize);
   let mut out = Vec::with_capacity(w * h);
   for y in 0..h {
@@ -3146,16 +3138,9 @@ fn comics_effect(
       } else {
         data[base]
       };
-      let white = if lum < t1 {
-        false
-      } else if lum > t2 {
-        true
-      } else if t2 > t1 {
-        let level = (lum - t1) / (t2 - t1);
-        level > (BAYER[y % 4][x % 4] + 0.5) / 16.0
-      } else {
-        true
-      };
+      // Pixels are single precision.
+      let lum = f64::from(lum as f32);
+      let white = lum > t2 || (lum > t1 && (x + 2 * y) % 5 != 2);
       out.push(if white { 1.0 } else { 0.0 });
     }
   }
@@ -3166,7 +3151,7 @@ fn comics_effect(
     height,
     channels: 1,
     data: Arc::new(out),
-    image_type: ImageType::Bit,
+    image_type: ImageType::Byte,
   }
 }
 
@@ -3263,7 +3248,23 @@ pub fn thumbnail_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Thumbnail", args));
   }
   let size_arg = if args.len() == 2 {
-    expr_to_f64(&args[1])? as i64
+    if matches!(&args[1], Expr::Identifier(s)
+      if matches!(s.as_str(), "Tiny" | "Small" | "Medium" | "Large" | "All"
+        | "Automatic" | "Full"))
+    {
+      return Ok(unevaluated("Thumbnail", args));
+    }
+    match crate::functions::math_ast::try_eval_to_f64(&args[1]) {
+      Some(size) if size > 0.0 && size.is_finite() => size as i64,
+      _ => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Thumbnail::imgrssz: The size ",
+          &args[1],
+          " is not a valid image size specification.",
+        ));
+        return Ok(unevaluated("Thumbnail", args));
+      }
+    }
   } else {
     150
   };
@@ -9571,15 +9572,9 @@ fn gaussian_filter_image(
 /// this matches wolframscript's `GaussianMatrix[{radius, sigma}]`
 /// values byte-for-byte (e.g. `{0.0994, 0.8012, 0.0994}` for r=1).
 fn gaussian_filter_kernel(radius: usize, sigma: f64) -> Vec<f64> {
-  let t = sigma * sigma;
-  let len = 2 * radius + 1;
-  let mut kernel: Vec<f64> = Vec::with_capacity(len);
-  let exp_neg_t = (-t).exp();
-  for k_signed in -(radius as i64)..=(radius as i64) {
-    let k_abs = k_signed.unsigned_abs() as f64;
-    let i_k = crate::functions::math_ast::bessel_i(k_abs, t);
-    kernel.push(exp_neg_t * i_k);
-  }
+  let half = discrete_gaussian(sigma * sigma, radius);
+  let mut kernel: Vec<f64> =
+    half[1..].iter().rev().chain(half.iter()).copied().collect();
   let sum: f64 = kernel.iter().sum();
   if sum > 0.0 {
     for v in &mut kernel {
@@ -9587,6 +9582,42 @@ fn gaussian_filter_kernel(radius: usize, sigma: f64) -> Vec<f64> {
     }
   }
   kernel
+}
+
+/// The discrete Gaussian `T(k) = e^-t I_k(t)` for `k = 0..=kmax`.
+///
+/// Where `I_k(t)` fits in a machine number it is evaluated directly. Beyond
+/// that (`t` past about 700, i.e. a standard deviation past about 26) the
+/// factors `e^-t` and `I_k(t)` underflow and overflow, so the values come from
+/// Miller's backward recurrence `I_(k-1) = I_(k+1) + 2 k / t I_k`, normalized
+/// by `I_0 + 2 sum I_k = e^t`, which yields `T(k)` without forming either.
+fn discrete_gaussian(t: f64, kmax: usize) -> Vec<f64> {
+  if t <= 700.0 {
+    let exp_neg_t = (-t).exp();
+    return (0..=kmax)
+      .map(|k| exp_neg_t * crate::functions::math_ast::bessel_i(k as f64, t))
+      .collect();
+  }
+  // T(k) falls off like e^(-k^2 / (2 t)): start far enough beyond both the
+  // requested orders and the bulk of the distribution.
+  let start = kmax.max(t.sqrt() as usize * 40) + 60;
+  let mut values = vec![0.0; start + 2];
+  values[start] = 1e-300;
+  for k in (1..=start).rev() {
+    values[k - 1] = values[k + 1] + 2.0 * k as f64 / t * values[k];
+    if values[k - 1] > 1e250 {
+      // Rescale to keep the recurrence finite; the ratios are what matter.
+      for v in &mut values[k - 1..] {
+        *v *= 1e-250;
+      }
+    }
+  }
+  let total = values[0] + 2.0 * values[1..].iter().sum::<f64>();
+  values.truncate(kmax + 1);
+  for v in &mut values {
+    *v /= total;
+  }
+  values
 }
 
 /// GaussianMatrix[r] / GaussianMatrix[{r, sigma}] — produce the
@@ -9629,7 +9660,7 @@ pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && radii.len() == 2
   {
     let radius = gaussian_matrix_radius;
-    let positive = |e: &Expr| expr_to_f64_opt(e).filter(|v| *v > 0.0);
+    let positive = |e: &Expr| expr_to_f64_opt(e).filter(|v| *v >= 0.0);
     let (Some(r1), Some(r2)) = (radius(&radii[0]), radius(&radii[1])) else {
       return Ok(symbolic_gaussian_matrix(args));
     };
@@ -9643,11 +9674,19 @@ pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       Some(s) => positive(s).map(|v| (v, v)),
     };
-    let Some((s1, s2)) = sigmas.filter(|(a, b)| *a > 0.0 && *b > 0.0) else {
+    let Some((s1, s2)) = sigmas.filter(|(a, b)| *a >= 0.0 && *b >= 0.0) else {
       return Ok(symbolic_gaussian_matrix(args));
     };
-    let rows = gaussian_filter_kernel(r1, s1);
-    let cols = gaussian_filter_kernel(r2, s2);
+    // (Without spread the kernel is the unit impulse at its center.)
+    let kernel = |r: usize, s: f64| {
+      if s == 0.0 {
+        (0..=2 * r).map(|i| f64::from(u8::from(i == r))).collect()
+      } else {
+        gaussian_filter_kernel(r, s)
+      }
+    };
+    let rows = kernel(r1, s1);
+    let cols = kernel(r2, s2);
     return Ok(Expr::List(
       rows
         .iter()
@@ -9751,12 +9790,9 @@ fn gaussian_derivative_factor(radius: usize, sigma: f64, n: u32) -> Vec<f64> {
   if n == 0 {
     return gaussian_filter_kernel(radius, sigma);
   }
-  let t = sigma * sigma;
-  let discrete = |k: i64| {
-    (-t).exp()
-      * crate::functions::math_ast::bessel_i(k.unsigned_abs() as f64, t)
-  };
   let n = n as i64;
+  let values = discrete_gaussian(sigma * sigma, radius + n as usize);
+  let discrete = |k: i64| values[k.unsigned_abs() as usize];
   let scale = 2f64.powi(n as i32);
   // The factor is even or odd with `n`: computed for `k >= 0` and mirrored,
   // so that symmetric entries agree to the last bit.
@@ -12067,7 +12103,8 @@ pub fn component_measurements_ast(
     let Some(v) = crate::functions::math_ast::try_eval_to_f64(c) else {
       return unevaluated();
     };
-    if v == 0.0 {
+    // Labels are positive.
+    if v <= 0.0 {
       continue;
     }
     if v.fract() != 0.0 {
@@ -13168,20 +13205,66 @@ pub fn threshold_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // be a bare numeric threshold (Hard) or a method spec
   // {"Hard"|"Soft"|"PiecewiseGarrote", delta}. The "Firm" method and any
   // unknown spec are left unevaluated. The threshold value must be numeric.
+  // A method is known by its name; any other word or thing is none.
+  if let Some(spec) = args.get(1)
+    && crate::functions::math_ast::try_eval_to_f64(spec).is_none()
+    && let Some(name) = match spec {
+      Expr::List(items) => items.first(),
+      other => Some(other),
+    }
+    && !matches!(name, Expr::String(s) if matches!(
+      s.as_str(),
+      "Hard" | "Firm" | "Soft" | "PiecewiseGarrote" | "Hyperbola"
+        | "SmoothGarrote" | "LargestValues"
+    ))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Threshold::method: Method \"{}\" is not a valid method.",
+      &[name],
+    ));
+    return Ok(unevaluated());
+  }
+  // The name alone goes with the default threshold.
+  let named_only = match args.get(1) {
+    Some(name @ Expr::String(_)) => Some(name),
+    Some(Expr::List(spec)) if spec.len() == 1 => spec.first(),
+    _ => None,
+  };
+  if let Some(name @ Expr::String(method)) = named_only
+    && method != "LargestValues"
+  {
+    let spec = Expr::List(vec![name.clone(), Expr::Real(1e-10)].into());
+    return threshold_ast(&[args[0].clone(), spec]);
+  }
   let (method, threshold): (ThreshMethod, Expr) = if args.len() == 2 {
     if let Expr::List(spec) = &args[1] {
-      if spec.len() == 2
+      let number =
+        |e: &Expr| crate::functions::math_ast::try_eval_to_f64(e).is_some();
+      if matches!(spec.len(), 2 | 3)
         && let Expr::String(name) = &spec[0]
-        && crate::functions::math_ast::try_eval_to_f64(&spec[1]).is_some()
+        && number(&spec[1])
+        && (spec.len() == 2
+          || (matches!(name.as_str(), "Firm" | "SmoothGarrote")
+            && number(&spec[2])))
       {
+        let parameter = spec
+          .get(2)
+          .and_then(crate::functions::math_ast::try_eval_to_f64);
         let m = match name.as_str() {
           "Hard" => ThreshMethod::Hard,
-          "Firm" => ThreshMethod::Firm,
+          "Firm" => ThreshMethod::Firm(parameter),
           "Soft" => ThreshMethod::Soft,
           "PiecewiseGarrote" => ThreshMethod::Garrote,
           "Hyperbola" => ThreshMethod::Hyperbola,
-          "SmoothGarrote" => ThreshMethod::SmoothGarrote,
-          _ => return Ok(unevaluated()),
+          "SmoothGarrote" => {
+            ThreshMethod::SmoothGarrote(parameter.unwrap_or(1.0))
+          }
+          _ => {
+            crate::emit_message(&format!(
+              "Threshold::method: Method \"{name}\" is not a valid method."
+            ));
+            return Ok(unevaluated());
+          }
         };
         (m, spec[1].clone())
       } else {
@@ -13288,16 +13371,17 @@ enum ThreshMethod {
   Hard,
   /// `Firm[delta]` with a single cutoff is identical to `Hard` (the firm
   /// transition region only exists with a two-value spec, which Wolfram
-  /// rejects here).
-  Firm,
+  /// rejects here). With the parameter `p` the values rise from 0 at the
+  /// cutoff `delta` to themselves at `(p + 1) delta`.
+  Firm(Option<f64>),
   /// Sign[x] * Max[|x| - delta, 0].
   Soft,
   /// Non-negative garrote: x - delta^2 / x when |x| > delta, else 0.
   Garrote,
   /// Garrote hyperbola: Sign[x] * Sqrt[x^2 - delta^2] when |x| > delta, else 0.
   Hyperbola,
-  /// Smooth garrote: x^3 / (x^2 + delta^2) for all x.
-  SmoothGarrote,
+  /// Smooth garrote: x^(2 p + 1) / (x^(2 p) + delta^(2 p)) for all x.
+  SmoothGarrote(f64),
 }
 
 /// Apply a single thresholding method to one numeric leaf. "Hard"/"Firm"
@@ -13307,11 +13391,25 @@ enum ThreshMethod {
 /// `Sqrt[7]/2`) and inexact inputs reduce to a machine real — matching
 /// wolframscript. The caller (`apply`) handles real-promotion of the array.
 fn threshold_one_method(x: &Expr, t: &Expr, method: ThreshMethod) -> Expr {
+  // Nothing lies below a negative threshold.
+  if matches!(method, ThreshMethod::Hard)
+    && crate::functions::math_ast::try_eval_to_f64(t).is_some_and(|t| t < 0.0)
+  {
+    return x.clone();
+  }
   // Helper constructors for the symbolic forms.
   let pow = |b: Expr, e: i128| pow(b, Expr::Integer(e));
   let abs_x = call1("Abs", x.clone());
   let expr = match method {
-    ThreshMethod::Hard | ThreshMethod::Firm => return threshold_one(x, t),
+    ThreshMethod::Hard | ThreshMethod::Firm(None) => {
+      return threshold_one(x, t);
+    }
+    ThreshMethod::Firm(Some(_)) => {
+      return Expr::Real(threshold_one_method_f64(x, t, method));
+    }
+    ThreshMethod::SmoothGarrote(p) if p != 1.0 => {
+      return Expr::Real(threshold_one_method_f64(x, t, method));
+    }
     // Sign[x] * Max[|x| - t, 0]
     ThreshMethod::Soft => times(vec![
       call1("Sign", x.clone()),
@@ -13355,7 +13453,7 @@ fn threshold_one_method(x: &Expr, t: &Expr, method: ThreshMethod) -> Expr {
       ],
     ),
     // x^3 / (x^2 + t^2)
-    ThreshMethod::SmoothGarrote => times(vec![
+    ThreshMethod::SmoothGarrote(_) => times(vec![
       pow(x.clone(), 3),
       pow(plus(vec![pow(x.clone(), 2), pow(t.clone(), 2)]), -1),
     ]),
@@ -13371,7 +13469,10 @@ fn threshold_one_method_f64(x: &Expr, t: &Expr, method: ThreshMethod) -> f64 {
   let xf = crate::functions::math_ast::try_eval_to_f64(x).unwrap_or(0.0);
   let tf = crate::functions::math_ast::try_eval_to_f64(t).unwrap_or(0.0);
   match method {
-    ThreshMethod::Hard | ThreshMethod::Firm => {
+    ThreshMethod::Firm(Some(p)) if xf.abs() < (p + 1.0) * tf => {
+      xf.signum() * ((p + 1.0) / p * (xf.abs() - tf)).max(0.0)
+    }
+    ThreshMethod::Hard | ThreshMethod::Firm(_) => {
       if xf.abs() > tf {
         xf
       } else {
@@ -13393,7 +13494,11 @@ fn threshold_one_method_f64(x: &Expr, t: &Expr, method: ThreshMethod) -> f64 {
         0.0
       }
     }
-    ThreshMethod::SmoothGarrote => xf * xf * xf / (xf * xf + tf * tf),
+    ThreshMethod::SmoothGarrote(1.0) => xf * xf * xf / (xf * xf + tf * tf),
+    ThreshMethod::SmoothGarrote(p) => {
+      let power = (xf * xf).powf(p);
+      xf * power / (power + (tf * tf).powf(p))
+    }
   }
 }
 
@@ -14974,9 +15079,7 @@ pub fn load_embedded_fonts(fontdb: &mut resvg::usvg::fontdb::Database) {
 }
 
 /// Prepare the text of `svg` for usvg (rasterization or PDF export), so
-/// usvg lays it out the way a browser does: outline its double-struck
-/// letters in the color of their text ([`color_double_struck_outlines`]),
-/// pin its script shifts
+/// usvg lays it out the way a browser does: pin its script shifts
 /// ([`pin_script_baseline_shifts`]), keep combining marks in the run of
 /// their base ([`unwrap_spans_before_combining_marks`]) and slant italic
 /// text whose face has no italic ([`synthesize_oblique_text`]).
@@ -14987,11 +15090,7 @@ pub fn prepare_svg_text<'a>(
   fontdb: &resvg::usvg::fontdb::Database,
 ) -> std::borrow::Cow<'a, str> {
   use std::borrow::Cow;
-  let colored = crate::functions::graphics::color_double_struck_outlines(svg);
-  let pinned = match colored {
-    Cow::Borrowed(s) => pin_script_baseline_shifts(s),
-    Cow::Owned(s) => Cow::Owned(pin_script_baseline_shifts(&s).into_owned()),
-  };
+  let pinned = pin_script_baseline_shifts(svg);
   let unwrapped = match unwrap_spans_before_combining_marks(&pinned) {
     Cow::Borrowed(_) => None,
     Cow::Owned(s) => Some(s),
@@ -15935,7 +16034,8 @@ pub(crate) fn coerce_graphics_to_image(expr: &Expr) -> Option<Expr> {
   }
   #[cfg(not(target_arch = "wasm32"))]
   {
-    rasterize_svg(&graphics_svg(expr)?, 72.0).ok()
+    let svg = crate::with_light_mode(|| graphics_svg(expr))?;
+    rasterize_svg(&svg, 72.0).ok()
   }
 }
 
@@ -15967,6 +16067,11 @@ fn pixel_size_option(opts: &[Expr]) -> Option<Expr> {
 /// Converts a Graphics, Grid, or other visual expression to a raster image.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn rasterize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  crate::with_light_mode(|| rasterize_on_white(args))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn rasterize_on_white(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Rasterize[expr, elem, opts]: the element of the rasterization to give.
   if let Some(Expr::String(elem)) = args.get(1) {
     let mut rest = vec![args[0].clone()];
@@ -17531,6 +17636,20 @@ pub fn crossing_detect_ast(
   }
   let args = &all_args[..n_args];
   if args.is_empty() || args.len() > 2 {
+    return unevaluated();
+  }
+  fn holds_complex(e: &Expr) -> bool {
+    match e {
+      Expr::List(items) => items.iter().any(holds_complex),
+      _ => crate::functions::predicate_ast::is_complex_number(e),
+    }
+  }
+  if matches!(&args[0], Expr::List(_)) && holds_complex(&args[0]) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "CrossingDetect::arg1: The specified argument {} should be either an \
+       image or an array of rank 1, 2 or 3 with machine-sized numbers.",
+      &[&args[0]],
+    ));
     return unevaluated();
   }
   let delta = match args.get(1) {

@@ -19,19 +19,6 @@ pub fn apply_func_ast(
   crate::evaluator::apply_function_to_arg(func, arg)
 }
 
-/// Apply `func` to `arg` for its value, at a boundary a `Return` does not
-/// cross. `Map` keeps whatever its function produced, `Return[…]` included,
-/// where `Scan` — which uses [`apply_func_ast`] — lets it out.
-pub fn apply_func_value(
-  func: &Expr,
-  arg: &Expr,
-) -> Result<Expr, InterpreterError> {
-  match apply_func_ast(func, arg) {
-    Err(InterpreterError::ReturnValue(val)) => Ok(call1("Return", *val)),
-    other => other,
-  }
-}
-
 /// Apply a binary function to two arguments.
 pub fn apply_func_to_two_args(
   func: &Expr,
@@ -39,6 +26,45 @@ pub fn apply_func_to_two_args(
   arg2: &Expr,
 ) -> Result<Expr, InterpreterError> {
   apply_func_to_args(func, &[arg1.clone(), arg2.clone()])
+}
+
+/// Whether `test[a, b]` is True. A test that gives neither True nor False
+/// is reported as `head::smtst` and counts as False.
+pub fn passes_same_test(
+  head: &str,
+  test: &Expr,
+  a: &Expr,
+  b: &Expr,
+) -> Result<bool, InterpreterError> {
+  let result = apply_func_to_two_args(test, a, b)?;
+  match &result {
+    Expr::Identifier(s) if s == "True" => return Ok(true),
+    Expr::Identifier(s) if s == "False" => return Ok(false),
+    // An equation that is not decided does not hold, without a message.
+    Expr::Comparison { operators, .. }
+      if operators.as_slice() == [crate::syntax::ComparisonOp::Equal] =>
+    {
+      return Ok(false);
+    }
+    _ => {}
+  }
+  let pair = vec![a.clone(), b.clone()];
+  let applied = match test {
+    Expr::Identifier(name) => call(name, pair),
+    _ => Expr::CurriedCall {
+      func: Box::new(test.clone()),
+      args: pair,
+    },
+  };
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!(
+      "{head}::smtst: Application of the SameTest function yielded {{}}, \
+       which evaluates to {{}}. The SameTest function must evaluate to True \
+       or False at every pair of elements."
+    ),
+    &[&applied, &result],
+  ));
+  Ok(false)
 }
 
 /// Apply a function to an arbitrary number of arguments (generalizes
@@ -52,7 +78,7 @@ pub fn apply_func_to_args(
       crate::evaluator::evaluate_function_call_ast(name, call_args)
     }
     Expr::Function { body } => {
-      let substituted = crate::syntax::substitute_slots(body, call_args);
+      let substituted = crate::syntax::apply_slots(func, body, call_args);
       crate::evaluator::evaluate_expr_to_expr(&substituted)
     }
     Expr::NamedFunction { params, body, .. } => {
@@ -316,7 +342,7 @@ pub(crate) fn for_each_numeric_step(
         // `min + k*step` for every k, the first included: a machine-real
         // step makes `{i, 1, 2, 1.}` start at `1.`.
         let current_expr = super::construction::nth_iterator_value(
-          &min_expr, &step_expr, k as usize,
+          &min_expr, &step_expr, max_num, k as usize,
         )?;
         if !visit(current_expr)? {
           return Ok(());

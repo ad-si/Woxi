@@ -473,9 +473,9 @@ mod row_visual_mode {
     assert_eq!(left[left.len() - 3..], [0.0, 0.0, 0.0], "{left:?}");
     let centered = line_xs(&format!("Column[{{{row}}}, Center]"));
     assert!(centered[centered.len() - 1] > 1.0, "{centered:?}");
-    // On its own the row keeps centering its short lines.
+    // On its own the `Text` is a paragraph: its lines start flush left.
     let bare = line_xs(row);
-    assert!(bare[2] > 1.0, "{bare:?}");
+    assert_eq!(bare[bare.len() - 3..], [0.0, 0.0, 0.0], "{bare:?}");
   }
 
   /// A newline in the middle of a prose string (a blank line between
@@ -1761,7 +1761,7 @@ fn row_draws_the_imaginary_unit_double_struck() {
     let svg = interpret(code).unwrap();
     assert!(!svg.contains('\u{2148}'), "raw imaginary unit: {svg}");
     assert!(
-      svg.contains("font-weight=\"800\" fill=\"none\" stroke=\"black\" stroke-width=\"0.035em\">i</tspan>"),
+      svg.contains("font-weight=\"800\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"0.035em\">i</tspan>"),
       "no double-struck i: {svg}"
     );
   }
@@ -2199,6 +2199,184 @@ mod proportional_row_separator {
     assert!(
       sans - joined < 0.6 * (mono - joined),
       "{joined} {sans} {mono}"
+    );
+  }
+
+  /// A `StandardForm[…]` quotient, styled or not, stacks in a `Row` or a
+  /// `Column` as the bare quotient does, and a `Text[…]` operand shows its
+  /// words, not `Text[words]`.
+  #[test]
+  fn standard_form_quotient_stacks() {
+    let svg = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    assert_eq!(
+      svg("Row[{Style[StandardForm[a/b], 18], \"x\"}]"),
+      svg("Row[{Style[a/b, 18], \"x\"}]")
+    );
+    assert_eq!(
+      svg("Row[{StandardForm[Style[a/b, 18]], \"x\"}]"),
+      svg("Row[{Style[a/b, 18], \"x\"}]")
+    );
+    assert_eq!(
+      svg("Column[{StandardForm[a/b], \"x\"}]"),
+      svg("Column[{a/b, \"x\"}]")
+    );
+    let words = svg(
+      "Row[{Style[StandardForm[Text[\"upper\"]/Text[\"lower\"]], 18], \"x\"}]",
+    );
+    assert!(words.contains(">upper</text>"), "{words}");
+    assert!(words.contains(">lower</text>"), "{words}");
+    assert!(words.contains("<line "), "{words}");
+    assert!(!words.contains(">Text</text>"), "{words}");
+  }
+}
+
+/// `ToString[MatrixForm[m], TraditionalForm]` is a string whose inline box
+/// notation spells the matrix. Wherever such a string is shown it is typeset:
+/// aligned columns between stretched parentheses, not lines of running text
+/// between a `(` and a `)` of one line's height.
+mod matrix_strings {
+  use super::*;
+
+  const MATRIX: &str =
+    "ToString[MatrixForm[{{1.23456789, 2}, {0, 45}}], TraditionalForm]";
+
+  fn svg(code: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  /// The drawn text runs, without the zero-width joiners around a matrix.
+  fn texts(svg: &str) -> Vec<String> {
+    svg
+      .split("</text>")
+      .filter_map(|t| t.rsplit_once('>').map(|(_, x)| x))
+      .map(|t| t.replace('\u{2060}', "").trim().to_string())
+      .filter(|t| !t.is_empty())
+      .collect()
+  }
+
+  fn assert_typeset(code: &str) {
+    let svg = svg(code);
+    let texts = texts(&svg);
+    for entry in ["1.23457", "2", "0", "45"] {
+      assert!(
+        texts.iter().any(|t| t == entry),
+        "{code}: entry {entry} must be a run of its own: {texts:?}"
+      );
+    }
+    assert!(
+      !texts.iter().any(|t| t.contains('(') || t.contains(')')),
+      "{code}: parentheses must be drawn, not typed: {texts:?}"
+    );
+  }
+
+  #[test]
+  fn typeset_as_a_row_item() {
+    assert_typeset(&format!("Row[{{\"m = \", {MATRIX}}}]"));
+    assert_typeset(&format!("Text[Style[Row[{{\"m = \", {MATRIX}}}], 14]]"));
+  }
+
+  #[test]
+  fn typeset_as_a_column_item() {
+    assert_typeset(&format!(
+      "Column[{{\"m\", {MATRIX}, Row[{{\"m = \", {MATRIX}}}]}}]"
+    ));
+  }
+
+  #[test]
+  fn typeset_as_a_grid_cell() {
+    assert_typeset(&format!("Grid[{{{{\"m\", {MATRIX}}}}}]"));
+    assert_typeset(&format!(
+      "Grid[{{{{Row[{{Style[\"m\", Italic], \" = \", {MATRIX}}}], \"b\"}}}}]"
+    ));
+  }
+
+  /// A cell of typeset text is not clipped to its measured width, which
+  /// the glyphs of a wider fallback face can exceed.
+  #[test]
+  fn grid_cell_text_is_not_clipped() {
+    let svg = svg(&format!("Grid[{{{{Row[{{\"m = \", {MATRIX}}}]}}}}]"));
+    let start = svg.find("<svg x=").expect("a nested cell");
+    let end = start + svg[start..].find('>').unwrap();
+    let cell = &svg[start..end];
+    assert!(cell.contains("overflow=\"visible\""), "{cell}");
+  }
+
+  /// The entries of `N[m, 2]` show two digits, without the precision marks
+  /// their boxes carry.
+  #[test]
+  fn arbitrary_precision_entries_show_their_digits() {
+    let svg = svg(
+      "Grid[{{Row[{\"m = \", \
+       ToString[N[MatrixForm[{{3, 1/2}, {18, 0}}], 2], TraditionalForm]}]}}]",
+    );
+    let texts = texts(&svg);
+    for entry in ["3.0", "0.50", "18.", "0"] {
+      assert!(texts.iter().any(|t| t == entry), "{entry}: {texts:?}");
+    }
+    assert!(!svg.contains('`'), "{texts:?}");
+  }
+
+  /// A machine real in the box code of a one-line string is shown to six
+  /// digits, while the string's own text keeps the digits written in it.
+  #[test]
+  fn one_line_box_strings_show_six_digits() {
+    let svg =
+      svg("Row[{\"1.23456789 = \", ToString[1.23456789, TraditionalForm]}]");
+    let texts = texts(&svg);
+    assert!(texts.iter().any(|t| t == "1.23457"), "{texts:?}");
+    assert!(
+      texts.iter().any(|t| t.starts_with("1.23456789 =")),
+      "{texts:?}"
+    );
+  }
+}
+
+mod framed_row_margins {
+  use woxi::interpret;
+
+  fn size(options: &str) -> (f64, f64) {
+    let svg = interpret(&format!(
+      r#"ExportString[Row[{{"a", 1}}, {options}], "SVG"]"#
+    ))
+    .unwrap();
+    let attr = |key: &str| -> f64 {
+      let start = svg.find(key).unwrap() + key.len();
+      let end = start + svg[start..].find('"').unwrap();
+      svg[start..end].parse().unwrap()
+    };
+    (attr("width=\""), attr("height=\""))
+  }
+
+  /// `FrameMargins` puts room between a framed row's items and its border.
+  /// Regression: the option was ignored, the border hugging the items.
+  #[test]
+  fn frame_margins_widen_the_box() {
+    let (w, h) = size("Frame -> True");
+    assert_eq!(
+      size("Frame -> True, FrameMargins -> 10"),
+      (w + 20.0, h + 20.0)
+    );
+    assert_eq!(
+      size("Frame -> True, FrameMargins -> {{10, 1}, {3, 6}}"),
+      (w + 11.0, h + 9.0)
+    );
+    assert_eq!(size("Frame -> True, FrameMargins -> 0"), (w, h));
+  }
+
+  /// Without a frame there is nothing to keep a margin from, and an
+  /// `ImageSize` is the outer size of the box, margins included.
+  #[test]
+  fn frame_margins_need_a_frame_of_automatic_size() {
+    assert_eq!(
+      size("Background -> Red, FrameMargins -> 10"),
+      size("Background -> Red")
+    );
+    assert_eq!(
+      size("Frame -> True, ImageSize -> 120, FrameMargins -> 10"),
+      size("Frame -> True, ImageSize -> 120")
     );
   }
 }

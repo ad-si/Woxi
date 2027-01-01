@@ -2688,6 +2688,45 @@ mod grid_graphics {
     );
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a spring-suspended
+  /// double pendulum). Its readout table is `Grid[…, Frame -> {All, None,
+  /// {block -> True, …}}]`: the front end rules every column edge and also
+  /// outlines the listed blocks. Only the block outlines were drawn; the
+  /// first two parts of the three-part spec were dropped.
+  #[test]
+  fn grid_frame_triple_rules_columns_and_outlines_blocks() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "Grid[{{a, b, c}, {d, e, f}, {g, h, i}}, Frame -> {All, None, \
+       {{{1, 2}, {1, 3}} -> True, {{3, 3}, {1, 3}} -> True}}]",
+    )
+    .unwrap();
+    let svg = result.graphics.unwrap();
+    let lines = svg_line_endpoints(&svg);
+    assert_eq!(
+      lines.iter().filter(|l| l[0] == l[2]).count(),
+      4,
+      "3 columns have 4 column edges: {lines:?}"
+    );
+    assert_eq!(
+      svg
+        .split("<rect")
+        .skip(1)
+        .filter(|r| r.split('>').next().unwrap().contains("fill=\"none\""))
+        .count(),
+      2,
+      "the two listed blocks are outlined: {svg}"
+    );
+    // The same spec without the block rules rules only the columns.
+    let plain = interpret_with_stdout(
+      "Grid[{{a, b, c}, {d, e, f}, {g, h, i}}, Frame -> {All, None}]",
+    )
+    .unwrap();
+    let plain_lines = svg_line_endpoints(&plain.graphics.unwrap());
+    assert_eq!(lines, plain_lines);
+  }
+
   #[test]
   fn grid_frame_pair_shares_the_lines_of_dividers() {
     // `Frame -> {xspec, yspec}` rules the lines `Dividers` does; a spec
@@ -2910,6 +2949,46 @@ mod grid_graphics {
     // Outside `Text` the strings stay upright.
     let svg = display("Row[{\"α = \", 5}]");
     assert!(!svg.contains(&italic("α")), "{svg}");
+  }
+
+  /// A `Row[{…}, "="]` inside a grid cell of a `Text[…]` display spaces its
+  /// relation separator (`θ = 1.5`) the way the same row drawn on its own
+  /// does, and its lone Greek letters are italic like those of any other
+  /// text display, also when that `Text` is itself an item of an outer
+  /// `Grid` (a picture beside a framed table of values). As part of a
+  /// scheduled QA routine, Woxi Studio was tested against a randomly sampled
+  /// Wolfram Demonstration notebook laid out that way; its snapshots show
+  /// `θ = 1.120` with spaces and an italic `θ`, Woxi drew `θ=1.120`
+  /// upright. This is a self-authored, construct-equivalent example.
+  #[test]
+  fn text_display_grid_rows_space_relations_and_italicize_greek() {
+    let italic = |s: &str| format!("<tspan font-style=\"italic\">{s}</tspan>");
+    let display = |code: &str| {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      result
+        .graphics
+        .or(result.output_svg)
+        .unwrap_or_else(|| panic!("{code}: no SVG"))
+    };
+    let table = "Text[Grid[{{Row[{\"θ\", 1.5}, \"=\"]}, \
+                 {Row[{Subscript[\"μ\", \"s\"], 2}, \"=\"]}}, Frame -> True]]";
+    for code in [
+      table.to_string(),
+      format!("Grid[{{{{Graphics[Disk[]], {table}}}}}]"),
+    ] {
+      let svg = display(&code);
+      assert!(
+        svg.contains(&format!("{} = 1.5", italic("θ"))),
+        "{code}: {svg}"
+      );
+      assert!(svg.contains(&italic("μ")), "{code}: {svg}");
+      assert!(svg.contains(" = 2"), "{code}: {svg}");
+    }
+    // Outside `Text` the letters stay upright, the relation still spaced.
+    let svg = display("Grid[{{Row[{\"θ\", 1.5}, \"=\"]}}]");
+    assert!(!svg.contains(&italic("θ")), "{svg}");
+    assert!(svg.contains("θ = 1.5"), "{svg}");
   }
 
   #[test]
@@ -6834,6 +6913,35 @@ mod import_string {
         .unwrap();
     assert!(result.contains("{name, age}"));
     assert!(result.contains("30"));
+  }
+
+  #[test]
+  fn import_string_bare_element_reads_comma_separated_data() {
+    assert_eq!(
+      interpret(r#"ImportString["T,R\n-40,195.6\n25,10.", "Data"]"#).unwrap(),
+      "{{T, R}, {-40, 195.6}, {25, 10.}}"
+    );
+    assert_eq!(
+      interpret(r#"ImportString["x,1\ny,2", "Data"][[All, 2]]"#).unwrap(),
+      "{1, 2}"
+    );
+    assert_eq!(
+      interpret(r#"ToString[ImportString["x,1\ny,2", "RawData"], InputForm]"#)
+        .unwrap(),
+      r#"{{"x", "1"}, {"y", "2"}}"#
+    );
+  }
+
+  #[test]
+  fn import_string_bare_element_reads_tab_separated_data() {
+    assert_eq!(
+      interpret(r#"ImportString["a\tb\n1\t2.5", "Data"]"#).unwrap(),
+      "{{a, b}, {1, 2.5}}"
+    );
+    assert_eq!(
+      interpret(r#"ImportString["a\tb\n1\t2.5"]"#).unwrap(),
+      "{{a, b}, {1, 2.5}}"
+    );
   }
 
   #[test]
@@ -13205,5 +13313,46 @@ mod open_stream_failures {
         result.stdout
       );
     }
+  }
+}
+
+mod input_form_styled_products {
+  use super::*;
+
+  /// InputForm keeps the `Style` factors of a product, which OutputForm
+  /// shows as their content only: a notebook's held code written back out
+  /// (`AxesLabel -> {Style[a, c1] Style[b, c2]}`) must keep its colors.
+  #[test]
+  fn style_factors_of_a_product_are_kept() {
+    clear_state();
+    assert_eq!(
+      interpret("ToString[Hold[{Style[a, Red] Style[b, Green]}], InputForm]")
+        .unwrap(),
+      "Hold[{Style[a, Red]*Style[b, Green]}]"
+    );
+    assert_eq!(
+      interpret("ToString[Hold[2 Style[a, Red]], InputForm]").unwrap(),
+      "Hold[2*Style[a, Red]]"
+    );
+    assert_eq!(
+      interpret("ToString[Style[a, Red] x^2, InputForm]").unwrap(),
+      "x^2*Style[a, RGBColor[1, 0, 0]]"
+    );
+    assert_eq!(
+      interpret("ToString[-Style[a, Red] x, InputForm]").unwrap(),
+      "-(x*Style[a, RGBColor[1, 0, 0]])"
+    );
+  }
+
+  /// A negated product with a string factor is parenthesized like any
+  /// other negated product.
+  #[test]
+  fn negated_product_with_a_string_is_parenthesized() {
+    clear_state();
+    assert_eq!(
+      interpret("ToString[-a \"s\", InputForm]").unwrap(),
+      "-(\"s\"*a)"
+    );
+    assert_eq!(interpret("ToString[-\"s\", InputForm]").unwrap(), "-\"s\"");
   }
 }
