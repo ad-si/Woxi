@@ -35,6 +35,10 @@
     plot, where it used to stay as it was. There, `Scale` without a center
     keeps the center of its content fixed, and nested lists of offsets and
     transformation matrices are composed.
+- A `Plot` end label (`PlotLabels`) of a curve that leaves the plot range
+    hangs off a leader from where the curve crosses the range's edge, and
+    the label of a curve ending on the x axis is lifted clear of the
+    `AxesLabel` there.
 - `Integrate` knows Bessel's integrals of `Cos`, `Sin` and `E^` of `k Cos[x]`
     or `k Sin[x]` over any range of whole quarter periods, and states when
     they need a real `k`. (#4289)
