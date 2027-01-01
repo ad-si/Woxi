@@ -11540,6 +11540,10 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if var_names.len() == vars_exprs.len() && !var_names.is_empty() {
       let _system = (eqs.len() > 1 && var_names.len() > 1).then(InSystem::new);
       // An exponential is never zero: `E^(-x^2 - y^2) x == 0` is `x == 0`.
+      // Only an exponential in the unknowns counts as inverted: dropping a
+      // number (`5/Sqrt[7]` from `5 x/Sqrt[7] == 0`) leaves a linear system
+      // linear.
+      let mut inverted = false;
       let without_exponentials: Vec<Expr> = eqs
         .iter()
         .map(|eq| {
@@ -11550,7 +11554,15 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .filter(|(rest, _)| {
             var_names.iter().any(|v| !is_constant_wrt(rest, v))
           })
-          .map_or_else(|| eq.clone(), |(rest, _)| rest)
+          .map_or_else(
+            || eq.clone(),
+            |(rest, dropped)| {
+              inverted |= dropped.iter().any(|(_, exponent)| {
+                var_names.iter().any(|v| !is_constant_wrt(exponent, v))
+              });
+              rest
+            },
+          )
         })
         .collect();
       if without_exponentials
@@ -11562,7 +11574,7 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Expr::List(without_exponentials.into()),
           args[1].clone(),
         ])?;
-        if matches!(solved, Expr::List(_)) {
+        if inverted && matches!(solved, Expr::List(_)) {
           report_inverse_function_use();
         }
         return Ok(solved);

@@ -380,6 +380,11 @@
 - Calls to a memoized curried function (`f[i_][x_] := f[i][x] = …`) stay
     fast with many stored values, which makes widgets built on such
     functions respond several times faster.
+- `Simplify`, and with it `Solve` of linear systems, keeps the value of sums
+    of nested radicals: the numeric content of a quotient or negated factor
+    was taken out of the sum but also left in its term.
+- `Solve` of a linear system with an equation such as `5 x/Sqrt[7] == 0` no
+    longer reports `Solve::ifun`.
 
 # 2026-12-07 - 0.5.0
 

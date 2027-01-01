@@ -12514,6 +12514,13 @@ fn integrals_and_quotients_9() {
   ]);
 }
 
+// On its own: it takes several seconds, and together with the integrals above
+// it ran into the time limit of a test.
+#[test]
+fn integral_of_a_logarithm_over_a_linear_quotient() {
+  check(&[("Integrate[(1-x)Log[x]/(1+x),{x,0,1}]", "1 - Pi^2/6")]);
+}
+
 #[test]
 fn integrals_and_quotients_5() {
   check(&[
