@@ -336,6 +336,11 @@
     inside a `Panel` or `Framed` and next to an `ItemSize` wider than the
     pane, instead of cutting them off. Such buttons stack at the pitch of
     lines of text in a `Column` and a `Grid` alike. (#4376)
+- `ContourPlot3D` draws a surface up to the edge of the region where its
+    equation has a real value (`z == Sqrt[1 - y^2]`), and `Show` keeps the
+    black outline of its surfaces. 3D axes follow the `FontFamily` of
+    `TicksStyle`, `AxesStyle` and `LabelStyle`, and a `Grid` cell the
+    `ItemSize` of its own `Item`.
 
 # 2026-12-07 - 0.5.0
 
