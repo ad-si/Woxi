@@ -52,6 +52,7 @@ mod real_cells;
 mod real_powers;
 mod reciprocal_functions;
 pub(crate) mod reduce;
+mod reduce_analytic;
 mod reduce_backend;
 mod reduce_integer_box;
 mod resultant;

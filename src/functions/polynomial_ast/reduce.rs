@@ -462,6 +462,16 @@ fn reduce_over_domain(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     result
   });
+  // A transcendental equation in a bounded region has finitely many roots
+  // there, all of which the argument principle locates: those the general
+  // methods missed are added to their answer.
+  let result = match result {
+    Ok(found) => Ok(
+      super::reduce_analytic::reduce_analytic_in_region(args, &found)
+        .unwrap_or(found),
+    ),
+    error => error,
+  };
   REDUCE_PRESENTATION.with(|f| f.set(previous));
   crate::pop_quiet_filter();
   result
