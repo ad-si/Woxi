@@ -1595,6 +1595,33 @@ mod definite_integrals {
     );
   }
 
+  // Integration by parts with `u` a negative power of a sum and a `v`
+  // without a power of that sum only raises the order of the pole every
+  // round; these used to take 10 to 20 seconds to give up.
+  #[test]
+  fn by_parts_does_not_raise_pole_order_against_powers() {
+    assert_eq!(
+      interpret("Integrate[Sqrt[x]/(a Exp[x] - 1), x]").unwrap(),
+      "Integrate[Sqrt[x]/(-1 + a*E^x), x]"
+    );
+    assert_eq!(
+      interpret("Integrate[x^2/(a Exp[x^2] - 1), x]").unwrap(),
+      "Integrate[x^2/(-1 + a*E^x^2), x]"
+    );
+    assert_eq!(
+      interpret("Integrate[E^x Sqrt[x]/(a E^x - 1)^2, x]").unwrap(),
+      "Integrate[(E^x*Sqrt[x])/(-1 + a*E^x)^2, x]"
+    );
+    assert_eq!(
+      interpret("Integrate[x E^x/(1 + x)^2, x]").unwrap(),
+      "E^x/(1 + x)"
+    );
+    assert_eq!(
+      interpret("Integrate[Sqrt[x]/(1 + x)^2, x]").unwrap(),
+      "-(Sqrt[x]/(1 + x)) + ArcTan[Sqrt[x]]"
+    );
+  }
+
   #[test]
   fn gaussian_integral_full() {
     // ∫_{-∞}^{∞} E^(-x^2) dx = Sqrt[Pi]
