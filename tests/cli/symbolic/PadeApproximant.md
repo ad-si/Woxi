@@ -38,3 +38,10 @@ function:
 $ wo 'PadeApproximant[Cos[x], {x, 0, {3, 3}}]'
 (1 - (5*x^2)/12)/(1 + x^2/12)
 ```
+
+The approximant of a rational function of lower degrees is the function itself:
+
+```scrut
+$ wo 'PadeApproximant[1/(1 - x), {x, 0, {2, 2}}]'
+(1 - x)^(-1)
+```
