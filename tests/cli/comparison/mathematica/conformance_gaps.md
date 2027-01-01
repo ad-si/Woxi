@@ -1038,20 +1038,18 @@ extraction as a standalone sum; this rational-radical redisplay remains.
 ### Radicals of numeric sums that split again
 
 WL merges square roots of positive numeric sums with other numeric
-radicals into one radical. Woxi does so when the merged radical stands as
-written (`Sqrt[2] Sqrt[1 + Sqrt[5]]` is `Sqrt[2 (1 + Sqrt[5])]` in both),
-but keeps the factors apart when its power would split them again: a
-reciprocal radical, a quotient of radicals, or a radicand whose terms share
-a square factor.
+radicals into one radical. Woxi does so for products, reciprocals and
+quotients (`1/(Sqrt[2] Sqrt[1 + Sqrt[5]])` is `1/Sqrt[2 (1 + Sqrt[5])]`,
+`Sqrt[2] (1 + Sqrt[5])^(-1/2)` is `Sqrt[2/(1 + Sqrt[5])]` in both), but
+keeps the factors apart when the radicand's terms share a square factor.
 
 ```sh
-wolframscript -code 'InputForm[{1/(Sqrt[2] Sqrt[1 + Sqrt[5]]), Sqrt[2] (1 + Sqrt[5])^(-1/2), Sqrt[2] Sqrt[9 Cos[Pi/8]^2 + 9 Sin[Pi/8]^2]}]'
-woxi eval 'InputForm[{1/(Sqrt[2] Sqrt[1 + Sqrt[5]]), Sqrt[2] (1 + Sqrt[5])^(-1/2), Sqrt[2] Sqrt[9 Cos[Pi/8]^2 + 9 Sin[Pi/8]^2]}]'
+wolframscript -code 'InputForm[Sqrt[2] Sqrt[9 Cos[Pi/8]^2 + 9 Sin[Pi/8]^2]]'
+woxi eval 'InputForm[Sqrt[2] Sqrt[9 Cos[Pi/8]^2 + 9 Sin[Pi/8]^2]]'
 ```
 
-WL gives `1/Sqrt[2 (1 + Sqrt[5])]`, `Sqrt[2/(1 + Sqrt[5])]` and
-`Sqrt[2 (9 Cos[Pi/8]^2 + 9 Sin[Pi/8]^2)]`; Woxi leaves all three as
-products of two radicals.
+WL gives `Sqrt[2 (9 Cos[Pi/8]^2 + 9 Sin[Pi/8]^2)]`; Woxi leaves a product
+of two radicals.
 
 ### `Sqrt[1/(2 Pi)]` and constants outside a radical
 
@@ -18495,3 +18493,8 @@ Found with seed 1168:
 - `Integrate[1/(Sqrt[-1 + x^2]*Sqrt[8 - 4*x^2]), x]` is over the root of the product.
 - `MusicDuration[1/8, {14, 17}]` is refused with `MusicDuration::pvinv2`.
 - Quotients of polynomials in `FullSimplify` keep the expanded form where the nested one is as long.
+
+`Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
+reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for
+`Sqrt[4/(3 (1 + Sqrt[5]))]` (`2/Sqrt[3*(1 + Sqrt[5])]`). The collection of a
+product's numbers by total exponent catches a unit coefficient first.
