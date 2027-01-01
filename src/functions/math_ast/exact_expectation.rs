@@ -9,11 +9,11 @@ use crate::helpers::{
 };
 use crate::syntax::Expr;
 
-fn evaluated(e: &Expr) -> Option<Expr> {
+pub(super) fn evaluated(e: &Expr) -> Option<Expr> {
   crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(e)).ok()
 }
 
-fn depends(e: &Expr, var: &str) -> bool {
+pub(super) fn depends(e: &Expr, var: &str) -> bool {
   !crate::functions::calculus_ast::is_constant_wrt(e, var)
 }
 
@@ -58,7 +58,7 @@ pub(super) fn exact_expectation(
   if name == "LogNormalDistribution" {
     let rule = rule_expr(id_expr(var), pow2(id_expr("E"), id_expr(var)));
     let of_log = evaluated(&call1(
-      "PowerExpand",
+      "PowerExpand$Inner",
       call("ReplaceAll", vec![expr.clone(), rule]),
     ))?;
     return exact_expectation(&of_log, var, "NormalDistribution", params);
@@ -277,7 +277,10 @@ fn normal_wave(e: &Expr, var: &str, params: &[Expr]) -> Option<Expr> {
 }
 
 /// Where the density of a continuous distribution lives.
-fn continuous_support(name: &str, params: &[Expr]) -> Option<(Expr, Expr)> {
+pub(super) fn continuous_support(
+  name: &str,
+  params: &[Expr],
+) -> Option<(Expr, Expr)> {
   let infinity = || id_expr("Infinity");
   let zero = || Expr::Integer(0);
   Some(match name {
@@ -310,7 +313,25 @@ fn continuous_support(name: &str, params: &[Expr]) -> Option<(Expr, Expr)> {
 }
 
 /// The density where it does not vanish.
-fn density(var: &str, dist: Expr) -> Option<Expr> {
+pub(super) fn density(var: &str, dist: Expr) -> Option<Expr> {
+  // Both sides of a Laplace distribution at once.
+  if let Expr::FunctionCall { name, args } = &dist
+    && name == "LaplaceDistribution"
+    && let [m, b] = &args[..]
+  {
+    let distance = call1("Abs", minus2(id_expr(var), m.clone()));
+    return evaluated(&div2(
+      pow2(
+        id_expr("E"),
+        times(vec![
+          Expr::Integer(-1),
+          distance,
+          pow2(b.clone(), Expr::Integer(-1)),
+        ]),
+      ),
+      times2(Expr::Integer(2), b.clone()),
+    ));
+  }
   let density = evaluated(&call("PDF", vec![dist, id_expr(var)]))?;
   if mentions(&density, "PDF") {
     return None;
@@ -334,7 +355,7 @@ fn mentions(e: &Expr, head: &str) -> bool {
 }
 
 /// Whether an integral or sum has been done and has a finite value.
-fn is_finished(e: &Expr) -> bool {
+pub(super) fn is_finished(e: &Expr) -> bool {
   ![
     "Integrate",
     "Sum",
@@ -436,7 +457,30 @@ fn over_density(
   }
   match name {
     "DiscreteUniformDistribution" if is_numeric(params) => {
-      evaluated(&call1("Factor", found))
+      // Only the common power of E comes out: `(E*(1 + E))/2`, but
+      // `(1 + E^2 + E^4 + E^6)/4`.
+      let part = |head: &str, e: &Expr| evaluated(&call1(head, e.clone()));
+      let whole = part("Together", &found)?;
+      let (above, below) =
+        (part("Numerator", &whole)?, part("Denominator", &whole)?);
+      let base = id_expr("Expectation$e");
+      let e = Expr::Constant("E".into());
+      let lowest = evaluated(&call(
+        "Exponent",
+        vec![
+          crate::functions::polynomial_ast::solve::substitute_expr(
+            &above, &e, &base,
+          ),
+          base,
+          id_expr("Min"),
+        ],
+      ))?;
+      let Expr::Integer(m @ 1..) = lowest else {
+        return Some(whole);
+      };
+      let common = pow2(e, Expr::Integer(m));
+      let rest = part("Expand", &div2(above, common.clone()))?;
+      evaluated(&div2(times2(common, rest), below))
     }
     // Their parameters are all positive.
     "ExponentialDistribution"
@@ -448,7 +492,7 @@ fn over_density(
     | "WeibullDistribution"
       if !is_numeric(params) =>
     {
-      evaluated(&call1("PowerExpand", found))
+      evaluated(&call1("PowerExpand$Inner", found))
         .and_then(|e| evaluated(&call1("Cancel", e)))
     }
     _ => Some(found),

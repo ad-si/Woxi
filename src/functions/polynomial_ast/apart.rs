@@ -75,11 +75,48 @@ fn apart_polynomial_in(
 }
 
 /// Apart[expr] - Partial fraction decomposition
+/// Whether a sum with a symbolic denominator is itself in a denominator or a
+/// factor of a quotient: `(1 + 1/x)/(1 + x)`.
+fn is_compound_fraction(e: &Expr) -> bool {
+  let has_denominator = |e: &Expr| {
+    super::collect_additive_terms(e).iter().any(|term| {
+      let (_, denominator) = super::together::extract_num_den(term);
+      !crate::functions::predicate_ast::is_numeric_q(&denominator)
+    })
+  };
+  super::collect_additive_terms(e).iter().any(|term| {
+    let (numerator, denominator) = super::together::extract_num_den(term);
+    !crate::functions::predicate_ast::is_numeric_q(&denominator)
+      && [numerator, denominator].iter().any(|part| {
+        super::collect_multiplicative_factors(part)
+          .iter()
+          .any(|factor| {
+            let base = match crate::functions::symbolic_sums::as_power(factor) {
+              Some((base, Expr::Integer(_))) => base,
+              _ => factor.clone(),
+            };
+            super::collect_additive_terms(&base).len() > 1
+              && has_denominator(&base)
+          })
+      })
+  })
+}
+
 pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
       "Apart expects 1 or 2 arguments".into(),
     ));
+  }
+
+  // A fraction within a fraction is a quotient of polynomials first.
+  if is_compound_fraction(&args[0]) {
+    let mut simple = args.to_vec();
+    simple[0] =
+      crate::evaluator::evaluate_function_call_ast("Together", &args[..1])?;
+    if !is_compound_fraction(&simple[0]) {
+      return apart_ast(&simple);
+    }
   }
 
   // Thread over lists
@@ -95,6 +132,10 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       })
       .collect();
     return Ok(Expr::List(results?.into()));
+  }
+
+  if let Some(apart) = apart_with_roots(args)? {
+    return Ok(apart);
   }
 
   // The variable is a symbol, or a call standing for one (`f[y]`); a power
@@ -115,19 +156,36 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Expr::UnaryOp { .. } => heads.contains(&"Times"),
       _ => false,
     };
+    // Without the variable the fraction is only factored.
+    let factored = || {
+      if crate::syntax::contains_inexact(&args[0]) {
+        return Ok(args[0].clone());
+      }
+      let (_, den) = super::together::extract_num_den(&args[0]);
+      if matches!(den, Expr::Integer(1)) {
+        return Ok(args[0].clone());
+      }
+      crate::evaluator::evaluate_function_call_ast("Factor", &args[..1])
+    };
     let base = match var {
       Expr::BinaryOp {
         op: BinaryOperator::Power,
         left,
         ..
-      } => Some(left.as_ref()),
+      } if !arithmetic(left, &["Plus", "Times"]) => Some(left.as_ref()),
       Expr::BinaryOp {
         op: BinaryOperator::Divide,
         left,
         right,
-      } if matches!(left.as_ref(), Expr::Integer(1)) => Some(right.as_ref()),
+      } if matches!(left.as_ref(), Expr::Integer(1))
+        && !arithmetic(right, &["Plus", "Times"]) =>
+      {
+        Some(right.as_ref())
+      }
       Expr::FunctionCall { name, args }
-        if name == "Power" && args.len() == 2 =>
+        if name == "Power"
+          && args.len() == 2
+          && !arithmetic(&args[0], &["Plus", "Times"]) =>
       {
         Some(&args[0])
       }
@@ -143,7 +201,7 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         | Expr::Real(_)
         | Expr::BigFloat(..)
     ) || arithmetic(var, &["Rational", "Complex"]);
-    if number || arithmetic(var, &["Plus", "Times"]) {
+    if number || arithmetic(var, &["Plus", "Times", "Power"]) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "General::ivar: ",
         var,
@@ -152,13 +210,13 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(crate::helpers::unevaluated("Apart", args));
     }
     if matches!(var, Expr::Constant(_) | Expr::String(_)) {
-      return Ok(args[0].clone());
+      return factored();
     }
     if matches!(var, Expr::FunctionCall { .. } | Expr::CurriedCall { .. }) {
       let symbol = crate::helpers::id_expr("variable$0");
       let written = super::solve::substitute_expr(&args[0], var, &symbol);
       if crate::evaluator::expr_equal(&written, &args[0]) {
-        return Ok(args[0].clone());
+        return factored();
       }
       let apart = apart_ast(&[written, symbol.clone()])?;
       return crate::evaluator::evaluate_expr_to_expr(
@@ -181,10 +239,25 @@ pub fn apart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       den_check = den;
     }
   }
+  // Fractions inside of the denominator are cleared: `1/(1/2 + x)` is
+  // `2/(1 + 2 x)`.
+  if has_fraction_in_sum(&den_check) && !crate::syntax::contains_inexact(&expr)
+  {
+    let together = crate::evaluator::evaluate_expr_to_expr(
+      &crate::helpers::call("Together", vec![expr.clone()]),
+    )?;
+    den_check = super::together::extract_num_den(&together).1;
+    expr = together;
+  }
   let args: Vec<Expr> = std::iter::once(expr)
     .chain(args.iter().skip(1).cloned())
     .collect();
   let args = args.as_slice();
+  if let Some(split) =
+    super::machine_fractions::machine_linear_apart(&args[0], args.get(1))
+  {
+    return Ok(split);
+  }
 
   // Short-circuit: if the expression has no denominator, Apart is a no-op.
   if matches!(&den_check, Expr::Integer(1)) {
@@ -305,6 +378,34 @@ fn has_nested_fraction(expr: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// Whether a term of a sum in `expr`, itself a factor or a power of one, has
+/// a denominator.
+fn has_fraction_in_sum(expr: &Expr) -> bool {
+  use super::coefficient::collect_additive_terms;
+  super::collect_multiplicative_factors(expr)
+    .iter()
+    .any(|factor| {
+      let base = match factor {
+        Expr::FunctionCall { name, args }
+          if name == "Power" && args.len() == 2 =>
+        {
+          args[0].clone()
+        }
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          ..
+        } => left.as_ref().clone(),
+        _ => factor.clone(),
+      };
+      let terms = collect_additive_terms(&base);
+      terms.len() > 1
+        && terms.iter().any(|term| {
+          !matches!(super::together::extract_num_den(term).1, Expr::Integer(1))
+        })
+    })
 }
 
 /// Evaluate the Wolfram Language `template`, with each placeholder
@@ -444,12 +545,34 @@ fn apart_in_var(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
           .collect(),
       )
     };
-    let forward = rules(deps, &symbols);
+    // (`Variables` names `n^Pi` for `n^(-Pi)` too.)
+    let reciprocal =
+      |e: &Expr| crate::helpers::pow2(e.clone(), Expr::Integer(-1));
+    let forward = rules(
+      &deps
+        .iter()
+        .cloned()
+        .chain(
+          deps
+            .iter()
+            .map(|d| crate::evaluator::evaluate_expr_to_expr(&reciprocal(d)))
+            .collect::<Result<Vec<_>, _>>()?,
+        )
+        .collect::<Vec<_>>(),
+      &symbols
+        .iter()
+        .cloned()
+        .chain(symbols.iter().map(reciprocal))
+        .collect::<Vec<_>>(),
+    );
     let backward = rules(&symbols, deps);
     let replaced = eval_template(
       "e$Apart /. r$Apart",
       &[("e$Apart", expr), ("r$Apart", &forward)],
     )?;
+    if crate::evaluator::expr_equal(&replaced, expr) {
+      return apart_expr(expr, var);
+    }
     let result = apart_in_var(&replaced, var)?;
     if is_unevaluated_apart(&result) {
       return Ok(result);
@@ -493,6 +616,9 @@ fn apart_in_var(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
     }
   }
   if lcm == 1 {
+    if let Some(split) = apart_linear_factors(expr, var)? {
+      return Ok(split);
+    }
     return apart_expr(expr, var);
   }
   const ROOT: &str = "apart$Root";
@@ -512,6 +638,75 @@ fn apart_in_var(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
       ("l$Apart", &l),
     ],
   )
+}
+
+/// Partial fractions over the distinct linear factors a denominator is
+/// written with, when some of their coefficients are complex or symbolic:
+/// `Apart[1/((x - a) (x + a))]` is `1/(2 a (x - a)) - 1/(2 a (x + a))`.
+/// `None` for any other denominator, and when the numerator is not of lower
+/// degree.
+fn apart_linear_factors(
+  expr: &Expr,
+  var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let (num, den) = super::together::extract_num_den(expr);
+  let mut constants = Vec::new();
+  let mut factors = Vec::new();
+  let mut composite = false;
+  for factor in super::collect_multiplicative_factors(&den) {
+    if !super::contains_var(&factor, var) {
+      constants.push(factor);
+      continue;
+    }
+    let Some((slope, offset)) =
+      crate::functions::symbolic_sums::linear(&factor, var)
+    else {
+      return Ok(None);
+    };
+    composite |= [&slope, &offset].iter().any(|c| {
+      crate::functions::math_ast::expr_to_rational(c).is_none()
+        && (!crate::functions::predicate_ast::is_numeric_q(c)
+          || super::contains_imaginary(c))
+    });
+    // The factor over its slope, `x - root`.
+    let root = eval(&call1(
+      "Together",
+      div2(times2(Expr::Integer(-1), offset), slope.clone()),
+    ))?;
+    constants.push(slope);
+    factors.push(root);
+  }
+  let polynomial = super::is_polynomial(&num, var);
+  let degree = super::exponent_ast(&[
+    crate::functions::polynomial_ast::expand_and_combine(&num),
+    id_expr(var),
+  ])?;
+  if !composite
+    || !polynomial
+    || factors.len() < 2
+    || !matches!(degree, Expr::Integer(d) if (d as usize) < factors.len())
+  {
+    return Ok(None);
+  }
+  let mut terms = Vec::new();
+  for (i, root) in factors.iter().enumerate() {
+    let gaps: Vec<Expr> = factors
+      .iter()
+      .enumerate()
+      .filter(|(j, _)| *j != i)
+      .map(|(_, other)| minus2(root.clone(), other.clone()))
+      .chain(constants.iter().cloned())
+      .collect();
+    let at_root = crate::syntax::substitute_variable(&num, var, root);
+    let residue = eval(&call1("Factor", div2(at_root, times(gaps))))?;
+    if matches!(residue, Expr::Identifier(ref s) if s == "ComplexInfinity" || s == "Indeterminate")
+    {
+      return Ok(None);
+    }
+    terms.push(eval(&div2(residue, minus2(id_expr(var), root.clone())))?);
+  }
+  eval(&plus(terms)).map(Some)
 }
 
 fn apart_expr(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
@@ -1599,6 +1794,68 @@ fn extract_leading_sign(expr: &Expr) -> (i128, Expr) {
   }
 }
 
+/// `value/(scale factor)` for a numerator's `value` at the root of the linear
+/// `factor`: factored when the numerator is free of `var` (`a^2 + 4*a*b` is
+/// `a*(a + 4*b)`), else with a common number in front (`(3*(a - b))/(2 + x)`).
+fn over_linear_factor(
+  num: &Expr,
+  value: &Expr,
+  scale: i128,
+  factor: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let mut symbols = std::collections::HashSet::new();
+  super::simplify::collect_variables(value, &mut symbols);
+  if scale == 0
+    || symbols.is_empty()
+    || symbols.contains("I")
+    || crate::syntax::contains_inexact(value)
+    || !symbols
+      .iter()
+      .all(|s| crate::functions::polynomial_ast::is_polynomial(value, s))
+  {
+    return None;
+  }
+  let written = if crate::functions::polynomial_ast::contains_var(num, var) {
+    let expanded = expand_and_combine(value);
+    let scaled = if scale < 0 {
+      expand_and_combine(&neg1(expanded))
+    } else {
+      expanded
+    };
+    super::factor_terms_ast(&[eval(&scaled)?]).ok()?
+  } else {
+    let factored = factor_ast(std::slice::from_ref(value)).ok()?;
+    if scale < 0 {
+      times2(Expr::Integer(-1), factored)
+    } else {
+      factored
+    }
+  };
+  let (mut number, mut rest) = (Expr::Integer(1), Vec::new());
+  for f in collect_multiplicative_factors(&eval(&written)?) {
+    match f {
+      Expr::Integer(_) => number = eval(&times2(number, f))?,
+      Expr::FunctionCall { ref name, .. } if name == "Rational" => {
+        number = eval(&times2(number, f))?;
+      }
+      other => rest.push(other),
+    }
+  }
+  let coefficient = eval(&div2(number, Expr::Integer(scale.abs())))?;
+  let (above, below) = match &coefficient {
+    Expr::FunctionCall { name, args } if name == "Rational" => {
+      (args[0].clone(), args[1].clone())
+    }
+    other => (other.clone(), Expr::Integer(1)),
+  };
+  // (A single sum takes a sign in.)
+  let above = eval(&times2(above, times(rest)))?;
+  let below = eval(&times2(below, factor.clone()))?;
+  eval(&div2(above, below))
+}
+
 /// Symbolic partial fraction decomposition for multivariate expressions.
 /// Factor the denominator, find linear factors in var, apply cover-up method.
 fn apart_symbolic(
@@ -1619,6 +1876,85 @@ fn apart_symbolic(
     crate::functions::polynomial_ast::contains_var(f, var)
       && extract_linear_coeffs(f, var).is_none()
   });
+  // A product free of the variable multiplies each partial fraction.
+  let free = !crate::functions::polynomial_ast::contains_var(num, var);
+  let is_factorable = |e: &Expr| {
+    let factors = collect_multiplicative_factors(e);
+    let symbolic =
+      |f: &&Expr| crate::functions::math_ast::expr_to_rational(f).is_none();
+    factors.iter().filter(symbolic).count() > 1
+      && factors.iter().any(|f| {
+        let base = crate::functions::symbolic_sums::as_power(f)
+          .map_or_else(|| f.clone(), |(base, _)| base);
+        super::coefficient::collect_additive_terms(&base).len() > 1
+      })
+  };
+  let single = factors
+    .iter()
+    .filter(|f| crate::functions::polynomial_ast::contains_var(f, var))
+    .count()
+    < 2;
+  // Every partial fraction times something free of the variable. (A single
+  // sum takes numbers and the other terms in.)
+  let over_each = |multiplier: &Expr, quotient: &Expr| {
+    let terms = super::coefficient::collect_additive_terms(quotient)
+      .iter()
+      .map(|t| {
+        let (above, below) = super::together::extract_num_den(t);
+        let product = if is_factorable(multiplier) {
+          times2(multiplier.clone(), t.clone())
+        } else if super::coefficient::collect_additive_terms(&above).len() > 1 {
+          div2(
+            expand_and_combine(&times2(multiplier.clone(), above)),
+            below,
+          )
+        } else if !crate::functions::polynomial_ast::contains_var(&above, var) {
+          div2(
+            crate::evaluator::evaluate_expr_to_expr(&times2(
+              above,
+              multiplier.clone(),
+            ))?,
+            below,
+          )
+        } else {
+          times2(multiplier.clone(), t.clone())
+        };
+        crate::evaluator::evaluate_expr_to_expr(&product)
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    crate::functions::math_ast::plus_ast(&terms)
+  };
+  if needs_general && free && !matches!(num, Expr::Integer(_)) {
+    if !single
+      && let Some(split) =
+        apart_undetermined_coefficients(&Expr::Integer(1), &factors, var)?
+    {
+      return over_each(num, &split);
+    }
+    let factored = factor_ast(std::slice::from_ref(num))?;
+    if is_factorable(&factored) {
+      return crate::evaluator::evaluate_expr_to_expr(&div2(
+        factored,
+        den_factored,
+      ));
+    }
+  }
+  if (!needs_general || single) && !free {
+    let factored = factor_ast(std::slice::from_ref(num))?;
+    let (constant, rest): (Vec<Expr>, Vec<Expr>) =
+      collect_multiplicative_factors(&factored)
+        .into_iter()
+        .partition(|f| {
+          !crate::functions::polynomial_ast::contains_var(f, var)
+            && crate::functions::math_ast::expr_to_rational(f).is_none()
+        });
+    let constant = times(constant);
+    if is_factorable(&constant) {
+      let rest = crate::evaluator::evaluate_expr_to_expr(&times(rest))?;
+      let inner = apart_expr(&div2(rest, den.clone()), var)?;
+      return over_each(&constant, &inner);
+    }
+  }
   if needs_general {
     if let Some(result) = apart_undetermined_coefficients(num, &factors, var)? {
       return Ok(result);
@@ -1690,6 +2026,14 @@ fn apart_symbolic(
   }
 
   if linear_factors.len() < 2 {
+    // A numerator free of the variable is factored over its one denominator.
+    if let ([factor], Expr::Integer(scale)) =
+      (&linear_factors[..], &other_factor)
+      && !crate::functions::polynomial_ast::contains_var(num, var)
+      && let Some(term) = over_linear_factor(num, num, *scale, factor, var)
+    {
+      return Ok(term);
+    }
     return Ok(expr.clone());
   }
 
@@ -1745,8 +2089,23 @@ fn apart_symbolic(
     // numerator so the result evaluates as `-num_val / full_denom` and
     // gets factored by Times canonical ordering (e.g. `-1/(2*x*…)` is
     // displayed as `-1/2 * 1/(x*…)`), matching Wolfram's Apart format.
+    if let Expr::Integer(scale) = &abs_scalar
+      && let Some(term) = over_linear_factor(
+        num,
+        &num_val,
+        term_sign * scale,
+        denom_factors.last().expect("the linear factor"),
+        var,
+      )
+    {
+      result_terms.push(term);
+      continue;
+    }
     let signed_num = if term_sign < 0 {
-      times2(Expr::Integer(-1), num_val)
+      crate::evaluator::evaluate_expr_to_expr(&times2(
+        Expr::Integer(-1),
+        num_val,
+      ))?
     } else {
       num_val
     };
@@ -1989,6 +2348,8 @@ fn apart_undetermined_coefficients(
       if matches!(numerator, Expr::Integer(0)) {
         continue;
       }
+      let (above, below) = super::together::extract_num_den(&numerator);
+      let numerator = div2(expand_and_combine(&above), below);
       let term = div2(
         numerator,
         times2(
@@ -2037,9 +2398,8 @@ pub fn apart_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let var = if args.len() == 2 {
     match &args[1] {
       Expr::Identifier(name) => name.clone(),
-      _ => {
-        return Ok(unevaluated("ApartSquareFree", args));
-      }
+      // (A power or call is a variable the fraction is free of.)
+      _ => return unchanged(),
     }
   } else {
     match find_single_variable(&args[0]) {
@@ -2126,6 +2486,63 @@ pub fn apart_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if groups.is_empty() {
     return unchanged();
+  }
+  // Factors in common are split off until no two groups share one:
+  // `(x^2 - 1) (x - 1)^2` is `(x + 1) (x - 1)^3`.
+  'refine: loop {
+    for i in 0..groups.len() {
+      for j in 0..i {
+        let Some(mut common) =
+          super::cancel::poly_gcd(&groups[i].0, &groups[j].0)
+        else {
+          return unchanged();
+        };
+        while common.last() == Some(&0) {
+          common.pop();
+        }
+        if common.len() < 2 {
+          continue;
+        }
+        let content = common.iter().fold(0i128, |g, &c| gcd_i128(g, c));
+        let sign = common.last().map_or(1, |c| c.signum());
+        for c in &mut common {
+          *c /= content * sign;
+        }
+        let mut refined: Vec<(Vec<i128>, usize)> = Vec::new();
+        let mut add = |f: Vec<i128>, m: usize| {
+          if let Some(g) = refined.iter_mut().find(|(g, _)| *g == f) {
+            g.1 += m;
+          } else {
+            refined.push((f, m));
+          }
+        };
+        for (index, (f, m)) in groups.iter().enumerate() {
+          if index != i && index != j {
+            add(f.clone(), *m);
+            continue;
+          }
+          let Some(rest) =
+            crate::functions::polynomial_ast::poly_exact_divide(f, &common)
+          else {
+            return unchanged();
+          };
+          add(common.clone(), *m);
+          if rest.len() > 1 {
+            add(rest, *m);
+          } else {
+            for _ in 0..*m {
+              let Some(s) = scale.checked_mul(rest[0]) else {
+                return unchanged();
+              };
+              scale = s;
+            }
+          }
+        }
+        groups = refined;
+        continue 'refine;
+      }
+    }
+    break;
   }
   let Some(num_coeffs) = extract_poly_coeffs(&expand_and_combine(&num), &var)
   else {
@@ -2270,4 +2687,102 @@ pub fn apart_square_free_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let sum = build_sum(terms);
   Ok(crate::evaluator::evaluate_expr_to_expr(&sum).unwrap_or(sum))
+}
+
+/// `Apart` next to roots of the variables. Of a power `u^(p/q)` the whole
+/// part belongs to the fraction, and `u^(r/q)` with `0 < r < q` stands for a
+/// constant: `Apart[(1 + x)^(3/2)]` is `Sqrt[1 + x] + x Sqrt[1 + x]`.
+fn apart_with_roots(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::symbolic_sums::as_power;
+  type Roots = std::cell::RefCell<Vec<(Expr, Expr)>>;
+  fn rewritten(e: &Expr, roots: &Roots) -> Expr {
+    let terms = super::collect_additive_terms(e);
+    if terms.len() > 1 {
+      return plus(terms.iter().map(|t| rewritten(t, roots)).collect());
+    }
+    let factors = super::collect_multiplicative_factors(e);
+    if factors.len() > 1 {
+      return times(factors.iter().map(|f| rewritten(f, roots)).collect());
+    }
+    let Some((base, exponent)) = as_power(e) else {
+      return e.clone();
+    };
+    let Some((p, q)) = crate::functions::math_ast::expr_to_rational(&exponent)
+    else {
+      return e.clone();
+    };
+    let mut variables = std::collections::HashSet::new();
+    super::simplify::collect_variables(&base, &mut variables);
+    if q == 1
+      || variables.is_empty()
+      || !variables
+        .iter()
+        .all(|v| super::polynomial_q::is_polynomial(&base, v))
+    {
+      return e.clone();
+    }
+    let root = pow2(
+      base.clone(),
+      crate::functions::math_ast::make_rational(p.rem_euclid(q), q),
+    );
+    let mut roots = roots.borrow_mut();
+    let symbol = if let Some((_, symbol)) = roots
+      .iter()
+      .find(|(r, _)| crate::evaluator::expr_equal(r, &root))
+    {
+      symbol.clone()
+    } else {
+      let symbol = id_expr(&format!("apartRoot$${}", roots.len()));
+      roots.push((root, symbol.clone()));
+      symbol
+    };
+    times2(pow2(base, Expr::Integer(p.div_euclid(q))), symbol)
+  }
+  if !matches!(args.get(1), None | Some(Expr::Identifier(_)))
+    || crate::syntax::contains_inexact(&args[0])
+  {
+    return Ok(None);
+  }
+  let roots = Roots::default();
+  let rational =
+    crate::evaluator::evaluate_expr_to_expr(&rewritten(&args[0], &roots))?;
+  let roots = roots.into_inner();
+  if roots.is_empty() {
+    return Ok(None);
+  }
+  let variable = if let Some(variable) = args.get(1) {
+    variable.clone()
+  } else {
+    let mut variables = std::collections::HashSet::new();
+    for (root, _) in &roots {
+      super::simplify::collect_variables(root, &mut variables);
+    }
+    match variables.iter().max() {
+      Some(name) => id_expr(name),
+      None => return Ok(None),
+    }
+  };
+  let apart = crate::quietly(|| apart_ast(&[rational, variable]))?;
+  if is_unevaluated_apart(&apart) {
+    return Ok(Some(args[0].clone()));
+  }
+  let terms = super::collect_additive_terms(&apart)
+    .into_iter()
+    .map(|term| {
+      let (numerator, denominator) = super::together::extract_num_den(&term);
+      let expanded =
+        crate::evaluator::evaluate_function_call_ast("Expand", &[numerator])?;
+      Ok(
+        super::collect_additive_terms(&expanded)
+          .into_iter()
+          .map(|t| div2(t, denominator.clone()))
+          .collect::<Vec<_>>(),
+      )
+    })
+    .collect::<Result<Vec<_>, InterpreterError>>()?;
+  let mut result = plus(terms.into_iter().flatten().collect());
+  for (root, symbol) in &roots {
+    result = super::solve::substitute_expr(&result, symbol, root);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&result).map(Some)
 }

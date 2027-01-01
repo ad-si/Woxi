@@ -601,7 +601,7 @@ mod protect_unprotect {
     let result = interpret_with_stdout("2 x = 5").unwrap();
     assert_eq!(result.result, "5");
     assert!(
-      result.warnings[0].contains("Set::write: Tag Times in 2*x is Protected."),
+      result.warnings[0].contains("Set::write: Tag Times in 2 x is Protected."),
       "unexpected warnings: {:?}",
       result.warnings
     );
@@ -613,10 +613,10 @@ mod protect_unprotect {
     // The factors of the refused Times are evaluated and sorted, but not
     // multiplied together.
     for (code, shown) in [
-      ("8 50. Sin[x] = 3", "8*50.*Sin[x]"),
-      ("x 50. Sin[x] 2 = 1", "2*50.*x*Sin[x]"),
-      ("b a = 1", "a*b"),
-      ("2 3 = 3", "2*3"),
+      ("8 50. Sin[x] = 3", "8 50. Sin[x]"),
+      ("x 50. Sin[x] 2 = 1", "2 50. x Sin[x]"),
+      ("b a = 1", "a b"),
+      ("2 3 = 3", "2 3"),
     ] {
       clear_state();
       let result = interpret_with_stdout(code).unwrap();
@@ -679,7 +679,7 @@ mod protect_unprotect {
       result
         .warnings
         .iter()
-        .any(|w| w.contains("Set::write: Tag Times in Null*z is Protected.")),
+        .any(|w| w.contains("Set::write: Tag Times in Null z is Protected.")),
       "unexpected warnings: {:?}",
       result.warnings
     );

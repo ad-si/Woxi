@@ -13,7 +13,29 @@ pub fn eliminate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let mut equations = Vec::new();
   match collect_equations(&args[0], &mut equations) {
-    None => return Ok(unevaluated("Eliminate", args)),
+    None => {
+      fn malformed(e: &Expr) -> Option<&Expr> {
+        match e {
+          Expr::List(items) => items.iter().find_map(malformed),
+          Expr::FunctionCall { name, args } if name == "And" => {
+            args.iter().find_map(malformed)
+          }
+          other => collect_equations(other, &mut Vec::new())
+            .is_none()
+            .then_some(other),
+        }
+      }
+      if let Some(bad) = malformed(&args[0])
+        && !matches!(bad, Expr::Comparison { .. })
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Eliminate::eqf: ",
+          bad,
+          " is not a well-formed equation.",
+        ));
+      }
+      return Ok(unevaluated("Eliminate", args));
+    }
     Some(false) => return Ok(bool_expr(false)),
     Some(true) if equations.is_empty() => return Ok(bool_expr(true)),
     Some(true) => {}
@@ -39,7 +61,14 @@ pub fn eliminate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if let Some(result) = eliminate_by_basis(&equations, &vars_to_eliminate) {
-    return Ok(result);
+    // An equation in one other variable alone is solved for it.
+    let given = |x: &str| {
+      equations.iter().any(|e| {
+        contains_var(e, x)
+          && !vars_to_eliminate.iter().any(|v| contains_var(e, v))
+      })
+    };
+    return Ok(solved_for_symbol(&result, given).unwrap_or(result));
   }
 
   let mut eqs = equations;
@@ -68,6 +97,30 @@ pub fn eliminate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Multiple equations: join with And
     Ok(call("And", eqs))
   }
+}
+
+/// `c x == d` with rational numbers as `x == d/c`.
+fn solved_for_symbol(
+  equation: &Expr,
+  given: impl Fn(&str) -> bool,
+) -> Option<Expr> {
+  let (lhs, rhs) = extract_eq_sides(equation)?;
+  let factors = collect_multiplicative_factors(&lhs);
+  let [scale, x @ Expr::Identifier(name)] = factors.as_slice() else {
+    return None;
+  };
+  if !given(name) {
+    return None;
+  }
+  let (p, q) = crate::functions::math_ast::expr_to_rational(scale)?;
+  let (r, s) = crate::functions::math_ast::expr_to_rational(&rhs)?;
+  Some(self::equation(
+    x.clone(),
+    crate::functions::math_ast::make_rational(
+      r.checked_mul(q)?,
+      s.checked_mul(p)?,
+    ),
+  ))
 }
 
 /// The single equations of a system written with lists, `&&` and equations
@@ -937,6 +990,86 @@ fn is_trivially_true(eq: &Expr) -> bool {
   }
 }
 
+/// The text of `lhs - rhs` of an equation, or of a bare expression that is
+/// to vanish, expanded.
+fn difference_text(eqn: &Expr) -> String {
+  match eqn {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if operands.len() == 2
+      && operators.len() == 1
+      && operators[0] == ComparisonOp::Equal =>
+    {
+      // lhs == rhs => lhs - rhs
+      let lhs_str = expr_to_string(&operands[0]);
+      let rhs_str = expr_to_string(&operands[1]);
+      format!("Expand[({lhs_str}) - ({rhs_str})]")
+    }
+    _ => {
+      // Treat expression itself as the polynomial = 0
+      let s = expr_to_string(eqn);
+      format!("Expand[{s}]")
+    }
+  }
+}
+
+/// The parameters for which every coefficient (written out as text)
+/// vanishes; `None` when they cannot be found.
+fn vanishing_coefficients(
+  coefficients: &[String],
+  vars: &[String],
+) -> Result<Option<Expr>, InterpreterError> {
+  let Ok(coefficients) = coefficients
+    .iter()
+    .map(|c| crate::syntax::string_to_expr(c))
+    .collect::<Result<Vec<_>, _>>()
+  else {
+    return Ok(None);
+  };
+  let mut parameters = std::collections::BTreeSet::new();
+  for c in &coefficients {
+    collect_free_vars_sa(c, vars, &mut parameters);
+  }
+  if parameters.is_empty() {
+    // A constant other than zero.
+    return Ok(Some(Expr::List(vec![].into())));
+  }
+  let equations: Vec<Expr> = coefficients
+    .into_iter()
+    .map(|c| call("Equal", vec![c, Expr::Integer(0)]))
+    .collect();
+  let unknowns = parameters.iter().map(|p| id_expr(p)).collect();
+  let solved = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "Solve",
+      vec![Expr::List(equations.into()), Expr::List(unknowns)],
+    ))
+  })?;
+  let Expr::List(solutions) = &solved else {
+    return Ok(None);
+  };
+  // A solution that asks for more than another one says nothing new.
+  let rules = |s: &Expr| -> Vec<String> {
+    match s {
+      Expr::List(rules) => rules.iter().map(expr_to_string).collect(),
+      other => vec![expr_to_string(other)],
+    }
+  };
+  let all: Vec<Vec<String>> = solutions.iter().map(rules).collect();
+  let kept: Vec<Expr> = solutions
+    .iter()
+    .zip(&all)
+    .filter(|(_, own)| {
+      !all.iter().any(|other| {
+        other.len() < own.len() && other.iter().all(|r| own.contains(r))
+      })
+    })
+    .map(|(s, _)| s.clone())
+    .collect();
+  Ok(Some(Expr::List(kept.into())))
+}
+
 /// SolveAlways[eqn, vars] - find conditions on parameters for equation to hold for all values of vars
 pub fn solve_always_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
@@ -970,202 +1103,36 @@ pub fn solve_always_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("SolveAlways", args));
   }
 
-  // Handle True/False (e.g. 0 == 0 evaluates to True before reaching us)
-  match eqn {
-    Expr::Identifier(s) if s == "True" => {
-      return Ok(Expr::List(vec![Expr::List(vec![].into())].into()));
-    }
-    Expr::Identifier(s) if s == "False" => {
-      return Ok(Expr::List(vec![].into()));
-    }
-    _ => {}
-  }
-
-  // Extract the polynomial expression (LHS - RHS from equation)
-  let poly_expr = match eqn {
-    Expr::Comparison {
-      operands,
-      operators,
-    } if operands.len() == 2
-      && operators.len() == 1
-      && operators[0] == ComparisonOp::Equal =>
-    {
-      // lhs == rhs => lhs - rhs
-      let lhs_str = expr_to_string(&operands[0]);
-      let rhs_str = expr_to_string(&operands[1]);
-      format!("Expand[({lhs_str}) - ({rhs_str})]")
-    }
-    _ => {
-      // Treat expression itself as the polynomial = 0
-      let s = expr_to_string(eqn);
-      format!("Expand[{s}]")
-    }
+  // Several equations hold for every value together.
+  let equations: &[Expr] = match eqn {
+    Expr::List(items) => &items[..],
+    Expr::FunctionCall { name, args } if name == "And" => &args[..],
+    single => std::slice::from_ref(single),
   };
-
-  // Recursively extract all leaf coefficients by expanding through each variable.
-  // Start with the polynomial expression string, then for each variable extract
-  // CoefficientList and recurse on the remaining variables.
-  let mut leaf_coeffs: Vec<String> = Vec::new();
-  extract_leaf_coefficients(&poly_expr, &vars, 0, &mut leaf_coeffs)?;
-
-  // Filter out zeros
-  leaf_coeffs.retain(|s| s != "0");
-
-  if leaf_coeffs.is_empty() {
+  let mut coefficients = Vec::new();
+  for equation in equations {
+    match equation {
+      Expr::Identifier(s) if s == "True" => continue,
+      Expr::Identifier(s) if s == "False" => {
+        return Ok(Expr::List(vec![].into()));
+      }
+      _ => {}
+    }
+    extract_leaf_coefficients(
+      &difference_text(equation),
+      &vars,
+      0,
+      &mut coefficients,
+    )?;
+  }
+  coefficients.retain(|s| s != "0");
+  if coefficients.is_empty() {
     return Ok(Expr::List(vec![Expr::List(vec![].into())].into()));
   }
-
-  // Now solve: each leaf coefficient must equal zero.
-  // Process sequentially, substituting already-found solutions.
-  let mut rules: Vec<Expr> = Vec::new();
-  let mut solved_vars = std::collections::HashSet::new();
-
-  for coeff_str in &leaf_coeffs {
-    // Parse the coefficient expression
-    let Ok(coeff_expr) = crate::syntax::string_to_expr(coeff_str) else {
-      continue;
-    };
-
-    // Simple case: coefficient is a single variable
-    if let Expr::Identifier(s) = &coeff_expr {
-      if !solved_vars.contains(s) && !vars.contains(s) {
-        solved_vars.insert(s.clone());
-        rules.push(rule_expr(Expr::Identifier(s.clone()), Expr::Integer(0)));
-      }
-      continue;
-    }
-
-    // Find free variables (parameters, not the quantified vars)
-    let mut free_vars_here = std::collections::BTreeSet::new();
-    collect_free_vars_sa(&coeff_expr, &vars, &mut free_vars_here);
-
-    // Remove already-solved variables
-    for sv in &solved_vars {
-      free_vars_here.remove(sv);
-    }
-
-    if free_vars_here.is_empty() {
-      // No free variables — nonzero constant, impossible
-      // But first substitute solved values and check if it becomes zero
-      let mut sub_code = format!("({coeff_str})");
-      for rule in &rules {
-        if let Expr::Rule {
-          pattern,
-          replacement,
-        } = rule
-        {
-          let p = expr_to_string(pattern);
-          let r = expr_to_string(replacement);
-          sub_code = format!("({sub_code} /. {p} -> ({r}))");
-        }
-      }
-      if let Ok(result) = crate::interpret(&sub_code)
-        && result.trim() == "0"
-      {
-        continue;
-      }
-      return Ok(Expr::List(vec![].into()));
-    } else if free_vars_here.len() == 1 {
-      // Single free variable, try Solve
-      let fv = free_vars_here.iter().next().unwrap().clone();
-      let mut sub_code = format!("({coeff_str})");
-      for rule in &rules {
-        if let Expr::Rule {
-          pattern,
-          replacement,
-        } = rule
-        {
-          let p = expr_to_string(pattern);
-          let r = expr_to_string(replacement);
-          sub_code = format!("({sub_code} /. {p} -> ({r}))");
-        }
-      }
-      let solve_code = format!("Solve[({sub_code}) == 0, {fv}]");
-      if let Ok(solve_result) = crate::interpret(&solve_code)
-        && let Ok(result_expr) = crate::syntax::string_to_expr(&solve_result)
-        && let Expr::List(outer) = &result_expr
-        && let Some(Expr::List(inner)) = outer.first()
-      {
-        for rule_expr in inner {
-          if let Expr::Rule { pattern, .. } = rule_expr
-            && let Expr::Identifier(s) = pattern.as_ref()
-          {
-            solved_vars.insert(s.clone());
-          }
-          rules.push(rule_expr.clone());
-        }
-        continue;
-      }
-      // Fallback: set variable to 0
-      solved_vars.insert(fv.clone());
-      rules.push(rule_expr(Expr::Identifier(fv), Expr::Integer(0)));
-    } else {
-      // Multiple free variables: solve one at a time
-      // Substitute known solutions first
-      let mut sub_code = format!("({coeff_str})");
-      for rule in &rules {
-        if let Expr::Rule {
-          pattern,
-          replacement,
-        } = rule
-        {
-          let p = expr_to_string(pattern);
-          let r = expr_to_string(replacement);
-          sub_code = format!("({sub_code} /. {p} -> ({r}))");
-        }
-      }
-      // Try to solve for the first free variable
-      let fv = free_vars_here.iter().next().unwrap().clone();
-      let solve_code = format!("Solve[({sub_code}) == 0, {fv}]");
-      if let Ok(solve_result) = crate::interpret(&solve_code)
-        && let Ok(result_expr) = crate::syntax::string_to_expr(&solve_result)
-        && let Expr::List(outer) = &result_expr
-        && let Some(Expr::List(inner)) = outer.first()
-      {
-        for rule_expr in inner {
-          if let Expr::Rule { pattern, .. } = rule_expr
-            && let Expr::Identifier(s) = pattern.as_ref()
-          {
-            solved_vars.insert(s.clone());
-          }
-          rules.push(rule_expr.clone());
-        }
-        continue;
-      }
-      // Fallback: set all free vars to 0
-      for fv in &free_vars_here {
-        if !solved_vars.contains(fv) {
-          solved_vars.insert(fv.clone());
-          rules.push(rule_expr(Expr::Identifier(fv.clone()), Expr::Integer(0)));
-        }
-      }
-    }
-  }
-
-  // Sort rules alphabetically by variable name to match Wolfram's ordering
-  rules.sort_by(|a, b| {
-    let a_name = if let Expr::Rule { pattern, .. } = a {
-      if let Expr::Identifier(s) = pattern.as_ref() {
-        s.as_str()
-      } else {
-        ""
-      }
-    } else {
-      ""
-    };
-    let b_name = if let Expr::Rule { pattern, .. } = b {
-      if let Expr::Identifier(s) = pattern.as_ref() {
-        s.as_str()
-      } else {
-        ""
-      }
-    } else {
-      ""
-    };
-    a_name.cmp(b_name)
-  });
-
-  Ok(Expr::List(vec![Expr::List(rules.into())].into()))
+  Ok(
+    vanishing_coefficients(&coefficients, &vars)?
+      .unwrap_or_else(|| unevaluated("SolveAlways", args)),
+  )
 }
 
 /// Recursively extract leaf coefficients from a polynomial expression.
@@ -1187,7 +1154,8 @@ fn extract_leaf_coefficients(
 
   let var = &vars[var_idx];
   let coeffs_code = format!("CoefficientList[{poly_str}, {var}]");
-  let coeffs_str = crate::interpret(&coeffs_code)?;
+  // (What is no polynomial counts as a coefficient itself.)
+  let coeffs_str = crate::quietly(|| crate::interpret(&coeffs_code))?;
   let coeffs_expr = crate::syntax::string_to_expr(&coeffs_str)
     .unwrap_or(Expr::Identifier(coeffs_str));
 
