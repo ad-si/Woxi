@@ -1198,11 +1198,9 @@ mod inverse_function {
 
   #[test]
   fn pure_function_mobius() {
-    // wolframscript: (-b + d*#1)/(a - c*#1) &. Woxi's Times ordering puts
-    // the slot first within products: (-b + #1*d)/(a - #1*c) — same value.
     assert_eq!(
       interpret("InverseFunction[(a*#1 + b)/(c*#1 + d) &]").unwrap(),
-      "(-b + #1*d)/(a - #1*c) & "
+      "(-b + d*#1)/(a - c*#1) & "
     );
   }
 

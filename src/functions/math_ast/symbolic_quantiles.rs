@@ -8,8 +8,106 @@ use crate::syntax::Expr;
 /// distribution function between 0 and 1, with its ends as a `Piecewise`,
 /// under the condition `0 <= q <= 1`.
 pub fn symbolic_quantile(name: &str, dargs: &[Expr], q: &Expr) -> Option<Expr> {
-  if try_eval_to_f64(q).is_some() || matches!(q, Expr::List(_)) {
+  if matches!(q, Expr::List(_)) {
     return None;
+  }
+  if let Some(at) = try_eval_to_f64(q) {
+    if at == 1.0
+      && matches!(
+        name,
+        "MaxwellDistribution"
+          | "HalfNormalDistribution"
+          | "ExtremeValueDistribution"
+          | "StudentTDistribution"
+      )
+    {
+      return Some(crate::helpers::id_expr("Infinity"));
+    }
+    if at == 0.0 {
+      match name {
+        "HalfNormalDistribution" | "MaxwellDistribution" => {
+          return Some(Expr::Integer(0));
+        }
+        "ExtremeValueDistribution" | "StudentTDistribution" => {
+          return Some(crate::helpers::neg1(crate::helpers::id_expr(
+            "Infinity",
+          )));
+        }
+        _ => {}
+      }
+    }
+    if name == "WeibullDistribution"
+      && let [_, _, low] = dargs
+    {
+      return Some(if at <= 0.0 {
+        low.clone()
+      } else if at >= 1.0 {
+        crate::helpers::id_expr("Infinity")
+      } else {
+        fill("c$ + b$ (-Log[1 - q$])^(1/a$)", dargs, q)
+      });
+    }
+    // At a probability the parameters may still be symbolic.
+    let symbolic = dargs.iter().any(|d| match d {
+      Expr::List(items) => !items
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_q),
+      _ => !crate::functions::predicate_ast::is_numeric_q(d),
+    }) || (name == "StudentTDistribution" && at == 0.5);
+    return match name {
+      _ if !(symbolic && at > 0.0 && at < 1.0) => None,
+      "TriangularDistribution" => match dargs {
+        [Expr::List(range), mode] if range.len() == 2 => Some(form(
+          "Piecewise[{{a$ + Sqrt[q$] Sqrt[(b$ - a$) (c$ - a$)],
+            q$ <= (c$ - a$)/(b$ - a$)}},
+            b$ - Sqrt[1 - q$] Sqrt[(b$ - a$) (b$ - c$)]]",
+          &[
+            ("q$", q),
+            ("a$", &range[0]),
+            ("b$", &range[1]),
+            ("c$", mode),
+          ],
+        )),
+        _ => None,
+      },
+      "MaxwellDistribution" => Some(fill(
+        "a$ Sqrt[2 InverseGammaRegularized[3/2, 1 - q$]]",
+        dargs,
+        q,
+      )),
+      "KumaraswamyDistribution" => {
+        Some(fill("(1 - (1 - q$)^(1/b$))^(1/a$)", dargs, q))
+      }
+      "LevyDistribution" => {
+        Some(fill("a$ + b$/(2 InverseErfc[q$]^2)", dargs, q))
+      }
+      "StudentTDistribution" if dargs.len() == 3 => Some(if at == 0.5 {
+        dargs[0].clone()
+      } else if at < 0.5 {
+        fill(
+          "a$ - b$ Sqrt[c$] Sqrt[-1 + 1/InverseBetaRegularized[2 q$, c$/2,
+            1/2]]",
+          dargs,
+          q,
+        )
+      } else {
+        fill(
+          "a$ + b$ Sqrt[c$] Sqrt[-1 + 1/InverseBetaRegularized[2 (1 - q$),
+            c$/2, 1/2]]",
+          dargs,
+          q,
+        )
+      }),
+      "FRatioDistribution" => Some(fill(
+        "(b$ (-1 + 1/InverseBetaRegularized[1, -q$, b$/2, a$/2]))/a$",
+        dargs,
+        q,
+      )),
+      "BetaDistribution" => {
+        Some(fill("InverseBetaRegularized[q$, a$, b$]", dargs, q))
+      }
+      _ => None,
+    };
   }
   let dargs: Vec<Expr> = match dargs {
     [Expr::List(range)] => range.to_vec(),
@@ -21,6 +119,16 @@ pub fn symbolic_quantile(name: &str, dargs: &[Expr], q: &Expr) -> Option<Expr> {
       return Some(fill(
         "ConditionalExpression[a$ - Sqrt[2] b$ InverseErfc[2 q$],
           0 <= q$ <= 1]",
+        &dargs,
+        q,
+      ));
+    }
+    ("FRatioDistribution", 2) => {
+      return Some(fill(
+        "ConditionalExpression[Piecewise[{
+          {(b$ (-1 + 1/InverseBetaRegularized[1, -q$, b$/2, a$/2]))/a$,
+            0 < q$ < 1},
+          {0, q$ <= 0}}, Infinity], 0 <= q$ <= 1]",
         &dargs,
         q,
       ));
@@ -99,6 +207,11 @@ pub fn symbolic_quantile(name: &str, dargs: &[Expr], q: &Expr) -> Option<Expr> {
     ("InverseGammaDistribution", 2) => {
       ("b$/InverseGammaRegularized[a$, q$]", "0", "Infinity")
     }
+    ("NakagamiDistribution", 2) => (
+      "Sqrt[b$ InverseGammaRegularized[a$, 0, q$]/a$]",
+      "0",
+      "Infinity",
+    ),
     ("BetaDistribution", 2) => ("InverseBetaRegularized[q$, a$, b$]", "0", "1"),
     ("LogisticDistribution", 2) => {
       ("a$ - b$ Log[-1 + 1/q$]", "-Infinity", "Infinity")

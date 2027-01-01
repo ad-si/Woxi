@@ -67,7 +67,7 @@ pub fn map_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
     Expr::List(items) => {
       let results: Result<Vec<Expr>, _> = items
         .iter()
-        .map(|item| apply_func_value(func, item))
+        .map(|item| apply_func_ast(func, item))
         .collect();
       let results: Vec<Expr> =
         results?.into_iter().filter(|e| !is_nothing(e)).collect();
@@ -143,6 +143,19 @@ pub fn map_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
       // Rank >= 2 (or an unrecognized structure): densify and map as a list.
       let dense =
         crate::functions::list_helpers_ast::sparse_array_ast(sa_args)?;
+      // What is no array (`SparseArray[3]`) is an expression like any other.
+      if matches!(&dense, Expr::FunctionCall { name, .. }
+        if name == "SparseArray")
+      {
+        let mapped = sa_args
+          .iter()
+          .map(|a| apply_func_ast(func, a))
+          .collect::<Result<Vec<_>, _>>()?;
+        return crate::evaluator::evaluate_function_call_ast(
+          "SparseArray",
+          &mapped,
+        );
+      }
       map_ast(func, &dense)
     }
     // Rational / Complex are atoms: Map at level 1 returns them unchanged.
@@ -223,7 +236,8 @@ pub fn map_with_level_heads_ast(
     _ if is_infinity(level_spec) => (1i64, i64::MAX, false),
     Expr::List(items) if items.len() == 1 => {
       if is_infinity(&items[0]) {
-        (1i64, i64::MAX, false)
+        // (Nothing sits exactly at level Infinity.)
+        (i64::MAX, i64::MAX, false)
       } else if let Some(n) = expr_to_i128(&items[0]) {
         (n as i64, n as i64, false)
       } else {
@@ -234,7 +248,11 @@ pub fn map_with_level_heads_ast(
       }
     }
     Expr::List(items) if items.len() == 2 => {
-      let min = expr_to_i128(&items[0]).unwrap_or(0) as i64;
+      let min = if is_infinity(&items[0]) {
+        i64::MAX
+      } else {
+        expr_to_i128(&items[0]).unwrap_or(0) as i64
+      };
       let max = if is_infinity(&items[1]) {
         i64::MAX
       } else {
@@ -291,18 +309,7 @@ pub fn map_with_level_heads_ast(
 
   // If any level bound is negative, we need depth-aware traversal
   if min_level < 0 || max_level < 0 {
-    if heads {
-      return Ok(call(
-        "Map",
-        vec![
-          func.clone(),
-          expr.clone(),
-          level_spec.clone(),
-          rule_expr(id_expr("Heads"), id_expr("True")),
-        ],
-      ));
-    }
-    map_at_depth_negative(func, expr, 0, min_level, max_level)
+    map_at_depth_negative(func, expr, 0, min_level, max_level, heads)
   } else if heads {
     map_at_depth_heads(func, expr, 0, min_level, max_level)
   } else {
@@ -498,9 +505,15 @@ fn map_at_depth_held(
 /// Atoms have depth 1, compound expressions have depth 1 + max child depth.
 fn expr_depth(expr: &Expr) -> i64 {
   match map_decompose(expr) {
-    None => 1,
+    None => match expr {
+      Expr::Association(pairs) => {
+        1 + pairs.iter().map(|(_, v)| expr_depth(v)).max().unwrap_or(1)
+      }
+      _ => 1,
+    },
+    // (`{}` and `f[]` have depth 2 like `{a}`.)
     Some((_, children)) => {
-      1 + children.iter().map(expr_depth).max().unwrap_or(0)
+      1 + children.iter().map(expr_depth).max().unwrap_or(1)
     }
   }
 }
@@ -514,11 +527,17 @@ fn map_at_depth_negative(
   current_depth: i64,
   min_level: i64,
   max_level: i64,
+  heads: bool,
 ) -> Result<Expr, InterpreterError> {
   let neg_level = -(expr_depth(expr));
+  let selected = |depth: i64, neg_level: i64| {
+    let at = |bound: i64| if bound >= 0 { depth } else { neg_level };
+    at(min_level) >= min_level && at(max_level) <= max_level
+  };
 
-  // Atoms (incl. Rational/Complex) and Associations are not descended into;
-  // operator/special forms are decomposed to their canonical FullForm.
+  // Atoms (incl. Rational/Complex) are not descended into, and of an
+  // association only the values; operator/special forms are decomposed to
+  // their canonical FullForm.
   let result = if let Some((head, kids)) = map_decompose(expr) {
     let mapped: Result<Vec<Expr>, _> = kids
       .iter()
@@ -529,10 +548,36 @@ fn map_at_depth_negative(
           current_depth + 1,
           min_level,
           max_level,
+          heads,
         )
       })
       .collect();
-    rewrap(&head, mapped?)
+    // A head is a part of the next level.
+    if heads && selected(current_depth + 1, -expr_depth(&head)) {
+      Expr::CurriedCall {
+        func: Box::new(apply_func_ast(func, &head)?),
+        args: mapped?,
+      }
+    } else {
+      rewrap(&head, mapped?)
+    }
+  } else if let Expr::Association(pairs) = expr {
+    Expr::Association(
+      pairs
+        .iter()
+        .map(|(k, v)| {
+          map_at_depth_negative(
+            func,
+            v,
+            current_depth + 1,
+            min_level,
+            max_level,
+            heads,
+          )
+          .map(|v| (k.clone(), v))
+        })
+        .collect::<Result<_, _>>()?,
+    )
   } else {
     expr.clone()
   };
@@ -542,18 +587,7 @@ fn map_at_depth_negative(
   // a negative level (neg_level = -depth, counting from leaves).
   // A node matches if its level falls within [min_level, max_level]
   // using the appropriate sign convention for each bound.
-  let meets_min = if min_level >= 0 {
-    current_depth >= min_level
-  } else {
-    neg_level >= min_level
-  };
-  let meets_max = if max_level >= 0 {
-    current_depth <= max_level
-  } else {
-    neg_level <= max_level
-  };
-
-  if meets_min && meets_max {
+  if selected(current_depth, neg_level) {
     apply_func_ast(func, &result)
   } else {
     Ok(result)
@@ -743,10 +777,56 @@ pub fn map_at_ast_named(
   // operator form (Equal, Plus, …) prints the way wolframscript reports it:
   // MapAt[f, a == b, 1] is `f[a] == b`, not `Equal[f[a], b]`. An unevaluated
   // MapAt result would re-enter this function, so it is passed through.
-  if matches!(&result, Expr::FunctionCall { name, .. } if name == caller) {
+  if matches!(&result, Expr::FunctionCall { name, .. }
+    if name == caller || name == "MapAt")
+  {
     return Ok(result);
   }
   crate::evaluator::evaluate_expr_to_expr(&result)
+}
+
+/// The two ends of the range `m ;; n (;; s)` among `len` parts as 1-based
+/// positions with the step, or as the `Err` positions it cannot take. A
+/// range that ends right before it starts is empty but valid.
+fn span_positions(
+  span: &[Expr],
+  len: i128,
+) -> Option<Result<(i128, i128, i128), (i128, i128)>> {
+  let step = match span.get(2) {
+    Some(s) => expr_to_i128(s)?,
+    None => 1,
+  };
+  if step == 0 {
+    return None;
+  }
+  let end = |e: &Expr, last: i128| match e {
+    Expr::Identifier(s) if s == "All" => Some(last),
+    other => expr_to_i128(other),
+  };
+  let (first, last) = if step > 0 { (1, len) } else { (len, 1) };
+  let (from, to) = (end(&span[0], first)?, end(&span[1], last)?);
+  let at = |i: i128| if i < 0 { len + i + 1 } else { i };
+  let (m, n) = (at(from), at(to));
+  let inside = |i: i128| (1..=len).contains(&i);
+  let valid = if n == m - step.signum() {
+    inside(m) || inside(n) || len == 0
+  } else {
+    inside(m) && inside(n) && (n - m).signum() * step.signum() >= 0
+  };
+  Some(if valid {
+    Ok((m, n, step))
+  } else {
+    Err((from, to))
+  })
+}
+
+/// Reports a range of positions that a specification cannot take.
+fn emit_cannot_take(from: i128, to: i128, expr: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("MapAt::take: Cannot take positions {from} through {to} in "),
+    expr,
+    ".",
+  ));
 }
 
 fn map_at_rebuilt(
@@ -760,6 +840,27 @@ fn map_at_rebuilt(
   // The reported part is the specification as written, so an `All` or a Span
   // is echoed rather than one of the positions it expanded to.
   let partw_parts = |parts: &[String]| {
+    // (ReplaceAt names the whole call.)
+    if caller == "ReplaceAt" {
+      let rules = match func {
+        Expr::Function { body } => match body.as_ref() {
+          Expr::FunctionCall { args, .. } if args.len() == 2 => &args[1],
+          _ => func,
+        },
+        _ => func,
+      };
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "ReplaceAt::partw: Part {} of {} does not exist.",
+        &[
+          pos_spec,
+          &call(
+            "ReplaceAt",
+            vec![list.clone(), rules.clone(), pos_spec.clone()],
+          ),
+        ],
+      ));
+      return;
+    }
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{caller}::partw: Part {{{}}} of ", parts.join(", ")),
       list,
@@ -787,6 +888,151 @@ fn map_at_rebuilt(
           .to_string(),
       ),
     ]));
+  };
+
+  // A range between ends that are no integers is reported before anything
+  // is looked up.
+  let as_span = |e: &Expr| match e {
+    Expr::FunctionCall { name, args } if name == "Span" => Some(args.clone()),
+    _ => None,
+  };
+  let spans: Vec<&Expr> = match pos_spec {
+    Expr::List(items) => items.iter().collect(),
+    other => vec![other],
+  };
+  if let Some(bad) = spans.into_iter().find(|s| {
+    as_span(s).is_some_and(|ends| {
+      ends.iter().any(|e| {
+        !matches!(e, Expr::Integer(_))
+          && !matches!(e, Expr::Identifier(s) if s == "All")
+      })
+    })
+  }) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "MapAt::span: ",
+      bad,
+      " is not a valid Span specification. A Span specification should be 1, \
+       2 or 3 machine-sized integers separated by ;;. (Any of the integers \
+       can be omitted or replaced with All.)",
+    ));
+    return Ok(unevaluated());
+  }
+
+  // An atom has no parts.
+  if let Expr::List(steps) = pos_spec
+    && let Some(first) = steps.first()
+    && matches!(
+      list,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::Identifier(_)
+        | Expr::Constant(_)
+    )
+  {
+    let path = if matches!(first, Expr::List(_)) {
+      first
+    } else {
+      pos_spec
+    };
+    if !matches!(path, Expr::List(p) if p.is_empty()) {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!("{caller}::partw: Part {{}} of {{}} does not exist."),
+        &[path, list],
+      ));
+      return Ok(unevaluated());
+    }
+  }
+
+  // Paths and numbers do not go together: the first part that does not
+  // exist is named, or else the whole specification.
+  if let Expr::List(paths) = pos_spec
+    && !matches!(list, Expr::Association(_))
+    && paths.iter().any(|p| matches!(p, Expr::List(_)))
+    && paths.iter().any(|p| matches!(p, Expr::Integer(_)))
+    && paths
+      .iter()
+      .all(|p| matches!(p, Expr::List(_) | Expr::Integer(_)))
+  {
+    let missing = |path: &Expr| {
+      let Expr::List(steps) = path else {
+        return false;
+      };
+      let mut at = list.clone();
+      for step in steps {
+        let children = match &at {
+          Expr::List(items) => items.to_vec(),
+          Expr::FunctionCall { args, .. } => args.to_vec(),
+          _ => return true,
+        };
+        let Expr::Integer(k) = step else {
+          return false;
+        };
+        let n = children.len() as i128;
+        let k = if *k < 0 { n + 1 + k } else { *k };
+        if k == 0 {
+          return false;
+        }
+        if k < 0 || k > n {
+          return true;
+        }
+        at = children[(k - 1) as usize].clone();
+      }
+      false
+    };
+    let absent = if matches!(paths[0], Expr::Integer(_)) {
+      Some(pos_spec)
+    } else {
+      paths.iter().find(|p| missing(p))
+    };
+    crate::emit_message(&if let Some(part) = absent {
+      crate::syntax::format_message_slots(
+        &format!("{caller}::partw: Part {{}} of {{}} does not exist."),
+        &[part, list],
+      )
+    } else {
+      let sorted = crate::evaluator::evaluate_function_call_ast(
+        "Sort",
+        std::slice::from_ref(pos_spec),
+      )?;
+      crate::syntax::format_message_slots(
+        &format!(
+          "{caller}::psl: Position specification {{}} in {{}} is not a \
+           machine-sized integer or a list of machine-sized integers."
+        ),
+        &[&sorted, &unevaluated()],
+      )
+    });
+    return Ok(unevaluated());
+  }
+
+  // A path with a step that is no part specification, or that names a key
+  // where there is no association.
+  let unusable = |path: &[Expr]| {
+    let odd = path.iter().find(|e| {
+      expr_to_i128(e).is_none()
+        && !matches!(e, Expr::String(_))
+        && !matches!(e, Expr::Identifier(s) if s == "All")
+        && !matches!(e, Expr::FunctionCall { name, .. }
+          if name == "Key" || name == "Span")
+    });
+    match odd {
+      Some(step) => {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{caller}::pkspec1: The expression "),
+          step,
+          " cannot be used as a part specification.",
+        ));
+      }
+      None => partw_parts(
+        &path
+          .iter()
+          .map(|e| {
+            crate::syntax::format_expr(e, crate::syntax::ExprForm::Output)
+          })
+          .collect::<Vec<_>>(),
+      ),
+    }
   };
 
   // An integer beyond machine size is no part specification (within a
@@ -947,6 +1193,9 @@ fn map_at_rebuilt(
     }
   }
 
+  // The index standing for a range already reported as impossible.
+  const CANNOT_TAKE: i128 = i128::MIN;
+
   // The 1-based indices one level of a position specification selects.
   // `None` means the entry is not a usable position (→ ::psl).
   fn level_indices(expr: &Expr, entry: &Expr) -> Option<Vec<i128>> {
@@ -956,23 +1205,17 @@ fn map_at_rebuilt(
       Expr::FunctionCall { name, args }
         if name == "Span" && (args.len() == 2 || args.len() == 3) =>
       {
-        let len = len()?;
-        let resolve = |e: &Expr, dflt: i128| match e {
-          Expr::Identifier(s) if s == "All" => Some(dflt),
-          other => expr_to_i128(other),
-        };
-        let start = resolve(&args[0], 1)?;
-        let end = resolve(&args[1], len)?;
-        let step = match args.get(2) {
-          Some(s) => expr_to_i128(s)?,
-          None => 1,
-        };
-        if step <= 0 {
-          return None;
+        match span_positions(args, len()?)? {
+          Ok((from, to, step)) => Some(
+            std::iter::successors(Some(from), |i| Some(i + step))
+              .take_while(|i| (to - i) * step.signum() >= 0)
+              .collect(),
+          ),
+          Err((from, to)) => {
+            emit_cannot_take(from, to, expr);
+            Some(vec![CANNOT_TAKE])
+          }
         }
-        let norm = |i: i128| if i < 0 { len + i + 1 } else { i };
-        let (start, end) = (norm(start), norm(end));
-        Some((start..=end).step_by(step as usize).collect())
       }
       // On an association a level may also name a key.
       _ if matches!(expr, Expr::Association(_)) => {
@@ -1051,184 +1294,112 @@ fn map_at_rebuilt(
     Some(())
   }
 
-  // Apply f along one validated path (positions refer to the current
-  // result; 0 as the final index wraps the head). Err(()) = invalid.
-  fn apply_path(
-    func: &Expr,
-    expr: &Expr,
-    path: &[i128],
-  ) -> Result<Result<Expr, ()>, InterpreterError> {
-    if path.is_empty() {
-      // The empty path is the expression itself.
-      return Ok(Ok(apply_func_ast(func, expr)?));
-    }
-    let Some(items) = path_parts(expr) else {
-      return Ok(Err(()));
-    };
-    let len = items.len() as i128;
-    // One before the first part from the end is the head too
-    // (`MapAt[f, {a}, -2]` is `f[List][a]`).
-    let n = if path[0] == -len - 1 { 0 } else { path[0] };
-    if n == 0 {
-      // Position 0 is the head: transform it (or descend into it) and put
-      // the arguments back, so {0} wraps the head and {0, 1} reaches inside
-      // a compound one.
-      let head = head_expr(expr);
-      let new_head = if path.len() == 1 {
-        apply_func_ast(func, &head)?
-      } else {
-        match apply_path(func, &head, &path[1..])? {
-          Ok(v) => v,
-          Err(()) => return Ok(Err(())),
-        }
-      };
-      return Ok(Ok(Expr::CurriedCall {
-        func: Box::new(new_head),
-        args: items,
-      }));
-    }
-    let idx = if n > 0 { n - 1 } else { len + n };
-    if idx < 0 || idx >= len {
-      return Ok(Err(()));
-    }
-    let idx = idx as usize;
-    let mut new_items = items.clone();
-    if path.len() == 1 {
-      new_items[idx] = apply_func_ast(func, &items[idx])?;
-    } else {
-      match apply_path(func, &items[idx], &path[1..])? {
-        Ok(v) => new_items[idx] = v,
-        Err(()) => return Ok(Err(())),
-      }
-    }
-    Ok(Ok(rebuild(expr, new_items)))
+  // The slot a level index addresses among `len` parts: 0 is the head, `i`
+  // the i-th part. One before the first part from the end is the head too
+  // (`MapAt[f, {a}, -2]` is `f[List][a]`). `None` runs past an end.
+  fn part_slot(n: i128, len: usize) -> Option<usize> {
+    let len = len as i128;
+    let slot = if n < 0 { len + n + 1 } else { n };
+    (0..=len).contains(&slot).then_some(slot as usize)
   }
 
-  // Apply f at every expanded path. Deeper paths run first so that a nested
-  // pair like {{1}, {1, 1}} composes the way wolframscript's simultaneous
-  // application does, independently of the order they are listed in. Each
-  // path carries the specification it came from, for the ::partw message.
+  type SlotGroups<'a> =
+    std::collections::BTreeMap<usize, Vec<(usize, &'a [i128])>>;
+
+  // Sort paths (each with the index it was listed under) by the slot of
+  // `len` parts their first level addresses. The first listed path that
+  // addresses none is returned as an error.
+  fn group_by_slot<'a>(
+    paths: &[(usize, &'a [i128])],
+    len: Option<usize>,
+  ) -> Result<SlotGroups<'a>, usize> {
+    let mut groups = SlotGroups::new();
+    for &(listed, path) in paths {
+      let Some((&first, rest)) = path.split_first() else {
+        continue;
+      };
+      match len.and_then(|len| part_slot(first, len)) {
+        Some(slot) => groups.entry(slot).or_default().push((listed, rest)),
+        None => return Err(listed),
+      }
+    }
+    Ok(groups)
+  }
+
+  // The first listed path that addresses no part of `expr`. Nothing is
+  // applied when there is one.
+  fn first_missing(expr: &Expr, paths: &[(usize, &[i128])]) -> Option<usize> {
+    if paths.iter().all(|(_, path)| path.is_empty()) {
+      return None;
+    }
+    let parts = path_parts(expr);
+    let groups = match group_by_slot(paths, parts.as_ref().map(Vec::len)) {
+      Ok(groups) => groups,
+      Err(listed) => return Some(listed),
+    };
+    let parts = parts.unwrap_or_default();
+    groups
+      .iter()
+      .filter_map(|(&slot, sub)| match slot {
+        0 => first_missing(&head_expr(expr), sub),
+        _ => first_missing(&parts[slot - 1], sub),
+      })
+      .min()
+  }
+
+  // Apply f at every path in a single walk, in the order wolframscript
+  // does whatever order the paths are listed in: the head, the parts from
+  // left to right, and the expression itself last. A position listed n
+  // times is transformed n times. The paths have to address parts.
+  fn apply_at(
+    func: &Expr,
+    expr: &Expr,
+    paths: &[(usize, &[i128])],
+  ) -> Result<Expr, InterpreterError> {
+    let own = paths.iter().filter(|(_, path)| path.is_empty()).count();
+    let mut result = expr.clone();
+    if own < paths.len()
+      && let Some(mut parts) = path_parts(expr)
+      && let Ok(groups) = group_by_slot(paths, Some(parts.len()))
+    {
+      let mut head = None;
+      for (slot, sub) in &groups {
+        if *slot == 0 {
+          head = Some(apply_at(func, &head_expr(expr), sub)?);
+        } else {
+          parts[slot - 1] = apply_at(func, &parts[slot - 1], sub)?;
+        }
+      }
+      result = match head {
+        Some(head) => Expr::CurriedCall {
+          func: Box::new(head),
+          args: parts,
+        },
+        None => rebuild(expr, parts),
+      };
+    }
+    for _ in 0..own {
+      result = apply_func_ast(func, &result)?;
+    }
+    Ok(result)
+  }
+
+  // Apply f at every expanded path. Each path carries the specification it
+  // came from, which is handed back when it addresses no part.
   fn apply_paths(
     func: &Expr,
     expr: &Expr,
     paths: &[(Vec<i128>, Vec<String>)],
   ) -> Result<Result<Expr, Vec<String>>, InterpreterError> {
-    let mut order: Vec<&(Vec<i128>, Vec<String>)> = paths.iter().collect();
-    order.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
-    if let Some(result) = apply_list_paths_batched(func, expr, &order)? {
-      return Ok(Ok(result));
+    let listed: Vec<(usize, &[i128])> = paths
+      .iter()
+      .enumerate()
+      .map(|(i, (path, _))| (i, path.as_slice()))
+      .collect();
+    if let Some(missing) = first_missing(expr, &listed) {
+      return Ok(Err(paths[missing].1.clone()));
     }
-    let mut result = expr.clone();
-    for (path, spec) in order {
-      match apply_path(func, &result, path)? {
-        Ok(v) => result = v,
-        Err(()) => return Ok(Err(spec.clone())),
-      }
-    }
-    Ok(Ok(result))
-  }
-
-  // The 0-based child indices of a path that only descends through lists,
-  // or `None` when it leaves them, addresses a head or runs past an end.
-  fn list_path_indices(expr: &Expr, path: &[i128]) -> Option<Vec<usize>> {
-    let mut node = expr;
-    let mut indices = Vec::with_capacity(path.len());
-    for &n in path {
-      let Expr::List(items) = node else {
-        return None;
-      };
-      let len = items.len() as i128;
-      let idx = if n > 0 { n - 1 } else { len + n };
-      if n == 0 || idx < 0 || idx >= len {
-        return None;
-      }
-      indices.push(idx as usize);
-      node = &items[idx as usize];
-    }
-    Some(indices)
-  }
-
-  fn list_target<'a>(expr: &'a Expr, indices: &[usize]) -> &'a Expr {
-    indices.iter().fold(expr, |node, &i| match node {
-      Expr::List(items) => &items[i],
-      _ => unreachable!("paths are validated before they are followed"),
-    })
-  }
-
-  // Put the transformed parts back into nested lists in one pass, copying
-  // each list on the way to a replaced part only once.
-  fn put_list_parts(expr: &Expr, mut entries: Vec<(&[usize], Expr)>) -> Expr {
-    if let Some(pos) = entries.iter().position(|(p, _)| p.is_empty()) {
-      return entries.swap_remove(pos).1;
-    }
-    let Expr::List(items) = expr else {
-      unreachable!("paths are validated before they are followed")
-    };
-    let mut items = items.to_vec();
-    let mut groups: std::collections::BTreeMap<usize, Vec<(&[usize], Expr)>> =
-      std::collections::BTreeMap::new();
-    for (path, value) in entries {
-      groups.entry(path[0]).or_default().push((&path[1..], value));
-    }
-    for (i, sub) in groups {
-      items[i] = put_list_parts(&items[i], sub);
-    }
-    Expr::List(items.into())
-  }
-
-  // Apply f at many paths without rebuilding the whole expression once per
-  // path (which made `MapAt[f, expr, Position[expr, pattern]]` quadratic).
-  // Handles the common case of paths that only run through lists; anything
-  // else returns `None` for the general one-path-at-a-time code. The paths
-  // arrive deepest first, and f is called in exactly that order: paths of
-  // equal depth address disjoint parts (or the same part, which is then
-  // transformed again), and a shallower path only ever reaches parts that a
-  // deeper one has already transformed, so each depth is put back at once.
-  fn apply_list_paths_batched(
-    func: &Expr,
-    expr: &Expr,
-    order: &[&(Vec<i128>, Vec<String>)],
-  ) -> Result<Option<Expr>, InterpreterError> {
-    if order.len() < 2 {
-      return Ok(None);
-    }
-    let mut indexed: Vec<Vec<usize>> = Vec::with_capacity(order.len());
-    for (path, _) in order {
-      if path.is_empty() {
-        return Ok(None);
-      }
-      match list_path_indices(expr, path) {
-        Some(indices) => indexed.push(indices),
-        None => return Ok(None),
-      }
-    }
-    let mut result = expr.clone();
-    let mut start = 0;
-    while start < indexed.len() {
-      let depth = indexed[start].len();
-      let end = start
-        + indexed[start..]
-          .iter()
-          .take_while(|p| p.len() == depth)
-          .count();
-      let mut replaced: Vec<(&[usize], Expr)> = Vec::new();
-      let mut slot: std::collections::HashMap<&[usize], usize> =
-        std::collections::HashMap::new();
-      for path in &indexed[start..end] {
-        let path = path.as_slice();
-        if let Some(&k) = slot.get(path) {
-          let value = apply_func_ast(func, &replaced[k].1)?;
-          replaced[k].1 = value;
-        } else {
-          let value = apply_func_ast(func, list_target(&result, path))?;
-          slot.insert(path, replaced.len());
-          replaced.push((path, value));
-        }
-      }
-      result = put_list_parts(&result, replaced);
-      start = end;
-    }
-    Ok(Some(result))
+    apply_at(func, expr, &listed).map(Ok)
   }
 
   // How a position specification is written, for diagnostics.
@@ -1277,12 +1448,13 @@ fn map_at_rebuilt(
     }
     Expr::Integer(_) | Expr::BigInteger(_) => {
       let n = expr_to_i128(pos_spec).unwrap();
-      if let Ok(v) = apply_path(func, list, &[n])? {
-        Ok(v)
-      } else {
-        partw(&[n]);
-        Ok(unevaluated())
+      let path = [n];
+      let listed = [(0, path.as_slice())];
+      if first_missing(list, &listed).is_some() {
+        partw(&path);
+        return Ok(unevaluated());
       }
+      apply_at(func, list, &listed)
     }
     // An empty position list selects nothing, so the expression is unchanged.
     Expr::List(pos_list) if pos_list.is_empty() => Ok(list.clone()),
@@ -1296,7 +1468,10 @@ fn map_at_rebuilt(
           let mut expanded = Vec::new();
           if expand_spec(list, inner, &mut Vec::new(), &mut expanded).is_none()
           {
-            psl();
+            unusable(inner);
+            return Ok(unevaluated());
+          }
+          if expanded.iter().any(|p| p.contains(&CANNOT_TAKE)) {
             return Ok(unevaluated());
           }
           let shown = spec_display(inner);
@@ -1319,6 +1494,9 @@ fn map_at_rebuilt(
             .collect::<Vec<_>>()
         })
       } {
+        if paths.iter().any(|(p, _)| p.contains(&CANNOT_TAKE)) {
+          return Ok(unevaluated());
+        }
         match apply_paths(func, list, &paths)? {
           Ok(v) => Ok(v),
           Err(spec) => {
@@ -1327,7 +1505,7 @@ fn map_at_rebuilt(
           }
         }
       } else {
-        psl();
+        unusable(pos_list);
         Ok(unevaluated())
       }
     }
@@ -1336,34 +1514,22 @@ fn map_at_rebuilt(
       name,
       args: span_args,
     } if name == "Span" && (span_args.len() == 2 || span_args.len() == 3) => {
-      let start_raw = expr_to_i128(&span_args[0]).unwrap_or(1);
-      let step = if span_args.len() == 3 {
-        expr_to_i128(&span_args[2]).unwrap_or(1)
-      } else {
-        1
+      let (from, to, step) = match span_positions(span_args, len) {
+        Some(Ok(range)) => range,
+        Some(Err((from, to))) => {
+          emit_cannot_take(from, to, list);
+          return Ok(unevaluated());
+        }
+        None => {
+          psl();
+          return Ok(unevaluated());
+        }
       };
-      let end_raw = match &span_args[1] {
-        Expr::Identifier(s) if s == "All" => len,
-        other => expr_to_i128(other).unwrap_or(len),
-      };
-      let start_idx = if start_raw < 0 {
-        (len + start_raw) as usize
-      } else {
-        (start_raw - 1) as usize
-      };
-      let end_idx = if end_raw < 0 {
-        (len + end_raw) as usize
-      } else {
-        (end_raw - 1) as usize
-      };
-      if step <= 0 {
-        return Ok(unevaluated());
-      }
-      let step = step as usize;
       let mut new_items = items.to_vec();
-      let mut i = start_idx;
-      while i <= end_idx && i < new_items.len() {
-        new_items[i] = apply_func_ast(func, &items[i])?;
+      let mut i = from;
+      while (to - i) * step.signum() >= 0 {
+        let at = (i - 1) as usize;
+        new_items[at] = apply_func_ast(func, &items[at])?;
         i += step;
       }
       Ok(wrap(new_items))
@@ -1503,7 +1669,7 @@ pub fn map_indexed_with_level_ast(
 ) -> Result<Expr, InterpreterError> {
   // 'Heads -> True' as the 3rd arg ⇒ default level {1}, with heads.
   if is_heads_true_option(level_spec) {
-    return map_indexed_at_depth_heads(func, expr, 0, 1, 1, &[]);
+    return map_indexed_at_depth(func, expr, (1, 1), true, &[]);
   }
   let Some((min_level, max_level)) = parse_map_indexed_levels(level_spec)
   else {
@@ -1512,7 +1678,7 @@ pub fn map_indexed_with_level_ast(
       vec![func.clone(), expr.clone(), level_spec.clone()],
     ));
   };
-  map_indexed_at_depth(func, expr, 0, min_level, max_level, &[])
+  map_indexed_at_depth(func, expr, (min_level, max_level), false, &[])
 }
 
 /// Parse a MapIndexed level specification: `n` = `{1, n}`, `{n}` = exactly
@@ -1548,25 +1714,6 @@ fn parse_map_indexed_levels(level_spec: &Expr) -> Option<(i64, i64)> {
   }
 }
 
-/// The depth of an expression in the sense of `Depth`: 1 for an atom, and
-/// one more than its deepest part otherwise. A negative level `-k` names
-/// the parts whose own depth is `k`, so this is what those bounds are
-/// compared against.
-fn expression_depth(expr: &Expr) -> i64 {
-  match expr {
-    Expr::List(items) => {
-      1 + items.iter().map(expression_depth).max().unwrap_or(0)
-    }
-    Expr::FunctionCall { args, .. } => {
-      1 + args.iter().map(expression_depth).max().unwrap_or(0)
-    }
-    Expr::CurriedCall { args, .. } => {
-      1 + args.iter().map(expression_depth).max().unwrap_or(0)
-    }
-    _ => 1,
-  }
-}
-
 /// Whether a part sitting `level` steps below the root, with its own
 /// depth `depth`, falls inside the level specification. A non-negative
 /// bound constrains the level from the root; a negative bound `-k`
@@ -1589,83 +1736,6 @@ fn level_in_range(
     level <= max_level
   };
   above_min && below_max
-}
-
-/// Detect the special `{-1}` levelspec (atomic leaves). Negative levels in
-/// general count "depth from leaves", but `{-1}` is by far the common
-/// case in the mathics doctest suite, so we special-case it without a
-/// full depth-from-leaves traversal.
-fn is_neg_one_levelspec(level_spec: &Expr) -> bool {
-  match level_spec {
-    Expr::List(items) if items.len() == 1 => {
-      matches!(&items[0], Expr::Integer(n) if *n == -1)
-    }
-    _ => false,
-  }
-}
-
-/// Apply `func` to every atomic leaf, threading the position index list.
-/// When `with_heads` is true the head of every compound node is also
-/// visited, with `0` appended to its position — matching `Heads -> True`.
-fn map_indexed_atoms(
-  func: &Expr,
-  expr: &Expr,
-  position: &[i128],
-  with_heads: bool,
-) -> Result<Expr, InterpreterError> {
-  let (children, head_name_opt): (Option<&[Expr]>, Option<String>) = match expr
-  {
-    Expr::List(items) => (Some(items.as_slice()), Some("List".to_string())),
-    Expr::FunctionCall { name, args } => {
-      (Some(args.as_slice()), Some(name.clone()))
-    }
-    _ => (None, None),
-  };
-  if let (Some(items), Some(head_name)) = (children, head_name_opt) {
-    let mut mapped: Vec<Expr> = Vec::with_capacity(items.len());
-    for (i, item) in items.iter().enumerate() {
-      let mut child_pos = position.to_vec();
-      child_pos.push((i + 1) as i128);
-      mapped.push(map_indexed_atoms(func, item, &child_pos, with_heads)?);
-    }
-    if !with_heads {
-      return Ok(if head_name == "List" {
-        Expr::List(mapped.into())
-      } else {
-        Expr::FunctionCall {
-          name: head_name,
-          args: mapped.into(),
-        }
-      });
-    }
-    // Heads-True: rewrite the head as `func[head, append(position, 0)]`.
-    let mut head_pos = position.to_vec();
-    head_pos.push(0);
-    let head_index =
-      Expr::List(head_pos.iter().map(|&i| Expr::Integer(i)).collect());
-    let head_expr = apply_func_to_two_args(
-      func,
-      &Expr::Identifier(head_name.clone()),
-      &head_index,
-    )?;
-    // If the rewritten head reduced to a bare Identifier, splice it as
-    // the function head; otherwise wrap as `head_expr[mapped...]` so
-    // the head expression is still visible in the result.
-    return Ok(match &head_expr {
-      Expr::Identifier(n) if n == "List" => Expr::List(mapped.into()),
-      Expr::Identifier(n) => Expr::FunctionCall {
-        name: n.clone(),
-        args: mapped.into(),
-      },
-      _ => Expr::CurriedCall {
-        func: Box::new(head_expr),
-        args: mapped,
-      },
-    });
-  }
-  // Atomic leaf — apply `func` with the position index list.
-  let index = Expr::List(position.iter().map(|&i| Expr::Integer(i)).collect());
-  apply_func_to_two_args(func, expr, &index)
 }
 
 /// MapIndexed[f, expr, levelspec, Heads -> True | False].
@@ -1692,16 +1762,11 @@ pub fn map_indexed_with_level_heads_ast(
     }
     return uneval();
   }
-  // `{-1}` selects every atomic leaf; with `Heads -> True` each compound
-  // node's head is also rewritten with `0` appended to its position.
-  if is_neg_one_levelspec(level_spec) {
-    return map_indexed_atoms(func, expr, &[], true);
-  }
   let Some((min_level, max_level)) = parse_map_indexed_levels(level_spec)
   else {
     return uneval();
   };
-  map_indexed_at_depth_heads(func, expr, 0, min_level, max_level, &[])
+  map_indexed_at_depth(func, expr, (min_level, max_level), true, &[])
 }
 
 fn is_heads_false_option(e: &Expr) -> bool {
@@ -1717,166 +1782,64 @@ fn is_heads_false_option(e: &Expr) -> bool {
   }
 }
 
-/// Recursively apply MapIndexed at specified depth levels, tracking position indices.
+/// MapIndexed at the levels from `levels.0` to `levels.1` (counted from the
+/// root, or from the leaves when negative) of a part at `position`: below
+/// the parts and, `with_heads`, the heads at position 0. `position` holds
+/// numbers and the `Key[k]` of associations.
 fn map_indexed_at_depth(
   func: &Expr,
   expr: &Expr,
-  current_depth: i64,
-  min_level: i64,
-  max_level: i64,
-  position: &[i128],
+  levels: (i64, i64),
+  with_heads: bool,
+  position: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  // The infinities are DirectedInfinity calls.
-  if let Some(children) = crate::functions::expr_form::infinity_children(expr) {
-    return map_indexed_at_depth(
-      func,
-      &directed_infinity(children),
-      current_depth,
-      min_level,
-      max_level,
-      position,
-    );
-  }
-  let children = match expr {
-    Expr::List(items) => Some((items.as_slice(), true)),
-    // A Rational or Complex number and the other atomic objects are atoms.
-    _ if is_atom_for_mapping(expr) => None,
-    Expr::FunctionCall { name: _, args } => Some((args.as_slice(), false)),
-    _ => None,
+  let (min_level, max_level) = levels;
+  let level = position.len() as i64;
+  let child = |part: &Expr, at: Expr| {
+    let mut child_position = position.to_vec();
+    child_position.push(at);
+    map_indexed_at_depth(func, part, levels, with_heads, &child_position)
   };
-
-  if let Some((items, is_list)) = children {
-    // Recurse into children
-    let mapped: Result<Vec<Expr>, _> = items
+  // Nothing changes below the deepest level.
+  let deepest = max_level >= 0 && level >= max_level;
+  let result = if deepest || is_atom_for_mapping(expr) {
+    expr.clone()
+  } else if let Expr::Association(pairs) = expr {
+    Expr::Association(
+      pairs
+        .iter()
+        .map(|(k, v)| child(v, call1("Key", k.clone())).map(|v| (k.clone(), v)))
+        .collect::<Result<_, _>>()?,
+    )
+  } else if let Some((head, children)) = map_decompose(expr) {
+    let new_head = if with_heads {
+      child(&head, Expr::Integer(0))?
+    } else {
+      head
+    };
+    let mapped = children
       .iter()
       .enumerate()
-      .map(|(i, item)| {
-        let mut child_pos = position.to_vec();
-        child_pos.push((i + 1) as i128);
-        map_indexed_at_depth(
-          func,
-          item,
-          current_depth + 1,
-          min_level,
-          max_level,
-          &child_pos,
-        )
-      })
-      .collect();
-    let mapped = mapped?;
-    let result = if is_list {
+      .map(|(i, part)| child(part, Expr::Integer(i as i128 + 1)))
+      .collect::<Result<Vec<_>, _>>()?;
+    if matches!(expr, Expr::List(_)) && !with_heads {
       Expr::List(splice_mapped_results(func, mapped)?.into())
-    } else if let Expr::FunctionCall { name, .. } = expr {
-      Expr::FunctionCall {
-        name: name.clone(),
-        args: mapped.into(),
-      }
     } else {
-      unreachable!()
-    };
-    // Apply at this level if within range
-    if level_in_range(
-      current_depth,
-      expression_depth(expr),
-      min_level,
-      max_level,
-    ) {
-      let index =
-        Expr::List(position.iter().map(|&i| Expr::Integer(i)).collect());
-      apply_func_to_two_args(func, &result, &index)
-    } else {
-      Ok(result)
+      rewrap(&new_head, mapped)
     }
   } else {
-    // Atom — apply if at the right level
-    if level_in_range(current_depth, 1, min_level, max_level) {
-      let index =
-        Expr::List(position.iter().map(|&i| Expr::Integer(i)).collect());
-      apply_func_to_two_args(func, expr, &index)
-    } else {
-      Ok(expr.clone())
-    }
-  }
-}
-
-/// MapIndexed variant that also applies f to heads, with index position 0 appended.
-/// Each compound node first has its head rewritten as f[head, {position..., 0}]
-/// (if within the level range), then its children are recursed with their own
-/// position suffixes. The resulting head is the transformed head expression itself
-/// (Mathematica style: f[List, {0}] becomes the head of the outer list).
-fn map_indexed_at_depth_heads(
-  func: &Expr,
-  expr: &Expr,
-  current_depth: i64,
-  min_level: i64,
-  max_level: i64,
-  position: &[i128],
-) -> Result<Expr, InterpreterError> {
-  let index_of = |pos: &[i128]| -> Expr {
-    Expr::List(pos.iter().map(|&i| Expr::Integer(i)).collect())
+    expr.clone()
   };
-  // Split a compound node into its head (an expression in its own right,
-  // compound for curried calls like `p[x][a, b]`) and its arguments.
-  let (head, items): (Expr, &[Expr]) = match expr {
-    Expr::List(items) => (Expr::Identifier("List".to_string()), items),
-    Expr::FunctionCall { name, args } if !is_atom_for_mapping(expr) => {
-      (Expr::Identifier(name.clone()), args)
-    }
-    Expr::CurriedCall { func: h, args } => ((**h).clone(), args),
-    _ => {
-      // Atom: apply f if the current level is in range.
-      if level_in_range(current_depth, 1, min_level, max_level) {
-        return apply_func_to_two_args(func, expr, &index_of(position));
-      }
-      return Ok(expr.clone());
-    }
-  };
-
-  // The head sits at position {..., 0}, one level below the node, and is
-  // itself mapped over (recursively, when it is compound).
-  let mut head_pos = position.to_vec();
-  head_pos.push(0);
-  let head_expr = map_indexed_at_depth_heads(
-    func,
-    &head,
-    current_depth + 1,
-    min_level,
-    max_level,
-    &head_pos,
-  )?;
-
-  // Recurse into the arguments (bottom-up).
-  let mut mapped: Vec<Expr> = Vec::with_capacity(items.len());
-  for (i, item) in items.iter().enumerate() {
-    let mut child_pos = position.to_vec();
-    child_pos.push((i + 1) as i128);
-    mapped.push(map_indexed_at_depth_heads(
-      func,
-      item,
-      current_depth + 1,
-      min_level,
-      max_level,
-      &child_pos,
-    )?);
-  }
-
-  let inner_expr = match &head_expr {
-    Expr::Identifier(n) if n == "List" => Expr::List(mapped.into()),
-    Expr::Identifier(n) => Expr::FunctionCall {
-      name: n.clone(),
-      args: mapped.into(),
-    },
-    _ => Expr::CurriedCall {
-      func: Box::new(head_expr),
-      args: mapped,
-    },
-  };
-
-  if level_in_range(current_depth, expression_depth(expr), min_level, max_level)
-  {
-    apply_func_to_two_args(func, &inner_expr, &index_of(position))
+  let depth = if min_level < 0 || max_level < 0 {
+    expr_depth(expr)
   } else {
-    Ok(inner_expr)
+    1
+  };
+  if level_in_range(level, depth, min_level, max_level) {
+    let index = Expr::List(position.to_vec().into());
+    apply_func_to_two_args(func, &result, &index)
+  } else {
+    Ok(result)
   }
 }
 

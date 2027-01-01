@@ -22,6 +22,15 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect::<Result<Vec<_>, _>>()?;
     return crate::evaluator::evaluate_function_call_ast("Plus", &canceled);
   }
+  {
+    let (num, den) = super::together::extract_num_den(&args[0]);
+    if !matches!(den, Expr::Integer(1))
+      && let Some((num, den)) =
+        super::gaussian_factor::cancel_gaussian(&num, &den, false)
+    {
+      return crate::evaluator::evaluate_expr_to_expr(&div2(num, den));
+    }
+  }
   // A unit numerator has nothing to cancel: wolframscript returns the
   // fraction unchanged — Cancel[1/(2 - 2*x)] stays (2 - 2*x)^(-1) and
   // Cancel[1/((x-1)(x+1))] keeps the factored denominator. A denominator
@@ -36,8 +45,64 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(args[0].clone());
     }
   }
+  // Fractions inside of a sum in the numerator are put over a common
+  // denominator first: Cancel[x (1/x + 1/y)] is (x + y)/y.
+  {
+    let base_of = |f: &Expr| match f {
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } if matches!(right.as_ref(), Expr::Integer(1..)) => {
+        (left.as_ref().clone(), Some(right.as_ref().clone()))
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Power"
+          && args.len() == 2
+          && matches!(args[1], Expr::Integer(1..)) =>
+      {
+        (args[0].clone(), Some(args[1].clone()))
+      }
+      _ => (f.clone(), None),
+    };
+    let factors =
+      super::together::flatten_times_args(std::slice::from_ref(&args[0]));
+    let mut changed = false;
+    let mut combined = Vec::with_capacity(factors.len());
+    for f in &factors {
+      let (base, power) = base_of(f);
+      if factors.len() > 1
+        && super::coefficient::collect_additive_terms(&base).len() > 1
+        && contains_inner_fraction(&base)
+      {
+        let whole = crate::evaluator::evaluate_function_call_ast(
+          "Together",
+          std::slice::from_ref(&base),
+        )?;
+        // (`x^4/(x^(-2))^(1/2) + 1/x` keeps a fraction inside of a root: what
+        // still holds one is not combined over and over.)
+        if expr_to_string(&whole) != expr_to_string(&base)
+          && !contains_inner_fraction(
+            &super::together::extract_num_den(&whole).0,
+          )
+        {
+          changed = true;
+          combined.push(match power {
+            Some(p) => pow2(whole, p),
+            None => whole,
+          });
+          continue;
+        }
+      }
+      combined.push(f.clone());
+    }
+    if changed {
+      let product = crate::evaluator::evaluate_expr_to_expr(&times(combined))?;
+      return cancel_ast(&[product]);
+    }
+  }
   if let Some(result) = cancel_factorwise(&args[0])? {
-    return Ok(result);
+    return hoist_quotient_content(&args[0], result);
   }
   let result = cancel_expr(&args[0]);
   // wolframscript presents Cancel results with the denominator content
@@ -68,7 +133,8 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (numerator, denominator) = super::together::extract_num_den(&base);
   let terms =
     super::coefficient::collect_additive_terms(&expand_and_combine(&numerator));
-  let base = if !matches!(denominator, Expr::Integer(1))
+  let base = if (!matches!(denominator, Expr::Integer(1))
+    || has_symbolic_denominator(&args[0]))
     && super::factor::rational_content(&terms)
       .is_some_and(|(n, d, _)| n.abs() > 1 || d > 1)
   {
@@ -220,7 +286,12 @@ fn cancel_factorwise(expr: &Expr) -> Result<Option<Expr>, InterpreterError> {
         if !is_sum(&b) && !is_sum(&d) {
           continue;
         }
-        if super::mfactor::cancel_polynomial_gcd(&b, &d).is_none() {
+        if super::mfactor::cancel_polynomial_gcd(
+          &expand_and_combine(&b),
+          &expand_and_combine(&d),
+        )
+        .is_none()
+        {
           continue;
         }
         let g = eval("PolynomialGCD", vec![b.clone(), d.clone()])?;
@@ -309,7 +380,7 @@ fn int_power_base(e: &Expr) -> Option<&Expr> {
 
 /// True when the expression contains a division or negative power anywhere
 /// — i.e. a nested fraction that Cancel must still combine.
-fn contains_inner_fraction(e: &Expr) -> bool {
+pub(super) fn contains_inner_fraction(e: &Expr) -> bool {
   match e {
     Expr::BinaryOp {
       op: BinaryOperator::Divide,
@@ -364,6 +435,38 @@ fn cancel_expr_with_opaque_fallback(
   expr: &Expr,
   canonicalize_sign: bool,
 ) -> Expr {
+  if canonicalize_sign {
+    if let Some(Ok(canceled)) =
+      super::real_powers::with_real_powers_as_symbols(expr, |e| {
+        Ok(cancel_expr_with_opaque_fallback(e, true))
+      })
+    {
+      return canceled;
+    }
+    // A sum with fractions in the denominator is combined first.
+    let (num, den) = super::together::extract_num_den(expr);
+    let terms = collect_additive_terms(&den);
+    if terms.len() > 1
+      && !crate::functions::predicate_ast::is_numeric_q(&num)
+      && terms.iter().any(|t| {
+        let (_, d) = super::together::extract_num_den(t);
+        !crate::functions::predicate_ast::is_numeric_q(&d)
+      })
+      && let combined = super::together::together_expr(&den)
+      && collect_additive_terms(&combined).len() == 1
+      && let Ok(quotient) =
+        crate::evaluator::evaluate_expr_to_expr(&div2(num, combined))
+      && let (_, den) = super::together::extract_num_den(&quotient)
+      && collect_multiplicative_factors(&den).iter().all(|f| {
+        collect_additive_terms(f).iter().all(|t| {
+          let (_, d) = super::together::extract_num_den(t);
+          crate::functions::predicate_ast::is_numeric_q(&d)
+        })
+      })
+    {
+      return cancel_expr_with_opaque_fallback(&quotient, true);
+    }
+  }
   // The direct path may reshape a quotient without canceling anything
   // (reordering a numerator it could not factor), so the opaque-atom
   // attempt is always made and the smaller result wins.
@@ -1501,4 +1604,29 @@ pub fn poly_exact_divide(a: &[i128], b: &[i128]) -> Option<Vec<i128>> {
     return None;
   }
   Some(quotient)
+}
+
+/// Whether `e` is a quotient by more than a number.
+fn has_symbolic_denominator(e: &Expr) -> bool {
+  let (_, denominator) = super::together::extract_num_den(e);
+  !crate::functions::predicate_ast::is_numeric_q(&denominator)
+}
+
+/// The polynomial left when `input` lost its denominator has its numeric
+/// content in front: `Cancel[(2 x^2 - 2)/(x - 1)]` is `2 (1 + x)`.
+fn hoist_quotient_content(
+  input: &Expr,
+  result: Expr,
+) -> Result<Expr, InterpreterError> {
+  let terms = super::coefficient::collect_additive_terms(&result);
+  let content = super::factor::rational_content(&terms);
+  if terms.len() > 1
+    && has_symbolic_denominator(input)
+    && !has_symbolic_denominator(&result)
+    && content.is_some_and(|(n, d, _)| n.abs() > 1 || d > 1)
+  {
+    super::factor_terms_ast(&[result])
+  } else {
+    Ok(result)
+  }
 }
