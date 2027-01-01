@@ -403,6 +403,105 @@ fn trig_of_multiple_arctan(name: &str, arg: &Expr) -> Option<Expr> {
   crate::evaluator::evaluate_expr_to_expr(&mk_div(quotient.0, quotient.1)).ok()
 }
 
+/// `Sin`, `Cos` and so on of `n ArcSec[x]` or `n ArcCsc[x]` for a symbol
+/// `x`. One of the sine and the cosine of the angle is `1/x`, the other one
+/// `Sqrt[(-1 + x) (1 + x)]/Sqrt[x^2]`.
+fn trig_of_multiple_arcsec(name: &str, arg: &Expr) -> Option<Expr> {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(arg);
+  let (n, inverse) = match factors.as_slice() {
+    [inverse] => (1, inverse),
+    [Expr::Integer(n), inverse] if (2..=64).contains(n) => (*n, inverse),
+    _ => return None,
+  };
+  let Expr::FunctionCall { name: head, args } = inverse else {
+    return None;
+  };
+  let secant = head == "ArcSec";
+  let [x @ Expr::Identifier(_)] = &args[..] else {
+    return None;
+  };
+  if !secant && head != "ArcCsc" {
+    return None;
+  }
+  let run = |head: &str, args: Vec<Expr>| {
+    crate::evaluator::evaluate_function_call_ast(head, &args).ok()
+  };
+  let reciprocal = mk_div(mk_int(1), x.clone());
+  let chebyshev =
+    |kind: &str, n: i128| run(kind, vec![mk_int(n), reciprocal.clone()]);
+  // Each of sine and cosine as a rational function of `x`, times the root
+  // when the flag is set. (`ArcCsc[x]` is a quarter turn less `ArcSec[x]`.)
+  let sign = |k: i128| mk_int(if k % 2 == 0 { 1 } else { -1 });
+  let sine = (chebyshev("ChebyshevU", n - 1)?, true);
+  let cosine = (chebyshev("ChebyshevT", n)?, false);
+  let (sine, cosine) = match (secant, n % 2 == 0) {
+    (true, _) => (sine, cosine),
+    (false, true) => (
+      (mk_times(sign(n / 2 + 1), sine.0), true),
+      (mk_times(sign(n / 2), cosine.0), false),
+    ),
+    (false, false) => (
+      (mk_times(sign(n / 2), cosine.0), false),
+      (mk_times(sign(n / 2), sine.0), true),
+    ),
+  };
+  let one = (mk_int(1), false);
+  let (above, below) = match name {
+    "Sin" => (sine, one),
+    "Cos" => (cosine, one),
+    "Tan" => (sine, cosine),
+    "Cot" => (cosine, sine),
+    "Sec" => (one, cosine),
+    _ => (one, sine),
+  };
+  let rational = run("Together", vec![mk_div(above.0, below.0)])?;
+  let root = mk_div(
+    pow(
+      mk_times(
+        plus(vec![mk_int(-1), x.clone()]),
+        plus(vec![mk_int(1), x.clone()]),
+      ),
+      mk_ratio(1, 2),
+    ),
+    pow(pow(x.clone(), mk_int(2)), mk_ratio(1, 2)),
+  );
+  if above.1 != below.1 {
+    // Beside the root the powers of `x` and a negative sign stand apart.
+    let (num, den) =
+      crate::functions::polynomial_ast::together::extract_num_den(&rational);
+    let apart = |e: Expr| -> Option<Vec<Expr>> {
+      let Expr::List(ref coefficients) =
+        run("CoefficientList", vec![e.clone(), x.clone()])?
+      else {
+        return None;
+      };
+      let low = coefficients
+        .iter()
+        .position(|c| !matches!(c, Expr::Integer(0)))?;
+      let negative =
+        matches!(coefficients.last(), Some(Expr::Integer(c)) if *c < 0);
+      let outside = pow(x.clone(), mk_int(low as i128));
+      let sign = mk_int(if negative { -1 } else { 1 });
+      let inside = run(
+        "Expand",
+        vec![mk_times(sign.clone(), mk_div(e, outside.clone()))],
+      )?;
+      let mut factors = vec![sign, outside];
+      factors.extend(crate::functions::collect_multiplicative_factors(&run(
+        "FactorTerms",
+        vec![inside],
+      )?));
+      Some(factors)
+    };
+    let mut factors = apart(num)?;
+    factors.extend(apart(den)?.into_iter().map(|f| pow(f, mk_int(-1))));
+    factors.push(pow(root, mk_int(if above.1 { 1 } else { -1 })));
+    return crate::evaluator::evaluate_expr_to_expr(&times(factors)).ok();
+  }
+  crate::evaluator::evaluate_expr_to_expr(&rational).ok()
+}
+
 /// Whether `e` is a polynomial with non-negative integer powers and numeric
 /// coefficients — i.e. free of Sqrt, negative/fractional powers, division, and
 /// any residual (inverse-)trig heads.
@@ -806,7 +905,9 @@ fn try_expand_function(name: &str, args: &[Expr]) -> Option<Expr> {
     && args.len() == 1
     && is_multiple_of_inverse_trig(&args[0])
   {
-    if let Some(value) = trig_of_multiple_arctan(name, &args[0]) {
+    if let Some(value) = trig_of_multiple_arctan(name, &args[0])
+      .or_else(|| trig_of_multiple_arcsec(name, &args[0]))
+    {
       return Some(value);
     }
     let trig = call1("TrigExpand", call1(name, args[0].clone()));

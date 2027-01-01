@@ -12,6 +12,21 @@ pub fn pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if matches!(&args[1], Expr::Integer(0)) {
     return Ok(Expr::Integer(1));
   }
+  // With an exact complex number the quotient of Gamma functions stays.
+  if expr_to_i128(&args[1]).is_none()
+    && args.iter().all(|a| {
+      crate::functions::predicate_ast::is_numeric_q(a)
+        && !crate::syntax::contains_inexact(a)
+    })
+    && args
+      .iter()
+      .any(|a| try_extract_complex_exact(a).is_some_and(|(_, im)| im.0 != 0))
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&div2(
+      call1("Gamma", plus2(args[0].clone(), args[1].clone())),
+      call1("Gamma", args[0].clone()),
+    ));
+  }
   // A falling factorial through 0 divides by it.
   if let (Expr::Real(a), Some(n)) = (&args[0], expr_to_i128(&args[1]))
     && n < 0

@@ -18689,8 +18689,12 @@ mod series_coefficient {
   #[test]
   fn symbolic_index_unrecognized_unevaluated() {
     assert_eq!(
+      interpret("SeriesCoefficient[f[x], {x, 0, n}]").unwrap(),
+      "SeriesCoefficient[f[x], {x, 0, n}]"
+    );
+    assert_eq!(
       interpret("SeriesCoefficient[Exp[x^2], {x, 0, n}]").unwrap(),
-      "SeriesCoefficient[E^x^2, {x, 0, n}]"
+      "Piecewise[{{Gamma[(2 + n)/2]^(-1), Mod[n, 2] == 0 && n >= 0}}, 0]"
     );
   }
 

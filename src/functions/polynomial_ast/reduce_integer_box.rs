@@ -227,6 +227,81 @@ fn poly_constraint(expr: &Expr, vars: &[String]) -> Option<PolyConstraint> {
   })
 }
 
+/// Adds what follows for the other variables when two linear constraints are
+/// combined so that one variable drops out: `x == 3 y + 1` and
+/// `4 <= x + 2 y <= 7` bound `y` only together.
+fn combine_linear(polys: &mut Vec<PolyConstraint>, variables: usize) {
+  const MAX_DERIVED: usize = 200;
+  // The coefficients of the variables and the range of their sum.
+  let mut rows: Vec<(Vec<f64>, Interval)> = polys
+    .iter()
+    .filter(|p| p.terms.iter().all(|(e, _)| e.iter().sum::<u32>() <= 1))
+    .map(|p| {
+      let mut row = vec![0.0; variables];
+      let mut constant = 0.0;
+      for (exps, c) in &p.terms {
+        match exps.iter().position(|&e| e > 0) {
+          Some(v) => row[v] += c,
+          None => constant += c,
+        }
+      }
+      let shift = Interval {
+        lo: -constant,
+        hi: -constant,
+      };
+      (row, p.range.add(shift))
+    })
+    .collect();
+  let given = rows.len();
+  let mut first = 1;
+  for _ in 1..variables {
+    let known = rows.len();
+    for j in first..known {
+      for i in 0..j {
+        for v in 0..variables {
+          let (a, b) = (rows[i].0[v], rows[j].0[v]);
+          if a == 0.0 || b == 0.0 || rows.len() - given >= MAX_DERIVED {
+            continue;
+          }
+          let mut row: Vec<f64> = rows[i]
+            .0
+            .iter()
+            .zip(&rows[j].0)
+            .map(|(x, y)| b * x - a * y)
+            .collect();
+          row[v] = 0.0;
+          let range = rows[i].1.scale(b).add(rows[j].1.scale(-a));
+          if row.iter().all(|c| *c == 0.0)
+            || !(range.lo.is_finite() || range.hi.is_finite())
+          {
+            continue;
+          }
+          rows.push((row, range));
+        }
+      }
+    }
+    first = known;
+  }
+  for (row, range) in rows.drain(given..) {
+    let terms = row
+      .iter()
+      .enumerate()
+      .filter(|(_, c)| **c != 0.0)
+      .map(|(v, c)| {
+        let mut exps = vec![0; variables];
+        exps[v] = 1;
+        (exps, *c)
+      })
+      .collect();
+    polys.push(PolyConstraint {
+      terms,
+      exact: None,
+      range,
+      is_equation: false,
+    });
+  }
+}
+
 fn term_interval(exps: &[u32], c: f64, boxes: &[Interval]) -> Interval {
   let mut iv = Interval { lo: c, hi: c };
   for (k, &e) in exps.iter().enumerate() {
@@ -702,6 +777,7 @@ pub(super) fn bounded_integer_points(
     }
   }
   polys.extend(factor_bounds);
+  combine_linear(&mut polys, vars.len());
   for _ in 0..50 {
     let mut changed = false;
     for p in &polys {

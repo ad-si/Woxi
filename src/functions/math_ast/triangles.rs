@@ -410,10 +410,23 @@ pub fn triangle_measurement_ast(
 
   let result = match prop.as_str() {
     "Area" => area,
-    "Perimeter" => plus(vec![side_a, side_b, side_c]),
+    "Perimeter" => call1("Together", plus(vec![side_a, side_b, side_c])),
     // Term-wise halves so rational parts fold (1/2 + 1/2 + Sqrt[2]/2 →
     // 1 + 1/Sqrt[2], matching wolframscript's display).
-    "Semiperimeter" => plus(vec![half(side_a), half(side_b), half(side_c)]),
+    // (Without rational parts the halves are put together.)
+    "Semiperimeter" => {
+      let halves = plus(vec![half(side_a), half(side_b), half(side_c)]);
+      let halves = crate::evaluator::evaluate_expr_to_expr(&halves)?;
+      let whole =
+        crate::functions::polynomial_ast::collect_additive_terms(&halves)
+          .iter()
+          .any(|t| matches!(t, Expr::Integer(_)));
+      if whole {
+        halves
+      } else {
+        call1("Together", halves)
+      }
+    }
     // r = Area / s
     "Inradius" => times(vec![
       area,

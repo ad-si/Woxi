@@ -46,6 +46,7 @@ mod polynomial_extended_gcd;
 mod polynomial_gcd;
 pub mod polynomial_mod;
 mod polynomial_q;
+pub(crate) mod radical_sign;
 mod real_cells;
 mod real_powers;
 mod reciprocal_functions;

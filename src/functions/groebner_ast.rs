@@ -595,6 +595,37 @@ pub fn groebner_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) if !items.is_empty() => items.iter().cloned().collect(),
     single => vec![single.clone()],
   };
+  // Lists inside of the list of polynomials are taken apart when the first
+  // one stands first.
+  let is_list = |p: &Expr| matches!(p, Expr::List(_));
+  let polys_in: Vec<Expr> = match polys_in.iter().find(|p| is_list(p)) {
+    None => polys_in,
+    Some(_) if is_list(&polys_in[0]) => {
+      let flat = crate::evaluator::evaluate_function_call_ast(
+        "Flatten",
+        &[Expr::List(polys_in.into())],
+      )?;
+      match flat {
+        Expr::List(ref items) if !items.is_empty() => items.to_vec(),
+        _ => return Ok(uneval()),
+      }
+    }
+    Some(bad) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "GroebnerBasis::badcf: Encountered bad coefficient {}.",
+        &[bad],
+      ));
+      let constant = !crate::evaluator::has_free_symbols(bad);
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "GroebnerBasis::poly: {}{{}} is not a polynomial.",
+          if constant { "+" } else { "" }
+        ),
+        &[bad],
+      ));
+      return Ok(uneval());
+    }
+  };
   // A "variable" need not be a bare identifier — `expr_to_poly` matches any
   // non-arithmetic expression (e.g. `f[x]`) structurally.
   let vars: Vec<Expr> = match &args[1] {

@@ -985,6 +985,49 @@ pub fn dispatch_calculus_functions(
     "MinLimit" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::min_limit_ast(args));
     }
+    // What does not depend on the variable is its own expansion at infinity.
+    "Series"
+      if args.len() >= 2
+        && let Some(k) = args[1..].iter().position(|spec| {
+          use crate::functions::calculus_ast as ca;
+          let Expr::List(items) = spec else {
+            return false;
+          };
+          let [Expr::Identifier(x), point, Expr::Integer(_)] = &items[..]
+          else {
+            return false;
+          };
+          (ca::is_infinity(point) || ca::is_negative_infinity(point))
+            && match &args[0] {
+              Expr::List(of) => of.iter().any(|e| ca::is_constant_wrt(e, x)),
+              e => ca::is_constant_wrt(e, x),
+            }
+        }) =>
+    {
+      let again = |args: &[Expr]| {
+        crate::evaluator::evaluate_function_call_ast(name, args)
+      };
+      if let Expr::List(items) = &args[0] {
+        return Some(
+          items
+            .iter()
+            .map(|item| {
+              let mut args = args.to_vec();
+              args[0] = item.clone();
+              again(&args)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(|items| Expr::List(items.into())),
+        );
+      }
+      let mut rest = args.to_vec();
+      rest.remove(k + 1);
+      return Some(if let [only] = &rest[..] {
+        Ok(only.clone())
+      } else {
+        again(&rest)
+      });
+    }
     "Series" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::series_ast(args));
     }
@@ -7720,6 +7763,97 @@ fn symbolic_series_coefficient(f: &Expr, spec: &Expr) -> Option<Expr> {
         Expr::Integer(0),
       ],
     ));
+  }
+  // `c x^m E^(a x^k)` has a coefficient at every k-th power from `x^m` on.
+  {
+    let int = Expr::Integer;
+    let as_power = crate::functions::symbolic_sums::as_power;
+    let variable = |e: &Expr| matches!(e, Expr::Identifier(s) if s == x);
+    let monomial = |e: &Expr| -> Option<(Expr, i128)> {
+      let mut rest = Vec::new();
+      let mut degree = 0;
+      for factor in
+        crate::functions::polynomial_ast::collect_multiplicative_factors(e)
+      {
+        if variable(&factor) {
+          degree += 1;
+        } else if let Some((base, Expr::Integer(p @ 1..))) = as_power(&factor)
+          && variable(&base)
+        {
+          degree += p;
+        } else if crate::functions::polynomial_ast::contains_var(&factor, x) {
+          return None;
+        } else {
+          rest.push(factor);
+        }
+      }
+      Some((ev(times(rest))?, degree))
+    };
+    let mut outside = Vec::new();
+    let mut exponent = None;
+    for factor in &factors {
+      match as_power(factor) {
+        Some((Expr::Constant(ref b) | Expr::Identifier(ref b), p))
+          if b == "E"
+            && exponent.is_none()
+            && crate::functions::polynomial_ast::contains_var(&p, x) =>
+        {
+          exponent = Some(p);
+        }
+        _ => outside.push(factor.clone()),
+      }
+    }
+    if let Some(exponent) = exponent
+      && let Some((a, k @ 2..)) = monomial(&exponent)
+      && let Some((c, m)) = monomial(&if outside.is_empty() {
+        int(1)
+      } else {
+        times(outside)
+      })
+      && crate::functions::predicate_ast::is_numeric_q(&c)
+    {
+      let n = &parts[2];
+      let condition = |offset: i128| {
+        let index = plus2(int(-offset), n.clone());
+        let index = if offset == 0 { n.clone() } else { index };
+        call(
+          "And",
+          vec![
+            call("Equal", vec![call("Mod", vec![index, int(k)]), int(0)]),
+            call("GreaterEqual", vec![n.clone(), int(offset)]),
+          ],
+        )
+      };
+      let ratio = div2(n.clone(), int(k));
+      let value = if is_int(&a, 1) {
+        Some(div2(
+          c,
+          call1("Gamma", div2(plus2(int(k - m), n.clone()), int(k))),
+        ))
+      } else if m == 0
+        && is_int(&c, 1)
+        && crate::functions::math_ast::expr_to_rational(&a)
+          .is_some_and(|(p, _)| p > 0)
+      {
+        Some(div2(
+          pow2(a, ratio.clone()),
+          call1("Gamma", plus2(int(1), ratio)),
+        ))
+      } else {
+        None
+      };
+      if let Some(value) = value {
+        return ev(call(
+          "Piecewise",
+          vec![
+            Expr::List(
+              vec![Expr::List(vec![value, condition(m)].into())].into(),
+            ),
+            int(0),
+          ],
+        ));
+      }
+    }
   }
   // Series with the numbers of Euler and Bernoulli.
   if let Expr::FunctionCall { name, args } = f

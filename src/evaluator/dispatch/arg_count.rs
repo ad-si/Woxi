@@ -4207,7 +4207,10 @@ pub fn check_argument_kind(
         s.as_str(),
         "Complexes" | "Reals" | "Algebraics" | "Rationals" | "Integers"
           | "Primes" | "Booleans" | "Automatic"
-      ));
+      ) || (s.starts_with("Positive")
+        || s.starts_with("Negative")
+        || s.starts_with("Non"))
+        && super::polynomial_functions::solve_domain_name(s));
       // (An integer is the number of instances.)
       let count = |e: &Expr| matches!(e, Expr::Integer(n) if *n > 0);
       if domain {

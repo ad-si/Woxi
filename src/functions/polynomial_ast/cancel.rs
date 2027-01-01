@@ -380,7 +380,7 @@ fn int_power_base(e: &Expr) -> Option<&Expr> {
 
 /// True when the expression contains a division or negative power anywhere
 /// — i.e. a nested fraction that Cancel must still combine.
-fn contains_inner_fraction(e: &Expr) -> bool {
+pub(super) fn contains_inner_fraction(e: &Expr) -> bool {
   match e {
     Expr::BinaryOp {
       op: BinaryOperator::Divide,

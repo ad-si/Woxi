@@ -10963,6 +10963,34 @@ fn linear_solve_rectangular(
   ncols: usize,
   args: &[Expr],
 ) -> Expr {
+  // A machine system with more unknowns than equations has its shortest
+  // solution: `A^H.y` for `A.A^H.y == b`.
+  if ncols > matrix.len()
+    && matrix.iter().flatten().chain(b).any(contains_inexact_real)
+    && matrix
+      .iter()
+      .flatten()
+      .chain(b)
+      .all(crate::functions::predicate_ast::is_numeric_q)
+  {
+    let a = matrix_to_expr(matrix.to_vec());
+    let adjoint = call1("ConjugateTranspose", a.clone());
+    let shortest = crate::quietly(|| {
+      let y = evaluate_expr_to_expr(&call(
+        "LinearSolve",
+        vec![
+          call("Dot", vec![a, adjoint.clone()]),
+          Expr::List(b.to_vec().into()),
+        ],
+      ))
+      .ok()?;
+      matches!(y, Expr::List(_))
+        .then(|| evaluate_expr_to_expr(&call("Dot", vec![adjoint, y])).ok())?
+    });
+    if let Some(shortest @ Expr::List(_)) = shortest {
+      return shortest;
+    }
+  }
   // Augment [A | b] and reduce.
   let aug: Vec<Vec<Expr>> = matrix
     .iter()
@@ -10973,7 +11001,9 @@ fn linear_solve_rectangular(
       r
     })
     .collect();
-  let rref = row_reduce_impl(&aug);
+  let rref = MachineMatrix::new(&aug)
+    .and_then(|machine| expr_to_matrix(&machine.row_reduce(None).0))
+    .unwrap_or_else(|| row_reduce_impl(&aug));
 
   let mut solution = vec![Expr::Integer(0); ncols];
   for row in &rref {

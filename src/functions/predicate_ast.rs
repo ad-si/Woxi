@@ -4000,7 +4000,9 @@ pub fn mandelbrot_set_member_q_ast(
         | Expr::List(_)
         | Expr::FunctionCall { .. }
     ) {
-      nonopt(arg, i + 1);
+      // (Of several ones the last is named.)
+      let last = args[i..].iter().rfind(|a| !crate::syntax::is_rule_expr(a));
+      nonopt(last.unwrap_or(arg), rest_start + 1);
       return unevaluated();
     }
   }

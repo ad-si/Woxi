@@ -429,6 +429,22 @@ fn mittag_leffler_closed_form(
     (Expr::Integer(2), Expr::Integer(2)) => {
       times(vec![call1("Sinh", root()), pow(root(), Expr::Integer(-1))])
     }
+    // `E_{2, b}(z)` is `(E_{2, b - 2}(z) - 1/(b - 3)!)/z`.
+    (Expr::Integer(2), Expr::Integer(b @ 3..=34)) => {
+      let z_to = |n: i128, d: i128| pow(z.clone(), make_rational(n, d));
+      let falling = exp(minus(root()));
+      let waves = plus(vec![
+        if b % 2 == 0 { minus(falling) } else { falling },
+        exp(root()),
+      ]);
+      let mut terms =
+        vec![times(vec![make_rational(1, 2), z_to(1 - b, 2), waves])];
+      for j in 1..=(b - 1) / 2 {
+        let factorial: i128 = (1..b - 2 * j).product();
+        terms.push(times(vec![make_rational(-1, factorial), z_to(-j, 1)]));
+      }
+      plus(terms)
+    }
     _ => return None,
   })
 }

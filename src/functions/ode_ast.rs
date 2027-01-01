@@ -862,9 +862,9 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       &x_name,
       &initial_conditions,
     ) {
-      Some(solution) => {
-        return Ok(build_dsolve_result(
-          solution,
+      Some(solutions) => {
+        return Ok(build_dsolve_results(
+          solutions,
           &y_name,
           &x_name,
           function_form,
@@ -17115,7 +17115,7 @@ fn solve_separable_first_order(
   y_name: &str,
   x_name: &str,
   initial_conditions: &[Expr],
-) -> Option<Expr> {
+) -> Option<Vec<Expr>> {
   let rhs = separable_derivative_rhs(ode, y_name, x_name)?;
   let (x0, y0) = separable_initial_value(initial_conditions, y_name)?;
 
@@ -17150,6 +17150,8 @@ fn solve_separable_first_order(
   let Expr::List(solution_sets) = &solved else {
     return None;
   };
+  let mut agreeing = Vec::new();
+  let mut others = Vec::new();
   for set in solution_sets {
     let Expr::List(rules) = set else { continue };
     let Some(Expr::Rule {
@@ -17168,36 +17170,27 @@ fn solve_separable_first_order(
     )
     .ok()?;
     if values_agree(&at_x0, &y0) {
-      // (Each other branch starts elsewhere; an equation without the
-      // variable is solved for the one branch only.)
-      let others =
-        if crate::functions::calculus_ast::is_constant_wrt(&rhs_u, x_name) {
-          0
-        } else {
-          solution_sets
-            .iter()
-            .filter(|set| {
-              let Expr::List(rules) = set else { return false };
-              let Some(Expr::Rule { replacement, .. }) = rules.get(0) else {
-                return false;
-              };
-              crate::evaluator::evaluate_expr_to_expr(
-                &crate::syntax::substitute_variable(replacement, x_name, &x0),
-              )
-              .is_ok_and(|start| !values_agree(&start, &y0))
-            })
-            .count()
-        };
-      for _ in 0..others {
+      agreeing.push(candidate);
+    } else {
+      others.push(candidate);
+    }
+  }
+  if !agreeing.is_empty() {
+    // (Each other branch starts elsewhere; an equation without the variable
+    // is solved for the one branch only.)
+    if !crate::functions::calculus_ast::is_constant_wrt(&rhs_u, x_name) {
+      for _ in &others {
         crate::emit_message(
           "DSolve::bvnul: For some branches of the general solution, the \
            given boundary conditions lead to an empty solution.",
         );
       }
-      return Some(candidate);
     }
+    return Some(agreeing);
   }
-  None
+  // A start that is no number leaves the branches open.
+  (!others.is_empty() && !crate::functions::predicate_ast::is_numeric_q(&y0))
+    .then_some(others)
 }
 
 /// Read `y'[x] == rhs` (in either orientation) and return the right-hand side.
@@ -19940,13 +19933,10 @@ pub(crate) fn emit_dmval(point: &[Expr]) {
   // table queries it tens of thousands of times, and wolframscript stops
   // reporting after three.
   crate::emit_message_with("InterpolatingFunction::dmval", || {
-    let coords: Vec<String> = point
-      .iter()
-      .map(|c| crate::syntax::format_expr(c, crate::syntax::ExprForm::Output))
-      .collect();
-    format!(
-      "InterpolatingFunction::dmval: Input value {{{}}} lies outside the range of data in the interpolating function. Extrapolation will be used.",
-      coords.join(", ")
+    crate::syntax::format_message_slots(
+      "InterpolatingFunction::dmval: Input value {} lies outside the range \
+       of data in the interpolating function. Extrapolation will be used.",
+      &[&Expr::List(point.to_vec().into())],
     )
   });
 }
@@ -20734,6 +20724,9 @@ pub fn evaluate_interpolating_function(
   if let Some(linear) = linear_symbolic_interpolation(func_args, call_args)? {
     return Ok(linear);
   }
+  if let Some(nested) = nested_symbolic_interpolation(func_args, call_args)? {
+    return Ok(nested);
+  }
   if let Expr::List(rows) = &func_args[1]
     && !matches!(&call_args[0], Expr::String(_))
     && rows
@@ -20769,6 +20762,63 @@ pub fn evaluate_interpolating_function(
   }
 
   numeric
+}
+
+/// An interpolation of values that are not all numbers at an exact point, in
+/// the nested Newton form of its piece. `None` for anything else.
+fn nested_symbolic_interpolation(
+  func_args: &[Expr],
+  call_args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let (Some(Expr::List(rows)), Some(Expr::Integer(order)), [at]) =
+    (func_args.get(1), func_args.get(2), call_args)
+  else {
+    return Ok(None);
+  };
+  let derivative = match func_args.get(3) {
+    None | Some(Expr::Integer(0)) => false,
+    Some(Expr::Integer(1)) => true,
+    _ => return Ok(None),
+  };
+  let x = crate::evaluator::evaluate_expr_to_expr(at)?;
+  let n = rows.len();
+  if n < 2
+    || *order < 1
+    || crate::syntax::contains_inexact(&x)
+    || !rows
+      .iter()
+      .any(|r| symbolic_interpolation_value(r).is_some())
+  {
+    return Ok(None);
+  }
+  let Ok(x_val) = interp_value_to_f64(&x) else {
+    return Ok(None);
+  };
+  // (Only the places matter for the piece.)
+  let places: Vec<Expr> = rows
+    .iter()
+    .map(|r| match r {
+      Expr::List(p) if p.len() == 2 => {
+        Expr::List(vec![p[0].clone(), Expr::Integer(0)].into())
+      }
+      other => other.clone(),
+    })
+    .collect();
+  let (first, _) = extract_point(&places[0])?;
+  let (last, _) = extract_point(&places[n - 1])?;
+  let idx = find_interval(&places, x_val.max(first).min(last), n)?;
+  if !derivative {
+    for (place, row) in places[idx..=idx + 1].iter().zip(&rows[idx..=idx + 1]) {
+      if same_abscissa(extract_point(place)?.0, x_val)
+        && let Expr::List(pair) = row
+      {
+        return Ok(Some(pair[1].clone()));
+      }
+    }
+  }
+  let order = (*order as usize).min(n - 1);
+  let window = piece_lagrange_window(&places, n, idx, order);
+  newton_piece_value(rows, &x, window, idx, derivative)
 }
 
 /// A one-dimensional InterpolatingFunction with numeric values at a point.

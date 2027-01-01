@@ -1803,6 +1803,21 @@ pub fn dispatch_polynomial_functions(
     "AlgebraicNumber" if args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::algebraic_number_ast(args));
     }
+    // Numbers have a greatest common divisor whatever the variable is.
+    "PolynomialExtendedGCD"
+      if let [a, b, variable] = args
+        && !matches!(
+          variable,
+          Expr::Identifier(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
+        )
+        && crate::functions::math_ast::expr_to_rational(a).is_some()
+        && crate::functions::math_ast::expr_to_rational(b).is_some() =>
+    {
+      let x = id_expr("x");
+      return Some(crate::functions::polynomial_ast::polynomial_extended_gcd_ast(
+        &[a.clone(), b.clone(), x],
+      ));
+    }
     "PolynomialExtendedGCD" if args.len() >= 2 => {
       return Some(
         crate::functions::polynomial_ast::polynomial_extended_gcd_ast(args),
@@ -3375,18 +3390,34 @@ pub fn dispatch_polynomial_functions(
         |r| {
           let r = with_content_taken_out(name, &args[0], r);
           // (A reciprocal is canceled as it is.)
-          if matches!(
-            crate::functions::polynomial_ast::together::extract_num_den(&r).0,
-            Expr::Integer(1)
-          ) {
-            return r;
+          let (above, below) =
+            crate::functions::polynomial_ast::together::extract_num_den(&r);
+          if matches!(above, Expr::Integer(1)) {
+            let product =
+              crate::functions::polynomial_ast::collect_multiplicative_factors(
+                &below,
+              )
+              .len()
+                > 1;
+            return product
+              .then(|| {
+                crate::functions::polynomial_ast::radical_sign::with_positive_irrational_lead(
+                  &r,
+                )
+              })
+              .flatten()
+              .unwrap_or(r);
           }
           let r =
             crate::functions::polynomial_ast::machine_fractions::machine_fraction(
               &r,
             )
             .unwrap_or(r);
-          over_roots_and_powers(&r).unwrap_or(r)
+          let r = over_roots_and_powers(&r).unwrap_or(r);
+          crate::functions::polynomial_ast::radical_sign::with_positive_irrational_lead(
+            &r,
+          )
+          .unwrap_or(r)
         },
       ));
     }
@@ -3418,6 +3449,18 @@ pub fn dispatch_polynomial_functions(
           .map(|r| {
             crate::functions::polynomial_ast::machine_fractions::machine_fraction(&r)
               .unwrap_or(r)
+          })
+          .map(|r| {
+            crate::functions::polynomial_ast::radical_sign::with_positive_irrational_lead(&r)
+              .unwrap_or(r)
+          })
+          .and_then(|r| {
+            match crate::functions::polynomial_ast::radical_sign::with_expanded_radicands(&r) {
+              Some(expanded) => {
+                crate::evaluator::evaluate_expr_to_expr(&expanded)
+              }
+              None => Ok(r),
+            }
           })
           .and_then(|r| {
             // Over a large integer the quotient is a multiple of its sum.
@@ -4918,7 +4961,8 @@ fn reevaluate_simplified(
   if crate::syntax::expr_to_string(&evaluated)
     == crate::syntax::expr_to_string(&result)
   {
-    return Ok(at_working_precision(result, working));
+    // (The value may be put together from nested products.)
+    return Ok(at_working_precision(evaluated, working));
   }
   let mut again = args.to_vec();
   again[0] = evaluated;

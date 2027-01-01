@@ -776,7 +776,24 @@ fn pattern_specificity_score(
     })
     .count() as u32;
   // Score: higher blank_type dominates, head/condition constraints reduce score
-  level.saturating_sub(head_bonus + cond_bonus + rule_cond_bonus + repeat_bonus)
+  // So does a structure in one slot beside plain blanks in others.
+  let structure_bonus = if level >= 10 {
+    params
+      .iter()
+      .zip(conditions)
+      .filter(|(p, c)| {
+        p.starts_with("_lp")
+          && c
+            .as_ref()
+            .is_some_and(|c| count_specificity_clauses(c) == 0)
+      })
+      .count() as u32
+  } else {
+    0
+  };
+  level.saturating_sub(
+    head_bonus + cond_bonus + rule_cond_bonus + repeat_bonus + structure_bonus,
+  )
 }
 
 /// Whether every argument of a rule is a literal (`f[0, "a"]`).

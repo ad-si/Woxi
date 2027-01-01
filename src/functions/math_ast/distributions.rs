@@ -2516,7 +2516,10 @@ pub fn quantile_distribution_closed_form(
     }
     "StudentTDistribution" if dargs.len() == 1 => {
       let nu = dargs[0].clone();
-      expr_to_num(&nu)?;
+      let symbolic = expr_to_num(&nu).is_none();
+      if symbolic && !crate::evaluator::has_free_symbols(&nu) {
+        return None;
+      }
 
       if is_exact_q && q_num == 0.0 {
         return Some(neg_infinity());
@@ -2536,7 +2539,13 @@ pub fn quantile_distribution_closed_form(
         "InverseBetaRegularized",
         vec![s, div2(nu.clone(), int(2)), make_rational(1, 2)],
       );
-      let radical = sqrt(times2(nu, plus2(int(-1), pow(ibr, int(-1)))));
+      let excess = plus2(int(-1), pow(ibr, int(-1)));
+      // (The root of a symbol stands by itself.)
+      let radical = if symbolic {
+        times2(sqrt(nu), sqrt(excess))
+      } else {
+        sqrt(times2(nu, excess))
+      };
       let signed = if q_num < 0.5 { neg(radical) } else { radical };
       eval(&signed).ok()
     }
@@ -16265,6 +16274,28 @@ pub fn empirical_distribution_ast(
     },
     _ => return Ok(unevaluated(args)),
   };
+  // Complex numbers and rows of different lengths are no data.
+  let row = |v: &Expr| match v {
+    Expr::List(items) => Some(items.len()),
+    _ => None,
+  };
+  if data.iter().any(|v| {
+    row(v) != row(&data[0])
+      || (crate::functions::predicate_ast::is_numeric_q(v)
+        && try_eval_to_f64(v).is_none())
+  }) {
+    let held = unevaluated(args);
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "EmpiricalDistribution::invldgd: The input data {} should be a vector, \
+       a matrix or a valid TemporalData object.",
+      &[&held],
+    ));
+    return Ok(held);
+  }
+  let dimension = match row(&data[0]) {
+    Some(n @ 1..) => n as i128,
+    _ => 1,
+  };
   // Outcomes that are no numbers stand in the canonical order.
   if data.iter().any(|v| try_eval_to_f64(v).is_none())
     && weights
@@ -16309,7 +16340,7 @@ pub fn empirical_distribution_ast(
           ]
           .into(),
         ),
-        Expr::Integer(1),
+        Expr::Integer(dimension),
         Expr::Integer(data.len() as i128),
       ],
     ));
@@ -18413,7 +18444,8 @@ fn pdf_min_stable(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
         int(-1),
         div2(plus(vec![a.clone(), neg(x.clone())]), b.clone()),
       ]))?;
-      let exponent = plus(vec![times(vec![int(-1), pow2(e(), z)]), neg_az]);
+      let exponent =
+        eval(&plus(vec![times(vec![int(-1), pow2(e(), z)]), neg_az]))?;
       let body = pow2(e(), exponent);
       let b_is_one = matches!(&b, Expr::Integer(1));
       Ok(if b_is_one {
@@ -18711,7 +18743,8 @@ fn pdf_max_stable(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
       // Exponent -E^z + z with z = (a - x)/b shared between both
       // terms, matching wolframscript's folded print
       let z = eval(&msx_z(&a, &b, &x))?;
-      let body = pow2(e(), plus(vec![neg1(pow2(e(), z.clone())), z]));
+      let exponent = eval(&plus(vec![neg1(pow2(e(), z.clone())), z]))?;
+      let body = pow2(e(), exponent);
       let b_is_one = matches!(&b, Expr::Integer(1));
       Ok(if b_is_one {
         body
@@ -20633,7 +20666,7 @@ fn pdf_gumbel(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   };
   let body = |at: &Expr| -> Result<Expr, InterpreterError> {
     let z = z_of(at)?;
-    let exponent = plus(vec![neg1(pow2(e(), z.clone())), z]);
+    let exponent = eval(&plus(vec![neg1(pow2(e(), z.clone())), z]))?;
     let body = pow2(e(), exponent);
     Ok(if matches!(&b, Expr::Integer(1)) {
       body
@@ -21067,6 +21100,16 @@ fn zipf_mean_variance(
 /// PDF for BenfordDistribution[b] (Benford's law, base b): the probability of
 /// leading digit d is Log[1 + 1/d]/Log[b] for d = 1 … b-1, and 0 otherwise.
 /// Only an integer base b >= 2 is handled.
+/// The point of a Benford distribution as a machine number, also when it is
+/// a constant like `Pi`.
+fn benford_point(x: &Expr) -> Option<f64> {
+  ms_numeric(x).or_else(|| {
+    crate::functions::predicate_ast::is_numeric_q(x)
+      .then(|| try_eval_to_f64(x))
+      .flatten()
+  })
+}
+
 fn pdf_benford(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   let unevaluated = |dargs: &[Expr], x: Expr| {
     call("PDF", vec![unevaluated("BenfordDistribution", dargs), x])
@@ -21074,6 +21117,10 @@ fn pdf_benford(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   let [b] = dargs else {
     return Ok(unevaluated(dargs, x));
   };
+  let at = benford_point(&x);
+  if at.is_some_and(|v| v < 1.0 || v.fract() != 0.0) {
+    return Ok(int(0));
+  }
   let Some(bv) = ms_numeric(b) else {
     return Ok(unevaluated(dargs, x));
   };
@@ -21085,7 +21132,7 @@ fn pdf_benford(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     let inner = eval(&plus2(int(1), div2(int(1), d.clone())))?;
     eval(&div2(call1("Log", inner), call1("Log", b.clone())))
   };
-  if let Some(xv) = ms_numeric(&x) {
+  if let Some(xv) = at {
     let in_support = xv >= 1.0 && xv.fract() == 0.0 && xv <= bv - 1.0;
     if !in_support {
       return Ok(int(0));
@@ -21114,6 +21161,10 @@ fn cdf_benford(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   let [b] = dargs else {
     return Ok(unevaluated(dargs, x));
   };
+  let at = benford_point(&x);
+  if at.is_some_and(|v| v < 1.0) {
+    return Ok(int(0));
+  }
   let Some(bv) = ms_numeric(b) else {
     return Ok(unevaluated(dargs, x));
   };
@@ -21124,10 +21175,7 @@ fn cdf_benford(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
   let body = |floor_plus_one: Expr| -> Result<Expr, InterpreterError> {
     eval(&div2(call1("Log", floor_plus_one), call1("Log", b.clone())))
   };
-  if let Some(xv) = ms_numeric(&x) {
-    if xv < 1.0 {
-      return Ok(int(0));
-    }
+  if let Some(xv) = at {
     if xv >= bv {
       return Ok(int(1));
     }

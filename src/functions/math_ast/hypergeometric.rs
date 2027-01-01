@@ -122,12 +122,15 @@ pub fn hypergeometric_0f1_regularized_ast(
       && *a <= 0
     {
       let m = 1 - a;
+      // (1/Gamma[2] is no factor to speak of.)
+      let rest = if m == 1 {
+        "Hypergeometric0F1"
+      } else {
+        "Hypergeometric0F1Regularized"
+      };
       return crate::evaluator::evaluate_expr_to_expr(&times2(
         pow2(z_expr.clone(), Expr::Integer(m)),
-        call(
-          "Hypergeometric0F1Regularized",
-          vec![Expr::Integer(m + 1), z_expr.clone()],
-        ),
+        call(rest, vec![Expr::Integer(m + 1), z_expr.clone()]),
       ));
     }
     if try_eval_to_f64(z_expr).is_none()

@@ -2739,6 +2739,19 @@ fn integrate_discrete_delta(
   )
 }
 
+/// Whether a `Piecewise` with something else than pairs occurs in `e`.
+fn has_malformed_piecewise(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, args }
+  if name == "Piecewise"
+    && !matches!(args.first(), Some(Expr::List(pieces))
+      if pieces.iter().all(|piece| {
+        matches!(piece, Expr::List(pair) if pair.len() == 2)
+      })))
+    || crate::syntax::expr_children(e)
+      .iter()
+      .any(|child| has_malformed_piecewise(child))
+}
+
 /// `If[c, a, b]`, times other factors, with a condition free of the variable:
 /// the integrals of both formulas as a `Piecewise`.
 fn integrate_parameter_switch(args: &[Expr]) -> Option<Expr> {
@@ -3402,6 +3415,10 @@ fn integral_of_log_tan(
 }
 
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // (A `Piecewise` whose pieces are no pairs has no integral.)
+  if args.first().is_some_and(has_malformed_piecewise) {
+    return Ok(unevaluated("Integrate", args));
+  }
   if let [f, Expr::Identifier(var)] = args
     && let Some(primitive) = integral_of_power_exponential(f, var)?
   {
@@ -6238,6 +6255,10 @@ pub fn is_constant_wrt(expr: &Expr, var: &str) -> bool {
     Expr::NamedFunction { params, body, .. } => {
       params.iter().any(|p| p == var) || is_constant_wrt(body, var)
     }
+    // A pattern with a test is as constant as its name and its test.
+    Expr::PatternTest { name, test, .. } => {
+      name != var && is_constant_wrt(test, var)
+    }
     _ => false,
   }
 }
@@ -7973,6 +7994,10 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
     // an unresolved D[#k, x] term.
     Expr::Slot(_) | Expr::SlotSequence(_) => Ok(Expr::Integer(0)),
 
+    Expr::PatternTest { .. } if is_constant_wrt(expr, var) => {
+      Ok(Expr::Integer(0))
+    }
+
     // A pattern `x_h` is `Pattern[x, Blank[h]]`: it depends on the variable
     // only through its name, by the chain rule on `Pattern`.
     Expr::Pattern {
@@ -9683,6 +9708,60 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
           );
           Ok(simplify(times2(dz, pw)))
         }
+        // Between the jumps Round and IntegerPart are constant and
+        // FractionalPart grows with its argument, for each part of a complex
+        // number.
+        "Round" | "IntegerPart" | "FractionalPart" if args.len() == 1 => {
+          let dz = differentiate(&args[0], var)?;
+          if matches!(dz, Expr::Integer(0)) {
+            return Ok(Expr::Integer(0));
+          }
+          let integers = || id_expr("Integers");
+          let apart = |head: &str| {
+            let part = call1(head, args[0].clone());
+            if name == "Round" {
+              let half = crate::functions::math_ast::make_rational(-1, 2);
+              return call("NotElement", vec![plus2(half, part), integers()]);
+            }
+            call(
+              "Or",
+              vec![
+                call("Equal", vec![part.clone(), Expr::Integer(0)]),
+                call("NotElement", vec![part, integers()]),
+              ],
+            )
+          };
+          let value = Expr::Integer(i128::from(name == "FractionalPart"));
+          let pieces = crate::evaluator::evaluate_expr_to_expr(&call(
+            "Piecewise",
+            vec![
+              Expr::List(
+                vec![Expr::List(
+                  vec![value, call("And", vec![apart("Re"), apart("Im")])]
+                    .into(),
+                )]
+                .into(),
+              ),
+              id_expr("Indeterminate"),
+            ],
+          ))?;
+          Ok(simplify(times2(dz, pieces)))
+        }
+        // `Mod[u, v]` is `u - v Floor[u/v]`.
+        "Mod" if args.len() == 2 => {
+          let (u, v) = (&args[0], &args[1]);
+          let steps = call1("Floor", div2(u.clone(), v.clone()));
+          let slope = |e: &Expr| differentiate(e, var);
+          crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+            slope(u)?,
+            times(vec![Expr::Integer(-1), slope(v)?, steps.clone()]),
+            times(vec![Expr::Integer(-1), v.clone(), slope(&steps)?]),
+          ]))
+        }
+        "Quotient" if args.len() == 2 => differentiate(
+          &call1("Floor", div2(args[0].clone(), args[1].clone())),
+          var,
+        ),
         // UnitStep[x]: D[UnitStep[x], x] = Piecewise[{{Indeterminate, x == 0}}, 0]
         // HeavisideTheta[z]: D[HeavisideTheta[z], z] = DiracDelta[z], with the
         // chain rule for a composite argument: D[HeavisideTheta[u], x] =
@@ -25265,10 +25344,11 @@ pub(crate) fn numeric_like_input(limit: Expr, args: &[Expr]) -> Expr {
 /// `head::lim` or `head::ivar` otherwise.
 fn valid_limit_specification(head: &str, spec: &Expr) -> bool {
   let malformed = |e: &Expr| {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{head}::lim: Limit specification "),
-      e,
-      " is not of the form x -> x0.",
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{head}::lim: Limit specification {{}} is not of the form x -> x0."
+      ),
+      &[e],
     ));
     false
   };
@@ -43187,10 +43267,11 @@ pub fn asymptotic_comparison_ast(
 
   let rule = &args[2];
   let Expr::Rule { pattern, .. } = rule else {
-    crate::emit_message(&crate::syntax::format_message_with_expr(
-      &format!("{name}::lim: Limit specification "),
-      rule,
-      " is not of the form x -> x0.",
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{name}::lim: Limit specification {{}} is not of the form x -> x0."
+      ),
+      &[rule],
     ));
     return Ok(original());
   };

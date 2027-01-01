@@ -1116,6 +1116,12 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(result);
     }
+    if extra_count == 0
+      && let Some(result) =
+        bounded_diophantine_line(&conjuncts_of(&args[0]), &vars)?
+    {
+      return Ok(result);
+    }
     if let Some(result) = reduce_integer_graph(&args[0], &vars)? {
       return Ok(result);
     }
@@ -1413,6 +1419,12 @@ fn reduce_internal_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
+  if let [var] = &vars[..]
+    && domain.is_none_or(|d| d == "Reals")
+    && let Some(out) = periodic_on_intervals(expr, var)?
+  {
+    return Ok(out);
+  }
   // Reduce[trigEq && bounded_range, x]: delegate to Solve, which specializes
   // the periodic family to the concrete in-range values, then present them as
   // `x == v1 || x == v2 || …`.
@@ -3549,10 +3561,62 @@ fn join_conditional_values(
   Some(and_chain(&conjuncts))
 }
 
-/// The solutions of a periodic equation between bounds of which one depends
-/// on a parameter: `Cos[x] == 1/2 && 0 < x < a` bounds `C[1]` by the numeric
-/// one and `a` by the value of `x`, for each family of solutions. `None` for
-/// any other system.
+/// The solutions of a periodic equation under conditions that are no plain
+/// bounds: on each of the intervals where these hold. `None` where that
+/// gives nothing new.
+fn periodic_on_intervals(
+  expr: &Expr,
+  var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let mut conjuncts = Vec::new();
+  collect_and_constraints(expr, &mut conjuncts);
+  let (equations, conditions): (Vec<Expr>, Vec<Expr>) =
+    conjuncts.into_iter().partition(|c| {
+      matches!(extract_comparison(c), Some((_, _, CompOp::Equal)))
+    });
+  let ([equation], false) = (&equations[..], conditions.is_empty()) else {
+    return Ok(None);
+  };
+  let mut mentioned = Vec::new();
+  constraint_variables(expr, &mut mentioned);
+  if mentioned.iter().any(|v| v != var)
+    || crate::syntax::contains_inexact(expr)
+    || super::solve_periodic::real_periodic_solutions(equation, var)
+      .is_none_or(|s| s.identity.is_some())
+  {
+    return Ok(None);
+  }
+  let condition = and_chain(&conditions);
+  let intervals =
+    reduce_ast(&[condition.clone(), id_expr(var), id_expr("Reals")])?;
+  match &intervals {
+    Expr::Identifier(s) if s == "False" => return Ok(Some(intervals)),
+    Expr::FunctionCall { name, .. } if name == "Reduce" => return Ok(None),
+    _ if expr_to_string(&intervals) == expr_to_string(&condition) => {
+      return Ok(None);
+    }
+    _ => {}
+  }
+  let mut branches = Vec::new();
+  for interval in collect_or_terms(&intervals) {
+    let part = reduce_ast(&[
+      and_chain(&[equation.clone(), interval]),
+      id_expr(var),
+      id_expr("Reals"),
+    ])?;
+    match &part {
+      Expr::Identifier(s) if s == "False" => {}
+      Expr::FunctionCall { name, .. } if name == "Reduce" => return Ok(None),
+      _ => branches.push(part),
+    }
+  }
+  Ok(Some(build_or(branches)))
+}
+
+/// The solutions of a periodic equation on one side of a number, or between
+/// bounds of which one depends on a parameter: `Cos[x] == 1/2 && 0 < x < a`
+/// bounds `C[1]` by the numeric one and `a` by the value of `x`, for each
+/// family of solutions. `None` for any other system.
 fn bounded_families(constraints: &[Expr], var: &str) -> Option<Expr> {
   use crate::functions::math_ast::try_eval_to_f64;
   let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
@@ -3570,6 +3634,7 @@ fn bounded_families(constraints: &[Expr], var: &str) -> Option<Expr> {
   let mut parametric: Vec<(String, ComparisonOp, Expr, Expr)> = Vec::new();
   // Conditions on parameters alone: `parameter op number`.
   let mut own_bounds: Vec<(String, ComparisonOp, Expr)> = Vec::new();
+  let mut excluded: Vec<Expr> = Vec::new();
   for constraint in constraints {
     for (comparison, ()) in
       comparisons_of(constraint).into_iter().map(|c| (c.0, ()))
@@ -3585,6 +3650,13 @@ fn bounded_families(constraints: &[Expr], var: &str) -> Option<Expr> {
         if equation.replace(comparison.clone()).is_some() {
           return None;
         }
+        continue;
+      }
+      if matches!(operators[..], [ComparisonOp::NotEqual])
+        && matches!(&operands[0], Expr::Identifier(v) if v == var)
+        && try_eval_to_f64(&operands[1]).is_some()
+      {
+        excluded.push(comparison.clone());
         continue;
       }
       for (pair, op) in operands.windows(2).zip(operators) {
@@ -3641,7 +3713,9 @@ fn bounded_families(constraints: &[Expr], var: &str) -> Option<Expr> {
     }
   }
   let equation = equation?;
-  if parametric.is_empty() {
+  // (Points are excluded from all solutions only.)
+  let bounded = !(parametric.is_empty() && numeric.is_empty());
+  if bounded != excluded.is_empty() {
     return None;
   }
   // (One on a parameter that the solutions bound as well is settled only
@@ -3650,7 +3724,8 @@ fn bounded_families(constraints: &[Expr], var: &str) -> Option<Expr> {
     .into_iter()
     .partition(|(p, ..)| parametric.iter().any(|(q, ..)| p == q));
   let solutions =
-    super::solve_periodic::real_periodic_solutions(&equation, var)?;
+    super::solve_periodic::real_periodic_solutions(&equation, var)
+      .or_else(|| super::solve_periodic::periodic_solutions(&equation, var))?;
   if !solutions.conditions.is_empty() || solutions.identity.is_some() {
     return None;
   }
@@ -3766,6 +3841,7 @@ fn bounded_families(constraints: &[Expr], var: &str) -> Option<Expr> {
     ));
   }
   let mut conjuncts = vec![integer];
+  conjuncts.extend(excluded);
   conjuncts.extend(or_of_families(parts));
   Some(and_chain(&conjuncts))
 }
@@ -7209,12 +7285,207 @@ fn integer_branch_parts(
       {
         values.push((var.clone(), value));
       }
+      // (A bound of the parameter.)
+      Some((Expr::FunctionCall { ref name, .. }, Expr::Integer(_), _))
+        if name == "C" =>
+      {
+        conditions.push(conjunct);
+      }
       _ => return None,
     }
   }
   values.sort_by_key(|(var, _)| vars.iter().position(|v| v == var));
   let condition = (!conditions.is_empty()).then(|| and_chain(&conditions));
   Some((condition, values))
+}
+
+/// Linear equations whose integer solutions have a single parameter, along
+/// with linear inequalities, which bound that parameter on one side:
+/// `Reduce[x + y == 5 && y >= 0, {x, y}, Integers]` is
+/// `C[1] ∈ Integers && C[1] <= 5 && x == C[1] && y == 5 - C[1]`.
+fn bounded_diophantine_line(
+  constraints: &[Expr],
+  vars: &[String],
+) -> Result<Option<Expr>, InterpreterError> {
+  const PARAMETER: &str = "WoxiLineParameter";
+  const MAX_LISTED: i128 = 1000;
+  let (equations, bounds): (Vec<Expr>, Vec<Expr>) =
+    constraints.iter().cloned().partition(|c| {
+      matches!(extract_comparison(c), Some((_, _, CompOp::Equal)))
+    });
+  if equations.is_empty() || bounds.is_empty() {
+    return Ok(None);
+  }
+  let Some(line) = try_reduce_linear_diophantine(
+    &and_chain(&equations),
+    vars,
+    Some("Integers"),
+  )?
+  else {
+    return Ok(None);
+  };
+  if matches!(&line, Expr::Identifier(s) if s == "False") {
+    return Ok(Some(line));
+  }
+  let mut conjuncts = Vec::new();
+  collect_and_constraints(&line, &mut conjuncts);
+  let parameter = call("C", vec![Expr::Integer(1)]);
+  let [Expr::FunctionCall { name, args }, values @ ..] = &conjuncts[..] else {
+    return Ok(None);
+  };
+  if name != "Element"
+    || !args
+      .first()
+      .is_some_and(|p| crate::evaluator::expr_equal(p, &parameter))
+  {
+    return Ok(None);
+  }
+  let values: Option<Vec<(String, Expr)>> = values
+    .iter()
+    .map(|c| match extract_comparison(c) {
+      Some((Expr::Identifier(ref v), value, CompOp::Equal)) => {
+        Some((v.clone(), value))
+      }
+      _ => None,
+    })
+    .collect();
+  let Some(values) = values else {
+    return Ok(None);
+  };
+  let (mut low, mut high): (Option<i128>, Option<i128>) = (None, None);
+  // The last point before a hole, and whether the hole is a point itself.
+  let mut holes: Vec<(i128, bool)> = Vec::new();
+  for bound in &bounds {
+    let Some((left, right, op)) = extract_comparison(bound) else {
+      return Ok(None);
+    };
+    if crate::syntax::contains_inexact(bound) {
+      return Ok(None);
+    }
+    let on_line = values.iter().fold(minus2(left, right), |e, (v, value)| {
+      crate::syntax::substitute_variable(&e, v, value)
+    });
+    let on_line = crate::functions::polynomial_ast::solve::substitute_expr(
+      &on_line,
+      &parameter,
+      &id_expr(PARAMETER),
+    );
+    let on_line = crate::evaluator::evaluate_expr_to_expr(&on_line)?;
+    let Some((slope, offset)) =
+      crate::functions::symbolic_sums::linear(&on_line, PARAMETER)
+    else {
+      return Ok(None);
+    };
+    let rational = crate::functions::math_ast::expr_to_rational;
+    let (Some((a, b)), Some((c, d))) = (rational(&slope), rational(&offset))
+    else {
+      return Ok(None);
+    };
+    // a/b t + c/d op 0, as k t + m op 0 over the whole numbers.
+    let (Some(k), Some(m)) = (a.checked_mul(d), c.checked_mul(b)) else {
+      return Ok(None);
+    };
+    if op == CompOp::NotEqual {
+      if k != 0 {
+        let (k, m) = if k < 0 { (-k, -m) } else { (k, m) };
+        let exact = m % k == 0;
+        let below = (-m).div_euclid(k);
+        holes.push((if exact { below - 1 } else { below }, exact));
+      } else if k == 0 && m == 0 {
+        return Ok(Some(bool_expr(false)));
+      }
+      continue;
+    }
+    let (k, m, op) = match op {
+      CompOp::Less => (k, m, CompOp::Less),
+      CompOp::LessEqual => (k, m, CompOp::LessEqual),
+      CompOp::Greater => (-k, -m, CompOp::Less),
+      CompOp::GreaterEqual => (-k, -m, CompOp::LessEqual),
+      _ => return Ok(None),
+    };
+    // (k t <= -m with whole numbers on both sides.)
+    let limit = if op == CompOp::Less { -m - 1 } else { -m };
+    if k == 0 {
+      if limit < 0 {
+        return Ok(Some(bool_expr(false)));
+      }
+    } else if k > 0 {
+      let t = limit.div_euclid(k);
+      high = Some(high.map_or(t, |h| h.min(t)));
+    } else {
+      let t = -limit.div_euclid(-k);
+      low = Some(low.map_or(t, |l| l.max(t)));
+    }
+  }
+  if let (Some(low), Some(high)) = (low, high) {
+    // (Finitely many solutions are listed.)
+    return Ok((low > high).then(|| bool_expr(false)));
+  }
+  // The excluded points cut the line into rays and, between them, points.
+  holes.sort_unstable();
+  holes.dedup();
+  let after = |hole: &(i128, bool)| hole.0 + if hole.1 { 2 } else { 1 };
+  while let (Some(l), Some(first)) = (low, holes.first().copied())
+    && first.0 < l
+  {
+    low = Some(l.max(after(&first)));
+    holes.remove(0);
+  }
+  while let (Some(h), Some(last)) = (high, holes.last().copied())
+    && after(&last) > h
+  {
+    high = Some(h.min(last.0));
+    holes.pop();
+  }
+  let element = conjuncts[0].clone();
+  let ray = |operator: ComparisonOp, limit: i128| {
+    let condition = Expr::Comparison {
+      operands: vec![parameter.clone(), Expr::Integer(limit)],
+      operators: vec![operator],
+    };
+    [element.clone(), condition]
+      .into_iter()
+      .chain(conjuncts[1..].iter().cloned())
+      .reduce(|acc, e| and_results(&acc, &e))
+  };
+  let (Some(first), Some(last)) = (holes.first(), holes.last()) else {
+    return Ok(match (low, high) {
+      (Some(low), _) => ray(ComparisonOp::GreaterEqual, low),
+      (_, Some(high)) => ray(ComparisonOp::LessEqual, high),
+      _ => Some(line),
+    });
+  };
+  let mut branches = Vec::new();
+  if high.is_none() {
+    branches.extend(ray(ComparisonOp::GreaterEqual, after(last)));
+  }
+  let from = low.unwrap_or(after(first));
+  let to = high.unwrap_or(last.0);
+  if to - from > MAX_LISTED {
+    return Ok(None);
+  }
+  for t in (from..=to).filter(|t| !holes.contains(&(t - 1, true))) {
+    let point = values
+      .iter()
+      .map(|(v, value)| {
+        let value =
+          super::solve::substitute_expr(value, &parameter, &Expr::Integer(t));
+        crate::evaluator::evaluate_expr_to_expr(&value)
+          .map(|value| make_equality(&Expr::Identifier(v.clone()), &value))
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    branches.extend(point.into_iter().reduce(|a, e| and_results(&a, &e)));
+  }
+  if low.is_none() {
+    branches.extend(ray(ComparisonOp::LessEqual, first.0));
+  }
+  Ok(branches.into_iter().reduce(|a, b| or_results(&a, &b)))
+}
+
+fn conjuncts_of(condition: &Expr) -> Vec<Expr> {
+  let mut conjuncts = Vec::new();
+  collect_and_constraints(condition, &mut conjuncts);
+  conjuncts
 }
 
 /// Reduce[eqs, {vars}, Integers] where `eqs` (after collecting `&&`
@@ -7237,6 +7508,10 @@ fn try_reduce_linear_diophantine(
   collect_and_constraints(expr, &mut constraints);
   if constraints.is_empty() {
     return Ok(None);
+  }
+
+  if let Some(result) = bounded_diophantine_line(&constraints, vars)? {
+    return Ok(Some(result));
   }
 
   // Every constraint must be a linear equation with integer coefficients:

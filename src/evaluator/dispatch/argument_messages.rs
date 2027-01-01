@@ -990,11 +990,21 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     ) if let Some(dimension) = match region.as_str() {
       "Circle" => Some(2),
       "Sphere" => Some(3),
+      "Line" => match of.first() {
+        Some(Expr::List(points)) => match points.first() {
+          Some(Expr::List(point)) => Some(point.len()),
+          _ => None,
+        },
+        _ => None,
+      },
       _ => None,
-    } && !matches!(of.first(), Some(Expr::List(c)) if c.len() != dimension)
-      && let Some(bad) = points
-        .iter()
-        .find(|p| matches!(p, Expr::List(c) if c.len() != dimension)) =>
+    } && (region == "Line"
+      || !matches!(of.first(), Some(Expr::List(c)) if c.len() != dimension))
+      && let Some(bad) = points.iter().find(|p| match p {
+        Expr::List(c) => c.len() != dimension,
+        Expr::FunctionCall { .. } => false,
+        _ => true,
+      }) =>
     {
       Some(format_message_slots(
         &format!(
@@ -1636,6 +1646,18 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[index, target],
       ))
     }
+    ("RecurrenceTable", [_, _, Expr::List(range)])
+      if let [
+        index @ (Expr::Integer(_) | Expr::Real(_) | Expr::String(_)),
+        _,
+        ..,
+      ] = &range[..] =>
+    {
+      Some(format_message_slots(
+        "RecurrenceTable::dsvar: {} cannot be used as a variable.",
+        &[index],
+      ))
+    }
     ("RecurrenceTable", [_, Expr::List(functions), ..])
       if let Some(bad) = functions
         .iter()
@@ -1727,6 +1749,21 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         }],
       ))
     }
+    ("MusicDuration", [Expr::Association(pairs)])
+      if let Some((_, value)) = pairs
+        .iter()
+        .find(|(key, _)| matches!(key, Expr::String(s) if s == "Duration"))
+        && !matches!(value, Expr::FunctionCall { name, .. }
+        if name.starts_with("Music"))
+        && crate::functions::math_ast::try_eval_to_f64(value)
+          .is_none_or(|v| v <= 0.0) =>
+    {
+      Some(format_message_slots(
+        "MusicDuration::pvinv2: {} is not a valid value for the \
+         \"Duration\" property.",
+        &[value],
+      ))
+    }
     ("MusicDuration", [Expr::String(_), beats] | [beats])
       if !matches!(beats, Expr::String(_) | Expr::Association(_))
         || args.len() == 2 =>
@@ -1753,6 +1790,34 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "MusicPitch::pvinv2: {} is not a valid value for the \
          \"MIDINumber\" property.",
         &[midi],
+      ))
+    }
+    ("MusicPitch", [pitch])
+      if !matches!(pitch, Expr::String(_) | Expr::Association(_))
+        && !matches!(pitch, Expr::FunctionCall { name, .. }
+          if name.starts_with("Music")
+            || matches!(name.as_str(), "Quantity" | "SoundNote"))
+        && !crate::syntax::is_rule_expr(pitch)
+        && !crate::functions::predicate_ast::is_numeric_q(pitch) =>
+    {
+      Some(format_message_slots(
+        "MusicPitch::pvinv2: {} is not a valid value for the \"Accidental\" \
+         property.",
+        &[pitch],
+      ))
+    }
+    ("TreeExpression", [_, structure])
+      if !matches!(structure, Expr::String(s)
+      if matches!(
+        s.as_str(),
+        "HeadTrees" | "Heads" | "Subexpressions" | "Atoms"
+      )) && !crate::syntax::is_rule_expr(structure) =>
+    {
+      Some(format_message_slots(
+        "TreeExpression::struct: {} is not a valid expression structure. \
+         Valid structures include \"HeadTrees\", \"Heads\", \
+         \"Subexpressions\" and \"Atoms\".",
+        &[structure],
       ))
     }
     ("MusicInterval", [size])
@@ -1956,6 +2021,19 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           &[option],
         )
       })
+    }
+    ("StringTake" | "StringDrop", [Expr::List(subjects), spec])
+      if !matches!(spec, Expr::List(_) | Expr::Integer(_))
+        && !subjects.iter().all(|s| matches!(s, Expr::String(_)))
+        && string_part_expected(spec) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::strse: A string or list of strings is expected at \
+           position 1 in {{}}."
+        ),
+        &[&call()],
+      ))
     }
     ("StringTake" | "StringDrop", [Expr::String(_) | Expr::List(_), spec])
       if string_part_expected(spec)
@@ -3888,6 +3966,15 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[zero],
       ))
     }
+    ("RotationTransform", [angle @ Expr::List(items), _, point])
+      if !items.iter().any(|v| matches!(v, Expr::List(_)))
+        && !super::arg_count::is_option_arg(point) =>
+    {
+      Some(format_message_slots(
+        "RotationTransform::inps: {} is not a scalar.",
+        &[angle],
+      ))
+    }
     ("RotationTransform", [angle @ Expr::List(items), ..])
       if items.len() != 2
         || !items.iter().all(|v| matches!(v, Expr::List(_))) =>
@@ -4604,6 +4691,7 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       if matches!(arity, Expr::Integer(..=-1))
         || name == "CurryApplied"
           && !matches!(arity, Expr::Integer(_))
+          && !crate::functions::calculus_ast::is_infinity(arity)
           && !matches!(arity, Expr::List(items)
             if items.iter().all(|i| matches!(i, Expr::Integer(1..)))) =>
     {

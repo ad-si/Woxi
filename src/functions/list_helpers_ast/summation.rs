@@ -547,6 +547,23 @@ fn rational_telescoping_product(
   let together = eval(&call1("Together", body.clone()))?;
   let num = eval(&call1("Numerator", together.clone()))?;
   let den = eval(&call1("Denominator", together))?;
+  // Numbers are counted apart.
+  let mut constant: Vec<Expr> = Vec::new();
+  let mut without_content = |side: Expr, exponent: i128| {
+    let content = crate::functions::polynomial_ast::factor_terms_list_ast(
+      std::slice::from_ref(&side),
+    );
+    let Ok(Expr::List(ref parts)) = content else {
+      return side;
+    };
+    let [Expr::Integer(c @ 2..), rest] = &parts[..] else {
+      return side;
+    };
+    constant.push(pow2(Expr::Integer(*c), Expr::Integer(exponent)));
+    rest.clone()
+  };
+  let num = without_content(num, 1);
+  let den = without_content(den, -1);
   // Factor numerator and denominator into monic linear integer-root factors.
   //   Product[(k-1)(k+1)/k^2, {k, 2, n}] = (1/n) * ((n+1)/2) = (1+n)/(2n).
   // Both sides must factor completely and share the same number of factors so
@@ -614,12 +631,40 @@ fn rational_telescoping_product(
     };
     factors.push(pair);
   }
-  let result = if factors.len() == 1 {
+  let result = eval(&if factors.len() == 1 {
     factors.pop().unwrap()
   } else {
     times(factors)
+  })?;
+  // Under a number the factors are multiplied out.
+  let (above, below) =
+    crate::functions::polynomial_ast::together::extract_num_den(&result);
+  let linear: Vec<Expr> =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&below)
+      .into_iter()
+      .filter(|f| !matches!(f, Expr::Integer(_)))
+      .collect();
+  let result = if matches!(above, Expr::Integer(_))
+    && linear.len() > 1
+    && linear
+      .iter()
+      .all(|f| crate::functions::symbolic_sums::as_power(f).is_none())
+    && !mentions_factorial(&below)
+  {
+    div2(above, eval(&call1("Expand", below))?)
+  } else {
+    result
   };
-  Ok(Some(eval(&result)?))
+  let count = plus2(max_expr.clone(), Expr::Integer(1 - k0));
+  let powers = constant.into_iter().map(|c| pow2(c, count.clone()));
+  let all: Vec<Expr> = powers.chain([result]).collect();
+  Ok(Some(eval(&times(all))?))
+}
+
+fn mentions_factorial(e: &Expr) -> bool {
+  ["Factorial", "Gamma", "Pochhammer"]
+    .iter()
+    .any(|head| crate::functions::dsolve_tools::mentions_head(e, head))
 }
 
 /// An explicit real number (Integer, Rational, or Real) as f64; None for
@@ -801,7 +846,7 @@ fn sum_from_offset(
 fn power_series_tail(body: &Expr, var: &str, start: &Expr) -> Option<Expr> {
   use crate::functions::integrate_kernels::as_power;
   use crate::functions::primitive_rules::form;
-  if crate::functions::math_ast::try_eval_to_f64(start).is_some()
+  if crate::functions::math_ast::expr_to_rational(start).is_some()
     || crate::syntax::contains_inexact(body)
     || crate::syntax::contains_inexact(start)
   {
@@ -1368,6 +1413,9 @@ fn outer_iteration_values(specs: &[Expr]) -> Option<(String, Vec<Expr>)> {
 }
 
 pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(value) = over_symbolic_steps("Product", args) {
+    return Ok(value);
+  }
   if is_list_over_nothing(args) {
     return Ok(Expr::Integer(1));
   }
@@ -1446,6 +1494,9 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     });
   }
   if let Some(value) = product_from_symbolic_start(args) {
+    return Ok(value);
+  }
+  if let Some(value) = product_from_fraction(args) {
     return Ok(value);
   }
   if let Some(value) = telescoping_symbolic_product(args)? {
@@ -1690,6 +1741,81 @@ fn starts_with_zero(args: &[Expr]) -> bool {
       )),
       Ok(Expr::Integer(0))
     )
+}
+
+/// `Product[c (a k + b)^m, {k, r, n}]` from a fraction `r` to a symbolic
+/// `n`, as a quotient of Gamma functions: `Product[k, {k, 1/3, n}]` is
+/// `Gamma[1 + n]/Gamma[1/3]`.
+fn product_from_fraction(args: &[Expr]) -> Option<Expr> {
+  use crate::functions::math_ast::expr_to_rational;
+  use crate::functions::polynomial_ast::contains_var;
+  let [body, Expr::List(spec)] = args else {
+    return None;
+  };
+  let [Expr::Identifier(k), start, last] = &spec[..] else {
+    return None;
+  };
+  if expr_to_rational(start)?.1 == 1
+    || crate::functions::predicate_ast::is_numeric_q(last)
+    || contains_var(last, k)
+    || crate::syntax::contains_inexact(body)
+    || crate::functions::math_ast::expr_contains_head(last, "DirectedInfinity")
+    || matches!(last, Expr::Identifier(s) if s == "Infinity" || s == "ComplexInfinity" || s == "Indeterminate")
+  {
+    return None;
+  }
+  let run = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let count = run(&plus2(
+    minus2(Expr::Integer(1), start.clone()),
+    last.clone(),
+  ))?;
+  let mut parts = Vec::new();
+  let mut with_index = 0;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(body)
+  {
+    if !contains_var(&factor, k) {
+      parts.push(pow2(factor, count.clone()));
+      continue;
+    }
+    with_index += 1;
+    let (base, exponent) = match &factor {
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::Divide,
+        left,
+        right,
+      } if matches!(left.as_ref(), Expr::Integer(1)) => {
+        (right.as_ref().clone(), Expr::Integer(-1))
+      }
+      _ => crate::functions::symbolic_sums::as_power(&factor)
+        .unwrap_or_else(|| (factor.clone(), Expr::Integer(1))),
+    };
+    if contains_var(&exponent, k) {
+      return None;
+    }
+    let (slope, offset) = crate::functions::symbolic_sums::linear(&base, k)?;
+    if expr_to_rational(&slope)?.0 <= 0 {
+      return None;
+    }
+    let offset = run(&div2(offset, slope.clone()))?;
+    let first = run(&plus2(start.clone(), offset.clone()))?;
+    let (n, d) = expr_to_rational(&first)?;
+    // (A factor that is 0.)
+    if n <= 0 && d == 1 {
+      return None;
+    }
+    let power = |e: Expr| pow2(e, exponent.clone());
+    parts.push(power(pow2(slope, count.clone())));
+    parts.push(power(call1(
+      "Gamma",
+      plus(vec![Expr::Integer(1), offset, last.clone()]),
+    )));
+    parts.push(power(run(&pow2(call1("Gamma", first), Expr::Integer(-1)))?));
+  }
+  if with_index != 1 {
+    return None;
+  }
+  run(&times(parts))
 }
 
 /// `Product[c (a k + b)^m …, {k, n, last}]` for a whole number `last` and a
@@ -3819,7 +3945,52 @@ fn sum_from_fraction(args: &[Expr]) -> Option<Expr> {
     .then_some(value)
 }
 
+/// The only range of a sum or product in symbolic or broken steps, as one over the
+/// number of the steps: `Sum[k, {k, 0, m, s}]` has `Floor[m/s]` of them.
+/// `None` where that has no closed form.
+fn over_symbolic_steps(head: &str, args: &[Expr]) -> Option<Expr> {
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let [body, Expr::List(spec)] = args else {
+    return None;
+  };
+  let [Expr::Identifier(var), start, end, step] = &spec[..] else {
+    return None;
+  };
+  let [start, end, step] =
+    [start, end, step].map(|e| crate::quietly(|| eval(e)).ok());
+  let (start, end, step) = (start?, end?, step?);
+  // (A broken step to a symbolic end is counted alike.)
+  let symbolic = crate::evaluator::has_free_symbols;
+  let broken = !matches!(step, Expr::Integer(_))
+    && !crate::syntax::contains_inexact(&step)
+    && symbolic(&minus2(end.clone(), start.clone()));
+  if !(symbolic(&step) || broken)
+    || matches!(step, Expr::List(_) | Expr::String(_))
+    || crate::functions::calculus_ast::is_infinity(&end)
+    || [&start, &end, &step]
+      .iter()
+      .any(|e| crate::functions::polynomial_ast::contains_var(e, var))
+  {
+    return None;
+  }
+  let index = plus2(start.clone(), times2(step.clone(), id_expr(var)));
+  let steps = "Global`Steps$";
+  let counted = vec![
+    crate::syntax::substitute_index_variable(body, var, &index),
+    Expr::List(vec![id_expr(var), Expr::Integer(0), id_expr(steps)].into()),
+  ];
+  let value = crate::quietly(|| eval(&call(head, counted))).ok()?;
+  if crate::functions::dsolve_tools::mentions_head(&value, head) {
+    return None;
+  }
+  let count = call1("Floor", div2(minus2(end, start), step));
+  eval(&crate::syntax::substitute_variable(&value, steps, &count)).ok()
+}
+
 pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(value) = over_symbolic_steps("Sum", args) {
+    return Ok(value);
+  }
   if let [body, range @ Expr::List(_)] = args
     && let Some(result) = sum_of_powers_of_zero(body, range, args)
   {

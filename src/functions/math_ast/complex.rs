@@ -2620,7 +2620,9 @@ pub fn numerator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, args: targs } if name == "Times" => {
       let mut num_factors: Vec<Expr> = Vec::new();
       for factor in targs {
-        if let Some(neg_exp) = get_negative_power_exponent(factor) {
+        if has_complex_number_exponent(factor) {
+          num_factors.push(factor.clone());
+        } else if let Some(neg_exp) = get_negative_power_exponent(factor) {
           // Power[base, negative] → skip (denominator factor)
           let _ = neg_exp;
         } else if let Some((above, _)) = split_exponent_sum(factor) {
@@ -2657,7 +2659,9 @@ pub fn numerator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     other => {
       // A bare negative power (Power[base, -n], e.g. Numerator[x^-2]) is a
       // pure denominator, so its numerator is 1.
-      if get_negative_power_exponent(other).is_some() {
+      if has_complex_number_exponent(other) {
+        Ok(other.clone())
+      } else if get_negative_power_exponent(other).is_some() {
         Ok(Expr::Integer(1))
       } else if let Some((above, _)) = split_exponent_sum(other) {
         crate::evaluator::evaluate_expr_to_expr(&above)
@@ -2717,6 +2721,9 @@ pub fn denominator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, args: targs } if name == "Times" => {
       let mut denom_factors: Vec<Expr> = Vec::new();
       for factor in targs {
+        if has_complex_number_exponent(factor) {
+          continue;
+        }
         if let Some((base, neg_exp)) = get_negative_power_exponent(factor) {
           // Power[base, -n] → denominator contributes Power[base, n]
           if matches!(neg_exp, Expr::Integer(1)) {
@@ -2754,7 +2761,9 @@ pub fn denominator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     other => {
       // A bare negative power (Power[base, -n] not inside a Times, e.g.
       // Denominator[x^-2]) contributes Power[base, n] to the denominator.
-      if let Some((base, pos_exp)) = get_negative_power_exponent(other) {
+      if has_complex_number_exponent(other) {
+        Ok(Expr::Integer(1))
+      } else if let Some((base, pos_exp)) = get_negative_power_exponent(other) {
         if matches!(pos_exp, Expr::Integer(1)) {
           Ok(base)
         } else {
@@ -2770,6 +2779,14 @@ pub fn denominator_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
   }
+}
+
+/// Whether `e` is a power with a complex number as exponent, which has no
+/// sign: `b^(-I)` stands above the fraction bar.
+fn has_complex_number_exponent(e: &Expr) -> bool {
+  crate::functions::symbolic_sums::as_power(e).is_some_and(|(_, exponent)| {
+    try_extract_complex_exact(&exponent).is_some_and(|(_, im)| im.0 != 0)
+  })
 }
 
 /// A power whose exponent is a sum with terms of either sign as what is above

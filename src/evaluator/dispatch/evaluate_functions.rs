@@ -3365,6 +3365,10 @@ fn evaluate_function_call_ast_inner(
     }
   }
 
+  if let Some(over_base) = with_domain_of_one_sign(name, args) {
+    return evaluate_function_call_ast(name, &over_base);
+  }
+
   // A function curried for no arguments is called at once.
   if let ("Curry" | "CurryApplied", [f, arity]) = (name, args)
     && (matches!(arity, Expr::Integer(0))
@@ -20267,7 +20271,8 @@ pub(crate) fn non_region_argument<'a>(
       matches!(
         name.as_str(),
         "Plus" | "Times" | "Power" | "Rational" | "Missing" | "Text" | "Deploy"
-      ) || !crate::evaluator::functions::is_builtin_symbol(name)
+      ) || crate::functions::predicate_ast::is_numeric_function(name)
+        || !crate::evaluator::functions::is_builtin_symbol(name)
     }
     Expr::BinaryOp { .. } => true,
     Expr::UnaryOp { .. } => true,
@@ -20605,10 +20610,11 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
     ("MinLimit" | "MaxLimit", [_, spec, ..])
       if !matches!(spec, Expr::Rule { .. } | Expr::List(_)) =>
     {
-      Some(crate::syntax::format_message_with_expr(
-        &format!("{name}::lim: Limit specification "),
-        spec,
-        " is not of the form x -> x0.",
+      Some(crate::syntax::format_message_slots(
+        &format!(
+          "{name}::lim: Limit specification {{}} is not of the form x -> x0."
+        ),
+        &[spec],
       ))
     }
     ("Pruning" | "Thinning", [first, ..])
@@ -21758,4 +21764,52 @@ fn piecewise_expand(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // For functions that can't be expanded into Piecewise form,
   // return the argument unchanged (not wrapped in PiecewiseExpand).
   refined(args[0].clone())
+}
+
+/// The arguments of a solver over the numbers of one sign as ones over all
+/// of them under a condition: over `PositiveIntegers` the unknowns are
+/// integers from 1 on. `None` for other domains.
+fn with_domain_of_one_sign(name: &str, args: &[Expr]) -> Option<Vec<Expr>> {
+  use crate::syntax::ComparisonOp;
+  let ("Reduce" | "Solve" | "SolveValues" | "FindInstance") = name else {
+    return None;
+  };
+  let [condition, variables, Expr::Identifier(domain), rest @ ..] = args else {
+    return None;
+  };
+  let (base, (operator, least)) =
+    ["Integers", "Rationals", "Reals"].iter().find_map(|base| {
+      let whole = *base == "Integers";
+      let bound = match domain.strip_suffix(base)? {
+        "Positive" if whole => (ComparisonOp::GreaterEqual, 1),
+        "Negative" if whole => (ComparisonOp::LessEqual, -1),
+        "Positive" => (ComparisonOp::Greater, 0),
+        "Negative" => (ComparisonOp::Less, 0),
+        "NonNegative" => (ComparisonOp::GreaterEqual, 0),
+        "NonPositive" => (ComparisonOp::LessEqual, 0),
+        _ => return None,
+      };
+      Some((*base, bound))
+    })?;
+  let unknowns = match variables {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  };
+  if !unknowns.iter().all(|v| matches!(v, Expr::Identifier(_))) {
+    return None;
+  }
+  let bounds = unknowns.into_iter().map(|v| Expr::Comparison {
+    operands: vec![v, Expr::Integer(least)],
+    operators: vec![operator],
+  });
+  let conditions = match condition {
+    Expr::List(items) => items.iter().cloned().chain(bounds).collect(),
+    one => std::iter::once(one.clone())
+      .chain(bounds)
+      .collect::<Vec<_>>(),
+  };
+  let mut over_base =
+    vec![call("And", conditions), variables.clone(), id_expr(base)];
+  over_base.extend(rest.iter().cloned());
+  Some(over_base)
 }

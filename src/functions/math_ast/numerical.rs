@@ -11527,6 +11527,35 @@ pub fn fourier_sequence_transform_ast(
     return unevaluated_result();
   }
   let (a, b) = (a as i128, b as i128);
+  // Sqrt[Abs[b]/(2 Pi)^(1 - a)]
+  let scaled = |sum: Expr| {
+    if a == 1 && b.abs() == 1 {
+      return sum;
+    }
+    let scale = pow2(
+      times2(
+        Expr::Integer(b.abs()),
+        pow2(
+          times2(Expr::Integer(2), id_expr("Pi")),
+          Expr::Integer(a - 1),
+        ),
+      ),
+      make_rational(1, 2),
+    );
+    times2(scale, sum)
+  };
+  if let Some((place, value)) = symbolic_impulse(&args[0], var) {
+    let exponent = times(vec![
+      Expr::Integer(-b),
+      place,
+      id_expr("I"),
+      args[2].clone(),
+    ]);
+    return evaluate_expr_to_expr(&scaled(times2(
+      value,
+      pow2(id_expr("E"), exponent),
+    )));
+  }
 
   // Probe a window of integers: the support must lie well inside it.
   const RADIUS: i128 = 64;
@@ -11566,21 +11595,40 @@ pub fn fourier_sequence_transform_ast(
       &plus(terms),
     )?])?
   };
-  if a != 1 || b.abs() != 1 {
-    // Sqrt[Abs[b]/(2 Pi)^(1 - a)]
-    let scale = pow2(
-      times2(
-        Expr::Integer(b.abs()),
-        pow2(
-          times2(Expr::Integer(2), id_expr("Pi")),
-          Expr::Integer(a - 1),
-        ),
-      ),
-      make_rational(1, 2),
-    );
-    sum = times2(scale, sum);
-  }
+  sum = scaled(sum);
   evaluate_expr_to_expr(&sum)
+}
+
+/// The symbolic place of the only impulse of `f`, a product with
+/// `KroneckerDelta[c n - a]`, and the value of the other factors there.
+fn symbolic_impulse(f: &Expr, var: &str) -> Option<(Expr, Expr)> {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(f);
+  let (at, offset, slope) = factors.iter().enumerate().find_map(|(i, f)| {
+    let Expr::FunctionCall { name, args } = f else {
+      return None;
+    };
+    let [argument] = &args[..] else {
+      return None;
+    };
+    (name == "KroneckerDelta").then_some(())?;
+    let (slope, offset) =
+      crate::functions::symbolic_sums::linear(argument, var)?;
+    (matches!(slope, Expr::Integer(c) if c != 0)
+      && crate::evaluator::has_free_symbols(&offset)
+      && !crate::functions::predicate_ast::is_numeric_q(&offset))
+    .then_some((i, offset, slope))
+  })?;
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let place = eval(neg(div2(offset, slope)))?;
+  let rest: Vec<Expr> = factors
+    .iter()
+    .enumerate()
+    .filter(|(i, _)| *i != at)
+    .map(|(_, f)| crate::syntax::substitute_variable(f, var, &place))
+    .collect();
+  let value = eval(times(rest))?;
+  Some((place, value))
 }
 
 /// The defining expression of a window function at `x`, built symbolically

@@ -18354,7 +18354,6 @@ Found with seed 1158:
 
 Found with seeds 1159 and 1160:
 
-- `DSolve::bvnul` is missing for `y[x] y'[x] == 2, y[0] == 3`, and `y'[x] == x/y[x], y[0] == a` is not solved.
 - `DiscreteAsymptotic[Binomial[3 n, n], n -> Infinity]` has `3^(1/2 + 3*n)` and `Sqrt[Pi]` as separate powers.
 - `Integrate[Sqrt[1 + 4 t^2], {t, 0, 1}]` and lengths of parabolas are one fraction, `(2*Sqrt[5] + ArcSinh[2])/4`.
 - `Integrate[Log[Sin[2 x]], {x, 0, Pi/2}]`, sums with such logarithms and `Log[a Sin[x]]` stay unevaluated.
@@ -18370,17 +18369,61 @@ Found with seeds 1159 and 1160:
 
 Found with seed 1161:
 
-- `DSolve[{y'[x] == x/y[x], y[0] == 0}, y[x], x]` has the solutions `-Sqrt[x^2]` and `Sqrt[x^2]`.
 - `ListInterpolation` of a matrix with symbols fails; wolframscript keeps them in a nested form.
-- `Product[2 k, {k, -1/2, n}]` and `Product[k, {k, 1/2, n}]` are written with `Gamma[1 + n]`.
 - `Integrate[Sqrt[4 - 1/x], x]` is `Sqrt[4 - x^(-1)]*x - ArcTanh[Sqrt[4 - x^(-1)]/2]/2`.
-- `FunctionExpand` of circular functions of multiples of `ArcSec[x]` and `ArcCsc[x]`.
 - `Series[n!, n -> Infinity]` is a product with an exponential of a series; series of `Abs`, `Sign`, `Mod` and `FractionalPart` keep the function around the series.
 - `Sin[(1/3 + I) Pi]` is `Cosh[(1 + I/6)*Pi]`: only half-integer real parts are reduced.
 - `InverseLaplaceTransform[9/(s (s + Pi)), s, t]` is one fraction, `(9*(1 - E^(-(Pi*t))))/Pi`.
 - `Beta[2, 1/2, 3, 0.5]` is complex in wolframscript.
-- `Cancel[x/(7 - Sqrt[2])]` is `-(x/(-7 + Sqrt[2]))`.
 - `TriangleCenter[t, "Incenter"]` has its denominator rationalized.
 - `FindMaximum[{f, cons}, {x, a, b}]` is not solved from two starting values.
-- `MusicDuration[<|"Duration" -> a|>]` reports `pvinv2`.
-- `GroebnerBasis` reports `badcf` for a list among the polynomials.
+
+Found with seed 1162:
+
+- `DSolve::bvnul` is missing for `y[x] y'[x] == 2, y[0] == 3`.
+- `DSolve[{y'[x] == x/y[x]^2, y[0] == a}, y[x], x]` lists the cube roots in the order of `Solve`, and `y'[x] == y[x]^3` keeps `1/Sqrt[(1 - 2*a^2*x)/a^2]`.
+- `ListInterpolation` of a matrix with symbols fails; wolframscript keeps them in a nested form.
+- `FunctionExpand` of `Sqrt[1 - 1/x^2]` is `Sqrt[(-1 + x)*(1 + x)]/Sqrt[x^2]`; multiples of `ArcSec[2 x]` stay.
+- `GroebnerBasis[{1/x + y}, {x, y}]` is `{1 + x*y, x^(-1) + y}`.
+- `Around` with a third argument (the systematic part) does not go through functions.
+- `SeriesCoefficient[Cos[x^2], {x, 0, n}]`, `Log[1 + x^2]`, `1/(1 - x^3)` and `E^(a x^2)` for a symbolic `n`.
+- `MittagLefflerE[3, 2, z]` is a sum of exponentials and sines of cube roots.
+- `Product[2^k, {k, 1/2, n}]` is `2^((1 + 2*n)^2/8)`, and `Product[k/(k + 1), {k, 1/2, n}]` is `(2 + 2*n)^(-1)`.
+- `Together[Sqrt[x^2 + 1/(1 + y)]]` leaves the fraction in the root, `Together[Sqrt[x/y + 1]]` does not.
+- `Replace::opttf` is missing for `Heads -> 3`; `InputForm[2, Foo -> 3]` reports no option.
+- `PDF[BenfordDistribution[b], 2]` is a `Piecewise` with the condition `2 < b`.
+- `DownValues` of `f[_, _Integer]` and `f[{x__}, _]` keep the order of definition.
+- `EmpiricalDistribution[{}]` is an empty distribution after `Power::infy`.
+
+Found with seed 1163:
+
+- `Product[k, {k, 2, m, s}]` writes `Pochhammer[(2 + s)/s, …]`, and `Sum[2^k, {k, 1, n, s}]` keeps `s*(1 + Floor[(-1 + n)/s])` in the exponent.
+- `FourierSequenceTransform` of `KroneckerDelta[n, a]` and of sums of impulses at symbolic places.
+- `Solve[Sqrt[x + a] + Sqrt[x - a] == I, x]` is `{{x -> (-1 - 4*a^2)/4}}` with `Solve::nongen`.
+- `MandelbrotSetMemberQ[1, 1]` is `True` without a message and `[1, 2]` `False` with one.
+- `Roots[x^2 + 1 == 0, x, 3]` lists `-I` first.
+- `PeakDetect` with `Padding` at the scale 1 or without a scale.
+- `PolynomialExtendedGCD` with `I` or other symbols under a `Modulus`.
+- `FindHamiltonianCycle[PetersenGraph[5, 1]]` starts with another edge.
+- `PDF[StableDistribution[1/2], x]` is a `Piecewise` of Fresnel integrals.
+- `FindMinimum::dupv` and `FindMinValue::dupv` show the function as it was typed.
+- `FindRoot[x^2 == 1, {x, 0}]` stays at the start with `FindRoot::jsing`; what is `False` from the start reports `FindRoot::nlnum`.
+- `Sum::div` for terms with powers such as `n^I`.
+- `FunctionRange` reports `nmet` for what it cannot find, and `FunctionRange[a x, x, y]` is `a != 0 || y == 0`.
+- Integrals with `Sqrt[-x^2]`, such as `x/Sqrt[-x^2]`, are `-Sqrt[-x^2]`.
+
+Found with seed 1164:
+
+- `Sum[1/k^2, {k, Sqrt[2], Infinity}]` is `PolyGamma[1, Sqrt[2]]`, and `Sum[k/3^k, {k, Pi, Infinity}]` is factored.
+- `SurfaceArea` and `Volume` of a triangle whose points have different lengths stay unevaluated.
+- `RSolve[{a[n + 2] == a[n], a[1] == 1}, a, n]` keeps one constant.
+- `1/DirectedInfinity[a, b]` is 0, and `DirectedInfinity[a, b]^2` has the direction squared.
+- `TreeExpression[tree, "Atoms"]`; `MusicPitch::args` for strings that are no pitch; `RecurrenceTable::underdet`.
+- `NumberFieldDiscriminant[10^(1/3)]` is `-300`.
+- `Limit[a^x/x, x -> 0]` is `Indeterminate`.
+- `ArcLength::bdpt` for a radius that is not positive in `"Polar"`.
+- `Reduce` and `Solve` over `Integers` of two or more free parameters with bounds.
+- `Reduce` over `Integers` with machine numbers rounds no bounds.
+- `Solve[x^2 == a, x, PositiveReals]` is `{{x -> ConditionalExpression[Sqrt[a], a > 0]}}`; `Resolve` knows no domains of one sign.
+- `Reduce[Tan[x] == 1 && x > 0, x, Reals]` is written with `-2*ArcTan[1 - Sqrt[2]] + 2*Pi*C[1]`.
+- `LinearSolve` of rectangular machine matrices differs in the last digits.

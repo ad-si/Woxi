@@ -8917,12 +8917,17 @@ pub fn find_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !(3..=5).contains(&args.len()) {
     return inert();
   }
-  let Expr::FunctionCall { name, args: gargs } = &args[0] else {
-    return inert();
+  let gargs = match &args[0] {
+    Expr::FunctionCall { name, args } if name == "Graph" => args,
+    Expr::Identifier(_) => return inert(),
+    _ => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "FindPath::graph: A graph object is expected at position 1 in {}.",
+        &[&unevaluated("FindPath", args)],
+      ));
+      return inert();
+    }
   };
-  if name != "Graph" {
-    return inert();
-  }
   let Some(Expr::List(vertices)) = gargs.first() else {
     return inert();
   };

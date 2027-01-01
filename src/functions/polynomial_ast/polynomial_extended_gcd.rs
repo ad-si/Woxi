@@ -126,8 +126,12 @@ pub fn polynomial_extended_gcd_ast(
 
   // Modular extended GCD over GF(m).
   if let Some(m) = modulus {
-    let pc = poly_to_coeffs_mod(&p, &var, m)?;
-    let qc = poly_to_coeffs_mod(&q, &var, m)?;
+    let (Ok(pc), Ok(qc)) = (
+      poly_to_coeffs_mod(&p, &var, m),
+      poly_to_coeffs_mod(&q, &var, m),
+    ) else {
+      return Ok(unevaluated("PolynomialExtendedGCD", args));
+    };
     let (g, s, t) = poly_extended_gcd_mod(&pc, &qc, m);
     return Ok(Expr::List(
       vec![

@@ -140,8 +140,11 @@ pub(crate) fn check_unknown_options(
     ]));
     return Some(Ok(call));
   }
-  let min =
-    super::arg_count::get_arg_count_range(name).map_or(1, |(min, _)| min);
+  let min = match name {
+    // (The rule to apply is no option.)
+    "Replace" => 2,
+    _ => super::arg_count::get_arg_count_range(name).map_or(1, |(min, _)| min),
+  };
   let trailing = args
     .iter()
     .rev()

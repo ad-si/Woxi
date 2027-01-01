@@ -2726,6 +2726,22 @@ pub fn number_field_discriminant_ast(
     return unevaluated();
   }
   let ev = crate::evaluator::evaluate_expr_to_expr;
+  // The powers of a root lie in the field of the root itself.
+  if let Some((base @ Expr::Integer(_), exponent)) =
+    crate::functions::symbolic_sums::as_power(&args[0])
+    && let Some((p, q)) =
+      crate::functions::math_ast::expr_to_rational(&exponent)
+    && p != 1
+    && q > 2
+  {
+    let root = pow2(base, crate::functions::math_ast::make_rational(1, q));
+    let value = number_field_discriminant_ast(&[ev(&root)?])?;
+    return if matches!(value, Expr::FunctionCall { .. }) {
+      unevaluated()
+    } else {
+      Ok(value)
+    };
+  }
   let var = id_expr("NumberFieldDiscriminant$x");
   let mp = minimal_polynomial_core(&[args[0].clone(), var.clone()])?;
   if matches!(&mp, Expr::FunctionCall { name, .. } if name == "MinimalPolynomial")

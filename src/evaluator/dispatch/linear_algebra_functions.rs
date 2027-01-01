@@ -1453,6 +1453,44 @@ pub fn dispatch_linear_algebra_functions(
         && !col.is_empty()
         && !row.is_empty()
       {
+        // (One machine number makes all of them such.)
+        let inexact = args.iter().any(crate::syntax::contains_inexact);
+        let numbers = args.iter().all(|a| {
+          matches!(a, Expr::List(items) if items.iter().all(|e| {
+            crate::functions::predicate_ast::is_numeric_q(e)
+          }))
+        });
+        if inexact
+          && numbers
+          && args.iter().any(|a| {
+            matches!(a, Expr::List(items)
+              if !items.iter().all(crate::syntax::contains_inexact))
+          })
+        {
+          return Some(
+            args
+              .iter()
+              .map(|a| evaluate_expr_to_expr(&call1("N", a.clone())))
+              .collect::<Result<Vec<_>, _>>()
+              .and_then(|machine| {
+                crate::evaluator::evaluate_function_call_ast(name, &machine)
+              }),
+          );
+        }
+        // The column has the corner to itself.
+        let number = crate::functions::math_ast::try_eval_to_f64;
+        if !crate::evaluator::expr_equal(&col[0], &row[0])
+          && number(&col[0])
+            .zip(number(&row[0]))
+            .is_none_or(|(a, b)| a != b)
+        {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "ToeplitzMatrix::crs: Warning: the column element {} and row \
+             element {} at positions 1 and 1 are not the same. Using column \
+             element.",
+            &[&col[0], &row[0]],
+          ));
+        }
         let (h, w) = (col.len(), row.len());
         let mut rows = Vec::with_capacity(h);
         for i in 0..h {

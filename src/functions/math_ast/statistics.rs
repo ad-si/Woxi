@@ -5610,6 +5610,38 @@ pub fn moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect::<Result<Vec<_>, _>>()?;
     return crate::evaluator::evaluate_function_call_ast("Times", &factors);
   }
+  // The moments of a chi-square distribution are rising factorials.
+  if let Some(k) = one_param_of(&args[0], "ChiSquareDistribution")
+    && !crate::syntax::contains_inexact(&k)
+  {
+    match &args[1] {
+      Expr::Integer(r @ 1..=64)
+        if !crate::functions::predicate_ast::is_numeric_q(&k) =>
+      {
+        let product = times(
+          (0..*r)
+            .map(|i| plus2(Expr::Integer(2 * i), k.clone()))
+            .collect(),
+        );
+        return crate::evaluator::evaluate_function_call_ast(
+          "Factor",
+          &[product],
+        );
+      }
+      Expr::Identifier(n)
+        if !matches!(n.as_str(), "Infinity" | "Indeterminate") =>
+      {
+        return crate::evaluator::evaluate_expr_to_expr(&times2(
+          pow2(Expr::Integer(2), args[1].clone()),
+          call(
+            "Pochhammer",
+            vec![div2(k, Expr::Integer(2)), args[1].clone()],
+          ),
+        ));
+      }
+      _ => {}
+    }
+  }
   // Distribution form: Moment[dist, n] = E[x^n].
   if let Some(dist) = as_distribution(&args[0])
     && let Some(result) = distribution_moment(dist, &args[1], false)?
@@ -7942,13 +7974,27 @@ pub fn group_orbits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   orbits.sort();
 
-  let result: Vec<Expr> = orbits
+  let mut result: Vec<Expr> = orbits
     .into_iter()
     .map(|o| {
       Expr::List(o.into_iter().map(Expr::Integer).collect::<Vec<_>>().into())
     })
-    .chain(fixed.into_iter().map(|p| Expr::List(vec![p].into())))
     .collect();
+  // (Other numbers take their place among the first points.)
+  for p in fixed {
+    let value = crate::functions::math_ast::try_eval_to_f64(&p);
+    let place = value.and_then(|v| {
+      result.iter().position(|orbit| {
+        matches!(orbit, Expr::List(points)
+          if points
+            .first()
+            .and_then(crate::functions::math_ast::try_eval_to_f64)
+            .is_none_or(|first| v < first))
+      })
+    });
+    let orbit = Expr::List(vec![p].into());
+    result.insert(place.unwrap_or(result.len()), orbit);
+  }
   Ok(Expr::List(result.into()))
 }
 

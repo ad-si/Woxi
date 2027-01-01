@@ -21267,6 +21267,17 @@ fn around_literal(e: &Expr) -> Option<f64> {
   }
 }
 
+/// A number beside an `Around`: a literal one or a numeric expression such as
+/// `Pi` and `Sqrt[2]`.
+fn around_number(e: &Expr) -> Option<f64> {
+  around_literal(e).or_else(|| {
+    crate::functions::predicate_ast::is_numeric_q(e)
+      .then(|| crate::functions::math_ast::try_eval_to_f64(e))
+      .flatten()
+      .filter(|v| v.is_finite())
+  })
+}
+
 fn make_around(value: f64, uncertainty: f64) -> Expr {
   // A zero uncertainty collapses to the bare value (matching wolframscript,
   // e.g. Cos[Around[0, 0.1]] -> 1. since the propagated uncertainty is 0).
@@ -21314,6 +21325,7 @@ fn try_around_plus(args: &[Expr]) -> Option<Expr> {
   if !args.iter().any(|a| as_around(a).is_some()) {
     return None;
   }
+  let around_literal = around_number;
   let mut value = 0.0;
   let mut var_minus = 0.0;
   let mut var_plus = 0.0;
@@ -21345,6 +21357,7 @@ fn try_around_times(args: &[Expr]) -> Option<Expr> {
   if !args.iter().any(|a| as_around(a).is_some()) {
     return None;
   }
+  let around_literal = around_number;
   let mut value = 1.0;
   let mut arounds: Vec<AroundNum> = Vec::new();
   let mut asym = false;
@@ -21503,8 +21516,24 @@ fn symbolic_around_times(
 /// negative derivative here — it scales both sides by the absolute partial and
 /// keeps their `{minus, plus}` order.
 fn try_around_power(base: &Expr, exp: &Expr) -> Option<Expr> {
+  if let Some(ar) = as_around(exp) {
+    // b^Around[a, δ] = Around[b^a, Log[b] b^a δ]
+    let b = around_number(base).filter(|b| *b > 0.0)?;
+    let natural =
+      matches!(base, Expr::Constant(s) | Expr::Identifier(s) if s == "E");
+    let value = if natural {
+      ar.value.exp()
+    } else {
+      b.powf(ar.value)
+    };
+    let (m, p) = side_contributions(b.ln() * value, &ar);
+    if !value.is_finite() || !m.is_finite() || !p.is_finite() {
+      return None;
+    }
+    return Some(make_around_general(value, m, p, ar.asym));
+  }
   let ar = as_around(base)?;
-  let n = around_literal(exp)?;
+  let n = around_number(exp)?;
   let value = ar.value.powf(n);
   let c = (n * ar.value.powf(n - 1.0)).abs();
   let (m, p) = (c * ar.minus, c * ar.plus);
