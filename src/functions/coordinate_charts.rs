@@ -493,7 +493,7 @@ pub fn chart_data(
     squares
       .iter()
       .map(|s| {
-        let factor = ev(&call1("PowerExpand", call1("Sqrt", s.clone())))?;
+        let factor = ev(&call1("PowerExpand$Inner", call1("Sqrt", s.clone())))?;
         // A scale is positive: `1/(Cosh[s] - Cos[t])`.
         let mut sample = factor.clone();
         for (i, x) in symbols.iter().enumerate() {

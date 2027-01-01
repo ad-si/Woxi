@@ -12403,6 +12403,15 @@ fn integrals_and_quotients_4() {
       "Integrate[x^2 Log[x]^3/(1+x),{x,0,1}]",
       "45/8 - (7*Pi^4)/120",
     ),
+  ]);
+}
+
+// Split from `integrals_and_quotients_4` so each test stays well within the
+// per-test timeout: the logarithmic integrals below are slow.
+#[test]
+fn integrals_and_quotients_8() {
+  check(&[
+    ("Integrate[(1-x)Log[x]/(1+x),{x,0,1}]", "1 - Pi^2/6"),
     (
       "Integrate[Log[x]^2/(1+x+x^2),{x,0,Infinity}]",
       "(16*Pi^3)/(81*Sqrt[3])",
@@ -12484,6 +12493,13 @@ fn integrals_and_quotients_4() {
     ("Integrate[Sqrt[-Log[x]],{x,0,1}]", "Sqrt[Pi]/2"),
     ("Integrate[(-Log[x])^(3/2),{x,0,1}]", "(3*Sqrt[Pi])/4"),
     ("Integrate[Log[-Log[x]],{x,0,1}]", "-EulerGamma"),
+  ]);
+}
+
+// Split from `integrals_and_quotients_8` for the same reason.
+#[test]
+fn integrals_and_quotients_9() {
+  check(&[
     (
       "Integrate[Log[1+x^2]Log[x],{x,0,1}]",
       "4 - 2*Catalan - Pi/2 - Log[2]",
@@ -23221,4 +23237,1927 @@ fn messages_for_exact_optimization() {
       "Maximize::natt: The maximum is not attained at any point satisfying the given constraints.",
     ),
   ]);
+}
+
+#[test]
+fn control_and_processes() {
+  check(&[
+    (
+      "TransferFunctionModel[1/(s+1),s]",
+      "TransferFunctionModel[{{{1}}, 1 + s}, s]",
+    ),
+    (
+      "TransferFunctionPoles[TransferFunctionModel[1/(s^2+3s+2),s]]",
+      "{{{-2, -1}}}",
+    ),
+    (
+      "TransferFunctionZeros[TransferFunctionModel[(s+1)/(s^2+3s+2),s]]",
+      "{{{-1}}}",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[1/(s+1),s]]",
+      "StateSpaceModel[{{{-1}}, {{1}}, {{1}}, {{0}}}]",
+    ),
+    (
+      "OutputResponse[TransferFunctionModel[1/(s+1),s],UnitStep[t],t]",
+      "{((-1 + E^t)*UnitStep[t])/E^t}",
+    ),
+    (
+      "ControllableModelQ[StateSpaceModel[{{{1,2},{0,1}},{{0},{1}}}]]",
+      "True",
+    ),
+    (
+      "ObservableModelQ[StateSpaceModel[{{{1,2},{0,1}},{{0},{1}},{{1,0}}}]]",
+      "True",
+    ),
+    (
+      "ControllabilityMatrix[StateSpaceModel[{{{1,2},{0,1}},{{0},{1}}}]]",
+      "{{0, 2}, {1, 1}}",
+    ),
+    (
+      "ObservabilityMatrix[StateSpaceModel[{{{1,2},{0,1}},{{0},{1}},{{1,0}}}]]",
+      "{{1, 0}, {1, 2}}",
+    ),
+    (
+      "LyapunovSolve[{{-1,0},{0,-2}},{{1,0},{0,1}}]",
+      "{{-1/2, 0}, {0, -1/4}}",
+    ),
+    (
+      "MatrixExp[{{0,1},{-1,0}}t]",
+      "{{Cos[t], Sin[t]}, {-Sin[t], Cos[t]}}",
+    ),
+    ("TimeValue[1000,0.05,10]", "1628.8946267774418"),
+    (
+      "TimeValue[Cashflow[{-1000,500,600}],0.1,0]",
+      "-49.5867768595042",
+    ),
+    ("EffectiveInterest[0.05,12]", "0.03994410769050427"),
+    (
+      "Fourier[{1,2,3,4}]",
+      "{5. + 0.*I, -1. - 1.*I, -1. + 0.*I, -1. + 1.*I}",
+    ),
+    ("InverseFourier[{1,0,0,0}]", "{0.5, 0.5, 0.5, 0.5}"),
+    ("ListConvolve[{1,1},{1,2,3,4}]", "{3, 5, 7}"),
+    ("ListCorrelate[{1,1},{1,2,3,4}]", "{3, 5, 7}"),
+    ("MovingAverage[{1,2,3,4,5},2]", "{3/2, 5/2, 7/2, 9/2}"),
+    ("MovingMedian[{1,5,2,8,3},3]", "{2, 5, 3}"),
+    ("ExponentialMovingAverage[{1,2,3},1/2]", "{1, 3/2, 9/4}"),
+    ("Differences[{1,4,9,16},2]", "{2, 2}"),
+    ("Accumulate[{1,2,3}]", "{1, 3, 6}"),
+    ("Ratios[{1,2,6}]", "{2, 3}"),
+    (
+      "LowpassFilter[{1.,2.,3.,4.},1]",
+      "{1.0362403899844286, 1.5362403899844286, 2.5, 3.463759610015571}",
+    ),
+    ("BlackmanWindow[0.2]", "0.509787137637478"),
+    ("HannWindow[1/4]", "1/2"),
+    ("HammingWindow[1/4]", "25/46"),
+    (
+      "GaussianFilter[{1,2,3,4,5},1]",
+      "{1.0993804832086067, 2., 3., 4., 4.9006195167913935}",
+    ),
+    ("MeanFilter[{1,2,3,4,5},1]", "{3/2, 2, 3, 4, 9/2}"),
+    ("MedianFilter[{1,5,2,8,3},1]", "{3, 2, 5, 3, 11/2}"),
+    ("MinFilter[{3,1,2},1]", "{1, 1, 1}"),
+    ("MaxFilter[{3,1,2},1]", "{3, 3, 2}"),
+    ("HaarWavelet[]", "HaarWavelet[]"),
+    (
+      "WaveletPhi[HaarWavelet[],x]",
+      "Piecewise[{{1, Inequality[0, LessEqual, x, Less, 1]}}, 0]",
+    ),
+    (
+      "WaveletPsi[HaarWavelet[],x]",
+      "Piecewise[{{-1, 1/2 < x < 1}, {1, 0 < x < 1/2}}, 0]",
+    ),
+    (
+      "DiscreteFourierTransform[{1,2}]",
+      "DiscreteFourierTransform[{1, 2}]",
+    ),
+    (
+      "CrossCorrelation[{1,2,3},{1,2,3}]",
+      "CrossCorrelation[{1, 2, 3}, {1, 2, 3}]",
+    ),
+    ("CorrelationFunction[{1,2,3,4},1]", "1/4"),
+    ("CovarianceFunction[{1,2,3,4},1]", "5/16"),
+    (
+      "CovarianceFunction[ARProcess[{1/2},1],h]",
+      "2^(2 - Abs[h])/3",
+    ),
+    (
+      "CovarianceFunction[MAProcess[{1/2},1],h]",
+      "Piecewise[{{1/2, Abs[h] == 1}, {5/4, Abs[h] == 0}}, 0]",
+    ),
+    (
+      "PowerSpectralDensity[ARProcess[{1/2},1],w]",
+      "(5/4 - Cos[w])^(-1)",
+    ),
+    ("Mean[ARProcess[{1/2},1][t]]", "0"),
+    ("Variance[WienerProcess[][t]]", "t"),
+    ("Mean[PoissonProcess[l][t]]", "l*t"),
+    ("Variance[PoissonProcess[l][t]]", "l*t"),
+    (
+      "PDF[WienerProcess[][t],x]",
+      "1/(E^(x^2/(2*t))*Sqrt[2*Pi]*Sqrt[t])",
+    ),
+    (
+      "PDF[PoissonProcess[l][t],k]",
+      "Piecewise[{{(l*t)^k/(E^(l*t)*k!), k >= 0}}, 0]",
+    ),
+    ("CovarianceFunction[WienerProcess[],s,t]", "Min[s, t]"),
+    (
+      "Mean[GeometricBrownianMotionProcess[m,s,x0][t]]",
+      "E^((s^2*t)/2 + (m - s^2/2)*t)*x0",
+    ),
+    (
+      "Variance[OrnsteinUhlenbeckProcess[m,s,th][t]]",
+      "s^2/(2*th)",
+    ),
+    ("Mean[BinomialProcess[p][n]]", "n*p"),
+    (
+      "PDF[StationaryDistribution[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}]],x]",
+      "Piecewise[{{Boole[x == 1]/3 + (2*Boole[x == 2])/3, Inequality[1, LessEqual, x, LessEqual, 2]}}, 0]",
+    ),
+    ("Mean[RandomWalkProcess[p][t]]", "(-1 + 2*p)*t"),
+    (
+      "PDF[RandomWalkProcess[1/2][3],x]",
+      "Piecewise[{{2^(-1 + (-3 - x)/2 + (-3 + x)/2)*(1 + (-1)^(3 + x))*Binomial[3, (3 + x)/2], Inequality[-3, LessEqual, x, LessEqual, 3]}}, 0]",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"MeanQueueSize\"]",
+      "1/2",
+    ),
+    (
+      "PDF[BrownianBridgeProcess[][1/2],x]",
+      "Sqrt[2/Pi]/E^(2*x^2)",
+    ),
+    ("WeakStationarity[ARProcess[{1/2},1]]", "True"),
+    ("CompoundExpression[a=3,a^2]", "9"),
+    (
+      "DateDifference[DateObject[{2020,1,1}],DateObject[{2020,3,1}]]",
+      "Quantity[60, \"Days\"]",
+    ),
+    ("DatePlus[{2020,1,31},{1,\"Month\"}]", "{2020, 2, 29}"),
+    ("DayName[{2024,2,29}]", "Thursday"),
+    ("DayCount[{2020,1,1},{2020,12,31}]", "365"),
+    ("DateList[{2020,14,1}]", "{2021, 2, 1, 0, 0, 0.}"),
+    ("LeapYearQ[{2024}]", "True"),
+    ("JulianDate[{2000,1,1}]", "2.4515445*^6"),
+    (
+      "FromJulianDate[2451544.5]",
+      "DateObject[{2000, 1, 1, 0, 0, 0.}, \"Instant\", \"Gregorian\", 0.]",
+    ),
+    ("UnixTime[{1970,1,2},TimeZone->0]", "86400"),
+    (
+      "DateString[{2020,3,5},{\"Day\",\"/\",\"Month\",\"/\",\"Year\"}]",
+      "\"05/03/2020\"",
+    ),
+    ("DateString[{2020,3,5},\"ISODate\"]", "\"2020-03-05\""),
+    ("DateValue[{2020,3,5},\"DayOfYear\"]", "65"),
+    (
+      "DateBounds[{{2020,1,1},{2021,5,6}}]",
+      "{{2020, 1, 1}, {2021, 5, 6}}",
+    ),
+    (
+      "ControllableModelQ[StateSpaceModel[{{{1,0},{0,1}},{{0},{1}}}]]",
+      "False",
+    ),
+    (
+      "ControllableModelQ[StateSpaceModel[{{{a,1},{0,b}},{{0},{1}}}]]",
+      "True",
+    ),
+    (
+      "ObservabilityMatrix[StateSpaceModel[{{{1,2},{3,4}},{{0},{1}},{{1,1}}}]]",
+      "{{1, 1}, {4, 6}}",
+    ),
+    (
+      "ObservabilityMatrix[StateSpaceModel[{{{1,2},{3,4}},{{0},{1}}}]]",
+      "{{1, 0}, {0, 1}, {1, 2}, {3, 4}}",
+    ),
+    (
+      "ControllabilityMatrix[StateSpaceModel[{{{1,2,0},{0,1,1},{1,0,1}},{{0},{1},{0}}}]]",
+      "{{0, 2, 4}, {1, 1, 1}, {0, 0, 2}}",
+    ),
+    (
+      "ControllabilityMatrix[StateSpaceModel[{{{1,2},{0,1}},{{0,1},{1,1}}}]]",
+      "{{0, 1, 2, 3}, {1, 1, 1, 1}}",
+    ),
+    (
+      "ObservableModelQ[StateSpaceModel[{{{1,0},{0,1}},{{0},{1}},{{1,0}}}]]",
+      "False",
+    ),
+  ]);
+}
+
+#[test]
+fn control_and_processes_2() {
+  check(&[
+    (
+      "ControllabilityGramian[StateSpaceModel[{{{-1,0},{0,-2}},{{1},{1}},{{1,1}}}]]",
+      "{{1/2, 1/3}, {1/3, 1/4}}",
+    ),
+    (
+      "ObservabilityGramian[StateSpaceModel[{{{-1,0},{0,-2}},{{1},{1}},{{1,1}}}]]",
+      "{{1/2, 1/3}, {1/3, 1/4}}",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[1/(s^2+3s+2),s]]",
+      "StateSpaceModel[{{{0, 1}, {-2, -3}}, {{0}, {1}}, {{1, 0}}, {{0}}}]",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[(s+3)/(s^2+3s+2),s]]",
+      "StateSpaceModel[{{{0, 1}, {-2, -3}}, {{0}, {1}}, {{3, 1}}, {{0}}}]",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[(s+3)/(s+2),s]]",
+      "StateSpaceModel[{{{-2}}, {{1}}, {{1}}, {{1}}}]",
+    ),
+    (
+      "TransferFunctionModel[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,0}}}],s]",
+      "TransferFunctionModel[{{{1}}, 2 + 3*s + s^2}, s]",
+    ),
+    (
+      "OutputResponse[TransferFunctionModel[1/(s+1),s],1,t]",
+      "{(-1 + E^t)/E^t}",
+    ),
+    (
+      "OutputResponse[TransferFunctionModel[1/(s+1),s],DiracDelta[t],t]",
+      "{HeavisideTheta[t]/E^t}",
+    ),
+    (
+      "OutputResponse[TransferFunctionModel[1/(s^2+3s+2),s],UnitStep[t],t]",
+      "{((-1 + E^t)^2*UnitStep[t])/(2*E^(2*t))}",
+    ),
+    (
+      "StateResponse[StateSpaceModel[{{{-1}},{{1}}}],1,t]",
+      "{(-1 + E^t)/E^t}",
+    ),
+    ("Mean[ARProcess[{1/2},1][3]]", "0"),
+    ("Variance[ARProcess[{1/2},1][t]]", "4/3"),
+    ("Variance[ARProcess[{a},v][t]]", "-(v/(-1 + a^2))"),
+    ("Mean[ARProcess[2,{1/2},1][t]]", "4"),
+    ("Mean[MAProcess[{1/2},1][t]]", "0"),
+    ("Variance[MAProcess[{1/2},1][t]]", "5/4"),
+    ("Mean[MAProcess[3,{1/2},1][t]]", "3"),
+    ("Mean[ARMAProcess[{1/2},{1/3},1][t]]", "0"),
+    (
+      "PowerSpectralDensity[ARProcess[{a},v],w]",
+      "v/(1 + a^2 - 2*a*Cos[w])",
+    ),
+    ("PowerSpectralDensity[MAProcess[{1/2},1],w]", "5/4 + Cos[w]"),
+    (
+      "PowerSpectralDensity[MAProcess[{b},v],w]",
+      "v*(1 + b^2 + 2*b*Cos[w])",
+    ),
+    (
+      "PowerSpectralDensity[ARProcess[{1/2,1/4},1],w]",
+      "(21/16 - (3*Cos[w])/4 - Cos[2*w]/2)^(-1)",
+    ),
+    (
+      "PowerSpectralDensity[ARMAProcess[{1/2},{1/3},1],w]",
+      "(10/9 + (2*Cos[w])/3)/(5/4 - Cos[w])",
+    ),
+    ("CorrelationFunction[MAProcess[{1/2},1],1]", "2/5"),
+    (
+      "CorrelationFunction[MAProcess[{1/2},1],h]",
+      "(4*Piecewise[{{1/2, Abs[h] == 1}, {5/4, Abs[h] == 0}}, 0])/5",
+    ),
+    ("CorrelationFunction[ARProcess[{1/2},1],h]", "2^(-Abs[h])"),
+    ("Variance[RandomWalkProcess[p][t]]", "4*(1 - p)*p*t"),
+    ("Mean[RandomWalkProcess[1/3][5]]", "-5/3"),
+    ("Variance[RandomWalkProcess[1/3][5]]", "40/9"),
+    ("Mean[RandomWalkProcess[p,q][t]]", "(p - q)*t"),
+    (
+      "Variance[RandomWalkProcess[p,q][t]]",
+      "(p - (p - q)^2 + q)*t",
+    ),
+    (
+      "PDF[RandomWalkProcess[p][t],x]",
+      "Piecewise[{{((1 + (-1)^(t + x))*(1 - p)^((t - x)/2)*p^((t + x)/2)*Binomial[t, (t + x)/2])/2, t + x >= 0 && t - x >= 0}}, 0]",
+    ),
+    ("PDF[RandomWalkProcess[1/3][4],2]", "8/81"),
+    (
+      "CovarianceFunction[RandomWalkProcess[p],s,t]",
+      "4*(1 - p)*p*Min[s, t]",
+    ),
+    ("CDF[RandomWalkProcess[1/2][2],0]", "3/4"),
+    (
+      "Mean[StationaryDistribution[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}]]]",
+      "5/3",
+    ),
+    (
+      "Probability[x==1,x\\[Distributed]StationaryDistribution[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}]]]",
+      "1/3",
+    ),
+    (
+      "PDF[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}][2],x]",
+      "(3*Boole[1 == x])/8 + (5*Boole[2 == x])/8",
+    ),
+    (
+      "PDF[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}][2],1]",
+      "3/8",
+    ),
+    (
+      "PDF[DiscreteMarkovProcess[{1/2,1/2},{{1/2,1/2},{1/4,3/4}}][1],2]",
+      "5/8",
+    ),
+    (
+      "Mean[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}][1]]",
+      "3/2",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}],\"Irreducible\"]",
+      "True",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{0,1}}],\"AbsorbingClasses\"]",
+      "{{2}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{0,1}}],\"TransientClasses\"]",
+      "{{1}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{0,1}}],\"RecurrentClasses\"]",
+      "{{2}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}],\"TransitionMatrix\"]//Normal",
+      "{{1/2, 1/2}, {1/4, 3/4}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}],\"Primitive\"]",
+      "True",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}],\"LimitTransitionMatrix\"]",
+      "{{1/3, 2/3}, {1/3, 2/3}}",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"UtilizationFactor\"]",
+      "1/2",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"MeanSystemSize\"]",
+      "1",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"MeanSystemTime\"]",
+      "1",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"MeanQueueTime\"]",
+      "1/2",
+    ),
+    (
+      "QueueProperties[QueueingProcess[l,m],\"MeanSystemSize\"]",
+      "l/(-l + m)",
+    ),
+    (
+      "QueueProperties[QueueingProcess[l,m],\"UtilizationFactor\"]",
+      "l/m",
+    ),
+    (
+      "QueueProperties[QueueingProcess[3,2,2],\"MeanQueueSize\"]",
+      "27/14",
+    ),
+    (
+      "PDF[StationaryDistribution[QueueingProcess[1,2]],k]",
+      "Piecewise[{{2^(-1 - k), k >= 0}}, 0]",
+    ),
+    ("Mean[StationaryDistribution[QueueingProcess[1,2]]]", "1"),
+    ("WaveletPsi[HaarWavelet[],1/4]", "1."),
+    ("WaveletPsi[HaarWavelet[],1/2]", "0."),
+    ("WaveletPhi[HaarWavelet[],1/4]", "1."),
+    (
+      "WaveletPsi[MexicanHatWavelet[],x]",
+      "(-2*(-1 + x^2))/(Sqrt[3]*E^(x^2/2)*Pi^(1/4))",
+    ),
+    (
+      "WaveletPsi[ShannonWavelet[],x]",
+      "(2*(-Cos[Pi*x] + Sin[2*Pi*x]))/(Pi - 2*Pi*x)",
+    ),
+    ("WaveletPhi[ShannonWavelet[],x]", "Sinc[Pi*x]"),
+    (
+      "WaveletFilterCoefficients[HaarWavelet[],\"PrimalLowpass\"]",
+      "{{0, 0.5}, {1, 0.5}}",
+    ),
+    (
+      "WaveletFilterCoefficients[HaarWavelet[],\"PrimalHighpass\"]",
+      "{{0, 0.5}, {1, -0.5}}",
+    ),
+    (
+      "FourierDCT[{1,0,0}]",
+      "{0.5773502691896258, 0.5000000000000001, 0.288675134594813}",
+    ),
+    (
+      "QueueProperties[QueueingProcess[l,m],\"MeanQueueSize\"]",
+      "l^2/(m*(-l + m))",
+    ),
+    (
+      "QueueProperties[QueueingProcess[l,m],\"MeanQueueTime\"]",
+      "l/(m*(-l + m))",
+    ),
+    (
+      "QueueProperties[QueueingProcess[l,m],\"MeanSystemTime\"]",
+      "(-l + m)^(-1)",
+    ),
+    ("QueueProperties[QueueingProcess[l,m],\"Throughput\"]", "l"),
+    ("QueueProperties[QueueingProcess[1,2],\"Throughput\"]", "1"),
+    (
+      "QueueProperties[QueueingProcess[2,1],\"MeanSystemSize\"]",
+      "Missing[\"NotAvailable\"]",
+    ),
+    ("QueueProperties[QueueingProcess[1,2],\"ArrivalRate\"]", "1"),
+    ("QueueProperties[QueueingProcess[1,2],\"ServiceRate\"]", "2"),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"ServiceChannels\"]",
+      "1",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"SystemCapacity\"]",
+      "Infinity",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"InitialState\"]",
+      "0",
+    ),
+    (
+      "QueueProperties[QueueingProcess[1,2],\"QueueNotation\"]",
+      "\"M/M/1\"",
+    ),
+    (
+      "QueueProperties[QueueingProcess[3,2,2],\"MeanSystemSize\"]",
+      "24/7",
+    ),
+    (
+      "QueueProperties[QueueingProcess[3,2,2],\"MeanSystemTime\"]",
+      "8/7",
+    ),
+  ]);
+}
+
+#[test]
+fn control_and_processes_3() {
+  check(&[
+    (
+      "QueueProperties[QueueingProcess[3,2,2],\"MeanQueueTime\"]",
+      "9/14",
+    ),
+    (
+      "QueueProperties[QueueingProcess[3,2,2],\"UtilizationFactor\"]",
+      "3/4",
+    ),
+    (
+      "QueueProperties[QueueingProcess[5,2,4],\"MeanQueueSize\"]",
+      "3125/5862",
+    ),
+    (
+      "QueueingProcess[1,2]",
+      "QueueingProcess[1, 2, 1, Infinity, 0]",
+    ),
+    (
+      "QueueingProcess[1,2,3]",
+      "QueueingProcess[1, 2, 3, Infinity, 0]",
+    ),
+    (
+      "PDF[StationaryDistribution[QueueingProcess[l,m]],k]",
+      "Piecewise[{{-(((l - m)*(l/m)^k)/m), k >= 0}}, 0]",
+    ),
+    (
+      "PDF[StationaryDistribution[QueueingProcess[1,3]],2]",
+      "2/27",
+    ),
+    (
+      "Variance[StationaryDistribution[QueueingProcess[1,2]]]",
+      "2",
+    ),
+    (
+      "CDF[StationaryDistribution[QueueingProcess[1,2]],3]",
+      "15/16",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}],\"CommunicatingClasses\"]",
+      "{{1, 2}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{0,1},{1,0}}],\"Primitive\"]",
+      "False",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{0,1},{1,0}}],\"PeriodicClasses\"]",
+      "{{1, 2}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{0,1},{1,0}}],\"Aperiodic\"]",
+      "False",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{0,1},{1,0}}],\"Irreducible\"]",
+      "True",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}],\"HoldingTimeMean\"]",
+      "{1, 3}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2,0},{0,1,0},{1/3,1/3,1/3}}],\"TransientClasses\"]",
+      "{{1}, {3}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2,0},{0,1,0},{1/3,1/3,1/3}}],\"CommunicatingClasses\"]",
+      "{{2}, {1}, {3}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{0,1,0},{1,0,0},{1/3,1/3,1/3}}],\"RecurrentClasses\"]",
+      "{{1, 2}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{0,1,0},{1,0,0},{1/3,1/3,1/3}}],\"AbsorbingClasses\"]",
+      "{}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1/2,1/2,0},{0,1,0},{1/3,1/3,1/3}}],\"LimitTransitionMatrix\"]",
+      "{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}}",
+    ),
+    (
+      "MarkovProcessProperties[DiscreteMarkovProcess[1,{{1,0,0},{1/2,0,1/2},{0,0,1}}],\"RecurrentClasses\"]",
+      "{{1}, {3}}",
+    ),
+    (
+      "Mean[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}][2]]",
+      "13/8",
+    ),
+    (
+      "Variance[DiscreteMarkovProcess[1,{{1/2,1/2},{1/4,3/4}}][1]]",
+      "1/4",
+    ),
+    ("Variance[ARProcess[{1/2,1/4},1][t]]", "48/25"),
+    ("Variance[ARMAProcess[{1/2},{1/3},1][t]]", "52/27"),
+    (
+      "Variance[ARMAProcess[{a},{b},v][t]]",
+      "(-v - 2*a*b*v - b^2*v)/(-1 + a^2)",
+    ),
+    ("Variance[MAProcess[{b},v][t]]", "(1 + b^2)*v"),
+    ("Variance[MAProcess[{1/2,1/3},1][t]]", "49/36"),
+    ("Mean[ARProcess[c,{a},v][t]]", "c/(1 - a)"),
+    ("Mean[ARProcess[c,{a,b},v][t]]", "c/(1 - a - b)"),
+    ("Mean[ARMAProcess[c,{a},{b},v][t]]", "c/(1 - a)"),
+    ("Mean[MAProcess[c,{b},v][t]]", "c"),
+    (
+      "PowerSpectralDensity[ARProcess[{1/2},3],w]",
+      "3/(5/4 - Cos[w])",
+    ),
+    (
+      "PowerSpectralDensity[ARMAProcess[{a},{b},v],w]",
+      "(v*(1 + b^2 + 2*b*Cos[w]))/(1 + a^2 - 2*a*Cos[w])",
+    ),
+    (
+      "PowerSpectralDensity[MAProcess[{1/2,1/3},1],w]",
+      "49/36 + (4*Cos[w])/3 + (2*Cos[2*w])/3",
+    ),
+    ("PowerSpectralDensity[ARProcess[{1/2},1],0]", "4"),
+    (
+      "PDF[ARProcess[{1/2},1][t],x]",
+      "Sqrt[3/(2*Pi)]/(2*E^((3*x^2)/8))",
+    ),
+    (
+      "PDF[MAProcess[{1/2},1][t],x]",
+      "Sqrt[2/(5*Pi)]/E^((2*x^2)/5)",
+    ),
+    (
+      "PDF[RandomWalkProcess[1/2][t],x]",
+      "Piecewise[{{2^(-1 + (-t - x)/2 + (-t + x)/2)*(1 + (-1)^(t + x))*Binomial[t, (t + x)/2], t + x >= 0 && t - x >= 0}}, 0]",
+    ),
+    ("PDF[RandomWalkProcess[1/2][4],0]", "3/8"),
+    ("PDF[RandomWalkProcess[1/2][4],1]", "0"),
+    (
+      "PDF[RandomWalkProcess[p][2],x]",
+      "Piecewise[{{((1 + (-1)^(2 + x))*(1 - p)^((2 - x)/2)*p^((2 + x)/2)*Binomial[2, (2 + x)/2])/2, Inequality[-2, LessEqual, x, LessEqual, 2]}}, 0]",
+    ),
+    ("CDF[RandomWalkProcess[1/2][4],1]", "11/16"),
+    ("CovarianceFunction[RandomWalkProcess[1/2],2,3]", "2"),
+    (
+      "CorrelationFunction[RandomWalkProcess[p],s,t]",
+      "Min[s, t]/Sqrt[s*t]",
+    ),
+    (
+      "StateResponse[StateSpaceModel[{{{-1}},{{1}}}],UnitStep[t],t]",
+      "{((-1 + E^t)*UnitStep[t])/E^t}",
+    ),
+    (
+      "StateResponse[{StateSpaceModel[{{{-1}},{{1}}}],{2}},1,t]",
+      "{(1 + E^t)/E^t}",
+    ),
+    (
+      "StateResponse[{StateSpaceModel[{{{-1}},{{1}}}],{2}},0,t]",
+      "{2/E^t}",
+    ),
+    (
+      "StateResponse[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}}}],1,t]",
+      "{(-1 + E^t)^2/(2*E^(2*t)), (-1 + E^t)/E^(2*t)}",
+    ),
+    (
+      "OutputResponse[StateSpaceModel[{{{-1}},{{1}},{{1}}}],1,t]",
+      "{(-1 + E^t)/E^t}",
+    ),
+    (
+      "OutputResponse[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,0}}}],1,t]",
+      "{(-1 + E^t)^2/(2*E^(2*t))}",
+    ),
+    (
+      "OutputResponse[StateSpaceModel[{{{-1}},{{1}},{{1}},{{1}}}],1,t]",
+      "{1 + (-1 + E^t)/E^t}",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[2/(3s+1),s]]",
+      "StateSpaceModel[{{{-1/3}}, {{1}}, {{2/3}}, {{0}}}]",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[(2s+1)/(3s+1),s]]",
+      "StateSpaceModel[{{{-1/3}}, {{1}}, {{1/9}}, {{2/3}}}]",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[1/(s^3+2s^2+3s+4),s]]",
+      "StateSpaceModel[{{{0, 1, 0}, {0, 0, 1}, {-4, -3, -2}}, {{0}, {0}, {1}}, {{1, 0, 0}}, {{0}}}]",
+    ),
+    (
+      "StateSpaceModel[TransferFunctionModel[a/(s+b),s]]",
+      "StateSpaceModel[{{{-b}}, {{1}}, {{a}}, {{0}}}]",
+    ),
+    (
+      "TransferFunctionModel[StateSpaceModel[{{{-1}},{{1}},{{1}}}],s]",
+      "TransferFunctionModel[{{{-1}}, -1 - s}, s]",
+    ),
+    (
+      "TransferFunctionModel[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,1}}}],s]",
+      "TransferFunctionModel[{{{1 + s}}, 2 + 3*s + s^2}, s]",
+    ),
+    (
+      "TransferFunctionModel[StateSpaceModel[{{{a}},{{b}},{{c}},{{d}}}],s]",
+      "TransferFunctionModel[{{{-(b*c) + a*d - d*s}}, a - s}, s]",
+    ),
+    (
+      "TransferFunctionModel[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}}}],s]",
+      "TransferFunctionModel[{{{1}, {s}}, 2 + 3*s + s^2}, s]",
+    ),
+    (
+      "ControllabilityGramian[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}}}]]",
+      "{{1/12, 0}, {0, 1/6}}",
+    ),
+    (
+      "ObservabilityGramian[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,0}}}]]",
+      "{{11/12, 1/4}, {1/4, 1/12}}",
+    ),
+    (
+      "ObservableModelQ[StateSpaceModel[{{{1,2},{3,4}},{{0},{1}}}]]",
+      "True",
+    ),
+    (
+      "Eigenvalues[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,0}}}]]",
+      "Eigenvalues[StateSpaceModel[{{{0, 1}, {-2, -3}}, {{0}, {1}}, {{1, 0}}}]]",
+    ),
+    (
+      "SystemsModelOrder[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,0}}}]]",
+      "2",
+    ),
+    (
+      "SystemsModelDimensions[StateSpaceModel[{{{0,1},{-2,-3}},{{0},{1}},{{1,0}}}]]",
+      "{1, 1}",
+    ),
+    ("WaveletPhi[HaarWavelet[],0]", "1."),
+    ("WaveletPhi[HaarWavelet[],1]", "0."),
+    ("WaveletPsi[HaarWavelet[],3/4]", "-1."),
+    ("WaveletPsi[HaarWavelet[],0]", "0."),
+    ("WaveletPsi[HaarWavelet[],1]", "0."),
+    ("WaveletPsi[HaarWavelet[],0.3]", "1."),
+    ("WaveletPsi[HaarWavelet[],2]", "0."),
+    ("WaveletPhi[HaarWavelet[],2]", "0."),
+    (
+      "WaveletPsi[MexicanHatWavelet[2],x]",
+      "-((Sqrt[2/3]*(-1 + x^2/4))/(E^(x^2/8)*Pi^(1/4)))",
+    ),
+    ("WaveletPsi[MexicanHatWavelet[],1]", "0."),
+    (
+      "WaveletPsi[GaborWavelet[],x]",
+      "E^((6*I)*x - x^2/2)/Pi^(1/4)",
+    ),
+    (
+      "WaveletPsi[DGaussianWavelet[],x]",
+      "(-2*(-1 + x^2))/(Sqrt[3]*E^(x^2/2)*Pi^(1/4))",
+    ),
+    (
+      "WaveletPsi[DGaussianWavelet[3],x]",
+      "(-2*Sqrt[2/15]*x*(-3 + x^2))/(E^(x^2/2)*Pi^(1/4))",
+    ),
+    (
+      "WaveletPsi[PaulWavelet[],x]",
+      "(8*Sqrt[2/(35*Pi)])/(1 - I*x)^5",
+    ),
+  ]);
+}
+
+#[test]
+fn control_and_processes_4() {
+  check(&[
+    ("Sqrt[2/Log[2]]", "Sqrt[2/Log[2]]"),
+    (
+      "WaveletPsi[DGaussianWavelet[4],x]",
+      "(-4*(3 - 6*x^2 + x^4))/(Sqrt[105]*E^(x^2/2)*Pi^(1/4))",
+    ),
+    (
+      "WaveletPsi[DGaussianWavelet[5],x]",
+      "(-4*Sqrt[2/105]*x*(15 - 10*x^2 + x^4))/(3*E^(x^2/2)*Pi^(1/4))",
+    ),
+    (
+      "WaveletPsi[DGaussianWavelet[1],x]",
+      "-((Sqrt[2]*x)/(E^(x^2/2)*Pi^(1/4)))",
+    ),
+    (
+      "WaveletPsi[MexicanHatWavelet[1/2],x]",
+      "(-2*Sqrt[2/3]*(-1 + 4*x^2))/(E^(2*x^2)*Pi^(1/4))",
+    ),
+  ]);
+}
+
+#[test]
+fn messages_for_control_and_processes() {
+  check_messages(&[
+    (
+      "ControllabilityMatrix[{{1,2},{0,1}}]",
+      "ControllabilityMatrix::invss: {{1, 2}, {0, 1}} is not a valid StateSpaceModel object.",
+    ),
+    (
+      "ControllabilityGramian[StateSpaceModel[{{{1,0},{0,-2}},{{1},{1}},{{1,1}}}]]",
+      "ControllabilityGramian::uns: The controllability Gramian is not defined because StateSpaceModel[{{{1, 0}, {0, -2}}, {{1}, {1}}}, SamplingPeriod -> None] is unstable.",
+    ),
+    (
+      "ControllableModelQ[3]",
+      "ControllableModelQ::invsys2: 3 is not a valid StateSpaceModel or AffineStateSpaceModel.",
+    ),
+    (
+      "SystemsModelOrder[TransferFunctionModel[1/(s^2+1),s]]",
+      "SystemsModelOrder::nspt: SystemsModelOrder does not currently support TransferFunctionModel objects.",
+    ),
+    (
+      "WaveletPsi[MexicanHatWavelet[s],x]",
+      "MexicanHatWavelet::width: The specified width parameter s should be a positive machine number.",
+    ),
+    (
+      "WaveletPsi[MexicanHatWavelet[-1],x]",
+      "MexicanHatWavelet::width: The specified width parameter -1 should be a positive machine number.",
+    ),
+  ]);
+}
+
+#[test]
+fn radicals_of_numeric_values() {
+  check(&[
+    ("Sqrt[2] Sqrt[Log[2]]", "Sqrt[2*Log[2]]"),
+    ("Sqrt[Log[2]] Sqrt[Log[3]]", "Sqrt[Log[2]*Log[3]]"),
+    ("Sqrt[Pi] Sqrt[Log[2]]", "Sqrt[Pi*Log[2]]"),
+    ("x Sqrt[Pi] Sqrt[Log[2]]", "x*Sqrt[Pi*Log[2]]"),
+    ("Sqrt[2 x Log[2]]", "Sqrt[x]*Sqrt[2*Log[2]]"),
+    ("Sqrt[x Log[2]]", "Sqrt[x]*Sqrt[Log[2]]"),
+    ("Sqrt[2 Pi x Log[2]]", "Sqrt[x]*Sqrt[2*Pi*Log[2]]"),
+    ("Sqrt[Log[2] Log[3] x]", "Sqrt[x]*Sqrt[Log[2]*Log[3]]"),
+    ("Sqrt[4 Log[2]]", "2*Sqrt[Log[2]]"),
+    ("x Sqrt[4 Log[2]]", "2*x*Sqrt[Log[2]]"),
+    ("Sqrt[Log[1/2]]", "I*Sqrt[Log[2]]"),
+    ("Sqrt[2 Log[1/2]]", "I*Sqrt[2*Log[2]]"),
+    ("Sqrt[2] Sqrt[Log[1/2]]", "I*Sqrt[2*Log[2]]"),
+    ("x Sqrt[-2 Log[2]]", "I*x*Sqrt[2*Log[2]]"),
+    ("Sqrt[-Log[2]] Sqrt[2]", "I*Sqrt[2*Log[2]]"),
+    ("Sqrt[2] Sqrt[Sin[1]]", "Sqrt[2*Sin[1]]"),
+    (
+      "Sqrt[3] Sqrt[EulerGamma Log[2]]",
+      "Sqrt[3*EulerGamma*Log[2]]",
+    ),
+    ("(2 Log[2])^(1/3) x", "x*(2*Log[2])^(1/3)"),
+    ("2^(1/3) Log[2]^(1/3)", "(2*Log[2])^(1/3)"),
+    ("2^(2/3) Log[2]^(2/3)", "(2*Log[2])^(2/3)"),
+    ("2^(1/3) Sqrt[Log[2]]", "2^(1/3)*Sqrt[Log[2]]"),
+    ("Sqrt[Log[2]]/Sqrt[Log[3]]", "Sqrt[Log[2]/Log[3]]"),
+    ("Sqrt[Log[2]]/Sqrt[2]", "Sqrt[Log[2]/2]"),
+    ("x Sqrt[Log[2]]/Sqrt[2]", "x*Sqrt[Log[2]/2]"),
+    ("1/(Sqrt[2] Sqrt[Log[2]])", "1/Sqrt[2*Log[2]]"),
+    ("1/(Sqrt[Pi] Sqrt[Log[2]])", "1/Sqrt[Pi*Log[2]]"),
+    ("2/Sqrt[Log[2]]", "2/Sqrt[Log[2]]"),
+    ("2 Sqrt[Log[2]]/Sqrt[2]", "Sqrt[2*Log[2]]"),
+    ("3 Sqrt[Log[2]]/Sqrt[2]", "3*Sqrt[Log[2]/2]"),
+    ("Sqrt[Log[2]/3]/2", "Sqrt[Log[2]/3]/2"),
+    ("Sqrt[Log[2]] Log[2]", "Log[2]^(3/2)"),
+    ("Log[2]/Sqrt[2 Log[2]]", "Sqrt[Log[2]/2]"),
+    ("Log[2]/Sqrt[Log[2]]", "Sqrt[Log[2]]"),
+    ("Sqrt[2 Log[2]] Sqrt[2 Log[2]]", "2*Log[2]"),
+    ("Sqrt[2 Log[2]] Sqrt[3 Log[2]]", "Sqrt[6]*Log[2]"),
+    ("Sqrt[2 Log[2]] Sqrt[Log[2]]", "Sqrt[2]*Log[2]"),
+    ("Sqrt[6 Log[2]] Sqrt[2]", "2*Sqrt[3*Log[2]]"),
+    ("Sqrt[Gamma[1/3]] Sqrt[2]", "Sqrt[2*Gamma[1/3]]"),
+    ("Sqrt[2] Sqrt[Zeta[3]]", "Sqrt[2*Zeta[3]]"),
+    ("Sqrt[Zeta[3]/Pi] Sqrt[2]", "Sqrt[(2*Zeta[3])/Pi]"),
+    ("Sqrt[2] Sqrt[f[2]]", "Sqrt[2]*Sqrt[f[2]]"),
+    ("Sqrt[2 f[2]]", "Sqrt[2]*Sqrt[f[2]]"),
+    ("Sqrt[2 Log[x]]", "Sqrt[2]*Sqrt[Log[x]]"),
+    ("(2 Log[2])^(3/2)", "2*Sqrt[2]*Log[2]^(3/2)"),
+    ("(2 Log[2])^(3/2) x", "2*Sqrt[2]*x*Log[2]^(3/2)"),
+    ("2^(3/2) Log[2]^(3/2)", "2*Sqrt[2]*Log[2]^(3/2)"),
+    ("Sqrt[Log[2]] Sqrt[1+Sqrt[2]]", "Sqrt[(1 + Sqrt[2])*Log[2]]"),
+    ("E^(1/2) Sqrt[Log[2]]", "Sqrt[E*Log[2]]"),
+    ("Sqrt[2] Sqrt[Erf[1]]", "Sqrt[2*Erf[1]]"),
+    ("Sqrt[2/Log[2]] Sqrt[3]", "Sqrt[6/Log[2]]"),
+    ("Sqrt[ArcTan[2]] Sqrt[5] y", "y*Sqrt[5*ArcTan[2]]"),
+    ("Sqrt[(2 Log[2])/3]", "Sqrt[(2*Log[2])/3]"),
+    ("Sqrt[8 Log[2]]", "2*Sqrt[2*Log[2]]"),
+    ("(16 Log[2])^(1/3)", "2*(2*Log[2])^(1/3)"),
+    ("Sqrt[Log[4]] Sqrt[2]", "Sqrt[2*Log[4]]"),
+    (
+      "Integrate[2^(-x^2),{x,-Infinity,Infinity}]",
+      "Sqrt[Pi/Log[2]]",
+    ),
+    ("Limit[Sqrt[2] Sqrt[Log[x]],x->3]", "Sqrt[2*Log[3]]"),
+    ("N[Sqrt[2] Sqrt[Log[2]]]", "1.1774100225154747"),
+    ("1/Sqrt[2/Pi]", "Sqrt[Pi/2]"),
+    ("1/Sqrt[Pi/2]", "Sqrt[2/Pi]"),
+    ("1/Sqrt[Pi/E]", "Sqrt[E/Pi]"),
+    ("1/Sqrt[2 Pi]", "1/Sqrt[2*Pi]"),
+    ("(2/Pi)^(-1/3)", "(Pi/2)^(1/3)"),
+    ("(2/Pi)^(-3/2)", "Pi^(3/2)/(2*Sqrt[2])"),
+    ("(Pi/2)^(-1/3)", "(2/Pi)^(1/3)"),
+    ("x/Sqrt[2/Pi]", "Sqrt[Pi/2]*x"),
+    ("3/Sqrt[2/Pi]", "3*Sqrt[Pi/2]"),
+    ("2/Sqrt[2/Pi]", "Sqrt[2*Pi]"),
+    ("Pi/Sqrt[2 Pi]", "Sqrt[Pi/2]"),
+    ("2 Pi/Sqrt[2 Pi]", "Sqrt[2*Pi]"),
+    ("Pi Sqrt[2/Pi]", "Sqrt[2*Pi]"),
+    ("Pi Sqrt[2 Pi]", "Sqrt[2]*Pi^(3/2)"),
+    ("Pi/Sqrt[Pi]", "Sqrt[Pi]"),
+    ("x Pi/Sqrt[2 Pi]", "Sqrt[Pi/2]*x"),
+    ("Pi^2/Sqrt[2 Pi]", "Pi^(3/2)/Sqrt[2]"),
+    ("Pi (2 Pi)^(1/3)", "2^(1/3)*Pi^(4/3)"),
+    ("Pi/(2 Pi)^(1/3)", "Pi^(2/3)/2^(1/3)"),
+    ("E/Sqrt[2 E Pi]", "Sqrt[E/(2*Pi)]"),
+    ("Pi E/Sqrt[2 E Pi]", "Sqrt[(E*Pi)/2]"),
+    ("(1/Pi)^(1/3)", "Pi^(-1/3)"),
+  ]);
+}
+
+#[test]
+fn radicals_of_numeric_values_2() {
+  check(&[
+    ("Sqrt[2] Sqrt[1/Pi]", "Sqrt[2/Pi]"),
+    ("(1/(2 Pi))^(1/3)", "(2*Pi)^(-1/3)"),
+    ("Sqrt[E/Pi]/Sqrt[Pi]", "Sqrt[E]/Pi"),
+    ("Sqrt[2 Pi] Sqrt[Pi/3]", "Sqrt[2/3]*Pi"),
+    ("Sqrt[Log[2]] Sqrt[Pi/Log[2]]", "Sqrt[Pi]"),
+    ("Log[2] Sqrt[Pi/Log[2]]", "Sqrt[Pi*Log[2]]"),
+    ("Log[2]^2/Sqrt[2 Log[2]]", "Log[2]^2/Sqrt[2*Log[2]]"),
+    ("Sqrt[Pi/Log[2]]/2", "Sqrt[Pi/Log[2]]/2"),
+    ("Sqrt[Pi/Log[2]]/Log[2]", "Sqrt[Pi/Log[2]]/Log[2]"),
+    ("1/(Log[2] Sqrt[2 Log[2]])", "1/(Sqrt[2]*Log[2]^(3/2))"),
+    ("1/(Pi Sqrt[2 Pi])", "1/(Sqrt[2]*Pi^(3/2))"),
+    ("Sqrt[2/Pi]/Pi", "Sqrt[2]/Pi^(3/2)"),
+    ("Sqrt[Cos[2]] Sqrt[Cos[3]]", "Sqrt[Cos[2]]*Sqrt[Cos[3]]"),
+    ("Sqrt[Sqrt[2] Log[2]]", "2^(1/4)*Sqrt[Log[2]]"),
+    ("Sqrt[Sqrt[2] Log[2]] x", "2^(1/4)*x*Sqrt[Log[2]]"),
+    ("2^(1/4) Sqrt[Log[2]]", "2^(1/4)*Sqrt[Log[2]]"),
+    ("Sqrt[1+Log[2]] Sqrt[2]", "Sqrt[2*(1 + Log[2])]"),
+    ("Sqrt[2 Log[2]]+Sqrt[8 Log[2]]", "3*Sqrt[2*Log[2]]"),
+    ("Sqrt[2 Log[2]] + Sqrt[2] Sqrt[Log[2]]", "2*Sqrt[2*Log[2]]"),
+    (
+      "Expand[(Sqrt[2 Log[2]]+1)^2]",
+      "1 + 2*Log[2] + 2*Sqrt[2*Log[2]]",
+    ),
+    ("Simplify[Sqrt[2 Log[2]]/Sqrt[Log[2]]]", "Sqrt[2]"),
+    ("D[Sqrt[2 Log[x]],x]", "1/(Sqrt[2]*x*Sqrt[Log[x]])"),
+    ("D[Sqrt[2 Log[x]],x]/.x->2", "1/(2*Sqrt[2*Log[2]])"),
+    ("E^(-Sqrt[2 Log[2]])", "E^(-Sqrt[2*Log[2]])"),
+    (
+      "Table[Sqrt[2 Log[n]],{n,2,4}]",
+      "{Sqrt[2*Log[2]], Sqrt[2*Log[3]], Sqrt[2*Log[4]]}",
+    ),
+    (
+      "Quantile[LogNormalDistribution[0,1],3/4]",
+      "E^(Sqrt[2]*InverseErfc[1/2])",
+    ),
+    ("Median[RayleighDistribution[s]]", "s*Sqrt[Log[4]]"),
+    ("Median[RayleighDistribution[1]]", "Sqrt[Log[4]]"),
+    ("Median[WeibullDistribution[2,b]]", "b*Sqrt[Log[2]]"),
+    ("Mean[WeibullDistribution[3,2]]", "2*Gamma[4/3]"),
+    (
+      "StandardDeviation[WeibullDistribution[2,1]]",
+      "Sqrt[1 - Pi/4]",
+    ),
+    ("2 Sqrt[2/Log[2]]", "2*Sqrt[2/Log[2]]"),
+    ("y Sqrt[2/Log[2]]", "y*Sqrt[2/Log[2]]"),
+    ("y Sqrt[2/Pi]", "Sqrt[2/Pi]*y"),
+    ("y Sqrt[3/Log[2]]", "y*Sqrt[3/Log[2]]"),
+    ("y (2/Log[2])^(1/3)", "y*(2/Log[2])^(1/3)"),
+    ("y Sqrt[2 Log[2]]", "y*Sqrt[2*Log[2]]"),
+    ("y Sqrt[Log[2]/2]", "y*Sqrt[Log[2]/2]"),
+    ("y Sqrt[Log[3]/Log[2]]", "y*Sqrt[Log[3]/Log[2]]"),
+    ("3 y Sqrt[2/Log[2]]", "3*y*Sqrt[2/Log[2]]"),
+    ("Pi Sqrt[2/Log[2]]", "Pi*Sqrt[2/Log[2]]"),
+    ("Sqrt[2] Sqrt[1/Log[2]]", "Sqrt[2/Log[2]]"),
+    ("Sqrt[2/Log[2]]^2", "2/Log[2]"),
+    ("Sqrt[2/Log[2]] Sqrt[Log[2]]", "Sqrt[2]"),
+    ("Sqrt[2/Log[2]] Sqrt[2]", "2/Sqrt[Log[2]]"),
+    ("y Sqrt[2/E]", "Sqrt[2/E]*y"),
+    ("y Sqrt[2/(1+Sqrt[2])]", "Sqrt[2/(1 + Sqrt[2])]*y"),
+    ("y Sqrt[2/Sin[1]]", "y*Sqrt[2*Csc[1]]"),
+    ("y/Sqrt[2/Log[2]]", "y*Sqrt[Log[2]/2]"),
+    ("y Sqrt[1/(2 Log[2])]", "y/Sqrt[2*Log[2]]"),
+    ("y Sqrt[5 Pi/Log[2]]", "y*Sqrt[(5*Pi)/Log[2]]"),
+    ("Sqrt[2/Log[2]]/3", "Sqrt[2/Log[2]]/3"),
+    ("Sqrt[2/Log[2]] Sqrt[3/Log[5]]", "Sqrt[6/(Log[2]*Log[5])]"),
+    (
+      "Solve[E^(x^2)==5,x,Reals]",
+      "{{x -> -Sqrt[Log[5]]}, {x -> Sqrt[Log[5]]}}",
+    ),
+    ("Solve[2^x==5,x,Reals]", "{{x -> Log[5]/Log[2]}}"),
+    (
+      "Solve[Log[x]^2==2,x]",
+      "{{x -> E^(-Sqrt[2])}, {x -> E^Sqrt[2]}}",
+    ),
+    (
+      "Integrate[E^(-x^2 Log[3]),{x,0,Infinity}]",
+      "Sqrt[Pi/Log[3]]/2",
+    ),
+    ("Integrate[3^(-x^2),{x,0,Infinity}]", "Sqrt[Pi/Log[3]]/2"),
+    ("Integrate[Sqrt[Log[2]] x,x]", "(x^2*Sqrt[Log[2]])/2"),
+    (
+      "Integrate[1/(x^2+Log[2]),{x,0,Infinity}]",
+      "Pi/(2*Sqrt[Log[2]])",
+    ),
+    (
+      "Integrate[E^(-x^2/Log[2]),{x,-Infinity,Infinity}]",
+      "Sqrt[Pi*Log[2]]",
+    ),
+    (
+      "Series[Sqrt[Log[2]+x],{x,0,2}]",
+      "SeriesData[x, 0, {Sqrt[Log[2]], 1/(2*Sqrt[Log[2]]), -1/8*1/Log[2]^(3/2)}, 0, 3, 1]",
+    ),
+    ("Simplify[Sqrt[Log[8]]]", "Sqrt[Log[8]]"),
+    ("Simplify[Sqrt[Log[4]]/Sqrt[Log[2]]]", "Sqrt[Log[4]/Log[2]]"),
+    ("Sqrt[Log[4]]/Sqrt[Log[2]]", "Sqrt[Log[4]/Log[2]]"),
+    ("Sqrt[Log[2]] (1+Sqrt[2])", "(1 + Sqrt[2])*Sqrt[Log[2]]"),
+    (
+      "Expand[Sqrt[Log[2]] (1+Sqrt[2])]",
+      "Sqrt[Log[2]] + Sqrt[2*Log[2]]",
+    ),
+    (
+      "Expand[(Sqrt[Log[2]]+Sqrt[3])^2]",
+      "3 + Log[2] + 2*Sqrt[3*Log[2]]",
+    ),
+    ("Expand[(Sqrt[Pi]+Sqrt[2])^2]", "2 + Pi + 2*Sqrt[2*Pi]"),
+    (
+      "Expand[(Sqrt[Pi]+Sqrt[2 Pi])^3]",
+      "7*Pi^(3/2) + 5*Sqrt[2]*Pi^(3/2)",
+    ),
+    (
+      "Together[1/Sqrt[Log[2]]+1/Sqrt[2]]",
+      "(2 + Sqrt[2*Log[2]])/(2*Sqrt[Log[2]])",
+    ),
+    ("Norm[{Sqrt[Log[2]],1}]", "Sqrt[1 + Log[2]]"),
+    (
+      "Normalize[{Log[2],1}]",
+      "{Log[2]/Sqrt[1 + Log[2]^2], 1/Sqrt[1 + Log[2]^2]}",
+    ),
+    ("Sqrt[Pi] Gamma[1/3]", "Sqrt[Pi]*Gamma[1/3]"),
+    ("Sqrt[Pi] Sqrt[Gamma[1/3]]", "Sqrt[Pi*Gamma[1/3]]"),
+    ("Gamma[1/3]/Sqrt[Pi]", "Gamma[1/3]/Sqrt[Pi]"),
+    ("Gamma[1/4]^2/Sqrt[2 Pi]", "Gamma[1/4]^2/Sqrt[2*Pi]"),
+    ("Gamma[1/4]^2/(4 Sqrt[Pi])", "Gamma[1/4]^2/(4*Sqrt[Pi])"),
+    ("Gamma[1/4]^2/(4 Sqrt[2 Pi])", "Gamma[1/4]^2/(4*Sqrt[2*Pi])"),
+    ("Sqrt[2 Pi] Gamma[3/4]", "Sqrt[2*Pi]*Gamma[3/4]"),
+  ]);
+}
+
+#[test]
+fn radicals_of_numeric_values_3() {
+  check(&[
+    ("EllipticK[1/2]", "EllipticK[1/2]"),
+    ("Integrate[E^(-x^4),{x,0,Infinity}]", "Gamma[5/4]"),
+    ("Pi^(1/3) 2^(1/3) x", "(2*Pi)^(1/3)*x"),
+    ("Pi^(1/3) Sqrt[2 Pi]", "Sqrt[2]*Pi^(5/6)"),
+    ("Sqrt[Pi] (2 Pi)^(1/3)", "2^(1/3)*Pi^(5/6)"),
+    ("Sqrt[Pi/2] Pi^(1/4)", "Pi^(3/4)/Sqrt[2]"),
+    ("E^(1/2) Sqrt[2 Pi]", "Sqrt[2*E*Pi]"),
+    ("E^(1/2) Sqrt[2 E]", "Sqrt[2]*E"),
+    ("E^2 Sqrt[2 E]", "Sqrt[2]*E^(5/2)"),
+    ("E^x Sqrt[2 E]", "Sqrt[2]*E^(1/2 + x)"),
+    ("E^(x+1/2) Sqrt[2 Pi]", "E^(1/2 + x)*Sqrt[2*Pi]"),
+    ("Sqrt[2 Pi] Pi^x", "Sqrt[2]*Pi^(1/2 + x)"),
+    ("Sqrt[Degree] Pi", "Sqrt[Degree]*Pi"),
+    ("Sqrt[GoldenRatio] Sqrt[2]", "Sqrt[2*GoldenRatio]"),
+    (
+      "Sqrt[2 GoldenRatio] GoldenRatio",
+      "Sqrt[2]*GoldenRatio^(3/2)",
+    ),
+    ("Sqrt[2 Pi] (1+Pi)", "Sqrt[2*Pi]*(1 + Pi)"),
+    ("Expand[Sqrt[2 Pi] (1+Pi)]", "Sqrt[2]*Pi^(3/2) + Sqrt[2*Pi]"),
+    (
+      "Expand[Sqrt[2 Pi] (x+Pi)^2]",
+      "Sqrt[2]*Pi^(5/2) + 2*Sqrt[2]*Pi^(3/2)*x + Sqrt[2*Pi]*x^2",
+    ),
+    ("{Sqrt[Pi],Pi} Sqrt[2 Pi]", "{Sqrt[2]*Pi, Sqrt[2]*Pi^(3/2)}"),
+    ("2^(1/2) Log[2]^(1/3)", "Sqrt[2]*Log[2]^(1/3)"),
+    ("Sqrt[Log[2]] Log[2]^(1/3)", "Log[2]^(5/6)"),
+    ("Sqrt[2 Log[2]] Log[2]^(1/3)", "Log[2]^(1/3)*Sqrt[2*Log[2]]"),
+    ("Sqrt[Log[2]]^3 Sqrt[2]", "Sqrt[2]*Log[2]^(3/2)"),
+    ("Sqrt[Log[2] x] Sqrt[2]", "Sqrt[x]*Sqrt[2*Log[2]]"),
+    ("Sqrt[Abs[x]] Sqrt[2]", "Sqrt[2]*Sqrt[Abs[x]]"),
+    ("Sqrt[Sinh[1]] Sqrt[Cosh[1]]", "Sqrt[Cosh[1]*Sinh[1]]"),
+    ("Sqrt[Tan[1]] Sqrt[Cot[1]]", "1"),
+    ("Sqrt[Sin[1]] Sqrt[Cos[1]]", "Sqrt[Cos[1]*Sin[1]]"),
+    ("Sqrt[Cos[1]]/Sqrt[Sin[1]]", "Sqrt[Cot[1]]"),
+    ("Sqrt[Sin[1]]/Sqrt[Cos[1]] x", "x*Sqrt[Tan[1]]"),
+    ("1/Sqrt[Cos[1]] Cos[1]", "Sqrt[Cos[1]]"),
+    ("Sin[1]/Sqrt[2 Cos[1]]", "Sin[1]/Sqrt[2*Cos[1]]"),
+    (
+      "Median[ChiDistribution[3]]",
+      "Sqrt[2*InverseGammaRegularized[3/2, 0, 1/2]]",
+    ),
+    ("FourierSinTransform[Cos[t]/t,t,1]", "Sqrt[Pi/2]/2"),
+    ("FourierSinTransform[Cos[t]/t,t,2]", "Sqrt[Pi/2]"),
+    ("FourierSinTransform[Cos[t]/t,t,3]", "Sqrt[Pi/2]"),
+    (
+      "StruveH[1/2,z]",
+      "Sqrt[2/Pi]/Sqrt[z] - (Sqrt[2/Pi]*Cos[z])/Sqrt[z]",
+    ),
+    (
+      "StruveL[1/2,z]",
+      "-(Sqrt[2/Pi]/Sqrt[z]) + (Sqrt[2/Pi]*Cosh[z])/Sqrt[z]",
+    ),
+    (
+      "StruveH[3/2,z]",
+      "(Sqrt[2*Pi]/z^(3/2) + Sqrt[Pi/2]*Sqrt[z])/Pi + (Sqrt[2/Pi]*(-(Cos[z]/z) - Sin[z]))/Sqrt[z]",
+    ),
+    (
+      "StruveL[3/2,z]",
+      "-((-(Sqrt[2*Pi]/z^(3/2)) + Sqrt[Pi/2]*Sqrt[z])/Pi) + ((-2*Cosh[z])/z + 2*Sinh[z])/(Sqrt[2*Pi]*Sqrt[z])",
+    ),
+    ("StruveH[-1/2,z]", "(Sqrt[2/Pi]*Sin[z])/Sqrt[z]"),
+    ("Norm[{-2 Sin[Pi/24],0}]", "2*Sin[Pi/24]"),
+    ("Sqrt[2 Pi^2]", "Sqrt[2]*Pi"),
+    ("Sqrt[8 Pi^2]", "2*Sqrt[2]*Pi"),
+    ("Sqrt[2 Log[2]^2]", "Sqrt[2]*Log[2]"),
+    ("Sqrt[8 Log[2]^2]", "2*Sqrt[2]*Log[2]"),
+    ("Sqrt[2 Log[2]^3]", "Sqrt[2]*Log[2]^(3/2)"),
+    ("Sqrt[Log[2]^3]", "Log[2]^(3/2)"),
+    ("Sqrt[Log[2]^2/3]", "Log[2]/Sqrt[3]"),
+    ("Sqrt[4 Log[2]^2]", "2*Log[2]"),
+    ("Sqrt[4 Log[2]^2 Log[3]]", "2*Log[2]*Sqrt[Log[3]]"),
+    ("Sqrt[2/Log[2]^2]", "Sqrt[2]/Log[2]"),
+    ("Sqrt[2 Pi^3]", "Sqrt[2]*Pi^(3/2)"),
+    ("Sqrt[Pi Log[2]^2]", "Sqrt[Pi]*Log[2]"),
+    ("(8 Log[2]^3)^(1/3)", "2*Log[2]"),
+    ("(2 Log[2]^3)^(1/3)", "2^(1/3)*Log[2]"),
+    ("Norm[{Log[2],Log[2]}]", "Sqrt[2]*Log[2]"),
+    ("Norm[{Pi,Pi}]", "Sqrt[2]*Pi"),
+    ("Sqrt[2 Sin[Pi/24]^2]", "Sqrt[2]*Sin[Pi/24]"),
+    ("Solve[2^(x^2)==16,x,Reals]", "{{x -> -2}, {x -> 2}}"),
+    (
+      "Solve[2^(x^2)==32,x,Reals]",
+      "{{x -> -Sqrt[5]}, {x -> Sqrt[5]}}",
+    ),
+    (
+      "Solve[4^(x^2)==8,x,Reals]",
+      "{{x -> -Sqrt[3/2]}, {x -> Sqrt[3/2]}}",
+    ),
+    ("Sqrt[Log[16]/Log[2]]", "Sqrt[Log[16]/Log[2]]"),
+  ]);
+}
+
+#[test]
+fn constant_bases_and_irrational_roots() {
+  check(&[
+    ("Integrate[1/(x^2+Pi),x]", "ArcTan[x/Sqrt[Pi]]/Sqrt[Pi]"),
+    ("Integrate[1/(x^2+Sqrt[2]),x]", "ArcTan[x/2^(1/4)]/2^(1/4)"),
+    (
+      "Integrate[1/(x^2-Log[2]),x]",
+      "-(ArcTanh[x/Sqrt[Log[2]]]/Sqrt[Log[2]])",
+    ),
+    (
+      "Integrate[1/(3 x^2+Log[2]),x]",
+      "ArcTan[x*Sqrt[3/Log[2]]]/Sqrt[3*Log[2]]",
+    ),
+    ("Integrate[x/(x^2+Log[2]),x]", "Log[x^2 + Log[2]]/2"),
+    ("Integrate[1/(x+Log[2]),x]", "Log[x + Log[2]]"),
+    ("Integrate[1/(x+Log[2])^2,x]", "-(x + Log[2])^(-1)"),
+    ("Integrate[Log[2]/(x^2+1),x]", "ArcTan[x]*Log[2]"),
+    ("Integrate[x^Log[2],x]", "x^(1 + Log[2])/(1 + Log[2])"),
+    ("Integrate[Log[2]^x,x]", "Log[2]^x/Log[Log[2]]"),
+    ("Integrate[Sin[Log[2] x],x]", "-(Cos[x*Log[2]]/Log[2])"),
+    (
+      "Integrate[E^(x Log[2]) x,x]",
+      "(2^x*(-1 + x*Log[2]))/Log[2]^2",
+    ),
+    ("Integrate[2^x x,x]", "(2^x*(-1 + x*Log[2]))/Log[2]^2"),
+    (
+      "Integrate[2^x Sin[x],x]",
+      "(2^x*(-Cos[x] + Log[2]*Sin[x]))/(1 + Log[2]^2)",
+    ),
+    (
+      "Integrate[2^(-x^2),x]",
+      "(Erf[x*Sqrt[Log[2]]]*Sqrt[Pi/Log[2]])/2",
+    ),
+    ("Integrate[x 2^(-x^2),x]", "-(2^(-1 - x^2)/Log[2])"),
+    (
+      "Integrate[a^(-x^2),x]",
+      "(Sqrt[Pi]*Erf[x*Sqrt[Log[a]]])/(2*Sqrt[Log[a]])",
+    ),
+    (
+      "Integrate[E^(-x^2 Log[2]),x]",
+      "(Erf[x*Sqrt[Log[2]]]*Sqrt[Pi/Log[2]])/2",
+    ),
+    ("Integrate[E^(-x^2/Pi),x]", "(Pi*Erf[x/Sqrt[Pi]])/2"),
+    (
+      "Integrate[1/Sqrt[Log[2]-x^2],x]",
+      "-ArcTan[(x*Sqrt[-x^2 + Log[2]])/(x^2 - Log[2])]",
+    ),
+    (
+      "Integrate[1/Sqrt[x^2+Log[2]],x]",
+      "Log[x + Sqrt[x^2 + Log[2]]]",
+    ),
+    ("Integrate[Sqrt[x+Log[2]],x]", "(2*(x + Log[2])^(3/2))/3"),
+    (
+      "Integrate[1/(x^2+Gamma[1/3]),x]",
+      "ArcTan[x/Sqrt[Gamma[1/3]]]/Sqrt[Gamma[1/3]]",
+    ),
+    (
+      "Integrate[(x+Sin[1])/(x^2+Cos[1]),x]",
+      "Log[x^2 + Cos[1]]/2 + (ArcTan[x/Sqrt[Cos[1]]]*Sin[1])/Sqrt[Cos[1]]",
+    ),
+    (
+      "Integrate[Cos[Sin[1] x]^2,x]",
+      "x/2 + (Csc[1]*Sin[2*x*Sin[1]])/4",
+    ),
+    ("Integrate[1/(1+2^x),x]", "x - Log[1 + 2^x]/Log[2]"),
+    ("Integrate[2^x/(1+2^x),x]", "Log[1 + 2^x]/Log[2]"),
+    ("Integrate[2^x/(1+4^x),x]", "ArcTan[2^x]/Log[2]"),
+    ("Integrate[Log[2 x]/Log[2],x]", "(-x + x*Log[2*x])/Log[2]"),
+    ("Integrate[Log2[x],x]", "(x*(-1 + Log[x]))/Log[2]"),
+    ("Integrate[Log10[x],x]", "(x*(-1 + Log[x]))/Log[10]"),
+    ("Integrate[Log[3,x],x]", "(x*(-1 + Log[x]))/Log[3]"),
+    ("Integrate[E^(I x Log[2]),x]", "((-I)*2^(I*x))/Log[2]"),
+    ("Integrate[2^x 3^x,x]", "6^x/Log[6]"),
+    ("Integrate[2^x/3^x,x]", "-((2/3)^x/Log[3/2])"),
+    ("Integrate[2^x E^x,x]", "(2*E)^x/Log[2*E]"),
+    ("Integrate[2^x,{x,0,1}]", "Log[2]^(-1)"),
+    ("Integrate[2^(-x),{x,0,Infinity}]", "Log[2]^(-1)"),
+    ("Integrate[x 2^(-x),{x,0,Infinity}]", "Log[2]^(-2)"),
+    ("Integrate[x^2 2^(-x),{x,0,Infinity}]", "2/Log[2]^3"),
+    (
+      "Integrate[2^(-x) Sin[x],{x,0,Infinity}]",
+      "(1 + Log[2]^2)^(-1)",
+    ),
+    (
+      "Integrate[x^2 2^(-x^2),{x,0,Infinity}]",
+      "Sqrt[Pi]/(4*Log[2]^(3/2))",
+    ),
+    (
+      "Integrate[1/(x^2+Log[2]),{x,0,1}]",
+      "ArcTan[1/Sqrt[Log[2]]]/Sqrt[Log[2]]",
+    ),
+    (
+      "Integrate[1/(x^2+Log[2]),{x,-Infinity,Infinity}]",
+      "Pi/Sqrt[Log[2]]",
+    ),
+    ("D[2^(x^2),x]", "2^(1 + x^2)*x*Log[2]"),
+    ("D[x^Log[2],x]", "x^(-1 + Log[2])*Log[2]"),
+    (
+      "Series[2^x,{x,0,3}]",
+      "SeriesData[x, 0, {1, Log[2], Log[2]^2/2, Log[2]^3/6}, 0, 4, 1]",
+    ),
+    (
+      "Series[2^(-x^2),{x,0,4}]",
+      "SeriesData[x, 0, {1, 0, -Log[2], 0, Log[2]^2/2}, 0, 5, 1]",
+    ),
+    ("Limit[(2^x-1)/x,x->0]", "Log[2]"),
+    ("Limit[(2^x-3^x)/x,x->0]", "Log[2] - Log[3]"),
+    ("DSolve[y'[x]==Log[2] y[x],y[x],x]", "{{y[x] -> 2^x*C[1]}}"),
+    (
+      "DSolve[y''[x]+Log[2] y[x]==0,y[x],x]",
+      "{{y[x] -> C[1]*Cos[x*Sqrt[Log[2]]] + C[2]*Sin[x*Sqrt[Log[2]]]}}",
+    ),
+    ("DSolve[y'[x]==2^x,y[x],x]", "{{y[x] -> C[1] + 2^x/Log[2]}}"),
+    (
+      "DSolve[y''[x]+Pi y[x]==0,y[x],x]",
+      "{{y[x] -> C[1]*Cos[Sqrt[Pi]*x] + C[2]*Sin[Sqrt[Pi]*x]}}",
+    ),
+    (
+      "DSolve[y''[x]-Pi y[x]==0,y[x],x]",
+      "{{y[x] -> E^(Sqrt[Pi]*x)*C[1] + C[2]/E^(Sqrt[Pi]*x)}}",
+    ),
+    (
+      "DSolve[y''[x]+Sqrt[2] y[x]==0,y[x],x]",
+      "{{y[x] -> C[1]*Cos[2^(1/4)*x] + C[2]*Sin[2^(1/4)*x]}}",
+    ),
+    (
+      "DSolve[y''[x]+3 y'[x]+Log[2] y[x]==0,y[x],x]",
+      "{{y[x] -> E^(x*(-3/2 - Sqrt[9 - 4*Log[2]]/2))*C[1] + E^(x*(-3/2 + Sqrt[9 - 4*Log[2]]/2))*C[2]}}",
+    ),
+    (
+      "DSolve[y''[x]+y'[x]+Pi y[x]==0,y[x],x]",
+      "{{y[x] -> (C[2]*Cos[(Sqrt[-1 + 4*Pi]*x)/2])/E^(x/2) + (C[1]*Sin[(Sqrt[-1 + 4*Pi]*x)/2])/E^(x/2)}}",
+    ),
+    (
+      "DSolve[y''[x]+Pi y'[x]==0,y[x],x]",
+      "{{y[x] -> -(C[1]/(E^(Pi*x)*Pi)) + C[2]}}",
+    ),
+    (
+      "DSolve[y''[x]+Pi y'[x]+y[x]==0,y[x],x]",
+      "{{y[x] -> E^((-1/2*Pi - Sqrt[-4 + Pi^2]/2)*x)*C[1] + E^((-1/2*Pi + Sqrt[-4 + Pi^2]/2)*x)*C[2]}}",
+    ),
+    (
+      "DSolve[y''[x]+2 Pi y'[x]+Pi^2 y[x]==0,y[x],x]",
+      "{{y[x] -> C[1]/E^(Pi*x) + (x*C[2])/E^(Pi*x)}}",
+    ),
+    (
+      "DSolve[y''[x]+Pi^2 y[x]==0,y[x],x]",
+      "{{y[x] -> C[1]*Cos[Pi*x] + C[2]*Sin[Pi*x]}}",
+    ),
+    (
+      "DSolve[y''[x]+Pi^2 y[x]==1,y[x],x]",
+      "{{y[x] -> Pi^(-2) + C[1]*Cos[Pi*x] + C[2]*Sin[Pi*x]}}",
+    ),
+    (
+      "DSolve[y''[x]+Pi y[x]==x,y[x],x]",
+      "{{y[x] -> x/Pi + C[1]*Cos[Sqrt[Pi]*x] + C[2]*Sin[Sqrt[Pi]*x]}}",
+    ),
+    (
+      "DSolve[{y''[x]+Pi^2 y[x]==0,y[0]==1,y'[0]==0},y[x],x]",
+      "{{y[x] -> Cos[Pi*x]}}",
+    ),
+    (
+      "DSolve[{y''[x]+Pi y[x]==0,y[0]==0,y'[0]==1},y[x],x]",
+      "{{y[x] -> Sin[Sqrt[Pi]*x]/Sqrt[Pi]}}",
+    ),
+    (
+      "DSolve[y''[x]+7 y[x]/13==0,y[x],x]",
+      "{{y[x] -> C[1]*Cos[Sqrt[7/13]*x] + C[2]*Sin[Sqrt[7/13]*x]}}",
+    ),
+    (
+      "DSolve[y''[x]+y[x]/17==0,y[x],x]",
+      "{{y[x] -> C[1]*Cos[x/Sqrt[17]] + C[2]*Sin[x/Sqrt[17]]}}",
+    ),
+    (
+      "DSolve[y''[x]+y'[x]/17+y[x]==0,y[x],x]",
+      "{{y[x] -> (C[2]*Cos[(Sqrt[1155]*x)/34])/E^(x/34) + (C[1]*Sin[(Sqrt[1155]*x)/34])/E^(x/34)}}",
+    ),
+    (
+      "DSolve[17 y''[x]+5 y'[x]+y[x]==0,y[x],x]",
+      "{{y[x] -> (C[2]*Cos[(Sqrt[43]*x)/34])/E^((5*x)/34) + (C[1]*Sin[(Sqrt[43]*x)/34])/E^((5*x)/34)}}",
+    ),
+    (
+      "DSolve[y''[x]+100001 y[x]==0,y[x],x]",
+      "{{y[x] -> C[1]*Cos[Sqrt[100001]*x] + C[2]*Sin[Sqrt[100001]*x]}}",
+    ),
+    (
+      "DSolve[y''[x]+3 y'[x]+y[x]==0,y[x],x]",
+      "{{y[x] -> E^((-3/2 - Sqrt[5]/2)*x)*C[1] + E^((-3/2 + Sqrt[5]/2)*x)*C[2]}}",
+    ),
+    (
+      "DSolve[y''[x]+y'[x]-y[x]==0,y[x],x]",
+      "{{y[x] -> E^((-1/2 - Sqrt[5]/2)*x)*C[1] + E^((-1/2 + Sqrt[5]/2)*x)*C[2]}}",
+    ),
+    (
+      "DSolve[y''[x]+5 y'[x]+3 y[x]==0,y[x],x]",
+      "{{y[x] -> E^((-5/2 - Sqrt[13]/2)*x)*C[1] + E^((-5/2 + Sqrt[13]/2)*x)*C[2]}}",
+    ),
+    (
+      "DSolve[3 y''[x]+7 y'[x]+y[x]==0,y[x],x]",
+      "{{y[x] -> E^((-7/6 - Sqrt[37]/6)*x)*C[1] + E^((-7/6 + Sqrt[37]/6)*x)*C[2]}}",
+    ),
+    (
+      "DSolve[y''[x]+y'[x]+y[x]==0,y[x],x]",
+      "{{y[x] -> (C[2]*Cos[(Sqrt[3]*x)/2])/E^(x/2) + (C[1]*Sin[(Sqrt[3]*x)/2])/E^(x/2)}}",
+    ),
+    (
+      "DSolve[y''[x]+3 y'[x]+17 y[x]==0,y[x],x]",
+      "{{y[x] -> (C[2]*Cos[(Sqrt[59]*x)/2])/E^((3*x)/2) + (C[1]*Sin[(Sqrt[59]*x)/2])/E^((3*x)/2)}}",
+    ),
+    ("DSolve[y'[x]==Pi y[x],y[x],x]", "{{y[x] -> E^(Pi*x)*C[1]}}"),
+    (
+      "DSolve[y'[x]+Sqrt[2] y[x]==1,y[x],x]",
+      "{{y[x] -> 1/Sqrt[2] + C[1]/E^(Sqrt[2]*x)}}",
+    ),
+    (
+      "DSolve[y''[x]+E y[x]==0,y[x],x]",
+      "{{y[x] -> C[1]*Cos[Sqrt[E]*x] + C[2]*Sin[Sqrt[E]*x]}}",
+    ),
+  ]);
+}
+
+#[test]
+fn constant_bases_and_irrational_roots_2() {
+  check(&[
+    (
+      "DSolve[y''[x]-Log[2] y[x]==0,y[x],x]",
+      "{{y[x] -> E^(x*Sqrt[Log[2]])*C[1] + C[2]/E^(x*Sqrt[Log[2]])}}",
+    ),
+    (
+      "Integrate[E^(-2 k x^2),x]",
+      "(Sqrt[Pi/2]*Erf[Sqrt[2]*Sqrt[k]*x])/(2*Sqrt[k])",
+    ),
+    (
+      "Integrate[E^(-k x^2/2),x]",
+      "(Sqrt[Pi/2]*Erf[(Sqrt[k]*x)/Sqrt[2]])/Sqrt[k]",
+    ),
+    (
+      "Integrate[E^(2 k x^2),x]",
+      "(Sqrt[Pi/2]*Erfi[Sqrt[2]*Sqrt[k]*x])/(2*Sqrt[k])",
+    ),
+    ("Integrate[1/(E^x+E^(-x)),x]", "ArcTan[E^x]"),
+    ("Integrate[1/(2^x+2^(-x)),x]", "ArcTan[2^x]/Log[2]"),
+    (
+      "Integrate[1/(1+2^x)^2,x]",
+      "((1 + 2^x)^(-1) + x*Log[2] - Log[1 + 2^x])/Log[2]",
+    ),
+    ("Integrate[1/(3+2^x),x]", "x/3 - Log[3 + 2^x]/(3*Log[2])"),
+    ("Integrate[4^x/(1+2^x),x]", "(2^x - Log[1 + 2^x])/Log[2]"),
+    (
+      "Integrate[2^x Cos[x],x]",
+      "(2^x*(Cos[x]*Log[2] + Sin[x]))/(1 + Log[2]^2)",
+    ),
+    (
+      "Integrate[2^x Cos[3 x],x]",
+      "(2^x*(Cos[3*x]*Log[2] + 3*Sin[3*x]))/(9 + Log[2]^2)",
+    ),
+    (
+      "Integrate[a^x Sin[x],x]",
+      "(a^x*(-Cos[x] + Log[a]*Sin[x]))/(1 + Log[a]^2)",
+    ),
+    (
+      "Integrate[a^x Cos[b x],x]",
+      "(a^x*(Cos[b*x]*Log[a] + b*Sin[b*x]))/(b^2 + Log[a]^2)",
+    ),
+    ("Integrate[a^x/(1+a^x),x]", "Log[1 + a^x]/Log[a]"),
+    (
+      "Integrate[2^(x^2),x]",
+      "(Erfi[x*Sqrt[Log[2]]]*Sqrt[Pi/Log[2]])/2",
+    ),
+    (
+      "Integrate[a^(x^2),x]",
+      "(Sqrt[Pi]*Erfi[x*Sqrt[Log[a]]])/(2*Sqrt[Log[a]])",
+    ),
+    ("Integrate[(1/2)^x,x]", "-(1/(2^x*Log[2]))"),
+    (
+      "Integrate[(1/2)^(x^2),x]",
+      "(Erf[x*Sqrt[Log[2]]]*Sqrt[Pi/Log[2]])/2",
+    ),
+    ("Integrate[2^x/x,x]", "ExpIntegralEi[x*Log[2]]"),
+    ("Integrate[Sin[2^x],x]", "SinIntegral[2^x]/Log[2]"),
+    ("Integrate[2^x Sin[2^x],x]", "-(Cos[2^x]/Log[2])"),
+    (
+      "Integrate[2^x Log[1+2^x],x]",
+      "(-2^x + (1 + 2^x)*Log[1 + 2^x])/Log[2]",
+    ),
+    (
+      "Integrate[Sqrt[1+2^x],x]",
+      "(2*Sqrt[1 + 2^x] - 2*ArcTanh[Sqrt[1 + 2^x]])/Log[2]",
+    ),
+    (
+      "Integrate[2^x Sqrt[1+2^x],x]",
+      "(2*(1 + 2^x)^(3/2))/(3*Log[2])",
+    ),
+    ("Integrate[Pi^x,x]", "Pi^x/Log[Pi]"),
+    ("Integrate[Pi^x x,x]", "(Pi^x*(-1 + x*Log[Pi]))/Log[Pi]^2"),
+    ("Integrate[x 3^x,x]", "(3^x*(-1 + x*Log[3]))/Log[3]^2"),
+    ("Erf[x] Sqrt[Pi/Log[2]]", "Erf[x]*Sqrt[Pi/Log[2]]"),
+    ("Erf[x] Sqrt[2 Log[2]]", "Erf[x]*Sqrt[2*Log[2]]"),
+    ("Erf[x] Sqrt[Log[2]]", "Erf[x]*Sqrt[Log[2]]"),
+    ("Erf[x] Sqrt[Log[2]/2]", "Erf[x]*Sqrt[Log[2]/2]"),
+    ("Erf[x] Sqrt[Pi/2]", "Sqrt[Pi/2]*Erf[x]"),
+    ("Erf[x] Sqrt[2 Pi Log[2]]", "Erf[x]*Sqrt[2*Pi*Log[2]]"),
+    ("x Sqrt[2 (1+Log[2])]", "x*Sqrt[2*(1 + Log[2])]"),
+    ("x Sqrt[1+Log[2]]", "x*Sqrt[1 + Log[2]]"),
+    ("x (1+Log[2])", "x*(1 + Log[2])"),
+    ("x Sqrt[Log[2] (1+Log[2])]", "x*Sqrt[Log[2]*(1 + Log[2])]"),
+    ("x Sqrt[2 (1+Sqrt[2])]", "Sqrt[2*(1 + Sqrt[2])]*x"),
+    ("Sin[x] Sqrt[Pi/Log[2]]", "Sqrt[Pi/Log[2]]*Sin[x]"),
+    ("Zeta[x] Sqrt[Pi/Log[2]]", "Sqrt[Pi/Log[2]]*Zeta[x]"),
+    ("f[x] Sqrt[2 Log[2]]", "f[x]*Sqrt[2*Log[2]]"),
+    ("g[x] Sqrt[Pi Log[2]]", "g[x]*Sqrt[Pi*Log[2]]"),
+    ("a Sqrt[Pi/Log[2]]", "a*Sqrt[Pi/Log[2]]"),
+    ("(1+x) Sqrt[2 Log[2]]", "(1 + x)*Sqrt[2*Log[2]]"),
+    ("E^x Sqrt[2 Log[2]]", "E^x*Sqrt[2*Log[2]]"),
+    ("x^2 Sqrt[2 Log[2]]", "x^2*Sqrt[2*Log[2]]"),
+    ("Sqrt[x] Sqrt[Pi/Log[2]]", "Sqrt[x]*Sqrt[Pi/Log[2]]"),
+    ("Sqrt[1+x] Sqrt[Pi/Log[2]]", "Sqrt[1 + x]*Sqrt[Pi/Log[2]]"),
+    ("Log[x] Sqrt[Pi/Log[2]]", "Sqrt[Pi/Log[2]]*Log[x]"),
+    ("Log[2] Sqrt[Pi/Log[3]]", "Log[2]*Sqrt[Pi/Log[3]]"),
+    (
+      "Sort[{Erf[x],Sqrt[Pi/Log[2]]}]",
+      "{Erf[x], Sqrt[Pi/Log[2]]}",
+    ),
+    ("Sort[{x,Sqrt[2 (1+Log[2])]}]", "{x, Sqrt[2*(1 + Log[2])]}"),
+  ]);
+}
+
+#[test]
+fn exact_irrational_matrices() {
+  check(&[
+    (
+      "DSolve[y'''[x]+y[x]==0,y[x],x]",
+      "{{y[x] -> C[1]/E^x + E^(x/2)*C[3]*Cos[(Sqrt[3]*x)/2] + E^(x/2)*C[2]*Sin[(Sqrt[3]*x)/2]}}",
+    ),
+    (
+      "DSolve[y'''[x]-2 y[x]==0,y[x],x]",
+      "{{y[x] -> E^(2^(1/3)*x)*C[3] + (C[1]*Cos[(Sqrt[3]*x)/2^(2/3)])/E^(x/2^(2/3)) + (C[2]*Sin[(Sqrt[3]*x)/2^(2/3)])/E^(x/2^(2/3))}}",
+    ),
+    (
+      "DSolve[y''''[x]+y[x]==0,y[x],x]",
+      "{{y[x] -> E^(x/Sqrt[2])*C[1]*Cos[x/Sqrt[2]] + (C[2]*Cos[x/Sqrt[2]])/E^(x/Sqrt[2]) + (C[3]*Sin[x/Sqrt[2]])/E^(x/Sqrt[2]) + E^(x/Sqrt[2])*C[4]*Sin[x/Sqrt[2]]}}",
+    ),
+    (
+      "DSolve[y''''[x]-3 y[x]==0,y[x],x]",
+      "{{y[x] -> C[2]/E^(3^(1/4)*x) + E^(3^(1/4)*x)*C[4] + C[1]*Cos[3^(1/4)*x] + C[3]*Sin[3^(1/4)*x]}}",
+    ),
+    (
+      "DSolve[y''[x]+y'[x]-y[x]==x,y[x],x]",
+      "{{y[x] -> -1 - x + E^((-1/2 - Sqrt[5]/2)*x)*C[1] + E^((-1/2 + Sqrt[5]/2)*x)*C[2]}}",
+    ),
+    (
+      "DSolve[{y''[x]+y[x]==0,y[0]==1,y'[0]==Pi},y[x],x]",
+      "{{y[x] -> Cos[x] + Pi*Sin[x]}}",
+    ),
+    (
+      "DSolve[{y''[x]+y[x]==0,y[0]==1,y[1]==0},y[x],x]",
+      "{{y[x] -> Cos[x] - Cot[1]*Sin[x]}}",
+    ),
+    (
+      "DSolve[{y''[x]+2 y[x]==0,y[0]==0,y[Pi]==1},y[x],x]",
+      "{{y[x] -> Csc[Sqrt[2]*Pi]*Sin[Sqrt[2]*x]}}",
+    ),
+    (
+      "DSolve[x^2 y''[x]+x y'[x]+3 y[x]==0,y[x],x]",
+      "{{y[x] -> C[1]*Cos[Sqrt[3]*Log[x]] + C[2]*Sin[Sqrt[3]*Log[x]]}}",
+    ),
+    (
+      "DSolve[x^2 y''[x]+Pi y[x]==0,y[x],x]",
+      "{{y[x] -> Sqrt[x]*C[2]*Cos[(Sqrt[-1 + 4*Pi]*Log[x])/2] + Sqrt[x]*C[1]*Sin[(Sqrt[-1 + 4*Pi]*Log[x])/2]}}",
+    ),
+    (
+      "DSolve[{x'[t]==y[t],y'[t]==-2 x[t]},{x[t],y[t]},t]",
+      "{{x[t] -> C[1]*Cos[Sqrt[2]*t] + (C[2]*Sin[Sqrt[2]*t])/Sqrt[2], y[t] -> C[2]*Cos[Sqrt[2]*t] - Sqrt[2]*C[1]*Sin[Sqrt[2]*t]}}",
+    ),
+    (
+      "DSolve[{x'[t]==x[t]+y[t],y'[t]==x[t]},{x[t],y[t]},t]",
+      "{{x[t] -> (E^(t/2 - (Sqrt[5]*t)/2)*(5 - Sqrt[5] + 5*E^(Sqrt[5]*t) + Sqrt[5]*E^(Sqrt[5]*t))*C[1])/10 + (E^(t/2 - (Sqrt[5]*t)/2)*(-1 + E^(Sqrt[5]*t))*C[2])/Sqrt[5], y[t] -> (E^(t/2 - (Sqrt[5]*t)/2)*(-1 + E^(Sqrt[5]*t))*C[1])/Sqrt[5] - (E^(t/2 - (Sqrt[5]*t)/2)*(-5 - Sqrt[5] - 5*E^(Sqrt[5]*t) + Sqrt[5]*E^(Sqrt[5]*t))*C[2])/10}}",
+    ),
+    (
+      "RSolve[a[n+2]==a[n+1]+a[n],a[n],n]",
+      "{{a[n] -> C[1]*Fibonacci[n] + C[2]*LucasL[n]}}",
+    ),
+    (
+      "RSolve[a[n+2]==3 a[n+1]+a[n],a[n],n]",
+      "{{a[n] -> (3/2 - Sqrt[13]/2)^n*C[1] + (3/2 + Sqrt[13]/2)^n*C[2]}}",
+    ),
+    (
+      "RSolve[a[n+1]==Pi a[n],a[n],n]",
+      "{{a[n] -> Pi^(-1 + n)*C[1]}}",
+    ),
+    (
+      "RSolve[{a[n+2]==2 a[n+1]+a[n],a[0]==0,a[1]==1},a[n],n]",
+      "{{a[n] -> -1/2*((1 - Sqrt[2])^n - (1 + Sqrt[2])^n)/Sqrt[2]}}",
+    ),
+    (
+      "Eigenvalues[{{1,1},{1,0}}]",
+      "{(1 + Sqrt[5])/2, (1 - Sqrt[5])/2}",
+    ),
+    (
+      "Eigenvalues[{{Pi,1},{1,0}}]",
+      "{(Pi + Sqrt[4 + Pi^2])/2, (Pi - Sqrt[4 + Pi^2])/2}",
+    ),
+    (
+      "Eigenvectors[{{1,2},{3,4}}]",
+      "{{(-3 + Sqrt[33])/6, 1}, {(-3 - Sqrt[33])/6, 1}}",
+    ),
+    (
+      "Eigensystem[{{Sqrt[2],1},{1,0}}]",
+      "{{(Sqrt[2] + Sqrt[6])/2, (Sqrt[2] - Sqrt[6])/2}, {{(Sqrt[2] + Sqrt[6])/2, 1}, {(Sqrt[2] - Sqrt[6])/2, 1}}}",
+    ),
+    ("Eigenvalues[{{Log[2],0},{1,E}}]", "{E, Log[2]}"),
+    (
+      "MatrixExp[{{0,1},{-2,0}}]",
+      "{{1/(2*E^(I*Sqrt[2])) + E^(I*Sqrt[2])/2, (I/2)/(Sqrt[2]*E^(I*Sqrt[2])) - ((I/2)*E^(I*Sqrt[2]))/Sqrt[2]}, {(-I)/(Sqrt[2]*E^(I*Sqrt[2])) + (I*E^(I*Sqrt[2]))/Sqrt[2], 1/(2*E^(I*Sqrt[2])) + E^(I*Sqrt[2])/2}}",
+    ),
+    ("MatrixExp[{{0,Pi},{0,0}}]", "{{1, Pi}, {0, 1}}"),
+    (
+      "SingularValueList[{{1,2},{3,4}}]",
+      "{Sqrt[15 + Sqrt[221]], Sqrt[15 - Sqrt[221]]}",
+    ),
+    ("Norm[{{1,2},{3,4}}]", "Sqrt[15 + Sqrt[221]]"),
+    ("Norm[{Pi,E}]", "Sqrt[E^2 + Pi^2]"),
+    (
+      "Solve[x^2+Pi x+1==0,x]",
+      "{{x -> (-Pi - Sqrt[-4 + Pi^2])/2}, {x -> (-Pi + Sqrt[-4 + Pi^2])/2}}",
+    ),
+    (
+      "Solve[x^2-Log[2]==0,x]",
+      "{{x -> -Sqrt[Log[2]]}, {x -> Sqrt[Log[2]]}}",
+    ),
+    (
+      "Solve[Pi x^2==E,x]",
+      "{{x -> -Sqrt[E/Pi]}, {x -> Sqrt[E/Pi]}}",
+    ),
+    (
+      "Solve[x^3==Pi,x]",
+      "{{x -> -(-Pi)^(1/3)}, {x -> Pi^(1/3)}, {x -> (-1)^(2/3)*Pi^(1/3)}}",
+    ),
+    (
+      "Solve[x^4-10x^2+1==0,x]",
+      "{{x -> -Sqrt[5 - 2*Sqrt[6]]}, {x -> Sqrt[5 - 2*Sqrt[6]]}, {x -> -Sqrt[5 + 2*Sqrt[6]]}, {x -> Sqrt[5 + 2*Sqrt[6]]}}",
+    ),
+    (
+      "Solve[x+y==Pi&&x-y==E,{x,y}]",
+      "{{x -> (E + Pi)/2, y -> (-E + Pi)/2}}",
+    ),
+    (
+      "Reduce[x^2<Pi,x,Reals]",
+      "Inequality[-Sqrt[Pi], Less, x, Less, Sqrt[Pi]]",
+    ),
+    ("Reduce[x^2-Log[2] x>0,x]", "x < 0 || x > Log[2]"),
+    ("Minimize[x^2+Pi x,x]", "{-1/4*Pi^2, {x -> -1/2*Pi}}"),
+    (
+      "Minimize[x^2-Log[2] x,x]",
+      "{-1/4*Log[2]^2, {x -> Log[2]/2}}",
+    ),
+    ("Maximize[x E^(-x),x]", "{E^(-1), {x -> 1}}"),
+    ("Maximize[x Log[1/x],x]", "{E^(-1), {x -> E^(-1)}}"),
+    ("Minimize[x Log[x],x]", "{-E^(-1), {x -> E^(-1)}}"),
+    ("Limit[(1+Pi/x)^x,x->Infinity]", "E^Pi"),
+    (
+      "Series[Pi^x,{x,0,2}]",
+      "SeriesData[x, 0, {1, Log[Pi], Log[Pi]^2/2}, 0, 3, 1]",
+    ),
+    ("Residue[1/(z^2+Pi),{z,I Sqrt[Pi]}]", "(-1/2*I)/Sqrt[Pi]"),
+    ("Residue[1/(z^2+3),{z,I Sqrt[3]}]", "(-1/2*I)/Sqrt[3]"),
+    (
+      "Integrate[1/(x^2+Pi x+1),x]",
+      "(-2*ArcTanh[(Pi + 2*x)/Sqrt[-4 + Pi^2]])/Sqrt[-4 + Pi^2]",
+    ),
+    (
+      "Integrate[Sqrt[Pi-x^2],x]",
+      "(x*Sqrt[Pi - x^2])/2 + (Pi*ArcTan[x/Sqrt[Pi - x^2]])/2",
+    ),
+    ("Integrate[Sqrt[Pi-x^2],{x,0,Sqrt[Pi]}]", "Pi^2/4"),
+    ("Integrate[E^(-Pi x^2),{x,-Infinity,Infinity}]", "1"),
+    (
+      "Integrate[Cos[Pi x]/(x^2+1),{x,-Infinity,Infinity}]",
+      "Pi/E^Pi",
+    ),
+    ("FindMinimum[x^2-2x,{x,0}]", "{-1., {x -> 1.}}"),
+    (
+      "ArcLength[{x,Log[x]},{x,1,2}]",
+      "-Sqrt[2] + Sqrt[5] + ArcTanh[Sqrt[2]] - ArcTanh[Sqrt[5]]",
+    ),
+    ("ArcLength[Line[{{0,0},{Pi,1}}]]", "Sqrt[1 + Pi^2]"),
+    ("Area[Triangle[{{0,0},{Pi,0},{0,E}}]]", "(E*Pi)/2"),
+    (
+      "Circumsphere[{{0,0},{1,0},{0,Pi}}]",
+      "Sphere[{1/2, Pi/2}, Sqrt[1/4 + Pi^2/4]]",
+    ),
+    ("RegionCentroid[Disk[{Pi,E},2]]", "{Pi, E}"),
+    (
+      "Inverse[{{Pi,1},{1,2}}]",
+      "{{2/(-1 + 2*Pi), -(-1 + 2*Pi)^(-1)}, {-(-1 + 2*Pi)^(-1), Pi/(-1 + 2*Pi)}}",
+    ),
+    ("Det[{{Pi,E},{1,2}}]", "-E + 2*Pi"),
+    (
+      "Orthogonalize[{{1,1},{Pi,0}}]",
+      "{{1/Sqrt[2], 1/Sqrt[2]}, {1/Sqrt[2], -(1/Sqrt[2])}}",
+    ),
+    ("Normalize[{Pi,1}]", "{Pi/Sqrt[1 + Pi^2], 1/Sqrt[1 + Pi^2]}"),
+    (
+      "InterpolatingPolynomial[{{0,Pi},{1,E}},x]",
+      "Pi + (E - Pi)*x",
+    ),
+    (
+      "Quantile[NormalDistribution[Pi,1],3/4]",
+      "Pi + Sqrt[2]*InverseErfc[1/2]",
+    ),
+    (
+      "CDF[NormalDistribution[0,Pi],1]",
+      "Erfc[-(1/(Sqrt[2]*Pi))]/2",
+    ),
+    ("Mean[{Pi,E}]", "(E + Pi)/2"),
+    ("VectorAngle[{1,0},{Pi,1}]", "ArcCos[Pi/Sqrt[1 + Pi^2]]"),
+    (
+      "ToPolarCoordinates[{Pi,1}]",
+      "{Sqrt[1 + Pi^2], ArcTan[Pi^(-1)]}",
+    ),
+    ("FromPolarCoordinates[{Pi,1}]", "{Pi*Cos[1], Pi*Sin[1]}"),
+    ("RotationMatrix[1]", "{{Cos[1], -Sin[1]}, {Sin[1], Cos[1]}}"),
+    ("EuclideanDistance[{Pi,0},{0,E}]", "Sqrt[E^2 + Pi^2]"),
+    ("Eigenvalues[{{Pi,1},{1,Pi}}]", "{1 + Pi, -1 + Pi}"),
+    ("Eigenvalues[{{Sqrt[2],0},{0,1}}]", "{Sqrt[2], 1}"),
+    (
+      "Eigenvalues[{{Sqrt[2],1},{1,Sqrt[2]}}]",
+      "{1 + Sqrt[2], -1 + Sqrt[2]}",
+    ),
+    ("Eigenvalues[{{E,1},{0,Pi}}]", "{Pi, E}"),
+    (
+      "Eigenvalues[{{1,Sqrt[2]},{Sqrt[2],1}}]",
+      "{1 + Sqrt[2], 1 - Sqrt[2]}",
+    ),
+    ("Eigenvalues[{{0,Pi},{0,0}}]", "{0, 0}"),
+    (
+      "Eigenvalues[{{Pi,1,0},{1,Pi,0},{0,0,1}}]",
+      "{1 + Pi, -1 + Pi, 1}",
+    ),
+    ("Eigenvalues[{{Pi,0,0},{0,E,0},{0,0,1}}]", "{Pi, E, 1}"),
+    (
+      "Eigenvalues[{{1,Sqrt[2],0},{Sqrt[2],1,0},{0,0,1}}]",
+      "{1 + Sqrt[2], 1, 1 - Sqrt[2]}",
+    ),
+    (
+      "Eigenvalues[{{Log[2],1},{1,Log[2]}}]",
+      "{1 + Log[2], -1 + Log[2]}",
+    ),
+    ("Eigenvalues[{{Cos[1],Sin[1]},{Sin[1],-Cos[1]}}]", "{-1, 1}"),
+    (
+      "Eigenvalues[{{Sqrt[2],1},{1,0}}]",
+      "{(Sqrt[2] + Sqrt[6])/2, (Sqrt[2] - Sqrt[6])/2}",
+    ),
+    ("Eigenvalues[{{1/2,Sqrt[3]/2},{Sqrt[3]/2,-1/2}}]", "{-1, 1}"),
+  ]);
+}
+
+#[test]
+fn exact_irrational_matrices_2() {
+  check(&[
+    ("Eigenvalues[{{1+Sqrt[5],2},{2,1-Sqrt[5]}}]", "{4, -2}"),
+    (
+      "Eigenvalues[{{E,2},{3,1}}]",
+      "{(1 + E + Sqrt[25 - 2*E + E^2])/2, (1 + E - Sqrt[25 - 2*E + E^2])/2}",
+    ),
+    (
+      "Eigenvectors[{{Pi,1},{1,0}}]",
+      "{{(Pi + Sqrt[4 + Pi^2])/2, 1}, {(Pi - Sqrt[4 + Pi^2])/2, 1}}",
+    ),
+    (
+      "Eigenvectors[{{Log[2],0},{1,E}}]",
+      "{{0, 1}, {-E + Log[2], 1}}",
+    ),
+    ("Eigenvectors[{{Pi,1},{1,Pi}}]", "{{1, 1}, {-1, 1}}"),
+    (
+      "Eigenvectors[{{1,Sqrt[2]},{Sqrt[2],1}}]",
+      "{{1, 1}, {-1, 1}}",
+    ),
+    ("Eigenvectors[{{0,Pi},{0,0}}]", "{{1, 0}, {0, 0}}"),
+    ("Eigenvectors[{{Pi,0},{0,E}}]", "{{1, 0}, {0, 1}}"),
+    (
+      "Eigensystem[{{Pi,1},{1,Pi}}]",
+      "{{1 + Pi, -1 + Pi}, {{1, 1}, {-1, 1}}}",
+    ),
+    (
+      "Eigensystem[{{E,1},{0,Pi}}]",
+      "{{Pi, E}, {{-(E - Pi)^(-1), 1}, {1, 0}}}",
+    ),
+    (
+      "Eigensystem[{{1/2,Sqrt[3]/2},{Sqrt[3]/2,-1/2}}]",
+      "{{-1, 1}, {{-(1/Sqrt[3]), 1}, {Sqrt[3], 1}}}",
+    ),
+    ("MatrixExp[{{0,Pi},{-Pi,0}}]", "{{-1, 0}, {0, -1}}"),
+    ("MatrixExp[{{Pi,0},{0,E}}]", "{{E^Pi, 0}, {0, E^E}}"),
+    ("MatrixExp[{{Log[2],0},{0,Log[3]}}]", "{{2, 0}, {0, 3}}"),
+    (
+      "MatrixExp[{{0,Sqrt[2]},{Sqrt[2],0}}]",
+      "{{1/(2*E^Sqrt[2]) + E^Sqrt[2]/2, -1/2*1/E^Sqrt[2] + E^Sqrt[2]/2}, {-1/2*1/E^Sqrt[2] + E^Sqrt[2]/2, 1/(2*E^Sqrt[2]) + E^Sqrt[2]/2}}",
+    ),
+    ("MatrixExp[{{Log[2],1},{0,Log[2]}}]", "{{2, 2}, {0, 2}}"),
+    (
+      "MatrixExp[{{0,1,Pi},{0,0,1},{0,0,0}}]",
+      "{{1, 1, (1 + 2*Pi)/2}, {0, 1, 1}, {0, 0, 1}}",
+    ),
+    ("MatrixExp[{{0,E},{0,0}}]", "{{1, E}, {0, 1}}"),
+    ("MatrixExp[{{1,Pi},{0,1}}]", "{{E, E*Pi}, {0, E}}"),
+    ("MatrixLog[{{Pi,0},{0,E}}]", "{{Log[Pi], 0}, {0, 1}}"),
+    ("MatrixLog[{{1,Pi},{0,1}}]", "{{0, Pi}, {0, 0}}"),
+    ("MatrixPower[{{Pi,0},{0,1}},1/2]", "{{Sqrt[Pi], 0}, {0, 1}}"),
+    ("MatrixPower[{{1,Pi},{0,1}},3]", "{{1, 3*Pi}, {0, 1}}"),
+    (
+      "CharacteristicPolynomial[{{Pi,1},{1,E}},x]",
+      "-1 + E*Pi - E*x - Pi*x + x^2",
+    ),
+    ("SingularValueList[{{Pi,0},{0,1}}]", "{Pi, 1}"),
+    (
+      "SingularValueList[{{Sqrt[2],1},{1,0}}]",
+      "{Sqrt[2 + Sqrt[3]], Sqrt[2 - Sqrt[3]]}",
+    ),
+    ("Norm[{{Pi,0},{0,1}}]", "Pi"),
+    ("MatrixRank[{{Pi,1},{Pi^2,Pi}}]", "1"),
+    ("NullSpace[{{Pi,1},{Pi^2,Pi}}]", "{{-Pi^(-1), 1}}"),
+    ("RowReduce[{{Pi,1},{1,E}}]", "{{1, 0}, {0, 1}}"),
+    (
+      "CholeskyDecomposition[{{Pi,1},{1,1}}]",
+      "{{Sqrt[Pi], 1/Sqrt[Pi]}, {0, Sqrt[1 - Pi^(-1)]}}",
+    ),
+    (
+      "LUDecomposition[{{Pi,1},{1,E}}]",
+      "{LowerTriangularMatrix[StructuredArray`StructuredData[{2, 2}, {{1, 0}, {Pi, 1}}]], UpperTriangularMatrix[StructuredArray`StructuredData[{2, 2}, {{1, E}, {0, 1 - E*Pi}}]], PermutationMatrix[StructuredArray`StructuredData[{2, 2}, {Cycles[{{1, 2}}], Infinity}]], 0}",
+    ),
+    (
+      "QRDecomposition[{{Pi,0},{0,E}}]",
+      "{{{1, 0}, {0, 1}}, {{Pi, 0}, {0, E}}}",
+    ),
+    (
+      "JordanDecomposition[{{Pi,1},{0,Pi}}]",
+      "{{{1, 0}, {0, 1}}, {{Pi, 1}, {0, Pi}}}",
+    ),
+    ("PositiveDefiniteMatrixQ[{{Pi,1},{1,1}}]", "True"),
+    (
+      "Circumsphere[{{0,0},{Pi,0},{0,E}}]",
+      "Sphere[{Pi/2, E/2}, Sqrt[E^2/4 + Pi^2/4]]",
+    ),
+    (
+      "Circumsphere[{{0,0},{1,0},{1/2,Sqrt[3]/2}}]",
+      "Sphere[{1/2, 1/(2*Sqrt[3])}, -1/2*1/Sqrt[3] + Sqrt[3]/2]",
+    ),
+    (
+      "Circumsphere[{{0,0,0},{1,0,0},{0,1,0},{0,0,Pi}}]",
+      "Sphere[{1/2, 1/2, Pi/2}, Sqrt[1/2 + Pi^2/4]]",
+    ),
+    (
+      "Circumsphere[{{0,0},{Sqrt[2],0},{0,1}}]",
+      "Sphere[{1/Sqrt[2], 1/2}, Sqrt[3]/2]",
+    ),
+    (
+      "Circumsphere[Triangle[{{0,0},{1,0},{0,Pi}}]]",
+      "Sphere[{1/2, Pi/2}, Sqrt[1/4 + Pi^2/4]]",
+    ),
+    ("Insphere[{{0,0},{3,0},{0,4}}]", "Sphere[{1, 1}, 1]"),
+    (
+      "Insphere[{{0,0},{1,0},{1/2,Sqrt[3]/2}}]",
+      "Sphere[{1/2, 1/(2*Sqrt[3])}, 1/(2*Sqrt[3])]",
+    ),
+    (
+      "Insphere[{{0,0},{Pi,0},{0,1}}]",
+      "Sphere[{Pi/(1 + Pi + Sqrt[1 + Pi^2]), Pi/(1 + Pi + Sqrt[1 + Pi^2])}, Pi/(1 + Pi + Sqrt[1 + Pi^2])]",
+    ),
+    (
+      "TriangleCenter[{{0,0},{1,0},{0,Pi}},\"Circumcenter\"]",
+      "{1/2, Pi/2}",
+    ),
+    (
+      "TriangleCenter[{{0,0},{1,0},{0,1}},\"Incenter\"]",
+      "{(2 + Sqrt[2])^(-1), (2 + Sqrt[2])^(-1)}",
+    ),
+    (
+      "TriangleMeasurement[{{0,0},{1,0},{0,Pi}},\"Circumradius\"]",
+      "Sqrt[1 + Pi^2]/2",
+    ),
+    (
+      "CircleThrough[{{0,0},{1,0},{0,Pi}}]",
+      "Circle[{1/2, Pi/2}, Sqrt[1/4 + Pi^2/4]]",
+    ),
+    (
+      "CircleThrough[{{0,0},{1,0},{0,1}}]",
+      "Circle[{1/2, 1/2}, 1/Sqrt[2]]",
+    ),
+    ("RegionDistance[Line[{{0,0},{Pi,0}}],{1,1}]", "1"),
+    ("RegionDistance[Disk[{0,0},Pi],{4,4}]", "4*Sqrt[2] - Pi"),
+    (
+      "RegionNearest[Line[{{0,0},{1,Pi}}],{1,0}]",
+      "{(1 + Pi^2)^(-1), Pi/(1 + Pi^2)}",
+    ),
+    ("RegionMeasure[Ellipsoid[{0,0},{Pi,E}]]", "E*Pi^2"),
+    (
+      "RegionCentroid[Triangle[{{0,0},{Pi,0},{0,E}}]]",
+      "{Pi/3, E/3}",
+    ),
+    ("RegionMember[Disk[{0,0},Pi],{3,1/2}]", "True"),
+    (
+      "PolygonAngle[Triangle[{{0,0},{1,0},{0,Pi}}]]",
+      "{Pi/2, ArcCos[1/Sqrt[1 + Pi^2]], ArcCos[Pi/Sqrt[1 + Pi^2]]}",
+    ),
+    ("VectorAngle[{1,Pi},{Pi,1}]", "ArcCos[(2*Pi)/(1 + Pi^2)]"),
+    (
+      "Projection[{1,Pi},{Pi,1}]",
+      "{(2*Pi^2)/(1 + Pi^2), (2*Pi)/(1 + Pi^2)}",
+    ),
+    (
+      "Volume[Tetrahedron[{{0,0,0},{Pi,0,0},{0,1,0},{0,0,1}}]]",
+      "Pi/6",
+    ),
+    (
+      "Perimeter[Triangle[{{0,0},{Pi,0},{0,E}}]]",
+      "E + Pi + Sqrt[E^2 + Pi^2]",
+    ),
+    (
+      "Eigenvectors[{{Sqrt[2],1},{1,0}}]",
+      "{{(Sqrt[2] + Sqrt[6])/2, 1}, {(Sqrt[2] - Sqrt[6])/2, 1}}",
+    ),
+    (
+      "Eigenvectors[{{E,2},{3,1}}]",
+      "{{(-1 + E + Sqrt[25 - 2*E + E^2])/6, 1}, {(-1 + E - Sqrt[25 - 2*E + E^2])/6, 1}}",
+    ),
+    ("Eigenvectors[{{1,Pi},{0,2}}]", "{{Pi, 1}, {1, 0}}"),
+    (
+      "Eigenvectors[{{1+Sqrt[5],2},{2,1-Sqrt[5]}}]",
+      "{{(3 + Sqrt[5])/2, 1}, {(-3 + Sqrt[5])/2, 1}}",
+    ),
+    (
+      "Eigensystem[{{Pi,2},{1,E}}]",
+      "{{(E + Pi + Sqrt[8 + E^2 - 2*E*Pi + Pi^2])/2, (E + Pi - Sqrt[8 + E^2 - 2*E*Pi + Pi^2])/2}, {{(-E + Pi + Sqrt[8 + E^2 - 2*E*Pi + Pi^2])/2, 1}, {(-E + Pi - Sqrt[8 + E^2 - 2*E*Pi + Pi^2])/2, 1}}}",
+    ),
+    (
+      "Eigenvalues[{{Pi,E},{1,0}}]",
+      "{(Pi + Sqrt[4*E + Pi^2])/2, (Pi - Sqrt[4*E + Pi^2])/2}",
+    ),
+    ("Eigenvalues[{{Pi,1,1},{0,E,1},{0,0,2}}]", "{Pi, E, 2}"),
+    (
+      "Circumsphere[{{1,0},{0,1},{-1,Sqrt[2]}}]",
+      "Sphere[{(-2 + Sqrt[2])^(-1), (-2 + Sqrt[2])^(-1)}, Sqrt[(-1 - (-2 + Sqrt[2])^(-1))^2 + (Sqrt[2] - (-2 + Sqrt[2])^(-1))^2]]",
+    ),
+    (
+      "Circumsphere[{{0,0},{Pi,0},{0,1.5}}]",
+      "Sphere[{1.5707963267948966, 0.75}, 1.7406611101165959]",
+    ),
+    (
+      "MatrixExp[{{Pi,1},{1,Pi}}]",
+      "{{E^(-1 + Pi)/2 + E^(1 + Pi)/2, -1/2*E^(-1 + Pi) + E^(1 + Pi)/2}, {-1/2*E^(-1 + Pi) + E^(1 + Pi)/2, E^(-1 + Pi)/2 + E^(1 + Pi)/2}}",
+    ),
+    (
+      "MatrixPower[{{Pi,1},{0,Pi}},n]",
+      "{{Pi^n, n*Pi^(-1 + n)}, {0, Pi^n}}",
+    ),
+    (
+      "MatrixPower[{{Pi,1},{1,Pi}},1/2]",
+      "{{Sqrt[-1 + Pi]/2 + Sqrt[1 + Pi]/2, -1/2*Sqrt[-1 + Pi] + Sqrt[1 + Pi]/2}, {-1/2*Sqrt[-1 + Pi] + Sqrt[1 + Pi]/2, Sqrt[-1 + Pi]/2 + Sqrt[1 + Pi]/2}}",
+    ),
+    (
+      "MatrixLog[{{Pi,1},{1,Pi}}]",
+      "{{Log[-1 + Pi]/2 + Log[1 + Pi]/2, -1/2*Log[-1 + Pi] + Log[1 + Pi]/2}, {-1/2*Log[-1 + Pi] + Log[1 + Pi]/2, Log[-1 + Pi]/2 + Log[1 + Pi]/2}}",
+    ),
+    ("MatrixFunction[Sin,{{Pi,1},{0,Pi}}]", "{{0, -1}, {0, 0}}"),
+    (
+      "SingularValueList[{{Pi,1},{1,Pi}}]",
+      "{Sqrt[1 + 2*Pi + Pi^2], Sqrt[1 - 2*Pi + Pi^2]}",
+    ),
+    ("SingularValueList[{{1,Pi}}]", "{Sqrt[1 + Pi^2]}"),
+    ("Norm[{{Pi,1},{1,Pi}}]", "Sqrt[1 + 2*Pi + Pi^2]"),
+    ("Norm[{{0,Pi},{0,0}}]", "Pi"),
+    (
+      "JordanDecomposition[{{Pi,0},{0,E}}]",
+      "{{{1, 0}, {0, 1}}, {{Pi, 0}, {0, E}}}",
+    ),
+    (
+      "JordanDecomposition[{{Pi,1},{1,Pi}}]",
+      "{{{1, -1}, {1, 1}}, {{1 + Pi, 0}, {0, -1 + Pi}}}",
+    ),
+    ("NullSpace[{{1,Pi}}]", "{{-Pi, 1}}"),
+  ]);
+}
+
+#[test]
+fn exact_irrational_matrices_3() {
+  check(&[
+    ("PositiveSemidefiniteMatrixQ[{{Pi,Pi},{Pi,Pi}}]", "True"),
+    ("NegativeDefiniteMatrixQ[{{-Pi,0},{0,-1}}]", "True"),
+    ("Covariance[{1,2},{Pi,E}]", "(E - Pi)/2"),
+    (
+      "Skewness[{1,2,Pi}]",
+      "(Sqrt[3]*((1 + (-3 - Pi)/3)^3 + (2 + (-3 - Pi)/3)^3 + ((-3 - Pi)/3 + Pi)^3))/((1 + (-3 - Pi)/3)^2 + (2 + (-3 - Pi)/3)^2 + ((-3 - Pi)/3 + Pi)^2)^(3/2)",
+    ),
+    ("Median[{Pi,E,1}]", "E"),
+    ("Median[{Pi,E,1,2}]", "(2 + E)/2"),
+    (
+      "Quartiles[{Pi,E,1,2}]",
+      "{3/2, 2 + (-2 + E)/2, E + (-E + Pi)/2}",
+    ),
+    ("Quantile[{Pi,E,1,2},1/3]", "2"),
+    ("Sort[{Pi,E,3,1}]", "{1, 3, E, Pi}"),
+    ("Ordering[{Pi,E,3,1}]", "{4, 3, 2, 1}"),
+    ("Max[Pi,E,3]", "Pi"),
+    ("RankedMax[{Pi,E,1},2]", "E"),
+    ("Rescale[Pi,{0,4}]", "Pi/4"),
+    ("Clip[Pi,{0,3}]", "3"),
+    ("GeometricMean[{Pi,E}]", "Sqrt[E*Pi]"),
+    ("HarmonicMean[{Pi,E}]", "2/(E^(-1) + Pi^(-1))"),
+    ("TrimmedMean[{Pi,E,1,2},1/4]", "(2 + E)/2"),
+    (
+      "MeanDeviation[{Pi,1}]",
+      "(-1 + (-1 - Pi)/2 + Pi + (1 + Pi)/2)/2",
+    ),
+    ("MedianDeviation[{Pi,1,2}]", "1"),
+    ("InterquartileRange[{Pi,E,1,2}]", "-3/2 + E + (-E + Pi)/2"),
+    ("Accumulate[{Pi,E}]", "{Pi, E + Pi}"),
+    ("MovingAverage[{Pi,E,1},2]", "{(E + Pi)/2, (1 + E)/2}"),
+    (
+      "ExponentialMovingAverage[{Pi,E,1},1/2]",
+      "{Pi, E/2 + Pi/2, 1/2 + (E/2 + Pi/2)/2}",
+    ),
+    ("ListConvolve[{Pi,1},{1,2,3}]", "{1 + 2*Pi, 2 + 3*Pi}"),
+  ]);
+}
+
+#[test]
+fn messages_for_exact_irrational_matrices() {
+  check_messages(&[(
+    "Circumsphere[{{0,0},{Pi,Pi},{2 Pi,2 Pi}}]",
+    "Circumsphere::indep: Circumsphere does not exist for {{0, 0}, {Pi, Pi}, {2 Pi, 2 Pi}}.",
+  )]);
 }
