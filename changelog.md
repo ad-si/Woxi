@@ -326,6 +326,11 @@
     (`{t, 0, tmax, 0.01, Trigger, DefaultDuration -> tmax}`) sets its pace
     at any moment instead of being ignored, and an exactly stepped
     `Trigger` binds only the values of its step grid at any pace.
+- A fixed-width `Pane` breaks the labels of plate-less buttons
+    (`Appearance -> None`) and the content of a `Tooltip` at its width, also
+    inside a `Panel` or `Framed` and next to an `ItemSize` wider than the
+    pane, instead of cutting them off. Such buttons stack at the pitch of
+    lines of text in a `Column` and a `Grid` alike. (#4376)
 
 # 2026-12-07 - 0.5.0
 
