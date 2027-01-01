@@ -18000,3 +18000,31 @@ Found with seed 1144:
 - `2^x (1 + I)^x` does not become `(2 + 2*I)^x`, and
   `Together[1 + Sqrt[1/2 + I/2]]` is over 2 instead of `Sqrt[2]`.
 - `ToString[Derivative[n][u][x]]` with a symbolic order is on one line.
+
+Found with seed 1145:
+
+- Under a false assumption, `Simplify` takes every condition for true:
+  `Simplify[Sqrt[x^2], False]` is `x`, `Simplify[x == 2, False]` is `True` and
+  `Simplify[Sign[x], False]` is 1. Woxi leaves these.
+- `Simplify[1 - 3/(5 (x - 1))]` moves the sign into the denominator,
+  `1 + 3/(5 - 5*x)`.
+- `Integrate[(2 x + 3)/(2 x + 1), x]` and other quotients of linear
+  polynomials: which constants wolframscript keeps in the result
+  (`x + Log[1 + 2*x]`, but `9/2 + 3*x - 2*Log[3 + 2*x]`) follows no rule found.
+- `Integrate[x^(-3), {x, 1, f[y]}]` is a `ConditionalExpression` for bounds that
+  are calls.
+- `PolyLog[n, p, z]` with a positive `n` for `|z| >= 1` or an exact `z` stays;
+  `PolyLog[1, 2, 1/2]` is `-1/6*Log[2]^3 + Zeta[3]/8`.
+- `PseudoInverse` of matrices with radicals: the sign of the common denominator,
+  and complex entries.
+- `DSolve[x y == Integrate[pot[x, y], x], pot, {x, y}]` (the unknown inside an
+  integral) gives `{}`.
+- `Root` numbers the roots with one real part in pairs of conjugates. Which pair
+  comes first depends on wolframscript's root isolation for degree 6 and up:
+  `Root[1 + 9 #^2 + 6 #^4 + #^6 &, 1]` is the one furthest from the axis,
+  `Root[2 + 9 #^2 + 7 #^4 + #^6 &, 1]` the nearest.
+- `ToNumberField[a]` for `Cos[Pi/9]` and the like, which wolframscript puts in the
+  field of a root of unity.
+- `Solve` of an inexact equation with an inequality solves for the first
+  variable with conditions: `Solve[{x + 2 y == 0.5, x > 0}, {x, y}]`.
+- `ToExpression::sntx` for text with an unmatched `|>`, `]` or `}`.

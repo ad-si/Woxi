@@ -4606,6 +4606,8 @@ fn as_calls(e: &Expr) -> Expr {
 fn has_slot_factor(e: &Expr) -> bool {
   match e {
     Expr::Slot(_) => true,
+    // (A function is the call `Function[…]`.)
+    Expr::Function { .. } | Expr::NamedFunction { .. } => true,
     Expr::FunctionCall { name, args } => match name.as_str() {
       "Times" => args.iter().any(has_slot_factor),
       "Power" => args.first().is_some_and(has_slot_factor),

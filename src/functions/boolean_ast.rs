@@ -6038,6 +6038,35 @@ fn listed_terms(args: &[Expr]) -> Vec<Expr> {
     _ => return out,
   };
   match &args[0] {
+    // Rows next to numbers of terms: all as rows.
+    Expr::List(items)
+      if (1..=32).contains(&count)
+        && items.iter().any(|i| matches!(i, Expr::Integer(0..)))
+        && items.iter().any(|i| matches!(i, Expr::List(_)))
+        && items.iter().all(|i| {
+          match i {
+          Expr::Integer(0..) => true,
+          Expr::List(cells) => {
+            cells.len() as i128 == count
+              && cells.iter().all(|c| {
+                matches!(c, Expr::Identifier(s) if s == "True" || s == "False")
+              })
+          }
+          _ => false,
+        }
+        }) =>
+    {
+      let row = |i: &Expr| match i {
+        Expr::Integer(k) => Expr::List(
+          (0..count)
+            .rev()
+            .map(|bit| bool_expr(k >> bit & 1 == 1))
+            .collect(),
+        ),
+        other => other.clone(),
+      };
+      out[0] = Expr::List(items.iter().map(row).collect());
+    }
     Expr::Integer(k) if (1..=32).contains(&count) => {
       let index = k.rem_euclid(1i128 << count);
       out[0] = Expr::List(vec![Expr::Integer(index)].into());

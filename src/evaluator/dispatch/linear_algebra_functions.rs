@@ -6383,6 +6383,25 @@ fn lyapunov_solve_common(
   args: &[Expr],
   discrete: bool,
 ) -> Result<Expr, InterpreterError> {
+  // (Whichever argument it is, it is reported as the first.)
+  let ragged = |e: &&Expr| match e {
+    Expr::List(rows) => {
+      rows.iter().all(|r| matches!(r, Expr::List(_)))
+        && !rows.windows(2).all(|pair| match pair {
+          [Expr::List(a), Expr::List(b)] => a.len() == b.len(),
+          _ => false,
+        })
+    }
+    _ => false,
+  };
+  if let Some(bad) = args.iter().skip(1).find(ragged) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::matrix: Argument "),
+      bad,
+      " at position 1 is not a nonempty rectangular matrix.",
+    ));
+    return Ok(unevaluated(name, args));
+  }
   #[derive(Clone, Copy)]
   struct Q {
     n: i128,

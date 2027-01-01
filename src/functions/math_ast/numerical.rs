@@ -12650,6 +12650,24 @@ fn kth_of_ordered_roots(
         .then(a.1.partial_cmp(&b.1).unwrap_or(Ordering::Equal)),
     }
   });
+  // Of the roots with one real part, conjugates stand next to each other and
+  // those further from the real axis come first.
+  let mut start = roots.partition_point(|r| root_is_real(r.0, r.1));
+  while start < roots.len() {
+    let re = roots[start].0;
+    let run = roots[start..]
+      .iter()
+      .take_while(|r| (r.0 - re).abs() <= 1e-12 * (1.0 + r.0.hypot(r.1)))
+      .count();
+    let same = &mut roots[start..start + run];
+    if run > 2 && run % 2 == 0 {
+      same.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+      for pair in same.chunks_mut(2) {
+        pair.sort_by(|a, b| a.1.total_cmp(&b.1));
+      }
+    }
+    start += run;
+  }
   let (re, im) = roots[(k - 1) as usize];
   Some((re, im, root_is_real(re, im)))
 }

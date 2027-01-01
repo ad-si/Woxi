@@ -1778,6 +1778,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "AiryAiZero" => Some((1, 2)),
     "AiryBiZero" => Some((1, 2)),
     "AlgebraicNumber" => Some((2, 2)),
+    "ToNumberField" => Some((1, 4)),
     "AlphaChannel" => Some((1, 1)),
     "AndersonDarlingTest" => Some((1, 3)),
     "AngleVector" => Some((1, 2)),
@@ -4384,7 +4385,9 @@ pub fn check_argument_kind(
       if args.len() == 1 =>
     {
       let a = &args[0];
-      (!crate::functions::predicate_ast::is_numeric_q(a)
+      ((!crate::functions::predicate_ast::is_numeric_q(a)
+        || matches!(a, Expr::Constant(c) | Expr::Identifier(c)
+          if matches!(c.as_str(), "Pi" | "E" | "EulerGamma" | "Catalan")))
         && !matches!(a, Expr::FunctionCall { name, .. }
           if matches!(name.as_str(), "AlgebraicNumber" | "Root")))
       .then(|| a.clone())

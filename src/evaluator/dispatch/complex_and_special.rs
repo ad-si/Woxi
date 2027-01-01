@@ -20820,6 +20820,10 @@ fn compute_perpendicular_bisector(
     coords.push(c);
   }
   let (p1, p2) = (coords[0], coords[1]);
+  // (Nothing is halfway between a point and itself.)
+  if (0..2).all(|i| crate::evaluator::expr_equal(&p1[i], &p2[i])) {
+    return uneval();
+  }
 
   let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
   let sub = |a: &Expr, b: &Expr| call("Subtract", vec![a.clone(), b.clone()]);

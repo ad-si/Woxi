@@ -1588,6 +1588,9 @@ pub fn dispatch_polynomial_functions(
         args,
       ));
     }
+    "ToNumberField" if (1..=3).contains(&args.len()) => {
+      return Some(crate::functions::polynomial_ast::to_number_field_ast(args));
+    }
     "AlgebraicNumber" if args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::algebraic_number_ast(args));
     }
@@ -2425,9 +2428,18 @@ pub fn dispatch_polynomial_functions(
     // `Root[Function[x, f], k]` is `Root[f /. x -> #1 &, k]`.
     "Root"
       if (1..=3).contains(&args.len())
-        && let Expr::NamedFunction { params, body, .. } = &args[0]
+        && let Expr::NamedFunction {
+          params,
+          body,
+          bracketed,
+        } = &args[0]
         && params.len() == 1 =>
     {
+      let shown = if *bracketed {
+        Expr::List(vec![id_expr(&params[0])].into())
+      } else {
+        id_expr(&params[0])
+      };
       let mut new_args = args.to_vec();
       new_args[0] = Expr::Function {
         body: Box::new(crate::syntax::substitute_variable(
@@ -2436,7 +2448,20 @@ pub fn dispatch_polynomial_functions(
           &Expr::Slot(1),
         )),
       };
-      return Some(crate::functions::polynomial_ast::root_ast(&new_args));
+      // What names no root stays the way it was written.
+      let messages = crate::epoch::side_effect_count();
+      let root = crate::functions::polynomial_ast::solve::with_root_variable(
+        shown,
+        || crate::functions::polynomial_ast::root_ast(&new_args),
+      );
+      if messages != crate::epoch::side_effect_count()
+        && matches!(&root, Ok(Expr::FunctionCall { name, args })
+          if name == "Root"
+            && crate::evaluator::expr_equal(&args[0], &new_args[0]))
+      {
+        return Some(Ok(unevaluated("Root", args)));
+      }
+      return Some(root);
     }
     // The third argument only tells how to evaluate the root.
     "Root"

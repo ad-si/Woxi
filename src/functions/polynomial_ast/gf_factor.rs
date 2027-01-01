@@ -679,17 +679,39 @@ pub fn polynomial_lcm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for arg in &pos[1..] {
     let gcd = call("PolynomialGCD", vec![result.clone(), arg.clone()]);
     let gcd = crate::evaluator::evaluate_expr_to_expr(&gcd)?;
-    // (A numeric divisor leaves the terms of the first polynomial.)
-    let simplifier =
-      if crate::functions::math_ast::expr_to_rational(&gcd).is_some() {
-        "Expand"
-      } else {
-        "Cancel"
+    let numeric = crate::functions::math_ast::expr_to_rational(&gcd).is_some();
+    let factors = collect_multiplicative_factors(&result)
+      .iter()
+      .filter(|f| crate::functions::math_ast::expr_to_rational(f).is_none())
+      .count();
+    // A product keeps its factors, and so does what it shares with the next.
+    if factors > 1 {
+      let cancelled = |e: &Expr| {
+        crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Cancel",
+          div2(e.clone(), gcd.clone()),
+        ))
       };
-    let quotient = call(
-      simplifier,
-      vec![times(vec![result, pow(gcd, Expr::Integer(-1))])],
-    );
+      let product = if numeric {
+        times(vec![
+          result.clone(),
+          pow(gcd, Expr::Integer(-1)),
+          arg.clone(),
+        ])
+      } else {
+        let shared = call1("FactorTerms", gcd.clone());
+        times(vec![cancelled(&result)?, shared, cancelled(arg)?])
+      };
+      result = crate::evaluator::evaluate_expr_to_expr(&product)?;
+      continue;
+    }
+    let quotient = times(vec![result, pow(gcd, Expr::Integer(-1))]);
+    // (A numeric divisor leaves the terms of the first polynomial.)
+    let quotient = if numeric {
+      call1("Expand", quotient)
+    } else {
+      call1("Expand", call1("Cancel", quotient))
+    };
     let quotient = crate::evaluator::evaluate_expr_to_expr(&quotient)
       .unwrap_or_else(|_| quotient.clone());
     let lcm = times(vec![quotient, arg.clone()]);

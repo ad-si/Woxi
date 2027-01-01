@@ -5870,22 +5870,40 @@ fn text_table(
   // A matrix is a non-empty list whose every element is itself a list.
   let is_matrix =
     !items.is_empty() && items.iter().all(|it| matches!(it, Expr::List(_)));
+  // The lines of a cell, a fraction over three.
+  let block = |cell: &Expr| -> Vec<String> {
+    crate::syntax::expr_to_output_form_2d(cell)
+      .split('\n')
+      .map(str::to_string)
+      .collect()
+  };
+  let width =
+    |cell: &[String]| cell.iter().map(|l| l.chars().count()).max().unwrap_or(0);
   if !is_matrix {
-    let lines: Vec<String> = items.iter().map(expr_to_output).collect();
-    return Some(lines.join(&row_sep));
+    let cells: Vec<String> = items
+      .iter()
+      .map(|item| {
+        block(item)
+          .iter()
+          .map(|line| line.trim_end())
+          .collect::<Vec<_>>()
+          .join("\n")
+      })
+      .collect();
+    return Some(cells.join(&row_sep));
   }
-  let rows: Vec<Vec<String>> = items
+  let rows: Vec<Vec<Vec<String>>> = items
     .iter()
     .map(|row| match row {
-      Expr::List(cells) => cells.iter().map(expr_to_output).collect(),
+      Expr::List(cells) => cells.iter().map(block).collect(),
       _ => vec![],
     })
     .collect();
   let ncols = rows.iter().map(Vec::len).max().unwrap_or(0);
   let mut widths = vec![0usize; ncols];
   for row in &rows {
-    for (width, cell) in widths.iter_mut().zip(row) {
-      *width = (*width).max(cell.chars().count());
+    for (widest, cell) in widths.iter_mut().zip(row) {
+      *widest = (*widest).max(width(cell));
     }
   }
   if uniform {
@@ -5896,15 +5914,25 @@ fn text_table(
   let lines: Vec<String> = rows
     .iter()
     .map(|row| {
-      let padded: Vec<String> = row
-        .iter()
-        .zip(&widths)
-        .map(|(cell, width)| {
-          let pad = width.saturating_sub(cell.chars().count());
-          format!("{}{}", cell, " ".repeat(pad))
+      // The cells of a row stand on its last line.
+      let height = row.iter().map(Vec::len).max().unwrap_or(1);
+      (0..height)
+        .map(|i| {
+          let padded: Vec<String> = row
+            .iter()
+            .zip(&widths)
+            .map(|(cell, width)| {
+              let line = (i + cell.len())
+                .checked_sub(height)
+                .map_or("", |at| cell[at].as_str());
+              let pad = width.saturating_sub(line.chars().count());
+              format!("{line}{}", " ".repeat(pad))
+            })
+            .collect();
+          padded.join(&col_sep).trim_end().to_string()
         })
-        .collect();
-      padded.join(&col_sep).trim_end().to_string()
+        .collect::<Vec<_>>()
+        .join("\n")
     })
     .collect();
   Some(lines.join(&row_sep))

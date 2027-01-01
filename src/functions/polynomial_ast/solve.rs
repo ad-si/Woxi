@@ -6745,6 +6745,15 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // system reaches this route with its numerators.) NSolve keeps its
   // numeric elimination and the rounding that comes with it.
   let inexact = InexactSystem::new(args);
+  // With an inequality the answer always comes from the exact system.
+  if let Some(system) = &inexact
+    && !in_nsolve()
+    && system.inequality
+    && !system.univariate
+    && let exact @ Expr::List(_) = system.solve_exact(&args[1])?
+  {
+    return system.numericize(exact);
+  }
   let mut exact_result = None;
   if let Some(system) = &inexact
     && !in_nsolve()
@@ -6954,6 +6963,8 @@ struct InexactSystem {
   polynomial: bool,
   /// One unknown and no parameters.
   univariate: bool,
+  /// There is an inequality among the equations.
+  inequality: bool,
 }
 
 impl InexactSystem {
@@ -7049,11 +7060,19 @@ impl InexactSystem {
           if matches!(vs.as_slice(), [Expr::Identifier(w)] if w == v)
       )
     });
+    let inequality = parts.iter().any(|p| match p {
+      Expr::Comparison { operators, .. } => operators.iter().any(|o| {
+        use crate::syntax::ComparisonOp as Op;
+        matches!(o, Op::Less | Op::LessEqual | Op::Greater | Op::GreaterEqual)
+      }),
+      _ => false,
+    });
     Some(Self {
       exact,
       nonlinear,
       polynomial,
       univariate,
+      inequality,
     })
   }
 
@@ -7118,7 +7137,8 @@ impl InexactSystem {
     // NSolve answers numerically by design and says nothing about it;
     // neither does Solve for equations with radicals of the unknowns
     // (`Norm[{x, y} - c] == r`), which Wolfram solves another way.
-    if !in_nsolve() && self.polynomial && !self.univariate {
+    if !in_nsolve() && (self.polynomial || self.inequality) && !self.univariate
+    {
       crate::emit_message(SOLVE_RATNZ);
     }
     solutions
@@ -18822,6 +18842,31 @@ pub(crate) fn inexact_poly_coeffs(poly: &Expr, var: &str) -> Option<Vec<f64>> {
     .then_some(coeffs)
 }
 
+thread_local! {
+  /// What the messages of `Root` call the variable, `x` for
+  /// `Root[Function[x, f], k]`.
+  static ROOT_VARIABLE: std::cell::RefCell<Option<Expr>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with `variable` in the messages of `Root` in place of `#1`.
+pub(crate) fn with_root_variable<T>(
+  variable: Expr,
+  f: impl FnOnce() -> T,
+) -> T {
+  let was = ROOT_VARIABLE.replace(Some(variable));
+  let value = f();
+  ROOT_VARIABLE.replace(was);
+  value
+}
+
+/// The variable of a `Root` in its messages.
+fn root_variable() -> Expr {
+  ROOT_VARIABLE
+    .with_borrow(Clone::clone)
+    .unwrap_or(Expr::Slot(1))
+}
+
 pub fn root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [arg] = args {
     return transcendental_root_ast(arg);
@@ -18985,7 +19030,7 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     crate::emit_message(&crate::syntax::format_message_slots(
       "Root::deg: {} has fewer than {} root(s) as a polynomial in {}.",
-      &[&constant, index, &Expr::Slot(1)],
+      &[&constant, index, &root_variable()],
     ));
     return Ok(unevaluated("Root", args));
   }
@@ -19083,10 +19128,12 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !crate::functions::polynomial_ast::is_polynomial(&numerator, var_name) {
     let shown =
       crate::evaluator::evaluate_expr_to_expr(body).unwrap_or(*body.clone());
-    crate::emit_message(&crate::syntax::message_with_expr_2d(
-      "Root::npoly: ",
-      &shown,
-      " is not a polynomial in #1.",
+    let variable = root_variable();
+    let shown =
+      crate::syntax::substitute_slots(&shown, std::slice::from_ref(&variable));
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Root::npoly: {} is not a polynomial in {}.",
+      &[&shown, &variable],
     ));
     return Ok(unevaluated("Root", args));
   }
@@ -19373,6 +19420,21 @@ fn root_degree_message(args: &[Expr], var: &Expr) -> Expr {
     }
     _ => body,
   };
+  let named = matches!(var, Expr::Slot(1)).then(root_variable);
+  let (body, var) = match &named {
+    Some(variable) if !matches!(variable, Expr::Slot(_)) => {
+      let body =
+        crate::syntax::substitute_slots(&body, std::slice::from_ref(variable));
+      let is_symbol = matches!(variable, Expr::Identifier(_));
+      let body = match crate::evaluator::evaluate_expr_to_expr(&body) {
+        // (A list would be threaded over.)
+        Ok(ordered) if is_symbol => ordered,
+        _ => body,
+      };
+      (body, variable)
+    }
+    _ => (body, var),
+  };
   crate::emit_message(&crate::syntax::message_with_expr_2d(
     "Root::deg: ",
     &body,
@@ -19420,7 +19482,14 @@ pub fn root_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
           // Both complex: sort by real part, then imaginary part
           match a_re.partial_cmp(&b_re).unwrap_or(std::cmp::Ordering::Equal) {
             std::cmp::Ordering::Equal => {
-              a_im.partial_cmp(&b_im).unwrap_or(std::cmp::Ordering::Equal)
+              // Conjugates stand next to each other.
+              a_im
+                .abs()
+                .partial_cmp(&b_im.abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(
+                  a_im.partial_cmp(&b_im).unwrap_or(std::cmp::Ordering::Equal),
+                )
             }
             other => other,
           }

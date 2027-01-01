@@ -1858,6 +1858,9 @@ pub fn dispatch_math_functions(
           ],
         )));
       }
+      if let Some(result) = nielsen_polylog_of_number(args) {
+        return Some(result);
+      }
       if let Some(result) = nielsen_polylog_closed_form(args) {
         return Some(result);
       }
@@ -10670,6 +10673,98 @@ fn odd_function_rewrite(
 ///     + Σ_{k=0}^{p-1} (-1)^(k+1) Log[1 - z]^k PolyLog[p + 1 - k, 1 - z] / k!,
 /// and, for a negative integer n, `z D[PolyLog[n + 1, p, z], z]` expanded
 /// (S_{n-1,p}(z) = z S'_{n,p}(z)). `None` for every other call.
+/// `PolyLog[n, p, z]` of a number `z`. With `L = -Log[1 - z]` and
+/// `w = z/(1 - z)`, the operator `z d/dz` takes `PolyLog[n, p, z]` to
+/// `PolyLog[n - 1, p, z]`, `L` to `w` and `w` to `w + w^2`: for a negative `n`
+/// that gives a polynomial in both from `L^p/p!`. For a positive one, the
+/// coefficients of `z^k` in `L^p/p!` over `k^n` give a series.
+fn nielsen_polylog_of_number(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  use crate::functions::math_ast::{expr_to_rational, make_rational};
+  let [Expr::Integer(n), Expr::Integer(p @ 1..), z] = args else {
+    return None;
+  };
+  let p = usize::try_from(*p).ok().filter(|p| *p <= 20)?;
+  if !crate::functions::predicate_ast::is_numeric_q(z)
+    || matches!(z, Expr::Integer(0))
+  {
+    return None;
+  }
+  if *n > 0 {
+    let Expr::Real(x) = z else { return None };
+    if x.abs() > 0.95 || *n > 100 {
+      return None;
+    }
+    // The coefficients of `L^j/j!` for each j up to p, by
+    // `k c(j, k) = Sum[c(j - 1, i), {i, 0, k - 1}]`.
+    let count = 1200usize;
+    let mut row = vec![0.0f64; count + 1];
+    row[0] = 1.0;
+    for _ in 0..p {
+      let mut sum = 0.0;
+      let mut next = vec![0.0f64; count + 1];
+      for k in 1..=count {
+        sum += row[k - 1];
+        next[k] = sum / k as f64;
+      }
+      row = next;
+    }
+    let mut value = 0.0;
+    for k in (p..=count).rev() {
+      value += row[k] * x.powi(k as i32) / (k as f64).powi(*n as i32);
+    }
+    return Some(Ok(Expr::Real(value)));
+  }
+  let steps = usize::try_from(-n).ok().filter(|m| (1..=12).contains(m))?;
+  // The coefficients by the powers of `w` and `L`.
+  let mut terms: std::collections::BTreeMap<(i128, i128), i128> =
+    std::collections::BTreeMap::new();
+  terms.insert((0, p as i128), 1);
+  for _ in 0..steps {
+    let mut next = std::collections::BTreeMap::new();
+    let mut add = |key, c: i128| *next.entry(key).or_insert(0) += c;
+    for ((i, j), c) in terms {
+      if i > 0 {
+        add((i, j), i * c);
+        add((i + 1, j), i * c);
+      }
+      if j > 0 {
+        add((i + 1, j - 1), j * c);
+      }
+    }
+    terms = next;
+  }
+  let below: i128 = (1..=p as i128).product();
+  let one_minus = plus(vec![
+    Expr::Integer(1),
+    times(vec![Expr::Integer(-1), z.clone()]),
+  ]);
+  let w = times(vec![z.clone(), pow(one_minus.clone(), Expr::Integer(-1))]);
+  let l = times(vec![Expr::Integer(-1), call1("Log", one_minus)]);
+  let power = |base: &Expr, e: i128| pow(base.clone(), Expr::Integer(e));
+  let exact = expr_to_rational(z).is_some();
+  // By the powers of L, whose coefficients are numbers.
+  let mut by_log: std::collections::BTreeMap<i128, Vec<Expr>> =
+    std::collections::BTreeMap::new();
+  for ((i, j), c) in &terms {
+    by_log
+      .entry(*j)
+      .or_default()
+      .push(times(vec![make_rational(*c, below), power(&w, *i)]));
+  }
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e);
+  let sum = by_log
+    .into_iter()
+    .map(|(j, coefficient)| {
+      let coefficient = eval(&plus(coefficient))?;
+      Ok(times(vec![coefficient, power(&l, j)]))
+    })
+    .collect::<Result<Vec<_>, InterpreterError>>();
+  let _ = exact;
+  Some(sum.and_then(|s| eval(&plus(s))))
+}
+
 fn nielsen_polylog_closed_form(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {

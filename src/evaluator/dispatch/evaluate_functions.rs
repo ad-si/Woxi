@@ -4788,6 +4788,7 @@ fn evaluate_function_call_ast_inner(
       Expr::List(points) => {
         !points.is_empty()
           && crate::functions::math_ast::array_dimensions(&args[0]).is_some()
+          && has_real_leaves(&args[0])
       }
       _ => false,
     };
@@ -10713,42 +10714,51 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return Ok(poly);
   }
 
-  // ButterflyGraph[n] — butterfly network graph with (n+1)*2^n vertices
-  // Vertices are labeled 1..(n+1)*2^n, mapping from (level, index) where
-  // level ∈ {0,...,n} and index ∈ {0,...,2^n-1}.
-  // Vertex number = level * 2^n + index + 1
-  // Edges: (level, index) -- (level+1, index) and (level, index) -- (level+1, index XOR 2^level)
+  // ButterflyGraph[n, b] — the butterfly graph of order n and base b: the
+  // vertex of level l and row r, which has n digits in base b, is
+  // `(n + 1) r + l + 1`. It is joined to the vertices of the next level in the
+  // rows that differ from r in digit l at most.
   if name == "ButterflyGraph"
-    && args.len() == 1
-    && let Expr::Integer(n) = &args[0]
+    && let [Expr::Integer(_), base] = args
+    && !super::arg_count::is_option_arg(base)
+    && crate::functions::predicate_ast::is_numeric_q(base)
+    && !matches!(base, Expr::Integer(1..))
   {
-    let n = *n as usize;
-    let width = 1usize << n; // 2^n
-    let total = (n + 1) * width;
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "ButterflyGraph::intpm: Positive machine-sized integer expected at \
+       position 2 in ",
+      &unevaluated(name, args),
+      ".",
+    ));
+    return Ok(unevaluated(name, args));
+  }
+  if name == "ButterflyGraph"
+    && let Some((order, base)) = match args {
+      [Expr::Integer(n)] => Some((*n, 2)),
+      [Expr::Integer(n), Expr::Integer(b @ 1..)] => Some((*n, *b)),
+      _ => None,
+    }
+  {
+    let rows = u32::try_from(order).ok().and_then(|n| base.checked_pow(n));
+    let Some(rows) = rows.filter(|r| r * (order + 1) <= 1 << 22) else {
+      return Ok(unevaluated(name, args));
+    };
+    let vertex = |level: i128, row: i128| (order + 1) * row + level + 1;
     let vertices: Vec<Expr> =
-      (1..=total).map(|i| Expr::Integer(i as i128)).collect();
+      (1..=(order + 1) * rows).map(Expr::Integer).collect();
     let mut edges = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for level in 0..n {
-      for idx in 0..width {
-        let v1 = level * width + idx + 1; // current vertex
-        // Straight edge: (level, idx) -- (level+1, idx)
-        let v2 = (level + 1) * width + idx + 1;
-        let (a, b) = if v1 < v2 { (v1, v2) } else { (v2, v1) };
-        if seen.insert((a, b)) {
+    for row in 0..rows {
+      let mut weight = rows;
+      for level in 0..order {
+        weight /= base;
+        let without = row - (row / weight % base) * weight;
+        for digit in 0..base {
           edges.push(call(
             "UndirectedEdge",
-            vec![Expr::Integer(a as i128), Expr::Integer(b as i128)],
-          ));
-        }
-        // Cross edge: (level, idx) -- (level+1, idx XOR 2^level)
-        let cross_idx = idx ^ (1 << level);
-        let v3 = (level + 1) * width + cross_idx + 1;
-        let (a, b) = if v1 < v3 { (v1, v3) } else { (v3, v1) };
-        if seen.insert((a, b)) {
-          edges.push(call(
-            "UndirectedEdge",
-            vec![Expr::Integer(a as i128), Expr::Integer(b as i128)],
+            vec![
+              Expr::Integer(vertex(level, row)),
+              Expr::Integer(vertex(level + 1, without + digit * weight)),
+            ],
           ));
         }
       }
@@ -14826,7 +14836,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       }
     }
     if let Some(result) = morphological_op(name, &args[0], &args[1]) {
-      return result;
+      return result.map(|r| with_exact_values_of(&args[0], r));
     }
     // First arg isn't a list or image — match wolframscript's arg1 warning.
     if !matches!(&args[0], Expr::List(_) | Expr::Image { .. }) {
@@ -20990,6 +21000,42 @@ fn sparse_graph_matrix(
 }
 
 /// Whether every element of a nested list is a real number.
+/// `filtered`, whose numbers are some of those in the array `data`, with
+/// their exact values when `data` is exact: `5/2` for 2.5.
+fn with_exact_values_of(data: &Expr, filtered: Expr) -> Expr {
+  fn leaves(e: &Expr, out: &mut Vec<(f64, Expr)>) -> bool {
+    match e {
+      Expr::List(items) => items.iter().all(|i| leaves(i, out)),
+      other => match crate::functions::math_ast::try_eval_to_f64(other) {
+        Some(value) if !crate::syntax::contains_inexact(other) => {
+          out.push((value, other.clone()));
+          true
+        }
+        _ => false,
+      },
+    }
+  }
+  fn exact(e: &Expr, known: &[(f64, Expr)]) -> Expr {
+    match e {
+      Expr::List(items) => {
+        Expr::List(items.iter().map(|i| exact(i, known)).collect())
+      }
+      Expr::Real(v) => match known.iter().find(|(value, _)| value == v) {
+        Some((_, number)) => number.clone(),
+        None if v.fract() == 0.0 => Expr::Integer(*v as i128),
+        None => e.clone(),
+      },
+      _ => e.clone(),
+    }
+  }
+  let mut known = Vec::new();
+  if matches!(data, Expr::List(_)) && leaves(data, &mut known) {
+    exact(&filtered, &known)
+  } else {
+    filtered
+  }
+}
+
 fn has_real_leaves(e: &Expr) -> bool {
   match e {
     Expr::List(items) => items.iter().all(has_real_leaves),

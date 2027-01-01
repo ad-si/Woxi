@@ -21580,6 +21580,29 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       ])
     }
 
+    // A `StringJoin` that waits for its strings: `a<>c`.
+    Expr::BinaryOp {
+      op: BinaryOperator::StringJoin,
+      left,
+      right,
+    } => TextBox::hconcat(&[
+      expr_to_textbox(left),
+      TextBox::atom("<>"),
+      expr_to_textbox(right),
+    ]),
+    Expr::FunctionCall { name, args }
+      if name == "StringJoin" && args.len() > 1 =>
+    {
+      let mut parts = Vec::new();
+      for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+          parts.push(TextBox::atom("<>"));
+        }
+        parts.push(expr_to_textbox(arg));
+      }
+      TextBox::hconcat(&parts)
+    }
+
     // A standalone Power with exponent -1 or -1/2 renders as a fraction
     // (`x^-1` → 1/x, `x^(-1/2)` → 1/Sqrt[x]); other negative exponents
     // keep the superscript with the sign (`x^-2` shows ` -2` over `x`,

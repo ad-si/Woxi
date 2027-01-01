@@ -181,6 +181,20 @@ fn re_im_via_complex_expand(
   } else {
     im_ast(&[expanded])
   };
+  // `Re[E^(I Pi/10)]` stays when its value would be a sum of radicals.
+  let is_exponential = matches!(
+    crate::functions::polynomial_ast::extract_base_and_exp(arg).0,
+    Expr::Constant(ref c) | Expr::Identifier(ref c) if c == "E"
+  );
+  if is_exponential
+    && !contains_machine_real(arg)
+    && let Ok(value) = &result
+    && crate::functions::dsolve_tools::mentions_head(value, "Plus")
+    && !crate::functions::dsolve_tools::mentions_head(value, "Cos")
+    && !crate::functions::dsolve_tools::mentions_head(value, "Sin")
+  {
+    return None;
+  }
   // A retry that is still a stuck `Re[..]`/`Im[..]` gained nothing; keep the
   // original argument rather than the rewritten (e.g. `Log[1521]/2`) one.
   if let Ok(Expr::FunctionCall { name, .. }) = &result

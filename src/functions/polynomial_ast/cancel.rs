@@ -93,7 +93,7 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   if let Some(result) = cancel_factorwise(&args[0])? {
-    return Ok(result);
+    return hoist_quotient_content(&args[0], result);
   }
   let result = cancel_expr(&args[0]);
   // wolframscript presents Cancel results with the denominator content
@@ -124,7 +124,8 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (numerator, denominator) = super::together::extract_num_den(&base);
   let terms =
     super::coefficient::collect_additive_terms(&expand_and_combine(&numerator));
-  let base = if !matches!(denominator, Expr::Integer(1))
+  let base = if (!matches!(denominator, Expr::Integer(1))
+    || has_symbolic_denominator(&args[0]))
     && super::factor::rational_content(&terms)
       .is_some_and(|(n, d, _)| n.abs() > 1 || d > 1)
   {
@@ -1594,4 +1595,29 @@ pub fn poly_exact_divide(a: &[i128], b: &[i128]) -> Option<Vec<i128>> {
     return None;
   }
   Some(quotient)
+}
+
+/// Whether `e` is a quotient by more than a number.
+fn has_symbolic_denominator(e: &Expr) -> bool {
+  let (_, denominator) = super::together::extract_num_den(e);
+  !crate::functions::predicate_ast::is_numeric_q(&denominator)
+}
+
+/// The polynomial left when `input` lost its denominator has its numeric
+/// content in front: `Cancel[(2 x^2 - 2)/(x - 1)]` is `2 (1 + x)`.
+fn hoist_quotient_content(
+  input: &Expr,
+  result: Expr,
+) -> Result<Expr, InterpreterError> {
+  let terms = super::coefficient::collect_additive_terms(&result);
+  let content = super::factor::rational_content(&terms);
+  if terms.len() > 1
+    && has_symbolic_denominator(input)
+    && !has_symbolic_denominator(&result)
+    && content.is_some_and(|(n, d, _)| n.abs() > 1 || d > 1)
+  {
+    super::factor_terms_ast(&[result])
+  } else {
+    Ok(result)
+  }
 }

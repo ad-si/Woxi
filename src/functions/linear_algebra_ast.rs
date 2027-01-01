@@ -4170,6 +4170,35 @@ pub fn companion_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if matches!(&args[0], Expr::Integer(0)) {
         return unevaluated();
       }
+      if matches!(var, Expr::List(_)) {
+        return unevaluated();
+      }
+      // A sum or a product is no variable; `f[x]` and `x^2` are.
+      let head = crate::evaluator::pattern_matching::get_expr_head(var);
+      if matches!(head.as_str(), "Plus" | "Times")
+        && !crate::functions::predicate_ast::is_numeric_q(var)
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "General::ivar: {} is not a valid variable.",
+          &[var],
+        ));
+      } else if matches!(var, Expr::FunctionCall { .. } | Expr::BinaryOp { .. })
+        && !crate::functions::predicate_ast::is_numeric_q(var)
+      {
+        let symbol = id_expr("CompanionMatrix$x");
+        let mut in_symbol = args.to_vec();
+        in_symbol[0] = evaluate_expr_to_expr(&call(
+          "ReplaceAll",
+          vec![args[0].clone(), rule_expr(var.clone(), symbol.clone())],
+        ))?;
+        in_symbol[1] = symbol;
+        if crate::functions::polynomial_ast::contains_var(
+          &in_symbol[0],
+          "CompanionMatrix$x",
+        ) {
+          return companion_matrix_ast(&in_symbol);
+        }
+      }
       if crate::functions::calculus_ast::is_invalid_variable(var)
         || matches!(var, Expr::Identifier(name)
           if !crate::functions::polynomial_ast::is_polynomial(&args[0], name))

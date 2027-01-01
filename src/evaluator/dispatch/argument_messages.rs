@@ -1453,6 +1453,13 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[size],
       ))
     }
+    ("PadeApproximant", [_, spec @ Expr::List(parts)]) if parts.len() == 2 => {
+      Some(format_message_slots(
+        "PadeApproximant::sspec: {} is not a valid expansion point \
+         specification.",
+        &[spec],
+      ))
+    }
     ("PadeApproximant", [_, Expr::List(spec)]) if spec.len() == 3 => {
       if matches!(&spec[0], Expr::List(_))
         || crate::functions::calculus_ast::is_invalid_variable(&spec[0])
@@ -1461,6 +1468,24 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           "PadeApproximant::ivar: {} is not a valid variable.",
           &[&spec[0]],
         ));
+      }
+      if let Expr::List(orders) = &spec[2]
+        && let Some(at) =
+          orders.iter().position(|n| matches!(n, Expr::Integer(..0)))
+        && orders.len() == 2
+      {
+        return Some(
+          format_message_slots(
+            &format!(
+              "PadeApproximant::intnm: Non-negative machine-sized integer \
+             expected at position \u{1}3, {}\u{2} in {{}}.",
+              at + 1
+            ),
+            &[&args[1]],
+          )
+          .replace('\u{1}', "{")
+          .replace('\u{2}', "}"),
+        );
       }
       matches!(&spec[2], Expr::Integer(n) if *n < 0).then(|| {
         format_message_slots(
@@ -2096,6 +2121,17 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "Reduce::ivar: {} is not a valid variable.",
         &[bad],
       ))
+    }
+    // (The number of instances is read before the variables.)
+    ("FindInstance", [_, _, _, count])
+      if crate::functions::predicate_ast::is_numeric_q(count)
+        && !matches!(count, Expr::Integer(1..)) =>
+    {
+      Some(
+        "FindInstance::intpm: Positive machine-sized integer expected at \
+         position 4 in FindInstance."
+          .to_string(),
+      )
     }
     ("FindInstance", [_, vars, ..]) => {
       let listed = match vars {
@@ -3404,7 +3440,8 @@ pub(super) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("RotationTransform", [angle @ Expr::List(items), ..])
-      if !items.iter().any(|v| matches!(v, Expr::List(_))) =>
+      if items.len() != 2
+        || !items.iter().all(|v| matches!(v, Expr::List(_))) =>
     {
       Some(format_message_slots(
         "RotationTransform::inpf: {} is not a scalar or a list of two \

@@ -216,6 +216,23 @@ pub(crate) fn exact_real_cmp(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
 /// `Sort[{#, a, f[x]}]` = `{a, f[x], #1}`.
 pub(crate) fn slot_as_call(e: &Expr) -> Option<Expr> {
   match e {
+    Expr::Function { body } => {
+      Some(call("Function", vec![body.as_ref().clone()]))
+    }
+    Expr::NamedFunction {
+      params,
+      body,
+      bracketed,
+    } => {
+      let symbols: Vec<Expr> =
+        params.iter().map(|p| Expr::Identifier(p.clone())).collect();
+      let variables = if *bracketed || symbols.len() != 1 {
+        Expr::List(symbols.into())
+      } else {
+        symbols[0].clone()
+      };
+      Some(call("Function", vec![variables, body.as_ref().clone()]))
+    }
     Expr::Slot(n) => Some(call("Slot", vec![Expr::Integer(*n as i128)])),
     Expr::SlotSequence(n) => {
       Some(call("SlotSequence", vec![Expr::Integer(*n as i128)]))

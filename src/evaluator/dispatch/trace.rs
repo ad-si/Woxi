@@ -220,6 +220,15 @@ fn trace_at(e: &Expr, depth: usize) -> Result<Traced, InterpreterError> {
     });
   }
 
+  if let Expr::BinaryOp {
+    op: crate::syntax::BinaryOperator::Divide,
+    left,
+    right,
+  } = e
+  {
+    return trace_quotient(left, right, depth);
+  }
+
   // The parts are evaluated first, those the head holds excepted.
   let mut entries = Vec::new();
   let mut current = e.clone();
@@ -253,6 +262,47 @@ fn trace_at(e: &Expr, depth: usize) -> Result<Traced, InterpreterError> {
     entries.push(Entry::Step(current));
     entries.push(Entry::Step(result.clone()));
   } else if had_parts {
+    entries.push(Entry::Step(current));
+  }
+  Ok(Traced { entries, result })
+}
+
+/// `a/b` is `a b^(-1)`, whose second factor is a part of its own:
+/// `x/6` goes by way of `{6^(-1), 1/6}`.
+fn trace_quotient(
+  left: &Expr,
+  right: &Expr,
+  depth: usize,
+) -> Result<Traced, InterpreterError> {
+  let mut entries = Vec::new();
+  let above = trace_at(left, depth)?;
+  if !above.entries.is_empty() {
+    entries.push(Entry::Part(above.entries));
+  }
+  let below = trace_at(right, depth)?;
+  let inverse = crate::helpers::pow2(below.result.clone(), Expr::Integer(-1));
+  let value = evaluate_expr_to_expr(&inverse)?;
+  let mut part = Vec::new();
+  let has_steps = !below.entries.is_empty();
+  if has_steps {
+    part.push(Entry::Part(below.entries));
+  }
+  let number = crate::functions::math_ast::expr_to_rational(&value).is_some();
+  if number || has_steps {
+    part.push(Entry::Step(inverse.clone()));
+  }
+  if number {
+    part.push(Entry::Step(value));
+  }
+  if !part.is_empty() {
+    entries.push(Entry::Part(part));
+  }
+  let current = crate::helpers::div2(above.result, below.result);
+  let result = evaluate_expr_to_expr(&current)?;
+  if number || !same(&result, &current) {
+    entries.push(Entry::Step(current));
+    entries.push(Entry::Step(result.clone()));
+  } else if !entries.is_empty() {
     entries.push(Entry::Step(current));
   }
   Ok(Traced { entries, result })

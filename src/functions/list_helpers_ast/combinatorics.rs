@@ -95,9 +95,12 @@ pub fn permutations_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(e) => nonneg(e).map(|n| (0..=n.min(len)).collect()),
   };
   let Some(sizes) = sizes else {
-    crate::emit_message(&format!(
-      "Permutations::nninfseq: Position 2 of {} must be All, Infinity, nmax, {{nmin}}, {{nmin, nmax}} or {{nmin, nmax, dn}}, where nmin is a non-negative integer, nmax is a non-negative integer or Infinity, and dn is a nonzero integer.",
-      show(&original())
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Permutations::nninfseq: Position 2 of ",
+      &original(),
+      " must be All, Infinity, nmax, {nmin}, {nmin, nmax} or {nmin, nmax, \
+       dn}, where nmin is a non-negative integer, nmax is a non-negative \
+       integer or Infinity, and dn is a nonzero integer.",
     ));
     return Ok(original());
   };

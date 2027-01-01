@@ -45,9 +45,14 @@ fn root_degree(func: &Expr) -> Option<usize> {
 /// `Root[f, k]` with fewer than `k` roots: no number.
 pub(crate) fn is_missing_root(e: &Expr) -> bool {
   matches!(e, Expr::FunctionCall { name, args }
-    if name == "Root"
-      && matches!(args.get(1), Some(Expr::Integer(k))
-        if evaluated_root_degree(&args[0]).is_some_and(|d| *k > d as i128)))
+  if name == "Root"
+    && match args.get(1) {
+      Some(Expr::Integer(k)) => evaluated_root_degree(&args[0])
+        .is_some_and(|d| *k > d as i128),
+      // (`Root[f, k]` with a symbol names no root.)
+      Some(_) => matches!(args[0], Expr::Function { .. }),
+      None => false,
+    })
 }
 
 /// The degree of the polynomial of a `Root`, as written.
@@ -445,6 +450,26 @@ fn root_to_radical(func: &Expr, k_expr: &Expr) -> Expr {
 
       evaluated_roots.sort_by(super::solve::root_order);
 
+      // The root that `Root[f, k]` numbers as its k-th.
+      use crate::functions::list_helpers_ast::expr_to_complex_parts as parts;
+      if evaluated_roots.len() == degree
+        && let Some(value) =
+          crate::functions::math_ast::numerical::root_n_eval(func, k_expr)
+        && let Some((re, im)) = parts(&value)
+      {
+        let distance = |e: &Expr| {
+          crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone()))
+            .ok()
+            .and_then(|n| parts(&n))
+            .map_or(f64::INFINITY, |(a, b)| (a - re).hypot(b - im))
+        };
+        if let Some(at) = evaluated_roots
+          .iter()
+          .position(|e| distance(e) <= 1e-9 * (1.0 + re.hypot(im)))
+        {
+          return evaluated_roots.swap_remove(at);
+        }
+      }
       match usize::try_from(k - 1) {
         Ok(idx) if idx < evaluated_roots.len() => evaluated_roots.remove(idx),
         _ => call("Root", vec![func.clone(), k_expr.clone()]),

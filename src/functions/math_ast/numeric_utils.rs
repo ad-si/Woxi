@@ -973,7 +973,12 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
           }
           return Some(result);
         }
-        None
+        // `Pi!` is `Gamma[1 + Pi]`.
+        if matches!(&args[0], Expr::Integer(_)) {
+          return None;
+        }
+        let x = try_eval_to_f64_machine(&args[0])?;
+        try_eval_to_f64_machine(&call1("Gamma", Expr::Real(1.0 + x)))
       }
       // Fallback for a NumericQ special function with no hand-rolled case
       // above (e.g. InverseBetaRegularized, InverseGammaRegularized): the

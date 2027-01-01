@@ -2540,16 +2540,51 @@ struct RepeatSameTest<'a> {
   keys: Vec<String>,
   items: Vec<Expr>,
   test: Option<&'a Expr>,
+  /// The function that asks, and the pairs without an answer that it has
+  /// reported.
+  asking: &'static str,
+  reported: std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
 impl RepeatSameTest<'_> {
   fn same(&self, i: usize, j: usize) -> bool {
     match self.test {
       None => self.keys[i] == self.keys[j],
-      Some(f) => matches!(
-        apply_func_to_two_args(f, &self.items[i], &self.items[j]),
-        Ok(Expr::Identifier(ref t)) if t == "True"
-      ),
+      Some(f) => {
+        let Ok(answer) =
+          apply_func_to_two_args(f, &self.items[i], &self.items[j])
+        else {
+          return false;
+        };
+        let is =
+          |value: &str| matches!(&answer, Expr::Identifier(t) if t == value);
+        if !is("True")
+          && !is("False")
+          && let pair = [&self.items[i], &self.items[j]].map(Expr::clone)
+          && self
+            .reported
+            .borrow_mut()
+            .insert(pair.each_ref().map(expr_to_string).join("\u{1}"))
+        {
+          let application = match f {
+            Expr::Identifier(name) => call(name, pair.to_vec()),
+            other => Expr::CurriedCall {
+              func: Box::new(other.clone()),
+              args: pair.to_vec(),
+            },
+          };
+          crate::emit_message(&crate::syntax::format_message_slots(
+            &format!(
+              "{}::smtst: Application of the SameTest function yielded {{}}, \
+               which evaluates to {{}}. The SameTest function must evaluate \
+               to True or False at every pair of elements.",
+              self.asking
+            ),
+            &[&application, &answer],
+          ));
+        }
+        is("True")
+      }
     }
   }
   fn len(&self) -> usize {
@@ -2576,6 +2611,7 @@ fn split_same_test(args: &[Expr]) -> Result<(&[Expr], Option<&Expr>), ()> {
 /// The elements of a FindRepeat sequence (list items, characters or
 /// association values) wrapped with the element test.
 fn repeat_elements<'a>(
+  asking: &'static str,
   seq: &Expr,
   test: Option<&'a Expr>,
 ) -> Option<RepeatSameTest<'a>> {
@@ -2590,7 +2626,13 @@ fn repeat_elements<'a>(
   } else {
     Vec::new()
   };
-  Some(RepeatSameTest { keys, items, test })
+  Some(RepeatSameTest {
+    keys,
+    items,
+    test,
+    asking,
+    reported: Default::default(),
+  })
 }
 
 /// Smallest period `p` in `[1, len]` such that element `i` equals element
@@ -2599,7 +2641,7 @@ fn repeat_elements<'a>(
 fn find_repeat_period(elems: &RepeatSameTest, min_reps: i128) -> Option<usize> {
   let len = elems.len();
   for p in 1..=len {
-    let tiles = (0..len).all(|i| elems.same(i, i % p));
+    let tiles = (p..len).all(|i| elems.same(i % p, i));
     if tiles && (len / p) as i128 >= min_reps {
       return Some(p);
     }
@@ -2651,7 +2693,7 @@ pub fn find_repeat_ast(all_args: &[Expr]) -> Result<Expr, InterpreterError> {
     1
   };
 
-  let Some(elems) = repeat_elements(arg, test) else {
+  let Some(elems) = repeat_elements("FindRepeat", arg, test) else {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "FindRepeat::arg1: The first argument ",
       arg,
@@ -2760,7 +2802,7 @@ fn transient_repeat_split(elems: &RepeatSameTest, n: i128) -> (usize, usize) {
     while (k + 1) * p <= len {
       let blk = len - (k + 1) * p;
       let c = len - p;
-      if (0..p).all(|j| elems.same(blk + j, c + j)) {
+      if (0..p).rev().all(|j| elems.same(blk + j, c + j)) {
         k += 1;
       } else {
         break;
@@ -2803,7 +2845,8 @@ pub fn find_transient_repeat_ast(
     }
   };
 
-  let Some(elems) = repeat_elements(&args[0], test) else {
+  let Some(elems) = repeat_elements("FindTransientRepeat", &args[0], test)
+  else {
     return Ok(unevaluated());
   };
   let (t, p) = transient_repeat_split(&elems, n);
