@@ -2525,8 +2525,8 @@ fn evaluate_function_call_ast_inner(
     "WeightedGraphQ",
   ];
   // (An empty list is the null graph.)
-  if GRAPH_ARG_FUNCTIONS.contains(&name)
-    && let Some(Expr::List(_)) = args.first()
+  if let Some(Expr::List(_)) = args.first()
+    && GRAPH_ARG_FUNCTIONS.contains(&name)
     && let Ok(canonical) =
       evaluate_function_call_ast("Graph", std::slice::from_ref(&args[0]))
     && let Expr::FunctionCall {
@@ -19747,7 +19747,7 @@ fn call_with_graphs(
 ) -> Option<Result<Expr, InterpreterError>> {
   // FindShortestTour visits the elements of its list, and the components
   // read their edges themselves.
-  if !GRAPH_MESSAGE_FUNCTIONS.contains(&name)
+  if !is_graph_message_function(name)
     || matches!(
       name,
       "FindShortestTour" | "VertexInComponent" | "VertexOutComponent"
@@ -19828,6 +19828,16 @@ const GRAPH_BEFORE_COUNT: &[&str] = &[
 
 /// The graph functions that report anything but a graph (or a list of
 /// edges) as their first argument with `::graph`.
+/// Whether `name` is one of [`GRAPH_MESSAGE_FUNCTIONS`]. Every call is
+/// checked against them, so the list is looked up as a hash set.
+fn is_graph_message_function(name: &str) -> bool {
+  static SET: std::sync::LazyLock<rustc_hash::FxHashSet<&'static str>> =
+    std::sync::LazyLock::new(|| {
+      GRAPH_MESSAGE_FUNCTIONS.iter().copied().collect()
+    });
+  SET.contains(name)
+}
+
 const GRAPH_MESSAGE_FUNCTIONS: &[&str] = &[
   "CanonicalGraph",
   "FindHamiltonianPath",
@@ -19972,7 +19982,7 @@ fn graph_argument_message(name: &str, args: &[Expr]) -> Option<Expr> {
     });
   }
 
-  if GRAPH_MESSAGE_FUNCTIONS.contains(&name)
+  if is_graph_message_function(name)
     && let Some(first) = args.first()
     && !is_graph_argument(first)
     // A pattern may still stand for a graph.
