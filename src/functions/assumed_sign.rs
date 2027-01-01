@@ -384,6 +384,22 @@ impl AssumedSigns {
     self.sign_at(e, 0)
   }
 
+  /// Whether the facts leave no point where `e` is negative.
+  pub fn is_nonnegative(&self, e: &Expr) -> bool {
+    if matches!(self.sign(e), Some(0 | 1)) {
+      return true;
+    }
+    if self.inequalities.is_empty() || !self.is_real(e) {
+      return false;
+    }
+    let mut rows = self.inequalities.clone();
+    rows.push(Inequality {
+      form: LinearForm::of(&evaluate(&call1("Expand", e.clone()))).negated(),
+      strict: true,
+    });
+    infeasible(rows)
+  }
+
   fn sign_at(&self, e: &Expr, depth: usize) -> Option<i8> {
     if depth > MAX_DEPTH {
       return None;

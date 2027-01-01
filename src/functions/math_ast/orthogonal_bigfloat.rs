@@ -518,6 +518,13 @@ pub(crate) fn inexact_orthogonal_value(
       reals.get(1).copied().unwrap_or(1.0),
     )));
   }
+  if name == "LucasL" {
+    let (nu, x) = (reals[0], reals.get(1).copied().unwrap_or(1.0));
+    let phi = f64::midpoint(x, (x * x + 4.0).sqrt());
+    return Some(Expr::Real(
+      phi.powf(nu) + (std::f64::consts::PI * nu).cos() * phi.powf(-nu),
+    ));
+  }
   if machine {
     let v = machine_from_bigfloat(&reals, |v, bits, rm, cc| {
       orthogonal_bigfloat(name, v, bits, rm, cc)

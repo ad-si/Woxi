@@ -15,12 +15,16 @@ pub fn switch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // An even count is an error in wolframscript (there is no trailing default;
   // a catch-all uses the `_` pattern), reported as Switch::argct.
   if args.len().is_multiple_of(2) {
+    let mut call_args = args.to_vec();
+    if let Some(first) = call_args.first_mut() {
+      *first = evaluate_expr_to_expr(first)?;
+    }
     crate::emit_message(&format!(
       "Switch::argct: Switch called with {} arguments. \
        Switch must be called with an odd number of arguments.",
       args.len()
     ));
-    return Ok(unevaluated("Switch", args));
+    return Ok(unevaluated("Switch", &call_args));
   }
 
   // Evaluate the test expression
@@ -37,6 +41,7 @@ pub fn switch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // proper (`_Integer`, `x_ /; x > 1`, …) evaluate to themselves.
     let pattern = evaluate_expr_to_expr(&rest[i])?;
     let value = &rest[i + 1];
+    crate::evaluator::pattern_matching::report_invalid_repetition(&pattern);
 
     // Check if pattern matches
     if pattern_matches(&test, &pattern, &test_str) {
@@ -94,6 +99,23 @@ pub fn piecewise_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.clone(),
     _ => return Ok(piecewise_not_pairs(args, &evaluated_first)),
   };
+  // What is no pair is no piece, whichever is selected. (A piece given
+  // indirectly, as a symbol holding `{value, condition}`, resolves here.)
+  let pairs: Vec<Expr> = pairs
+    .iter()
+    .map(|p| match p {
+      Expr::List(_) => Ok(p.clone()),
+      other => evaluate_expr_to_expr(other),
+    })
+    .collect::<Result<_, _>>()?;
+  if pairs
+    .iter()
+    .any(|p| !matches!(p, Expr::List(items) if items.len() == 2))
+  {
+    let shown = evaluate_expr_to_expr(&evaluated_first)?;
+    piecewise_not_pairs(args, &shown);
+    return Ok(call("Piecewise", args.to_vec()));
+  }
   let pairs = &pairs;
 
   let default = if args.len() == 2 {
@@ -110,17 +132,6 @@ pub fn piecewise_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut true_default: Option<Expr> = None;
 
   for pair in pairs {
-    // A piece given indirectly (a symbol holding `{value, condition}`)
-    // resolves here; a literal pair keeps its value held until its condition
-    // selects it.
-    let resolved;
-    let pair = match pair {
-      Expr::List(items) if items.len() == 2 => pair,
-      other => {
-        resolved = evaluate_expr_to_expr(other)?;
-        &resolved
-      }
-    };
     match pair {
       Expr::List(items) if items.len() == 2 => {
         let cond = evaluate_expr_to_expr(&items[1])?;

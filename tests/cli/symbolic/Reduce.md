@@ -42,6 +42,19 @@ $ wo 'Reduce[Mod[x, 6] == 4 && x > 10, x, Integers]'
 Element[C[1], Integers] && C[1] >= 2 && x == 4 + 6*C[1]
 ```
 
+A transcendental equation has finitely many solutions in a bounded disk.
+They are exact where possible, and otherwise transcendental `Root` objects:
+
+```scrut
+$ wo 'Reduce[Sin[z] == 0 && Abs[z] < 4, z]'
+z == -Pi || z == 0 || z == Pi
+```
+
+```scrut
+$ wo 'Length[{ToRules[Reduce[Cos[5 z] == Sinh[3 z] && Abs[z] < 2, z]]}]'
+7
+```
+
 Neither engine invokes Wolfram, an SMT solver, or another subprocess. Inputs
 outside the documented exact-linear fragment continue to use Woxi's
 specialized internal fallback routes.
@@ -55,3 +68,15 @@ explicit `Reals`, `Rationals`, or `Integers`. Nonlinear products/powers,
 approximate coefficients, mixed integer/real theories, algebraic-number
 coefficients, and transcendental atoms are outside this systematic fragment;
 some retain separate specialized Woxi behavior.
+
+
+## Transcendental equations in a bounded region
+
+An equation between entire functions (polynomials, `Exp`, `Sin`, `Cos`,
+`Sinh`, `Cosh`) has finitely many roots in a disk `Abs[z] < r`
+or a real interval. All of them are listed, including the complex ones:
+
+```scrut
+$ wo 'Reduce[Sinh[z] == 0 && Abs[z] < 4, z]'
+z == -I*Pi || z == 0 || z == I*Pi
+```

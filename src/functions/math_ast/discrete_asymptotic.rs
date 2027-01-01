@@ -439,7 +439,7 @@ fn lead_power(base: &Expr, exponent: &Expr, var: &str) -> Option<Lead> {
     }
     let k = numeric(exponent).unwrap_or(f64::NAN);
     let raised = ev(&pow(l.expr, exponent.clone()))?;
-    let expanded = ev_call("PowerExpand", &[raised])?;
+    let expanded = ev_call("PowerExpand$Inner", &[raised])?;
     return Some(Lead::new(expanded, l.growth.scale(k)));
   }
   let (c, d) = linear_parts(exponent, var)?;
@@ -497,7 +497,8 @@ fn lead_log(x: &Expr, var: &str) -> Option<Lead> {
     return None;
   }
   // Log of the leading term, expanded into a sum of simpler pieces.
-  let expanded = ev_call("PowerExpand", &[ev(&call1("Log", l.expr.clone()))?])?;
+  let expanded =
+    ev_call("PowerExpand$Inner", &[ev(&call1("Log", l.expr.clone()))?])?;
   if let Some((h, a)) = full_form(&expanded)
     && h == "Log"
     && a.len() == 1
@@ -527,7 +528,7 @@ fn lead_gamma(x: &Expr, var: &str, goal: usize) -> Option<Lead> {
       }
       e = times(vec![e, stirling_correction(&c0, var, goal)?]);
     }
-    let e = ev_call("PowerExpand", &[ev(&e)?])?;
+    let e = ev_call("PowerExpand$Inner", &[ev(&e)?])?;
     let ln_c1 = c1_f.ln();
     return Some(Lead::new(
       e,
@@ -598,7 +599,7 @@ fn lead_binomial(x: &Expr, k: &Expr, var: &str) -> Option<Lead> {
     }
     let kf = numeric(k).unwrap_or(f64::NAN);
     let e = ev(&times(vec![
-      ev_call("PowerExpand", &[pow(l.expr, k.clone())])?,
+      ev_call("PowerExpand$Inner", &[pow(l.expr, k.clone())])?,
       pow(call1("Factorial", k.clone()), Expr::Integer(-1)),
     ]))?;
     return Some(Lead::new(e, l.growth.scale(kf)));
@@ -960,6 +961,80 @@ fn discrete_asymptotic(expr: &Expr, var: &str, goal: usize) -> Option<Expr> {
   merge_rational_exponentials(result, var)
 }
 
+/// The first `goal` terms of the power series of `expr` at Infinity.
+fn leading_term_at_infinity(
+  expr: &Expr,
+  var: &str,
+  goal: usize,
+) -> Option<Expr> {
+  if goal != 1 || crate::functions::calculus_ast::is_constant_wrt(expr, var) {
+    return None;
+  }
+  let infinity = id_expr("Infinity");
+  for order in [3i128, 8] {
+    let spec = Expr::List(
+      vec![id_expr(var), infinity.clone(), Expr::Integer(order)].into(),
+    );
+    let series = crate::evaluator::evaluate_function_call_ast(
+      "Series",
+      &[expr.clone(), spec],
+    )
+    .ok()?;
+    if let Some(term) = crate::functions::calculus_ast::leading_series_term(
+      &series, var, &infinity,
+    ) {
+      return crate::evaluator::evaluate_expr_to_expr(&term).ok();
+    }
+  }
+  None
+}
+
+/// `c (-1)^n` is written with the sign's reciprocal, `c (-1)^(-n)`, and
+/// `(-1)^(k - n)` as `(-1)^(n - k)`. The bare `(-1)^n` stays.
+fn alternating_sign(e: &Expr, var: &str) -> Option<Expr> {
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let mut constants = Vec::new();
+  let mut exponent = None;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(e)
+  {
+    if crate::functions::calculus_ast::is_constant_wrt(&factor, var) {
+      constants.push(factor);
+      continue;
+    }
+    match crate::functions::symbolic_sums::as_power(&factor) {
+      Some((Expr::Integer(-1), power)) if exponent.is_none() => {
+        exponent = Some(power);
+      }
+      _ => return None,
+    }
+  }
+  let (slope, start) =
+    crate::functions::symbolic_sums::linear(&exponent?, var)?;
+  let sign = |e: Expr| pow2(Expr::Integer(-1), e);
+  let n = id_expr(var);
+  match (slope, start) {
+    (Expr::Integer(-1), start) if constants.is_empty() => {
+      let start = match start {
+        Expr::Integer(k) => Expr::Integer(-(k % 2).abs()),
+        other => other,
+      };
+      eval(&sign(minus2(n, start))).ok()
+    }
+    (Expr::Integer(1), Expr::Integer(k)) => {
+      if k % 2 != 0 {
+        constants.push(Expr::Integer(-1));
+      }
+      if constants.is_empty() {
+        return None;
+      }
+      constants.push(sign(neg(n)));
+      eval(&times(constants)).ok()
+    }
+    _ => None,
+  }
+}
+
 /// `DiscreteAsymptotic[expr, n -> Infinity]`,
 /// `DiscreteAsymptotic[expr, n -> Infinity, SeriesTermGoal -> m]` and
 /// `DiscreteAsymptotic[expr, {n, Infinity, m}]`.
@@ -972,16 +1047,74 @@ pub fn discrete_asymptotic_ast(
   }
   let is_infinity =
     |e: &Expr| matches!(e, Expr::Identifier(s) if s == "Infinity");
+  if let Expr::List(items) = &args[0] {
+    let each = items
+      .iter()
+      .map(|item| {
+        let mut of_item = args.to_vec();
+        of_item[0] = item.clone();
+        discrete_asymptotic_ast(&of_item)
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    let open = each.iter().any(|e| {
+      matches!(e, Expr::FunctionCall { name, .. }
+        if name == "DiscreteAsymptotic")
+    });
+    return if open {
+      unevaluated()
+    } else {
+      Ok(Expr::List(each.into()))
+    };
+  }
+  // A number for the limit changes nothing.
+  if args.len() == 2 && crate::functions::predicate_ast::is_numeric_q(&args[1])
+  {
+    return Ok(args[0].clone());
+  }
   let positive_goal = |e: &Expr| match e {
     Expr::Integer(m) if *m >= 1 => Some(*m as usize),
     _ => None,
   };
+  // Nor does a goal for something else than a variable, beyond expanding.
+  if args.len() == 2
+    && let Some((target, _, false)) =
+      crate::functions::expr_form::rule_parts(&args[1])
+    && crate::functions::predicate_ast::is_numeric_q(target)
+  {
+    return crate::evaluator::evaluate_function_call_ast(
+      "FunctionExpand",
+      &args[..1],
+    )
+    .and_then(|e| {
+      crate::evaluator::evaluate_function_call_ast("Expand", &[e])
+    });
+  }
+  // Neither does what is no limit at all.
+  if args.len() == 2
+    && !matches!(
+      &args[1],
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::List(_)
+    )
+    && !matches!(&args[1], Expr::Identifier(n)
+      if crate::functions::polynomial_ast::contains_var(&args[0], n))
+  {
+    return Ok(args[0].clone());
+  }
   let (var, mut goal) = match &args[1] {
+    // A bare variable goes to infinity.
+    Expr::Identifier(s) => (s.clone(), 1),
     Expr::Rule {
       pattern,
       replacement,
     } => match (pattern.as_ref(), replacement.as_ref()) {
       (Expr::Identifier(s), inf) if is_infinity(inf) => (s.clone(), 1),
+      // A limit of a number changes nothing.
+      (n, inf)
+        if is_infinity(inf)
+          && crate::functions::predicate_ast::is_numeric_q(n) =>
+      {
+        return Ok(args[0].clone());
+      }
       _ => return unevaluated(),
     },
     Expr::List(items) if items.len() == 3 => match items.as_slice() {
@@ -1009,10 +1142,14 @@ pub fn discrete_asymptotic_ast(
       _ => return unevaluated(),
     }
   }
+  if let Some(sign) = alternating_sign(&args[0], &var) {
+    return Ok(sign);
+  }
   // Intermediate Solve/Series steps may warn; the answer does not depend
   // on them.
   let snapshot = crate::snapshot_warnings();
-  let result = discrete_asymptotic(&args[0], &var, goal);
+  let result = discrete_asymptotic(&args[0], &var, goal)
+    .or_else(|| leading_term_at_infinity(&args[0], &var, goal));
   crate::restore_warnings(snapshot);
   match result {
     Some(r) => Ok(r),
