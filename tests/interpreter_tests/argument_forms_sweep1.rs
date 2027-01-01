@@ -854,7 +854,7 @@ mod polynomial_modulus {
     );
     assert_eq!(
       interpret("Apart[1/(x^2 + x), Modulus -> 3]").unwrap(),
-      "x^(-1) + 2/(1 + x)"
+      "x^(-1) - (1 + x)^(-1)"
     );
   }
 

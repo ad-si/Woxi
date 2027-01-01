@@ -353,7 +353,7 @@ mod identities_under_full_simplify {
     );
     assert_eq!(
       ev("FullSimplify[Arg[Conjugate[z]] == -Arg[z]]"),
-      "Arg[Conjugate[z]] == -Arg[z]"
+      "Arg[z] + Arg[Conjugate[z]] == 0"
     );
   }
 

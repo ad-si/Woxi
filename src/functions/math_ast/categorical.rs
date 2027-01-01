@@ -273,6 +273,27 @@ pub(crate) fn categorical_distribution(
       } else {
         vec![domain.to_vec()]
       };
+      // (No class is a list, nor given twice.)
+      for class_list in &classes {
+        let Some(bad) = class_list.iter().find(|c| matches!(c, Expr::List(_)))
+        else {
+          continue;
+        };
+        crate::emit_message(&if multivariate {
+          crate::syntax::format_message_slots(
+            "CategoricalDistribution::mlwrgnomvar2: Invalid domain definition. \
+             Categorical variable {} in domain {} cannot be a list.",
+            &[bad, &Expr::List(class_list.clone().into())],
+          )
+        } else {
+          crate::syntax::format_message_slots(
+            "CategoricalDistribution::mlwrgnomvar: Invalid domain definition. \
+             Categorical variable {} cannot be a list.",
+            &[bad],
+          )
+        });
+        return Ok(None);
+      }
       if let Some(rules) = rules_of(weights)
         && !matches!(weights, Expr::Association(_))
       {
@@ -283,11 +304,41 @@ pub(crate) fn categorical_distribution(
       }
       // The weight array must have the domain's dimensions.
       let dims = eval(&call1("Dimensions", weights.clone()))?;
-      let want: Vec<Expr> = classes
-        .iter()
-        .map(|c| Expr::Integer(c.len() as i128))
-        .collect();
-      if expr_to_string(&dims) != expr_to_string(&Expr::List(want.into())) {
+      let want: Expr = Expr::List(
+        classes
+          .iter()
+          .map(|c| Expr::Integer(distinct(c).len() as i128))
+          .collect(),
+      );
+      if expr_to_string(&dims) != expr_to_string(&want) {
+        if multivariate {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "CategoricalDistribution::mlwrgcatweightdim: Probabilities should \
+             be a numeric array of dimension {} instead of {} in order to \
+             conform with the domain specified.",
+            &[&want, &dims],
+          ));
+        } else {
+          crate::emit_message(&format!(
+            "CategoricalDistribution::mlwrgcatweightconf: Probabilities should \
+             be a numeric vector of length {} in order to conform with the \
+             domain specified.",
+            distinct(&classes[0]).len()
+          ));
+        }
+        return Ok(None);
+      }
+      if let Expr::List(ref numbers) = eval(&call1("Flatten", weights.clone()))?
+        && numbers.iter().any(|w| {
+          crate::functions::math_ast::try_eval_to_f64(w)
+            .is_some_and(|w| w < 0.0)
+        })
+      {
+        crate::emit_message(
+          "CategoricalDistribution::mlwrgcatweight: Invalid probability \
+           specification. Probabilities should be an array of non-negative \
+           numeric values.",
+        );
         return Ok(None);
       }
       let w = match weights {

@@ -866,7 +866,10 @@ pub(crate) fn combined(
   {
     front = eval(&pow2(make_rational(p.abs(), q), id_expr(n)));
     for (_, b) in &mut parts {
-      *b = ev("PowerExpand", vec![eval(&div2(b.clone(), front.clone()))]);
+      *b = ev(
+        "PowerExpand$Inner",
+        vec![eval(&div2(b.clone(), front.clone()))],
+      );
       if contains_infinity_or_power(b, p.abs(), n) {
         return None;
       }

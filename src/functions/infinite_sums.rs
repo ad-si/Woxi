@@ -37,6 +37,129 @@ pub(super) fn infinite_sum(f: &Expr, var: &str, min: i128) -> Option<Expr> {
   eval(&times2(split.constant, sum))
 }
 
+/// `Sum[c n^k/(α n + β)^s, {n, min, Infinity}]`, also with alternating signs,
+/// for a symbolic exponent: values of the zeta functions.
+pub(super) fn zeta_series(f: &Expr, var: &str, min: i128) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    collect_additive_terms, collect_multiplicative_factors,
+  };
+  let terms = collect_additive_terms(&by("Expand", f.clone())?);
+  if min < 0 || terms.len() > 8 {
+    return None;
+  }
+  let f = &eval(f)?;
+  if let [_, _, ..] = &terms[..] {
+    let sums: Option<Vec<Expr>> =
+      terms.iter().map(|t| zeta_series(t, var, min)).collect();
+    return eval(&plus(sums?));
+  }
+  let mut constant = Vec::new();
+  let mut sign: Option<Expr> = None;
+  let mut power: Option<(Expr, Expr)> = None;
+  for factor in collect_multiplicative_factors(f) {
+    if is_constant_wrt(&factor, var) {
+      constant.push(factor);
+      continue;
+    }
+    let (mut base, mut exponent) = as_power(&factor)?;
+    // `(n^s)^-1`.
+    if as_int(&exponent).is_some()
+      && let Some((inner, power)) = as_power(&base)
+    {
+      base = inner;
+      exponent = eval(&times2(exponent, power))?;
+    }
+    if is_int(&base, -1) && sign.is_none() {
+      let (slope, offset) = linear(&exponent, var)?;
+      if as_int(&slope)?.rem_euclid(2) != 1 {
+        return None;
+      }
+      sign = Some(pow(int(-1), int(as_int(&offset)?.rem_euclid(2))));
+    } else if power.is_none()
+      && is_constant_wrt(&exponent, var)
+      && !crate::functions::predicate_ast::is_numeric_q(&exponent)
+    {
+      power = Some((base, eval(&times2(int(-1), exponent))?));
+    } else {
+      return None;
+    }
+  }
+  let (base, s) = power?;
+  let (slope, offset) = linear(&base, var)?;
+  let zeta = || call1("Zeta", s.clone());
+  let reciprocal = |k: i128| pow(int(k), times2(int(-1), s.clone()));
+  let constant = eval(&times(constant))?;
+  if let Some(sign) = sign {
+    let constant = eval(&times2(constant, sign))?;
+    let slope = as_int(&slope)?;
+    let offset = as_int(&offset)?;
+    let two_to_s = pow(int(2), s.clone());
+    let sum = match (slope, offset, min) {
+      (1, 1, 0) => times(vec![reciprocal(2), plus2(int(-2), two_to_s), zeta()]),
+      (1, 0, 1) => times(vec![
+        int(-1),
+        reciprocal(2),
+        plus2(int(-2), two_to_s),
+        zeta(),
+      ]),
+      (1, 0, 2) => minus2(
+        int(1),
+        times2(
+          minus2(int(1), pow(int(2), minus2(int(1), s.clone()))),
+          zeta(),
+        ),
+      ),
+      (2, 1, 0) => times2(
+        pow(int(2), times2(int(-2), s.clone())),
+        minus2(
+          call("Zeta", vec![s.clone(), ratio(1, 4)]),
+          call("Zeta", vec![s.clone(), ratio(3, 4)]),
+        ),
+      ),
+      _ => return None,
+    };
+    return eval(&times2(constant, sum));
+  }
+  let sum = match (as_int(&slope), as_int(&offset)) {
+    (Some(1), Some(b)) => {
+      let first = b + min;
+      match first {
+        1 => zeta(),
+        2.. if b == 0 && first <= MAX_HEAD || first == 2 => {
+          let mut terms: Vec<Expr> =
+            (1..first).map(|k| times2(int(-1), reciprocal(k))).collect();
+          terms.push(zeta());
+          plus(terms)
+        }
+        3.. => call("Zeta", vec![s.clone(), int(first)]),
+        _ => return None,
+      }
+    }
+    (Some(2), Some(1)) if min == 0 => {
+      times2(minus2(int(1), reciprocal(2)), zeta())
+    }
+    (Some(2), Some(-1)) if min == 1 => times(vec![
+      reciprocal(2),
+      plus2(int(-1), pow(int(2), s.clone())),
+      zeta(),
+    ]),
+    // A symbolic multiple comes out only when it is alone.
+    (_, Some(0)) if min == 1 && expr_to_rational(&slope).is_some() => {
+      times2(pow(slope, times2(int(-1), s.clone())), zeta())
+    }
+    (Some(1), None)
+      if !crate::functions::predicate_ast::is_numeric_q(&offset) =>
+    {
+      call(
+        "HurwitzZeta",
+        vec![s.clone(), eval(&plus2(offset, int(min)))?],
+      )
+    }
+    _ => return None,
+  };
+  eval(&times2(constant, sum))
+}
+
 /// `Sum[f, {var, -Infinity, Infinity}]` of a rational function.
 pub(super) fn bilateral_sum(f: &Expr, var: &str) -> Option<Expr> {
   if let Some(fractions) = PartialFractions::of(f, var) {
@@ -406,7 +529,7 @@ fn pole_sum(
   let expanded = if alternating {
     min == 0 || places.len() > 1
   } else {
-    consecutive && !zeta
+    (consecutive || matches!(places[..], [(_, 2)])) && !zeta
   };
   Some(if expanded { sum } else { whole })
 }
@@ -601,7 +724,10 @@ fn alternating_quadratic_sum(
   } else {
     square.clone()
   };
-  let root = by("PowerExpand", crate::functions::math_ast::make_sqrt(size))?;
+  let root = by(
+    "PowerExpand$Inner",
+    crate::functions::math_ast::make_sqrt(size),
+  )?;
   let pi = || const_expr("Pi");
   let head = match (odd, negative) {
     (true, false) => "Sech",
@@ -809,7 +935,7 @@ fn quadratic_pole(pole: &QuadraticPole, first: Option<i128>) -> Option<Expr> {
   let center = eval(&div2(first.clone(), int(2)))?;
   // Its roots are -(center ∓ I Sqrt[square]).
   let radius = crate::functions::math_ast::make_sqrt(square.clone());
-  let radius = by("PowerExpand", radius)?;
+  let radius = by("PowerExpand$Inner", radius)?;
   let ends = |sign: i128| {
     eval(&plus2(
       center.clone(),
@@ -870,7 +996,7 @@ fn central_sum(p: i128, square: &Expr, order: i128) -> Option<Expr> {
     square.clone()
   };
   let root = by(
-    "PowerExpand",
+    "PowerExpand$Inner",
     crate::functions::math_ast::make_sqrt(size.clone()),
   )?;
   let turn = eval(&times2(const_expr("Pi"), root.clone()))?;
