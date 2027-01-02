@@ -2204,6 +2204,15 @@ pub fn dispatch_polynomial_functions(
       ));
       return Some(Ok(expr.clone()));
     }
+    "Together" | "Cancel"
+      if let [e] = args
+        && let Some(e) =
+          crate::functions::polynomial_ast::together::without_machine_zeros(
+            e,
+          ) =>
+    {
+      return Some(crate::evaluator::evaluate_function_call_ast(name, &[e]));
+    }
     // The sides of a relation and the values of rules one by one.
     "Together" | "Cancel" | "Apart"
       if !args.is_empty()

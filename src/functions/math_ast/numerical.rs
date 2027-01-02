@@ -12597,14 +12597,26 @@ pub fn highpass_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let order = explicit_order.unwrap_or(items.len());
 
   let data: Vec<f64> = items.iter().filter_map(try_eval_to_f64).collect();
-  if data.len() != items.len() {
-    return Ok(unevaluated("HighpassFilter", args));
-  }
-
   let kernel = highpass_kernel(order, wc);
+  if data.len() != items.len() {
+    return Ok(Expr::List(
+      convolve_edge_padded_symbolic(items, &kernel)?.into(),
+    ));
+  }
   let result = convolve_edge_padded(&data, &kernel);
 
   Ok(Expr::List(result.into_iter().map(Expr::Real).collect()))
+}
+
+/// `Sin[Pi t]` at an integer or half-integer.
+fn all_frequencies(t: f64) -> f64 {
+  if t.fract() == 0.0 {
+    0.0
+  } else if t.floor() % 2.0 == 0.0 {
+    1.0
+  } else {
+    -1.0
+  }
 }
 
 /// Compute the highpass FIR kernel of length n.
@@ -12620,11 +12632,12 @@ fn highpass_kernel(n: usize, omega_c: f64) -> Vec<f64> {
         - 21.0 / 46.0
           * (2.0 * std::f64::consts::PI * j as f64 / (n as f64 - 1.0)).cos()
     };
-    // Ideal highpass: delta(t) - sinc_lp(t) for the windowed version
+    // Ideal highpass: all frequencies less the low ones. (At half-integers,
+    // in kernels of even length, the former are not zero.)
     let sinc_hp = if t.abs() < 1e-15 {
       1.0 - omega_c / std::f64::consts::PI
     } else {
-      -(omega_c * t).sin() / (std::f64::consts::PI * t)
+      (all_frequencies(t) - (omega_c * t).sin()) / (std::f64::consts::PI * t)
     };
     kernel.push(w * sinc_hp);
   }
@@ -12746,11 +12759,12 @@ pub fn bandstop_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let order = explicit_order.unwrap_or(items.len());
 
   let data: Vec<f64> = items.iter().filter_map(try_eval_to_f64).collect();
-  if data.len() != items.len() {
-    return Ok(unevaluated("BandstopFilter", args));
-  }
-
   let kernel = bandstop_kernel(order, w1, w2);
+  if data.len() != items.len() {
+    return Ok(Expr::List(
+      convolve_edge_padded_symbolic(items, &kernel)?.into(),
+    ));
+  }
   let result = convolve_edge_padded(&data, &kernel);
 
   Ok(Expr::List(result.into_iter().map(Expr::Real).collect()))
@@ -12772,7 +12786,8 @@ fn bandstop_kernel(n: usize, omega1: f64, omega2: f64) -> Vec<f64> {
     let sinc_bs = if t.abs() < 1e-15 {
       1.0 - (omega2 - omega1) / std::f64::consts::PI
     } else {
-      -((omega2 * t).sin() - (omega1 * t).sin()) / (std::f64::consts::PI * t)
+      (all_frequencies(t) - ((omega2 * t).sin() - (omega1 * t).sin()))
+        / (std::f64::consts::PI * t)
     };
     kernel.push(w * sinc_bs);
   }

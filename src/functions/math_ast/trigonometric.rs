@@ -8594,9 +8594,12 @@ fn trig_reduce_hyperbolic_numbers(
         _ => {}
       }
     }
-    crate::syntax::expr_children(e)
-      .into_iter()
-      .fold(true, |only, c| scan(c, found) && only)
+    // (Each child is looked at, also after one that decides.)
+    let mut only = true;
+    for c in crate::syntax::expr_children(e) {
+      only &= scan(c, found);
+    }
+    only
   }
   let mut found = false;
   let only = scan(e, &mut found);

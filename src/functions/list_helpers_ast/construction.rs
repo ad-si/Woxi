@@ -732,8 +732,9 @@ pub fn table_ast(
           return Ok(table_unevaluated(body, iter_spec));
         };
         let mut results = Vec::new();
+        let looped = LoopBody::new(body, &[]);
         for _ in 0..n {
-          let val = crate::evaluator::evaluate_expr_to_expr(body)?;
+          let val = looped.value()?;
           crate::evaluator::listable::push_list_element(&mut results, val);
         }
         return Ok(Expr::List(results.into()));
@@ -792,6 +793,7 @@ fn table_over_iterator(
   iter_spec: &Expr,
   substitute: bool,
 ) -> Result<Expr, InterpreterError> {
+  let looped = LoopBody::new(body, std::slice::from_ref(iter_spec));
   // The body's value with the iterator standing at `current`.
   let eval_at = |current: &Expr| -> Result<Expr, InterpreterError> {
     if substitute {
@@ -800,7 +802,7 @@ fn table_over_iterator(
       crate::evaluator::evaluate_expr_to_expr(&substituted)
     } else {
       bind_loop_var(var_name, current.clone());
-      crate::evaluator::evaluate_expr_to_expr(body)
+      looped.value()
     }
   };
 
@@ -1920,6 +1922,7 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
     resolved_spec = crate::evaluator::evaluate_expr_to_expr(iter_spec)?;
     &resolved_spec
   };
+  let looped = LoopBody::new(body, std::slice::from_ref(iter_spec));
   match iter_spec {
     // A bare count `Do[expr, n]` is the iterator `{n}`: a real count
     // truncates and `Infinity` runs until a `Break[]`.
@@ -1933,7 +1936,7 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
       let mut done: i128 = 0;
       while n.is_none_or(|n| done < n) {
         done += 1;
-        match evaluate_do_body(body) {
+        match looped.run() {
           Ok(None) => {}
           Err(InterpreterError::BreakSignal) => break,
           Err(InterpreterError::ContinueSignal) => {}
@@ -1981,7 +1984,7 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
             for ch in s.chars() {
               let cs = ch.encode_utf8(&mut buf).to_string();
               bind_loop_var(&var_name, Expr::String(cs));
-              match evaluate_do_body(body) {
+              match looped.run() {
                 Ok(None) => {}
                 Err(InterpreterError::BreakSignal) => break,
                 Err(InterpreterError::ContinueSignal) => {}
@@ -2026,7 +2029,7 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
             let mut error: Option<InterpreterError> = None;
             for item in list_items {
               bind_loop_var(&var_name, item.clone());
-              match evaluate_do_body(body) {
+              match looped.run() {
                 Ok(None) => {}
                 Err(InterpreterError::BreakSignal) => break,
                 Err(InterpreterError::ContinueSignal) => {}
@@ -2123,7 +2126,7 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
             e.borrow_mut_own_value(&var_name)
               .insert(var_name.clone(), crate::StoredValue::ExprVal(current));
           });
-          match evaluate_do_body(body) {
+          match looped.run() {
             Ok(None) => Ok(true),
             Err(InterpreterError::BreakSignal) => Ok(false),
             Err(InterpreterError::ContinueSignal) => Ok(true),
@@ -2155,13 +2158,56 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// The body of a loop. One that is its own value without the variables of
+/// the loop is not evaluated again, so its messages come once:
+/// `Table[Sin[1, 2], {k, 3}]`.
+struct LoopBody<'a> {
+  body: &'a Expr,
+  iterators: &'a [Expr],
+  inert: std::cell::RefCell<Option<Expr>>,
+}
+
+impl<'a> LoopBody<'a> {
+  fn new(body: &'a Expr, iterators: &'a [Expr]) -> Self {
+    Self {
+      body,
+      iterators,
+      inert: std::cell::RefCell::new(None),
+    }
+  }
+
+  fn value(&self) -> Result<Expr, InterpreterError> {
+    if let Some(value) = self.inert.borrow().as_ref() {
+      return Ok(value.clone());
+    }
+    let shown = crate::shown_message_count();
+    let value = crate::evaluator::evaluate_expr_to_expr(self.body)?;
+    if crate::shown_message_count() > shown
+      && crate::evaluator::expr_equal(&value, self.body)
+      && !self.iterators.iter().any(|it| {
+        matches!(it, Expr::List(items) if items.len() > 1
+          && matches!(&items[0], Expr::Identifier(v)
+            if crate::syntax::mentions_symbol(self.body, v)))
+      })
+    {
+      *self.inert.borrow_mut() = Some(value.clone());
+    }
+    Ok(value)
+  }
+
+  fn run(&self) -> Result<Option<Expr>, InterpreterError> {
+    self.value().map(returned_value)
+  }
+}
+
 /// One pass through the body of a `Do`: the value of a `Return` that ends it.
 fn evaluate_do_body(body: &Expr) -> Result<Option<Expr>, InterpreterError> {
-  let value = crate::evaluator::evaluate_expr_to_expr(body)?;
-  Ok(
-    crate::evaluator::is_literal_return(&value)
-      .then(|| crate::evaluator::take_return(value)),
-  )
+  crate::evaluator::evaluate_expr_to_expr(body).map(returned_value)
+}
+
+fn returned_value(value: Expr) -> Option<Expr> {
+  crate::evaluator::is_literal_return(&value)
+    .then(|| crate::evaluator::take_return(value))
 }
 
 /// Multi-iterator Do: `Do[body, iter1, iter2, ...]`.
@@ -2197,7 +2243,8 @@ pub fn do_multi_ast(
     }
   }
   let mut returned = None;
-  match do_multi_inner(body, iter_specs, false, &mut returned) {
+  let looped = LoopBody::new(body, iter_specs);
+  match do_multi_inner(&looped, iter_specs, false, &mut returned) {
     Err(InterpreterError::EvaluationError(e)) if e == INNER_ITERATOR_FAILED => {
       Ok(call(
         "Do",
@@ -2214,13 +2261,13 @@ pub fn do_multi_ast(
 }
 
 fn do_multi_inner(
-  body: &Expr,
+  body: &LoopBody,
   iter_specs: &[Expr],
   inner: bool,
   returned: &mut Option<Expr>,
 ) -> Result<(), InterpreterError> {
   if iter_specs.is_empty() {
-    match evaluate_do_body(body) {
+    match body.run() {
       Ok(None) => Ok(()),
       Ok(value) => {
         *returned = value;

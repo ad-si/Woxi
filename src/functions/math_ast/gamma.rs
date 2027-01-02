@@ -1289,9 +1289,20 @@ fn incomplete_beta_ast(
   let is_symbolic =
     |e: &Expr| !crate::functions::predicate_ast::is_numeric_q(e);
   if !z_is_numeric || is_symbolic(a) || is_symbolic(b) {
-    if matches!(a, Expr::Integer(1)) {
+    let machine_one = matches!(a, Expr::Real(f) if *f == 1.0)
+      && crate::functions::predicate_ast::is_numeric_q(b);
+    if matches!(a, Expr::Integer(1)) || machine_one {
+      let b = &if machine_one {
+        n_ast(std::slice::from_ref(b))?
+      } else {
+        b.clone()
+      };
       let num = minus2(
-        Expr::Integer(1),
+        if matches!(b, Expr::Real(_)) {
+          Expr::Real(1.0)
+        } else {
+          Expr::Integer(1)
+        },
         pow2(minus2(Expr::Integer(1), z.clone()), b.clone()),
       );
       return crate::evaluator::evaluate_expr_to_expr(&div2(num, b.clone()));

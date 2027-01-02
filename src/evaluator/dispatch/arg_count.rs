@@ -3220,8 +3220,8 @@ pub(crate) fn check_arg_count_with_message(
   // reads the surplus as a malformed option and names the last argument
   // that is not one — `Total[{1}, 1, 2]` is `Total::nonopt`, not
   // `Total::argt`. A few functions check their count first instead, and
-  // `InputForm` says nothing.
-  if name == "InputForm" && n > max {
+  // `InputForm` and `FullForm` say nothing.
+  if matches!(name, "InputForm" | "FullForm") && n > max {
     return Some(Ok(unevaluated(name, args)));
   }
   if n > max

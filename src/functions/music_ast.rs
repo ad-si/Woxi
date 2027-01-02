@@ -1325,8 +1325,35 @@ fn resolve_duration_object(spec: &Expr) -> Option<Expr> {
 /// association form `MusicDuration[<|"Duration" -> value, …|>]`. The
 /// already-canonical association form is left untouched (`None`).
 pub fn music_duration(args: &[Expr]) -> Option<Expr> {
-  // A named duration may be multiplied.
-  if let [name @ Expr::String(_), multiplier] = args
+  // Of several specifications with an association the last one counts.
+  if let [first, last] = args
+    && (matches!(first, Expr::Association(_))
+      || matches!(last, Expr::Association(_)))
+  {
+    // (A number comes before the entries of an association.)
+    return match (first, last) {
+      (Expr::Association(first), Expr::Association(last)) => {
+        let mut merged = first.clone();
+        for (key, value) in last {
+          match merged
+            .iter_mut()
+            .find(|(k, _)| crate::evaluator::expr_equal(k, key))
+          {
+            Some(entry) => entry.1 = value.clone(),
+            None => merged.push((key.clone(), value.clone())),
+          }
+        }
+        Some(call1("MusicDuration", Expr::Association(merged)))
+      }
+      (Expr::Association(_), value) | (value, _) => {
+        resolve_duration_object(value)
+      }
+    };
+  }
+  // A duration may be multiplied.
+  if let [name, multiplier] = args
+    && (matches!(name, Expr::String(_))
+      || try_eval_to_f64(name).is_some_and(|d| d > 0.0))
     && try_eval_to_f64(multiplier).is_some_and(|m| m > 0.0)
   {
     let Expr::FunctionCall { name: head, args } =
@@ -1860,6 +1887,25 @@ fn music_duration_summand(term: &Expr) -> Option<(Expr, Expr)> {
     }
     _ => None,
   }
+}
+
+/// A number times a `MusicDuration`: the product that is its new value, and
+/// the other factors.
+pub fn scaled_music_duration(factors: &[Expr]) -> Option<(Expr, Vec<Expr>)> {
+  let position = factors.iter().position(is_music_duration)?;
+  let mut factors = factors.to_vec();
+  let duration = factors.remove(position);
+  let (mut numbers, others): (Vec<Expr>, Vec<Expr>) = factors
+    .into_iter()
+    .partition(|f| try_eval_to_f64(f).is_some());
+  if numbers.is_empty() {
+    return None;
+  }
+  numbers.push(duration_value_of(&duration)?);
+  let value = times(numbers);
+  try_eval_to_f64(&value)
+    .is_some_and(|v| v > 0.0)
+    .then_some((value, others))
 }
 
 /// Whether an expression is a `MusicDuration[…]` object.

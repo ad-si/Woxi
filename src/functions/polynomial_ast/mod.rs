@@ -38,6 +38,7 @@ mod mfactor;
 mod minimal_polynomial;
 mod nonlinear_program;
 mod nsolve_trig;
+mod numeric_kernels;
 mod optimization_domain;
 mod partial_collect;
 mod poly_expand;

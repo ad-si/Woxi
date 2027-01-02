@@ -14588,6 +14588,18 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Around (uncertain-value) error propagation.
+  if let Some((value, mut others)) =
+    crate::functions::music_ast::scaled_music_duration(args)
+  {
+    let scaled = crate::functions::music_ast::music_duration_from_value(
+      crate::evaluator::evaluate_expr_to_expr(&value)?,
+    );
+    if others.is_empty() {
+      return Ok(scaled);
+    }
+    others.push(scaled);
+    return times_ast(&others);
+  }
   if let Some(result) = try_around_times(args) {
     return Ok(result);
   }

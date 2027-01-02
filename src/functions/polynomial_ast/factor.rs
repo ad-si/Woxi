@@ -67,6 +67,14 @@ pub fn factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(product);
   }
+  if let [e] = args
+    && let Some(factored) =
+      super::numeric_kernels::with_numeric_kernels_as_symbols(e, |e| {
+        factor_ast(std::slice::from_ref(e))
+      })
+  {
+    return factored;
+  }
   let factored = factor_ast_impl(args)?;
   // (What stays is not taken for a product to put in order.)
   if matches!(&factored, Expr::FunctionCall { name, .. } if name == "Factor") {

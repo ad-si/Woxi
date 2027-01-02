@@ -3296,6 +3296,87 @@ fn condition_as_sign(cond: &Expr, var: &str) -> Expr {
   }
 }
 
+/// `c/(b x + a x^(3/2))` with rational numbers: the two logarithms of
+/// `Sqrt[x]` and `b + a Sqrt[x]` are one `ArcTanh`.
+fn integral_over_line_and_three_halves(
+  f: &Expr,
+  var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::math_ast::expr_to_rational;
+  use crate::functions::polynomial_ast as poly;
+  let (top, bottom) = poly::extract_num_den(f);
+  if expr_to_rational(&top).is_none() {
+    return Ok(None);
+  }
+  let terms = poly::collect_additive_terms(&bottom);
+  if terms.len() != 2 {
+    return Ok(None);
+  }
+  let (mut line, mut root) = (None, None);
+  for term in &terms {
+    let (numbers, powers): (Vec<Expr>, Vec<Expr>) =
+      poly::collect_multiplicative_factors(term)
+        .into_iter()
+        .partition(|e| expr_to_rational(e).is_some());
+    let [power] = &powers[..] else {
+      return Ok(None);
+    };
+    if matches!(power, Expr::Identifier(v) if v == var) {
+      line = Some(times(numbers));
+    } else if let Some((base, exponent)) =
+      crate::functions::symbolic_sums::as_power(power)
+      && matches!(&base, Expr::Identifier(v) if v == var)
+      && expr_to_rational(&exponent) == Some((3, 2))
+    {
+      root = Some(times(numbers));
+    }
+  }
+  let (Some(line), Some(root)) = (line, root) else {
+    return Ok(None);
+  };
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+  let (Some((b, p)), Some((a, q))) = (
+    expr_to_rational(&eval(line)?),
+    expr_to_rational(&eval(root)?),
+  ) else {
+    return Ok(None);
+  };
+  // Without their common content.
+  let (Some(b), Some(a), Some(below)) =
+    (b.checked_mul(q), a.checked_mul(p), p.checked_mul(q))
+  else {
+    return Ok(None);
+  };
+  let content = crate::functions::gcd_i128(a, b).abs();
+  let (a, b) = (a / content, b / content);
+  let scale = div2(times2(top, Expr::Integer(below)), Expr::Integer(content));
+  let variable = make_sqrt(id_expr(var));
+  let primitive = if a.abs() == 1 && matches!(b.abs(), 1 | 2) {
+    let argument =
+      plus2(Expr::Integer(1), times2(make_rational(2 * a, b), variable));
+    times(vec![
+      make_rational(-4, b),
+      scale,
+      call1("ArcTanh", argument),
+    ])
+  } else {
+    // (The line rises.)
+    let (rise, start) = (a.abs(), b * a.signum());
+    let inner = plus2(
+      Expr::Integer(start),
+      times2(Expr::Integer(rise), variable.clone()),
+    );
+    times2(
+      eval(scale)?,
+      plus2(
+        times2(make_rational(-2, b), call1("Log", inner)),
+        times2(make_rational(2, b), call1("Log", variable)),
+      ),
+    )
+  };
+  crate::evaluator::evaluate_expr_to_expr(&primitive).map(Some)
+}
+
 /// `-c/(p - q x)` with positive `c` and `q`: the logarithm of the line turned
 /// to rise, `(c/q) Log[-p + q x]`, without its content where that leaves `x`
 /// without a factor. `None` for any other integrand.
@@ -3578,6 +3659,11 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let [f, Expr::Identifier(var)] = args
     && let Some(primitive) = integral_over_falling_line(f, var)?
+  {
+    return Ok(primitive);
+  }
+  if let [f, Expr::Identifier(var)] = args
+    && let Some(primitive) = integral_over_line_and_three_halves(f, var)?
   {
     return Ok(primitive);
   }
@@ -25801,10 +25887,66 @@ pub fn limit_call_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(settled) = limit_of_condition(args) {
     return Ok(settled);
   }
+  // At infinity the haversine functions are what they stand for.
+  if let Expr::Rule { replacement, .. } = &args[1]
+    && crate::functions::expr_form::infinity_children(replacement).is_some()
+    && let Some(written_out) = without_haversines(&args[0])
+  {
+    let mut written = args.to_vec();
+    written[0] = written_out;
+    let limit = limit_call_ast(&written)?;
+    if !matches!(&limit, Expr::FunctionCall { name, .. } if name == "Limit") {
+      return Ok(limit);
+    }
+    // (`ArcSin` has its own value at infinity.)
+    if let Expr::Rule { pattern, .. } = &args[1]
+      && let Expr::Identifier(var) = pattern.as_ref()
+    {
+      let there = crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(&written[0], var, replacement),
+      )?;
+      if crate::functions::expr_form::infinity_children(&there).is_some()
+        || matches!(&there, Expr::FunctionCall { name, .. }
+          if name == "DirectedInfinity")
+      {
+        return Ok(there);
+      }
+    }
+    return Ok(unevaluated("Limit", args));
+  }
   let limit = limit_under_options("Limit", args, |effective, _| {
     conditional_limit_ast(effective)
   })?;
   Ok(numeric_like_input(limit, args))
+}
+
+/// `e` with `(1 - Cos[x])/2` for `Haversine[x]` and `2 ArcSin[Sqrt[x]]` for
+/// its inverse, if there is one.
+fn without_haversines(e: &Expr) -> Option<Expr> {
+  let inside = |e: &Expr| without_haversines(e).unwrap_or_else(|| e.clone());
+  if let Expr::FunctionCall { name, args } = e
+    && let [x] = &args[..]
+  {
+    match name.as_str() {
+      "Haversine" => {
+        return Some(div2(
+          minus2(Expr::Integer(1), call1("Cos", inside(x))),
+          Expr::Integer(2),
+        ));
+      }
+      "InverseHaversine" => {
+        return Some(times2(
+          Expr::Integer(2),
+          call1("ArcSin", make_sqrt(inside(x))),
+        ));
+      }
+      _ => {}
+    }
+  }
+  crate::syntax::expr_children(e)
+    .into_iter()
+    .any(|c| without_haversines(c).is_some())
+    .then(|| crate::syntax::map_children(e, &inside))
 }
 
 /// An exact number as the limit of something with machine numbers in it is
@@ -31292,7 +31434,9 @@ fn series_of(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(bad) = args.iter().skip(1).find(|spec| {
     !matches!(spec, Expr::Rule { .. } | Expr::RuleDelayed { .. })
       && !matches!(spec, Expr::List(items)
-        if items.len() == 3 && !matches!(items[1], Expr::List(_)))
+        if items.len() == 3
+          && !matches!(items[1], Expr::List(_))
+          && !matches!(items[2], Expr::List(_)))
   }) {
     use crate::syntax::MessagePiece;
     crate::emit_message(&crate::syntax::format_message_pieces(&[

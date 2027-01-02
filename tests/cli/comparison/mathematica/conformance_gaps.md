@@ -18583,6 +18583,25 @@ Found with seed 2003:
 - `TautologyQ[a || Not[a, b]]` and `SatisfiableQ[a && Not[a, b]]` report `boolv`.
 - `TrigReduce[Cos[x] Cosh[y]]` is `(Cos[x - I*y] + Cos[x + I*y])/2`.
 
+Found with seed 2004:
+
+- A subexpression that evaluates to itself is evaluated again on each pass of
+  a loop in Woxi, so its message comes more than once:
+  `Table[{k, Sin[1, 2]}, {k, 3}]`, `Map[Sin[1, 2] &, {1, 2}]`,
+  `Sum[Sin[1, 2], {k, 3}]`, `Nest[Sin[1, 2] &, x, 3]`. (A whole body of
+  `Table` or `Do` is evaluated once, as in wolframscript.)
+- `Hold[Rational[9, 4] x]` shows the call as written in wolframscript and
+  `Hold[(9*x)/4]` in Woxi, which reads such calls as numbers.
+- `HarmonicNumber[2., -2.]` is `5. + 0.*I` in wolframscript.
+- `Table[j, {x^2, 1, 0}]` is `{}` in wolframscript; Woxi reports the variable.
+- `Series[Log[Sin[x]], {x, 10, 3}]` is a `Piecewise` of two branches in
+  wolframscript.
+- `Together[1/(x + 0.)]` is `1/x` in wolframscript and `1./x` in Woxi: a
+  machine zero is only dropped at the top level.
+- `(3 + E^Sin[2]) E^Sin[3]` has the power first in wolframscript.
+- `EdgeList` of a graph from a sparse adjacency matrix is `{}` in
+  wolframscript.
+
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for
 `Sqrt[4/(3 (1 + Sqrt[5]))]` (`2/Sqrt[3*(1 + Sqrt[5])]`). The collection of a

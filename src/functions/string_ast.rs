@@ -6115,9 +6115,11 @@ fn strip_hold_form(e: &Expr) -> Expr {
 
 /// Reports the forms in `e` that have more or fewer arguments than one:
 /// `CForm[1, 2]`.
-fn report_form_arguments(e: &Expr) {
+fn report_form_arguments(e: &Expr, as_input: bool) {
   if let Expr::FunctionCall { name, args } = e {
     match name.as_str() {
+      // (Input form shows these two as they are.)
+      "InputForm" | "FullForm" if as_input => {}
       "InputForm" | "FullForm" => {
         let is_options = |a: &Expr| match a {
           Expr::List(items) => items.iter().all(crate::syntax::is_rule_expr),
@@ -6175,10 +6177,12 @@ fn report_form_arguments(e: &Expr) {
           args.len()
         ));
       }
-      _ => args.iter().for_each(report_form_arguments),
+      _ => args.iter().for_each(|a| report_form_arguments(a, as_input)),
     }
   } else if let Expr::List(items) = e {
-    items.iter().for_each(report_form_arguments);
+    items
+      .iter()
+      .for_each(|a| report_form_arguments(a, as_input));
   }
 }
 
@@ -6220,7 +6224,10 @@ pub fn to_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The forms take one argument, which only shows once they are written out.
   let marked;
   let args = if let Some((first, rest)) = args.split_first() {
-    report_form_arguments(first);
+    report_form_arguments(
+      first,
+      matches!(rest.first(), Some(Expr::Identifier(f)) if f == "InputForm"),
+    );
     // `NumberMarks` says how machine numbers are written.
     if let Some(plain) = with_number_marks(first) {
       marked = std::iter::once(plain)

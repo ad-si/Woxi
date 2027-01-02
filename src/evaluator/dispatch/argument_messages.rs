@@ -1509,6 +1509,22 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[column],
       ))
     }
+    ("FindMaximumFlow", [graph, _, _, ..])
+      if crate::functions::predicate_ast::is_numeric_q(graph)
+        || matches!(graph, Expr::String(_))
+        || matches!(graph, Expr::FunctionCall { name, .. }
+          if !crate::evaluator::functions::is_builtin_symbol(name))
+        || matches!(graph, Expr::FunctionCall { name, args }
+          if name == "Graph" && args.len() > 1
+            && matches!(&args[0], Expr::List(_))
+            && !matches!(&args[1], Expr::List(_) | Expr::Rule { .. })) =>
+    {
+      Some(format_message_slots(
+        "FindMaximumFlow::graph: A graph object is expected at position 1 in \
+         {}.",
+        &[&unevaluated(name, args)],
+      ))
+    }
     // A matrix of capacities or costs is square.
     (
       "FindMinimumCostFlow" | "FindMaximumFlow",
@@ -1772,6 +1788,26 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[properties],
       ))
     }
+    ("MusicChord", [root, beats])
+      if let Some(bad) = {
+        let unusable = |e: &Expr| match e {
+          Expr::FunctionCall { name, .. } => {
+            !name.starts_with("Music") && try_eval_to_f64(e).is_none()
+          }
+          Expr::BinaryOp { .. }
+          | Expr::UnaryOp { .. }
+          | Expr::Identifier(_) => try_eval_to_f64(e).is_none(),
+          _ => false,
+        };
+        [root, beats].into_iter().find(|e| unusable(e))
+      } =>
+    {
+      Some(format_message_slots(
+        "MusicChord::pvinv2: {} is not a valid value for the \"Duration\" \
+         property.",
+        &[bad],
+      ))
+    }
     ("MusicNote" | "MusicChord", [root @ Expr::String(_), beats])
       if if crate::functions::predicate_ast::is_numeric_q(beats) {
         crate::functions::math_ast::try_eval_to_f64(beats)
@@ -1786,6 +1822,7 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
               if matches!(&args[..], [Expr::String(_)]))
           }),
           Expr::Identifier(_) | Expr::List(_) => true,
+          Expr::FunctionCall { name, .. } => !name.starts_with("Music"),
           _ => false,
         }
       } =>
@@ -1859,6 +1896,22 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
          \"Duration\" property.",
         &[value],
       ))
+    }
+    ("MusicDuration", [first, last])
+      if !matches!(first, Expr::String(_))
+        && !matches!(first, Expr::Association(_))
+        && !matches!(last, Expr::Association(_)) =>
+    {
+      [first, last]
+        .into_iter()
+        .find(|e| try_eval_to_f64(e).is_none_or(|v| v <= 0.0))
+        .map(|bad| {
+          format_message_slots(
+            "MusicDuration::pvinv2: {} is not a valid value for the \
+             \"Beats\" property.",
+            &[bad],
+          )
+        })
     }
     ("MusicDuration", [Expr::String(_), beats] | [beats])
       if !matches!(beats, Expr::String(_) | Expr::Association(_))
@@ -2523,6 +2576,26 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       [Expr::List(first), Expr::List(second)],
     ) if first.len() == 2 && second.len() >= 2 => {
       riccati_message(name, first, second, args)
+    }
+    ("RSolveValue", [equations, _, _, ..])
+      if crate::functions::ode_ast::first_non_equation(equations)
+        .is_some_and(crate::functions::predicate_ast::is_numeric_q) =>
+    {
+      Some(
+        "RSolveValue::deqn: Equation or list of equations expected in the \
+         first argument."
+          .to_string(),
+      )
+    }
+    ("RecurrenceTable", [equations, _, _, ..])
+      if let Some(bad) =
+        crate::functions::ode_ast::first_non_equation(equations) =>
+    {
+      Some(format_message_slots(
+        "RecurrenceTable::deqn: Equation or list of equations expected \
+         instead of {} in the first argument {}.",
+        &[bad, equations],
+      ))
     }
     ("RSolve", [equations, _, _, ..])
       if let Some(bad) =

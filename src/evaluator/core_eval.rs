@@ -1628,6 +1628,28 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
   Some(crate::helpers::unevaluated(name, args))
 }
 
+fn arithmetic_or_ratio(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::BinaryOp { .. } | Expr::UnaryOp { .. } | Expr::FunctionCall { .. }
+  )
+}
+
+/// Whether an iterator with these bounds takes no value.
+fn empty_range(bounds: &[Expr]) -> bool {
+  let (min, max, step) = match bounds {
+    [max] => (Expr::Integer(1), max.clone(), Expr::Integer(1)),
+    [min, max] => (min.clone(), max.clone(), Expr::Integer(1)),
+    [min, max, step] => (min.clone(), max.clone(), step.clone()),
+    _ => return false,
+  };
+  let steps = crate::helpers::div2(crate::helpers::minus2(max, min), step);
+  evaluate_expr_to_expr(&steps).is_ok_and(|steps| {
+    crate::functions::math_ast::try_eval_to_f64(&steps)
+      .is_some_and(|steps| steps < 0.0)
+  })
+}
+
 /// A number or an arithmetic expression in place of the variable of `Sum` or
 /// `Product` cannot take values: the call stays as written.
 fn unusable_sum_variable(
@@ -1687,6 +1709,13 @@ fn unusable_sum_variable(
         }
         other => arithmetic(other).then_some((i, other, None)),
       })?;
+  // No value to take is no failure: the sum is empty.
+  if let Expr::List(items) = &args[position + 1]
+    && arithmetic_or_ratio(&items[0])
+    && empty_range(&items[1..])
+  {
+    return Some(Expr::Integer(neutral));
+  }
   // (An inner iterator fails on each attempt.)
   for _ in 0..if position == 0 { 1 } else { 4 } {
     if let Some(message) = &message {

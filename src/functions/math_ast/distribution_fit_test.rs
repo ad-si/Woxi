@@ -776,6 +776,17 @@ pub fn distribution_fit_test_ast(
   }
   let data = &args[0];
   let dist = &args[1];
+  if super::distribution_parameters::reject_bad_distribution_params(dist) {
+    super::distribution_parameters::reject_bad_distribution_params(dist);
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "DistributionFitTest::rctnlndst: The argument {} at position 2 should \
+       be a valid distribution or a rectangular array of real numbers with \
+       length greater than the dimension of the array. The dimensionality of \
+       the arguments at positions 1 and 2 must match.",
+      &[dist],
+    ));
+    return Ok(unevaluated("DistributionFitTest", all_args));
+  }
   // `{property, test}` asks for one test's property.
   let (property, chosen_test): (&str, Option<&str>) = match args.get(2) {
     Some(Expr::String(s)) => (s.as_str(), None),

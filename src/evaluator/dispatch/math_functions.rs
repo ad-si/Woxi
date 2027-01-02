@@ -3215,6 +3215,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       }
       let inexact = contains_float_expr(&args[0]);
       if contains_arcsin(&result)
+        || crate::functions::expr_form::infinity_children(&args[0]).is_some()
         // An exact argument outside the range of `Haversine` stays.
         || (!inexact
           && crate::functions::math_ast::try_eval_to_f64(&args[0])

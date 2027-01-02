@@ -6967,7 +6967,8 @@ pub fn probability_family_arguments(head: &str, args: &[Expr]) -> Option<Expr> {
   {
     // (`Distributed` has reported a missing argument itself.)
     if !matches!(&args[1], Expr::FunctionCall { name, args }
-      if name == "Distributed" && args.len() == 1)
+      if name == "Distributed"
+        && (args.len() == 1 || (args.len() > 2 && head == "Probability")))
     {
       input();
     }
@@ -20378,11 +20379,16 @@ fn pdf_borel_tanner(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     Some(nv) => int(-nv),
     None => neg(n.clone()),
   };
+  let numerator = times(factors);
   let body = div2(
-    times(factors),
+    if n_int.is_none() {
+      eval(&numerator)?
+    } else {
+      numerator
+    },
     times(vec![
       pow2(e(), eval(&times2(a.clone(), x.clone()))?),
-      factorial(plus(vec![neg_n_expr, x.clone()])),
+      factorial(eval(&plus(vec![neg_n_expr, x.clone()]))?),
     ]),
   );
   let cond = comparison(x, ComparisonOp::GreaterEqual, n);

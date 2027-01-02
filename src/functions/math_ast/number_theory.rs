@@ -2606,6 +2606,44 @@ pub fn harmonic_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
   }
 
+  // At an index that is no whole number the power sums are the values of
+  // those polynomials; below 0 the sum runs backwards.
+  if args.len() == 2
+    && let Expr::Integer(r) = args[1]
+    && r <= 0
+    && !matches!(&args[0], Expr::Integer(n) if *n >= 0)
+  {
+    if r == 0 {
+      return Ok(args[0].clone());
+    }
+    let below = match &args[0] {
+      Expr::Integer(n) => Some((*n, false)),
+      Expr::Real(f) if *f < 0.0 && f.fract() == 0.0 && *f > -1e7 => {
+        Some((*f as i128, true))
+      }
+      _ => None,
+    };
+    if let Some((n, machine)) = below {
+      let sum = harmonic_number_ast(&[Expr::Integer(-1 - n), args[1].clone()])?;
+      let value = if r % 2 == 0 { neg(sum) } else { sum };
+      return if machine {
+        n_ast(&[value])
+      } else {
+        crate::evaluator::evaluate_expr_to_expr(&value)
+      };
+    }
+    if r >= -10 && crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+      let index = id_expr("Woxi`n");
+      let polynomial = harmonic_number_ast(&[index.clone(), args[1].clone()])?;
+      let value = crate::functions::polynomial_ast::solve::substitute_expr(
+        &polynomial,
+        &index,
+        &args[0],
+      );
+      return crate::evaluator::evaluate_expr_to_expr(&call1("Expand", value));
+    }
+  }
+
   // HarmonicNumber[n, -j] with a negative integer order is the power sum
   // Sum[k^j, {k, 1, n}] (Faulhaber), a polynomial in n. wolframscript renders
   // it expanded. Only handle a symbolic first argument here; concrete

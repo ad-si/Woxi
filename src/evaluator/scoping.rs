@@ -1407,8 +1407,16 @@ pub fn with_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // implementation for every arity, and makes the unevaluated form of a
   // malformed specification nest the way wolframscript's does.
   if args.len() > 2 {
-    let inner = call("With", args[1..].to_vec());
-    return with_ast(&[args[0].clone(), inner]);
+    let (body, specs) = args[1..].split_last().unwrap();
+    let inner = specs.iter().rev().fold(body.clone(), |body, spec| {
+      call("With", vec![spec.clone(), body])
+    });
+    let nested = [args[0].clone(), inner];
+    // (Something else than a list is reported for both forms.)
+    if !matches!(resolve_var_spec(&args[0])?, Expr::List(_)) {
+      with_ast(&nested)?;
+    }
+    return with_ast(&nested);
   }
 
   let vars_expr = &args[0];

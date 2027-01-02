@@ -124136,3 +124136,542 @@ mod fuzz_seed_2003 {
     );
   }
 }
+
+mod fuzz_seed_2004 {
+  use super::*;
+
+  #[test]
+  fn seed_2004() {
+    same(&[
+      ("PolynomialGCD[E^Sin[10] x, E^Sin[10] y]", "E^Sin[10]"),
+      (
+        "PDF[BorelTannerDistribution[a, Sin[x]], x]",
+        "Piecewise[{{(a^(x - Sin[x])*x^(-1 + x - Sin[x])*Sin[x])/(E^(a*x)*(x - Sin[x])!), x >= Sin[x]}}, 0]",
+      ),
+      ("Together[0.]", "0"),
+      ("Together[0. + x]", "x"),
+      ("Together[0. x]", "0"),
+      ("Cancel[0.]", "0"),
+      ("Together[FresnelC[0.]]", "0"),
+      ("Together[{0., x}]", "{0, x}"),
+      ("Beta[z, 1, 2.5]", "0.4*(1. - (1 - z)^2.5)"),
+      ("Beta[z, 1, 3.]", "0.3333333333333333*(1. - (1 - z)^3.)"),
+      ("Beta[z, 1., 3]", "0.3333333333333333*(1. - (1 - z)^3.)"),
+      ("HarmonicNumber[5/2, -2]", "35/4"),
+      ("HarmonicNumber[5/2, -1]", "35/8"),
+      ("HarmonicNumber[5/2, -3]", "1225/64"),
+      ("HarmonicNumber[1/2, 0]", "1/2"),
+      ("HarmonicNumber[-3/2, -2]", "-1/4"),
+      ("HarmonicNumber[-2, -2]", "-1"),
+      ("HarmonicNumber[-2., -2]", "-1."),
+      ("HarmonicNumber[-3, -1]", "3"),
+      ("Limit[Haversine[x], x -> Infinity]", "Indeterminate"),
+      ("Limit[Haversine[x], x -> -Infinity]", "Indeterminate"),
+      (
+        "Limit[InverseHaversine[x], x -> Infinity]",
+        "DirectedInfinity[-I]",
+      ),
+      ("Order[ByteArray[{1, 2, 3}], ByteArray[{1, 3}]]", "-1"),
+      (
+        "Sort[{ByteArray[{3}], ByteArray[{1, 2}], ByteArray[{1}]}]",
+        "{ByteArray[\"AQ==\"], ByteArray[\"Aw==\"], ByteArray[\"AQI=\"]}",
+      ),
+      (
+        "3 MusicDuration[<|\"Duration\" -> 1/2|>]",
+        "MusicDuration[<|\"Duration\" -> 3/2, \"BeatDuration\" -> 1/4|>]",
+      ),
+      (
+        "3 MusicDuration[<|\"Duration\" -> 1/2|>, <|\"Duration\" -> 1|>]",
+        "MusicDuration[<|\"Duration\" -> 3, \"BeatDuration\" -> 1/4|>]",
+      ),
+      (
+        "MusicDuration[<|\"Duration\" -> 1/2|>, <|\"Duration\" -> 1|>]",
+        "MusicDuration[<|\"Duration\" -> 1|>]",
+      ),
+      (
+        "MusicDuration[1/2, 1/3]",
+        "MusicDuration[<|\"Duration\" -> 1/2, \"Multiplier\" -> 1/3|>]",
+      ),
+      ("Sum[j, {5/2, m, 0, m}]", "0"),
+      ("Sum[j, {5/2, 1, 0}]", "0"),
+      (
+        "Integrate[3/(4 x + 2 x^(3/2)), x]",
+        "-3*ArcTanh[1 + Sqrt[x]]",
+      ),
+      ("Integrate[1/(x + x^(3/2)), x]", "-4*ArcTanh[1 + 2*Sqrt[x]]"),
+      ("Integrate[1/(4 x - 2 x^(3/2)), x]", "-ArcTanh[1 - Sqrt[x]]"),
+      (
+        "PolynomialGCD[E^Sin[10]*Cos[10] + E^Sin[10]*Cos[10]^3, E^Sin[10]*Cos[10]*Sin[10]]",
+        "E^Sin[10]*Cos[10]",
+      ),
+      (
+        "Simplify[E^Sin[10]*Cos[10] + E^Sin[10]*Cos[10]^3]",
+        "E^Sin[10]*Cos[10]*(1 + Cos[10]^2)",
+      ),
+      ("Simplify[Sin[1] + Sin[1] Cos[1]]", "(1 + Cos[1])*Sin[1]"),
+      (
+        "Simplify[Log[3]^2 Log[2] + Log[3] Log[2]]",
+        "Log[2]*Log[3]*(1 + Log[3])",
+      ),
+      (
+        "MusicDuration[1/2, 3]",
+        "MusicDuration[<|\"Duration\" -> 1/2, \"Multiplier\" -> 3|>]",
+      ),
+      (
+        "MusicDuration[<|\"Duration\" -> 1/2|>, 3]",
+        "MusicDuration[<|\"Duration\" -> 3|>]",
+      ),
+      (
+        "2 MusicDuration[\"Half\"]",
+        "MusicDuration[<|\"Duration\" -> 1, \"BeatDuration\" -> 1/4|>]",
+      ),
+      (
+        "MusicDuration[1/2]/2",
+        "MusicDuration[<|\"Duration\" -> 1/4, \"BeatDuration\" -> 1/4|>]",
+      ),
+      (
+        "2. MusicDuration[1/2]",
+        "MusicDuration[<|\"Duration\" -> 1., \"BeatDuration\" -> 1/4|>]",
+      ),
+      ("Product[j, {5/2, 1, 0}]", "1"),
+      ("Sum[j, {x + y, 1, 0}]", "0"),
+      ("InputForm[1/2, 3, 4]", "InputForm[1/2, 3, 4]"),
+      ("HarmonicNumber[3/2, -10]", "29525/512"),
+      ("HarmonicNumber[-5, -11]", "4373500"),
+      ("HarmonicNumber[I, -2]", "-1/2 - I/6"),
+      ("HarmonicNumber[Pi, -2]", "Pi/6 + Pi^2/2 + Pi^3/3"),
+      ("HarmonicNumber[-2, 0]", "-2"),
+      ("HarmonicNumber[Sqrt[2], -1]", "1 + 1/Sqrt[2]"),
+      ("InverseHaversine[Infinity]", "InverseHaversine[Infinity]"),
+      ("Order[ByteArray[{255}], ByteArray[{1, 3}]]", "1"),
+      ("HarmonicNumber[x, 0]", "x"),
+      ("HarmonicNumber[-7, -12]", "-2438235715"),
+      ("HarmonicNumber[-7/2, -3]", "1225/64"),
+      ("Beta[z, 1., 1/2]", "2.*(1. - (1 - z)^0.5)"),
+      (
+        "MusicDuration[<|\"Duration\" -> 1/2|>, <|\"BeatDuration\" -> 1/2|>]",
+        "MusicDuration[<|\"Duration\" -> 1/2, \"BeatDuration\" -> 1/2|>]",
+      ),
+      (
+        "MusicDuration[1/2, <|\"Duration\" -> 1|>]",
+        "MusicDuration[<|\"Duration\" -> 1/2|>]",
+      ),
+      (
+        "Pi MusicDuration[1/2]",
+        "MusicDuration[<|\"Duration\" -> Pi/2, \"BeatDuration\" -> 1/4|>]",
+      ),
+      (
+        "2 x MusicDuration[1/2]",
+        "x*MusicDuration[<|\"Duration\" -> 1, \"BeatDuration\" -> 1/4|>]",
+      ),
+      ("Sum[j, {x^2, 1, 0}]", "0"),
+      ("Sum[j, {x^2, 0}]", "0"),
+      ("Product[j, {x y, 3, 1}]", "1"),
+      (
+        "Simplify[E^Sin[2] + E^(2 Sin[2])]",
+        "E^Sin[2]*(1 + E^Sin[2])",
+      ),
+      (
+        "PolynomialGCD[E^(2 Sqrt[2]) - 1, E^Sqrt[2] - 1]",
+        "-1 + E^Sqrt[2]",
+      ),
+      ("Factor[Log[2] + Log[2] Log[3]]", "Log[2]*(1 + Log[3])"),
+      ("Factor[Pi Log[2] + Pi^2]", "Pi*(Pi + Log[2])"),
+      ("Factor[2 Sin[1] + 2 Cos[1]]", "2*(Cos[1] + Sin[1])"),
+      (
+        "Factor[Sin[1]^2 - Cos[1]^2]",
+        "-((Cos[1] - Sin[1])*(Cos[1] + Sin[1]))",
+      ),
+      ("Factor[Sin[1]^2 - 1]", "(-1 + Sin[1])*(1 + Sin[1])"),
+      ("Simplify[Log[2] + Log[2] Log[3]]", "Log[2]*(1 + Log[3])"),
+      (
+        "Simplify[Sin[1] Log[2] + Log[2] Cos[1]]",
+        "Log[2]*(Cos[1] + Sin[1])",
+      ),
+      (
+        "Simplify[Sqrt[2] Pi + Sqrt[2] Log[2]]",
+        "Sqrt[2]*(Pi + Log[2])",
+      ),
+      (
+        "Simplify[Gamma[1/3] + Gamma[1/3]^2]",
+        "Gamma[1/3]*(1 + Gamma[1/3])",
+      ),
+      (
+        "Integrate[5/(x - 3 x^(3/2)), x]",
+        "5*(-2*Log[-1 + 3*Sqrt[x]] + 2*Log[Sqrt[x]])",
+      ),
+      ("Sort[{1 + E^Sin[2], E^Sin[2]}]", "{E^Sin[2], 1 + E^Sin[2]}"),
+      ("Sort[{1 + E^Sin[2], E^2}]", "{E^2, 1 + E^Sin[2]}"),
+      (
+        "Sort[{1 + Pi^Sin[2], Pi^Sin[2]}]",
+        "{Pi^Sin[2], 1 + Pi^Sin[2]}",
+      ),
+      ("Sort[{1 + E^Log[2]^2, E^2}]", "{E^2, 1 + E^Log[2]^2}"),
+      ("Sort[{1 + E^Sin[2], E}]", "{E, 1 + E^Sin[2]}"),
+      (
+        "Integrate[1/(x - 3 x^(3/2)), x]",
+        "-2*Log[-1 + 3*Sqrt[x]] + 2*Log[Sqrt[x]]",
+      ),
+      (
+        "Integrate[1/(x/2 + x^(3/2)), x]",
+        "2*(-2*Log[1 + 2*Sqrt[x]] + 2*Log[Sqrt[x]])",
+      ),
+      (
+        "Integrate[7/(3 x - 4 x^(3/2)), x]",
+        "7*((-2*Log[-3 + 4*Sqrt[x]])/3 + (2*Log[Sqrt[x]])/3)",
+      ),
+      ("Integrate[1/(x + x^(3/2)/2), x]", "-4*ArcTanh[1 + Sqrt[x]]"),
+      ("FullForm[x, y]", "FullForm[x, y]"),
+      ("InputForm[x, 3]", "InputForm[x, 3]"),
+      (
+        "Probability[x < 2, Distributed[x, x, ExponentialDistribution[1]]]",
+        "Probability[x < 2, Distributed[x, x, ExponentialDistribution[1]]]",
+      ),
+      ("FullForm[]", "FullForm[]"),
+      ("FullForm[x, y, z]", "FullForm[x, y, z]"),
+      ("FullForm[x, 3]", "FullForm[x, 3]"),
+    ]);
+  }
+
+  #[test]
+  fn seed_2004_loops() {
+    // A body that is its own value is evaluated once.
+    let argx =
+      "Sin::argx: Sin called with 2 arguments; 1 argument is expected.";
+    for (code, value) in [
+      (
+        "Table[Sin[1, 2], {k, 3}]",
+        "{Sin[1, 2], Sin[1, 2], Sin[1, 2]}",
+      ),
+      ("Table[Sin[1, 2], {2}]", "{Sin[1, 2], Sin[1, 2]}"),
+      (
+        "Table[f[Sin[1, 2]], {k, {a, b}}]",
+        "{f[Sin[1, 2]], f[Sin[1, 2]]}",
+      ),
+      ("Do[Sin[1, 2], {k, 3}]", "Null"),
+      ("Do[Sin[1, 2], {j, 2}, {k, 2}]", "Null"),
+    ] {
+      reports(&format!("ToString[({code}), InputForm]"), value, &[argx]);
+    }
+    // One with side effects is not.
+    same(&[("i = 0; Table[++i, {3}]", "{1, 2, 3}")]);
+  }
+
+  #[test]
+  fn seed_2004_expansion_at_a_number() {
+    // The gcd of terms with `E^Sin[10]` did not end.
+    same(&[
+      (
+        "SeriesCoefficient[Series[Exp[Sin[x]], {x, 10, 5}], 1]",
+        "E^Sin[10]*Cos[10]",
+      ),
+      ("HighpassFilter[{1, 2, x}, 0.3, 2] // Length", "3"),
+    ]);
+  }
+
+  #[test]
+  fn seed_2004_filters() {
+    // Kernels of even length have all frequencies at the half-integers.
+    for (code, expected) in [
+      (
+        "Total[HighpassFilter[{1, 1, 1}, 0.3, 2]]",
+        0.2825136534726267,
+      ),
+      (
+        "HighpassFilter[{1, 2, x}, 0.3, 2][[1]]",
+        0.09417121782420902,
+      ),
+    ] {
+      let value: f64 =
+        woxi::interpret(code).unwrap().parse().expect("a number");
+      assert!((value - expected).abs() < 1e-12, "{code}: {value}");
+    }
+  }
+
+  #[test]
+  fn seed_2004_messages() {
+    reports(
+      "ToString[(DistributionFitTest[{1., 2., 3., 4., 5.}, ExponentialDistribution[0]]), InputForm]",
+      "DistributionFitTest[{1., 2., 3., 4., 5.}, ExponentialDistribution[0]]",
+      &[
+        "ExponentialDistribution::posprm: Parameter 0 at position 1 in ExponentialDistribution[0] is expected to be positive.",
+        "ExponentialDistribution::posprm: Parameter 0 at position 1 in ExponentialDistribution[0] is expected to be positive.",
+        "DistributionFitTest::rctnlndst: The argument ExponentialDistribution[0] at position 2 should be a valid distribution or a rectangular array of real numbers with length greater than the dimension of the array. The dimensionality of the arguments at positions 1 and 2 must match.",
+      ],
+    );
+    reports(
+      "ToString[(DistributionFitTest[{1., 2., 3., 4., 5.}, NormalDistribution[0, -1]]), InputForm]",
+      "DistributionFitTest[{1., 2., 3., 4., 5.}, NormalDistribution[0, -1]]",
+      &[
+        "NormalDistribution::posprm: Parameter -1 at position 2 in NormalDistribution[0, -1] is expected to be positive.",
+        "NormalDistribution::posprm: Parameter -1 at position 2 in NormalDistribution[0, -1] is expected to be positive.",
+        "DistributionFitTest::rctnlndst: The argument NormalDistribution[0, -1] at position 2 should be a valid distribution or a rectangular array of real numbers with length greater than the dimension of the array. The dimensionality of the arguments at positions 1 and 2 must match.",
+      ],
+    );
+    reports(
+      "ToString[(With[x, {y = 2}, {z = 2}, 3]), InputForm]",
+      "With[x, With[{y = 2}, With[{z = 2}, 3]]]",
+      &[
+        "With::lvlist: Local variable specification x is not a List.",
+        "With::lvlist: Local variable specification x is not a List.",
+      ],
+    );
+    reports(
+      "ToString[(MusicChord[x^2, 1/2]), InputForm]",
+      "MusicChord[x^2, 1/2]",
+      &[
+        "                     2\nMusicChord::pvinv2: x  is not a valid value for the \"Duration\" property.",
+      ],
+    );
+    reports(
+      "ToString[(MusicChord[{\"C4\", \"E4\"}, x^2]), InputForm]",
+      "MusicChord[{\"C4\", \"E4\"}, x^2]",
+      &[
+        "                     2\nMusicChord::pvinv2: x  is not a valid value for the \"Duration\" property.",
+      ],
+    );
+    reports(
+      "ToString[(RSolveValue[3, y, z]), InputForm]",
+      "RSolveValue[3, y, z]",
+      &[
+        "RSolveValue::deqn: Equation or list of equations expected in the first argument.",
+      ],
+    );
+    reports(
+      "ToString[(RecurrenceTable[3, y, {z, 1, 2}]), InputForm]",
+      "RecurrenceTable[3, y, {z, 1, 2}]",
+      &[
+        "RecurrenceTable::deqn: Equation or list of equations expected instead of 3 in the first argument 3.",
+      ],
+    );
+    reports(
+      "ToString[(Series[1/(1 + x), {x, Infinity, {1}}]), InputForm]",
+      "Series[(1 + x)^(-1), {x, Infinity, {1}}]",
+      &[
+        "Series::sspec: {x, Infinity, {1}} is not a valid expansion point specification.",
+      ],
+    );
+    reports(
+      "ToString[(Series[1/(1 + x), {x, 0, {1}}]), InputForm]",
+      "Series[(1 + x)^(-1), {x, 0, {1}}]",
+      &[
+        "Series::sspec: {x, 0, {1}} is not a valid expansion point specification.",
+      ],
+    );
+    reports(
+      "ToString[(MusicChord[a + b, 1/2]), InputForm]",
+      "MusicChord[a + b, 1/2]",
+      &[
+        "MusicChord::pvinv2: a + b is not a valid value for the \"Duration\" property.",
+      ],
+    );
+    reports(
+      "ToString[(MusicChord[f[x], 1/2]), InputForm]",
+      "MusicChord[f[x], 1/2]",
+      &[
+        "MusicChord::pvinv2: f[x] is not a valid value for the \"Duration\" property.",
+      ],
+    );
+    reports(
+      "ToString[(MusicChord[{\"C4\"}, f[x]]), InputForm]",
+      "MusicChord[{\"C4\"}, f[x]]",
+      &[
+        "MusicChord::pvinv2: f[x] is not a valid value for the \"Duration\" property.",
+      ],
+    );
+    reports(
+      "ToString[(BinarySerialize[x, y -> 1]), InputForm]",
+      "BinarySerialize[x, y -> 1]",
+      &[
+        "BinarySerialize::optx: Unknown option y in BinarySerialize[x, y -> 1].",
+      ],
+    );
+    reports(
+      "ToString[(FindMaximumFlow[3, 1, 3]), InputForm]",
+      "FindMaximumFlow[3, 1, 3]",
+      &[
+        "FindMaximumFlow::graph: A graph object is expected at position 1 in FindMaximumFlow[3, 1, 3].",
+      ],
+    );
+    reports(
+      "ToString[(FindMaximumFlow[Graph[{1 -> 2}, 3], 1, 2]), InputForm]",
+      "FindMaximumFlow[Graph[{1 -> 2}, 3], 1, 2]",
+      &[
+        "FindMaximumFlow::graph: A graph object is expected at position 1 in FindMaximumFlow[Graph[{1 -> 2}, 3], 1, 2].",
+      ],
+    );
+    reports(
+      "ToString[(MusicDuration[1/2, x]), InputForm]",
+      "MusicDuration[1/2, x]",
+      &[
+        "MusicDuration::pvinv2: x is not a valid value for the \"Beats\" property.",
+      ],
+    );
+    reports(
+      "ToString[(MusicDuration[a, 2]), InputForm]",
+      "MusicDuration[a, 2]",
+      &[
+        "MusicDuration::pvinv2: a is not a valid value for the \"Beats\" property.",
+      ],
+    );
+    reports(
+      "ToString[(FindMaximumFlow[\"a\", 1, 2]), InputForm]",
+      "FindMaximumFlow[\"a\", 1, 2]",
+      &[
+        "FindMaximumFlow::graph: A graph object is expected at position 1 in FindMaximumFlow[a, 1, 2].",
+      ],
+    );
+    reports(
+      "ToString[(FindMaximumFlow[f[x], 1, 2]), InputForm]",
+      "FindMaximumFlow[f[x], 1, 2]",
+      &[
+        "FindMaximumFlow::graph: A graph object is expected at position 1 in FindMaximumFlow[f[x], 1, 2].",
+      ],
+    );
+    reports(
+      "ToString[(MusicChord[x, 1/2]), InputForm]",
+      "MusicChord[x, 1/2]",
+      &[
+        "MusicChord::pvinv2: x is not a valid value for the \"Duration\" property.",
+      ],
+    );
+    reports(
+      "ToString[(MusicChord[\"C\", f[x]]), InputForm]",
+      "MusicChord[\"C\", f[x]]",
+      &[
+        "MusicChord::pvinv2: f[x] is not a valid value for the \"Duration\" property.",
+      ],
+    );
+    reports(
+      "ToString[(MusicNote[\"C4\", f[x]]), InputForm]",
+      "MusicNote[\"C4\", f[x]]",
+      &[
+        "MusicNote::pvinv2: f[x] is not a valid value for the \"Duration\" property.",
+      ],
+    );
+    reports(
+      "ToString[(MusicDuration[a, b]), InputForm]",
+      "MusicDuration[a, b]",
+      &[
+        "MusicDuration::pvinv2: a is not a valid value for the \"Beats\" property.",
+      ],
+    );
+    reports(
+      "ToString[(RSolveValue[{y[n] == 1, 3}, y[n], n]), InputForm]",
+      "RSolveValue[{y[n] == 1, 3}, y[n], n]",
+      &[
+        "RSolveValue::deqn: Equation or list of equations expected in the first argument.",
+      ],
+    );
+    reports(
+      "ToString[(RecurrenceTable[{x, 3}, y, {z, 1, 2}]), InputForm]",
+      "RecurrenceTable[{x, 3}, y, {z, 1, 2}]",
+      &[
+        "RecurrenceTable::deqn: Equation or list of equations expected instead of x in the first argument {x, 3}.",
+      ],
+    );
+    reports(
+      "ToString[(RecurrenceTable[a[n], a, {n, 1, 2}]), InputForm]",
+      "RecurrenceTable[a[n], a, {n, 1, 2}]",
+      &[
+        "RecurrenceTable::deqn: Equation or list of equations expected instead of a[n] in the first argument a[n].",
+      ],
+    );
+    reports(
+      "ToString[(Series[x, {x, 0, {}}]), InputForm]",
+      "Series[x, {x, 0, {}}]",
+      &[
+        "Series::sspec: {x, 0, {}} is not a valid expansion point specification.",
+      ],
+    );
+    reports(
+      "ToString[(Table[Switch[2, 3, 4, 5], {k, 2}]), InputForm]",
+      "{Switch[2, 3, 4, 5], Switch[2, 3, 4, 5]}",
+      &[
+        "Switch::argct: Switch called with 4 arguments. Switch must be called with an odd number of arguments.",
+      ],
+    );
+    reports(
+      "ToString[(Table[Switch[2, 3, 4, 5], {2}]), InputForm]",
+      "{Switch[2, 3, 4, 5], Switch[2, 3, 4, 5]}",
+      &[
+        "Switch::argct: Switch called with 4 arguments. Switch must be called with an odd number of arguments.",
+      ],
+    );
+    reports(
+      "ToString[(Do[Switch[2, 3, 4, 5], {2}]), InputForm]",
+      "Null",
+      &[
+        "Switch::argct: Switch called with 4 arguments. Switch must be called with an odd number of arguments.",
+      ],
+    );
+    reports(
+      "ToString[(Table[Sin[1, 2], {2}]), InputForm]",
+      "{Sin[1, 2], Sin[1, 2]}",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(Table[Sin[1, 2], {k, 2}]), InputForm]",
+      "{Sin[1, 2], Sin[1, 2]}",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(Table[f[Sin[1, 2]], {k, 2}]), InputForm]",
+      "{f[Sin[1, 2]], f[Sin[1, 2]]}",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(Table[If[1], {k, 2}]), InputForm]",
+      "{If[1], If[1]}",
+      &[
+        "If::argbu: If called with 1 argument; between 2 and 4 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(Table[Which[1], {k, 2}]), InputForm]",
+      "{Which[1], Which[1]}",
+      &["Which::argctu: Which called with 1 argument."],
+    );
+    reports(
+      "ToString[(With[x^2, {x = 2}, {x = 5}]), InputForm]",
+      "With[x^2, With[{x = 2}, {x = 5}]]",
+      &[
+        "                                            2\nWith::lvlist: Local variable specification x  is not a List.",
+        "                                            2\nWith::lvlist: Local variable specification x  is not a List.",
+      ],
+    );
+    reports(
+      "ToString[(With[x, {y = 2}, 3]), InputForm]",
+      "With[x, With[{y = 2}, 3]]",
+      &[
+        "With::lvlist: Local variable specification x is not a List.",
+        "With::lvlist: Local variable specification x is not a List.",
+      ],
+    );
+    reports(
+      "ToString[(Do[f[Sin[1, 2]], {2}]), InputForm]",
+      "Null",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(Do[Sin[1, 2], {k, 1, 3}]), InputForm]",
+      "Null",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(Table[Sin[1, 2], {k, 1, 3, 2}]), InputForm]",
+      "{Sin[1, 2], Sin[1, 2]}",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(Table[Sin[1, 2], {k, {a, b}}]), InputForm]",
+      "{Sin[1, 2], Sin[1, 2]}",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(Table[Sin[1, 2], 3]), InputForm]",
+      "{Sin[1, 2], Sin[1, 2], Sin[1, 2]}",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+  }
+}
