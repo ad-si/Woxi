@@ -24,6 +24,12 @@ recorded so they are not investigated twice.
 form depends on which count is too large. Woxi leaves the call unevaluated
 without a message.
 
+### Named `GraphStyle` themes other than `"SmallNetwork"`
+
+`Graph[…, GraphStyle -> "BasicGreen"]` (and the other named themes that
+`GraphStyle` accepts, apart from `"SmallNetwork"`) is drawn in Woxi's default
+blue look instead of the theme's colors and vertex shapes.
+
 ### Long message arguments are not abbreviated
 
 Wolfram prints the expressions inside a message in `Short` form, so a long

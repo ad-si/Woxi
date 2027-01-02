@@ -1918,7 +1918,7 @@ FeatureTypes,"Feature types option",,unevaluated,10.1,1885
 LeastSquares,"Least squares solution",✅,pure,6.0,1885
 CovarianceFunction,"Sample autocovariance of data at a lag; or the covariance function of ARMA and the common continuous/counting processes",✅,pure,9.0,1887
 XYZColor,"XYZ color specification",✅,pure,10.0,1887
-GraphHighlightStyle,"Graph highlight style",,unevaluated,8.0,1889
+GraphHighlightStyle,"Option selecting the look of GraphHighlight (Automatic, Thick, Dashed, Dotted, Vertex shapes, Dehighlight styles)",✅,none,8.0,1889
 ImageTrim,"Trims an image to a specified coordinate region",✅,pure,8.0,1889
 BSplineSurface,"B-spline surface 3D graphics primitive",✅,unevaluated,7.0,1891
 Setting,"Replaces Dynamic objects and controls in an expression by their current settings",✅,pure,6.0,1891
@@ -2326,7 +2326,7 @@ PartialCorrelationFunction,"Partial autocorrelation at a lag; estimated from dat
 Skip,"Skip n values from a stream while reading",✅,None,2.0,2311
 DocumentNotebook,"notebook creation",🚫,None,6.0,2317
 FindClique,"Finds maximal cliques (largest by default; size spec and count/All forms)",✅,pure,8.0,2317
-GraphHighlight,"graph visualization",🚫,None,8.0,2317
+GraphHighlight,"Option of Graph naming the vertices and edges to draw in the highlight look GraphHighlightStyle selects",✅,none,8.0,2317
 MissingQ,"Test whether an expression is a Missing value",✅,1,10.2,2317
 PlanckRadiationLaw,"physics formula (external data)",🚫,None,10.0,2317
 Raster3D,"3D raster (voxel) graphics primitive",✅,unevaluated,9.0,2317
@@ -6494,3 +6494,4 @@ ChartElementData,"Lists the built-in ChartElementFunction names of a chart funct
 PolynomialForm,"Typesets a polynomial with its terms in standard (ascending) order, or in traditional (descending) order with TraditionalOrder -> True",🚧,pure,2.0,
 StrokeForm,"Specifies stroke styling (color and opacity) for curve graphics primitives",✅,pure,6.0,
 GraphStyle,"Option giving a graph the base vertex and edge styling of a named style (SmallNetwork); options given directly override it",🚧,none,8.0,
+GraphElementData,"Lists the named settings of a graph element option such as GraphHighlightStyle",🚧,pure,8.0,

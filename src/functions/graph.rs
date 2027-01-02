@@ -886,6 +886,10 @@ fn graph_render(
   // `SelfLoopStyle -> None` (`GraphPlot`'s legacy option) leaves every
   // self-loop out of the drawing.
   let mut draw_self_loops = true;
+  // `GraphHighlight -> {part, …}`: the vertices and edges drawn in the
+  // highlight look that `GraphHighlightStyle -> style` names.
+  let mut graph_highlight: Vec<Expr> = Vec::new();
+  let mut graph_highlight_style: Option<Expr> = None;
 
   for opt in options {
     // A rule restored via `Uncompress` reconstructs as a plain
@@ -1121,6 +1125,16 @@ fn graph_render(
         }
         "Prolog" => prolog = Some(replacement.clone()),
         "Epilog" => epilog = Some(replacement.clone()),
+        "GraphHighlight" => {
+          graph_highlight = match replacement {
+            Expr::List(items) => items.to_vec(),
+            Expr::Identifier(s) if s == "None" => Vec::new(),
+            other => vec![other.clone()],
+          };
+        }
+        "GraphHighlightStyle" => {
+          graph_highlight_style = Some(replacement.clone());
+        }
         "SelfLoopStyle" => {
           draw_self_loops =
             !matches!(replacement, Expr::Identifier(s) if s == "None");
@@ -1160,6 +1174,18 @@ fn graph_render(
     for (edge, weight) in raw_edges.iter().zip(weights) {
       edge_labels.push((unwrap_edge_wrappers(edge).0.clone(), weight.clone()));
     }
+  }
+
+  if !graph_highlight.is_empty() {
+    apply_graph_highlight(
+      &vertices,
+      &raw_edges,
+      &graph_highlight,
+      graph_highlight_style.as_ref(),
+      &mut vertex_style_rules,
+      &mut edge_style_rules,
+      &mut vertex_shape_name_rules,
+    );
   }
 
   // Fold the rule form of VertexStyle / EdgeStyle into `Style[…]`
@@ -2969,6 +2995,22 @@ fn vertex_shape_primitive(name: Option<&str>, x: f64, y: f64, r: f64) -> Expr {
     Some("Diamond") => {
       let d = 19.0 / 17.0;
       polygon(&[(0.0, -d), (d, 0.0), (0.0, d), (-d, 0.0)])
+    }
+    // A diamond whose sides curve in: its tips as far out as the
+    // diamond's, the midpoints of its sides pulled toward the center.
+    Some("ConcaveDiamond") => {
+      let d = 1.2;
+      let m = 0.3;
+      polygon(&[
+        (0.0, -d),
+        (m, -m),
+        (d, 0.0),
+        (m, m),
+        (0.0, d),
+        (-m, m),
+        (-d, 0.0),
+        (-m, -m),
+      ])
     }
     Some("Star") => polygon(&[
       (0.0, 1.17647),
@@ -11887,6 +11929,103 @@ fn highlight_looks(thick: bool) -> (Expr, Expr) {
       ),
       call("Directive", vec![dark_red(), opaque()]),
     )
+  }
+}
+
+/// The named settings of `GraphHighlightStyle`, as
+/// `GraphElementData["GraphHighlightStyle"]` lists them.
+const GRAPH_HIGHLIGHT_STYLES: [&str; 9] = [
+  "Dashed",
+  "Dotted",
+  "Thick",
+  "VertexConcaveDiamond",
+  "VertexDiamond",
+  "VertexTriangle",
+  "DehighlightFade",
+  "DehighlightGray",
+  "DehighlightHide",
+];
+
+/// GraphElementData["GraphHighlightStyle"] — the settings
+/// `GraphHighlightStyle` accepts: `Automatic` followed by the named
+/// styles. Other element kinds stay unevaluated.
+pub fn graph_element_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  match args {
+    [Expr::String(kind)] if kind == "GraphHighlightStyle" => Ok(Expr::List(
+      std::iter::once(id_expr("Automatic"))
+        .chain(GRAPH_HIGHLIGHT_STYLES.iter().map(|s| str_expr(s)))
+        .collect(),
+    )),
+    _ => Ok(unevaluated("GraphElementData", args)),
+  }
+}
+
+/// Turn a `Graph`'s `GraphHighlight -> {part, …}` into per-part style
+/// (and, for the `"Vertex…"` styles, shape) rules, in the look that
+/// `GraphHighlightStyle -> style` names. The rules go after any the
+/// graph already has, so an explicit per-part style (such as the ones
+/// `HighlightGraph` writes) still wins. The `"Dehighlight…"` styles
+/// also restyle every part that is *not* highlighted: faded, gray, or
+/// hidden.
+fn apply_graph_highlight(
+  vertices: &[Expr],
+  edges: &[Expr],
+  highlight: &[Expr],
+  style: Option<&Expr>,
+  vertex_rules: &mut Vec<(Expr, Expr)>,
+  edge_rules: &mut Vec<(Expr, Expr)>,
+  shape_rules: &mut Vec<(Expr, String)>,
+) {
+  let name = match style {
+    Some(Expr::String(s)) => s.as_str(),
+    _ => "",
+  };
+  let (vertex_look, mut edge_look) = highlight_looks(name == "Thick");
+  match name {
+    "Dashed" => {
+      edge_look = call("Directive", vec![edge_look, id_expr("Dashed")]);
+    }
+    "Dotted" => {
+      edge_look = call("Directive", vec![edge_look, id_expr("Dotted")]);
+    }
+    _ => {}
+  }
+  let shape = match name {
+    "VertexConcaveDiamond" => Some("ConcaveDiamond"),
+    "VertexDiamond" => Some("Diamond"),
+    "VertexTriangle" => Some("Triangle"),
+    _ => None,
+  };
+  let dehighlight = match name {
+    "DehighlightFade" => Some(call1("Opacity", Expr::Real(0.2))),
+    "DehighlightGray" => Some(call1("GrayLevel", Expr::Real(0.8))),
+    "DehighlightHide" => Some(call1("Opacity", Expr::Integer(0))),
+    _ => None,
+  };
+
+  let plain = |e: &Expr| unwrap_edge_wrappers(e).0.clone();
+  let is_highlighted_vertex =
+    |v: &Expr| highlight.iter().any(|h| vertex_matches_rule(v, h));
+  let is_highlighted_edge =
+    |e: &Expr| highlight.iter().any(|h| same_edge(&plain(e), h));
+  for v in vertices {
+    let v = unwrap_vertex_style(v).0.clone();
+    if is_highlighted_vertex(&v) {
+      vertex_rules.push((v.clone(), vertex_look.clone()));
+      if let Some(shape) = shape {
+        shape_rules.push((v, shape.to_string()));
+      }
+    } else if let Some(look) = &dehighlight {
+      vertex_rules.push((v, look.clone()));
+    }
+  }
+  for e in edges {
+    let e = plain(e);
+    if is_highlighted_edge(&e) {
+      edge_rules.push((e, edge_look.clone()));
+    } else if let Some(look) = &dehighlight {
+      edge_rules.push((e, look.clone()));
+    }
   }
 }
 

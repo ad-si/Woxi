@@ -10224,6 +10224,10 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return crate::functions::graph::subgraph_ast(args);
   }
 
+  if name == "GraphElementData" {
+    return crate::functions::graph::graph_element_data_ast(args);
+  }
+
   if name == "HighlightGraph" && args.len() >= 2 {
     return crate::functions::graph::highlight_graph_ast(args);
   }
