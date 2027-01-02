@@ -652,7 +652,7 @@ mod valence {
   fn element_data_valence_unknown() {
     assert_eq!(
       interpret(r#"ElementData[#, "Valence"] & /@ {108, 118}"#).unwrap(),
-      "{Missing[NotAvailable], Missing[NotAvailable]}"
+      "{Missing[Unknown], Missing[Unknown]}"
     );
   }
 }

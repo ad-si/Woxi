@@ -12645,6 +12645,7 @@ West Bank, Western Sahara, the Aland Islands) give `Missing["NotAvailable",
 `"InternationalOrganizations"` lists the memberships of the current CIA World
 Factbook "International organization participation" entry (see
 `scripts/gen_country_organizations.py`), named with WL's organization names.
+WL gives `EntityClass["Country", name]` objects rather than these strings.
 Only organizations WL has a name for are listed, observers, partners and
 candidates are left out, and memberships that changed since WL's curated data
 differ; territories the Factbook has no entry for give

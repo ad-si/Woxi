@@ -2860,7 +2860,10 @@ fn get_property(elem: &Element, property: &str) -> Option<Expr> {
     | "UniverseAbundance" => missing_not_available(),
     "Valence" => VALENCES
       .get(elem.atomic_number as usize - 1)
-      .map_or_else(missing_not_available, |&v| Expr::Integer(i128::from(v))),
+      .map_or_else(
+        || call1("Missing", str_expr("Unknown")),
+        |&v| Expr::Integer(i128::from(v)),
+      ),
     "SpecificHeat" => tabulated_quantity(
       &SPECIFIC_HEATS,
       elem,
