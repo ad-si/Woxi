@@ -319,45 +319,122 @@ pub(crate) fn weierstrass_complex(
   (value.0.is_finite() && value.1.is_finite()).then_some(value)
 }
 
+/// The periods {2ω1, 2ω3} that span the cell WL picks inverse values from, for
+/// real invariants with `g2 >= 0` (and `g3 > 0` if `g2` is 0). `rectangular`
+/// tells whether the discriminant is positive.
+fn real_period_cell(g2: f64, g3: f64) -> Option<(C, C, bool)> {
+  if g2 < 0.0 || (g2 == 0.0 && g3 <= 0.0) {
+    return None;
+  }
+  if g3 < 0.0 {
+    // ℘(i u; g2, g3) = -℘(u; g2, -g3) turns the lattice by a right angle.
+    let (p1, p3, _) = real_period_cell(g2, -g3)?;
+    let turn = |z: C| (z.1, -z.0);
+    return Some((turn(p1), turn(p3), false));
+  }
+  let e = cubic_roots((g2, 0.0), (g3, 0.0));
+  let half = |a: C, b: C| super::carlson_rf_complex((0.0, 0.0), a, b);
+  let rectangular = g2 * g2 * g2 > 27.0 * g3 * g3;
+  let (p1, p3) = if rectangular {
+    let mut roots = e.map(|r| r.0);
+    roots.sort_by(|a, b| b.total_cmp(a));
+    let [e1, e2, e3] = roots;
+    let w1 = half((e1 - e2, 0.0), (e1 - e3, 0.0)).0;
+    let w3 = half((e1 - e3, 0.0), (e2 - e3, 0.0)).0;
+    ((2.0 * w1, 0.0), (0.0, 2.0 * w3))
+  } else {
+    // One real root and a pair of conjugate ones.
+    let real = (0..3).min_by(|a, b| e[*a].1.abs().total_cmp(&e[*b].1.abs()))?;
+    let (e1, a, b) = ((e[real].0, 0.0), e[(real + 1) % 3], e[(real + 2) % 3]);
+    let w1 = half(sub(e1, a), sub(e1, b)).0;
+    let w3 = half(sub(a, e1), sub(b, e1)).0;
+    ((2.0 * w1, 0.0), (w1, w3))
+  };
+  [p1.0, p3.0, p3.1].iter().all(|x| x.is_finite()).then_some((
+    p1,
+    p3,
+    rectangular,
+  ))
+}
+
+/// `u` moved by periods into the cell `a p1 + b p3` with `0 <= a, b < 1`.
+fn into_cell(u: C, p1: C, p3: C) -> C {
+  let det = p1.0 * p3.1 - p1.1 * p3.0;
+  let a = (u.0 * p3.1 - u.1 * p3.0) / det;
+  let b = (p1.0 * u.1 - p1.1 * u.0) / det;
+  // (A coordinate at rounding level below 0 is 0.)
+  let whole = |x: f64| (x + 1e-9).floor();
+  sub(u, add(scale(p1, whole(a)), scale(p3, whole(b))))
+}
+
 /// `InverseWeierstrassP[p, {g2, g3}]` for machine complex `p`, `g2`, `g3`:
-/// `u = -R_F(p - e1, p - e2, p - e3)` (so `℘(u) = p`), the representative WL
-/// returns. For real invariants WL moves a `u` whose real part lies left of
-/// `-ω/2` (`ω` the real half-period `R_F(0, e1 - e2, e1 - e3)`, `e1` the
-/// largest real root) one real period right, into `[-ω/2, 3ω/2)`.
-pub(crate) fn inverse_weierstrass_p_complex(p: C, g2: C, g3: C) -> Option<C> {
+/// `u = -R_F(p - e1, p - e2, p - e3)` (so `℘(u) = p`), moved into the period
+/// cell that WL takes its values from. With a derivative, `u` is the value
+/// where `℘'(u)` is that, `None` if `℘'` is not that at any. The flag tells
+/// whether WL gives a real number (rather than one with the part `0.*I`).
+pub(crate) fn inverse_weierstrass_p_complex(
+  p: C,
+  derivative: Option<C>,
+  g2: C,
+  g3: C,
+) -> Option<(C, bool)> {
+  // Without a derivative `u` is where it is the principal root.
+  let cube = scale(mul(mul(p, p), p), 4.0);
+  let linear = mul(g2, p);
+  let square = sub(sub(cube, linear), g3);
+  let root = sqrt(square);
+  let target = derivative.unwrap_or(root);
+  let size = abs(cube) + abs(linear) + abs(g3);
+  if abs(sub(mul(target, target), square)) > 1e-12 * size {
+    return None;
+  }
+  let opposite =
+    derivative.is_some() && abs(add(target, root)) <= abs(sub(target, root));
   let e = cubic_roots(g2, g3);
   let rf = super::carlson_rf_complex(sub(p, e[0]), sub(p, e[1]), sub(p, e[2]));
   let mut u = scale(rf, -1.0);
-  if g2.1 == 0.0 && g3.1 == 0.0 {
-    // The largest real root (the roots with |Im| at rounding level).
+  if let Some(slope) = weierstrass_complex(WeierstrassKind::PPrime, u, g2, g3)
+    && abs(add(slope, target)) < abs(sub(slope, target))
+  {
+    u = rf;
+  }
+  let mut real = false;
+  if p.1 == 0.0 && g2.1 == 0.0 && g3.1 == 0.0 {
+    // On [e1, Infinity) the real period segment maps onto p: u is real (the
+    // imaginary part left is rounding noise of the complex roots).
     let tol = 1e-9 * (1.0 + abs(g2).sqrt() + abs(g3).cbrt());
     let e1 = e
       .iter()
       .filter(|r| r.1.abs() <= tol)
       .map(|r| r.0)
       .fold(f64::NEG_INFINITY, f64::max);
-    if e1.is_finite() {
-      let others: Vec<C> = e
-        .iter()
-        .copied()
-        .filter(|r| (r.0 - e1).abs() > tol || r.1.abs() > tol)
-        .collect();
-      if let [a, b] = others.as_slice() {
-        let w = super::carlson_rf_complex(
-          (0.0, 0.0),
-          sub((e1, 0.0), *a),
-          sub((e1, 0.0), *b),
-        );
-        if w.0.is_finite() && u.0 < -w.0 / 2.0 {
-          u.0 += 2.0 * w.0;
-        }
-        // On [e1, Infinity) the real period segment maps onto p: u is real
-        // (the imaginary part left is rounding noise of the complex roots).
-        if p.1 == 0.0 && p.0 >= e1 {
-          u.1 = 0.0;
-        }
-      }
+    if p.0 >= e1 {
+      u.1 = 0.0;
+      real = opposite;
     }
   }
-  (u.0.is_finite() && u.1.is_finite()).then_some(u)
+  if g2.1 == 0.0
+    && g3.1 == 0.0
+    && let Some((p1, p3, rectangular)) = real_period_cell(g2.0, g3.0)
+  {
+    u = into_cell(u, p1, p3);
+    // Of the two sides along the turned real period (for `g3 < 0` and one real
+    // root) WL takes the far one.
+    if !opposite && p1.0 == 0.0 && p3.1 != 0.0 && u.0.abs() < 1e-9 * p3.0 {
+      u = into_cell(add(u, p3), p1, (2.0 * p3.0, 2.0 * p3.1));
+    }
+    if rectangular {
+      // The sides of the cell lie on the axes.
+      let noise = 1e-14 * (p1.0 + p3.1);
+      if u.0.abs() < noise {
+        u.0 = 0.0;
+      }
+      if u.1.abs() < noise {
+        u.1 = 0.0;
+      }
+      real |= u.1 == 0.0;
+    }
+    real &= u.1 == 0.0;
+  }
+  (u.0.is_finite() && u.1.is_finite()).then_some((u, real))
 }

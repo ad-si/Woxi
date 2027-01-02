@@ -1979,15 +1979,22 @@ pub fn dispatch_linear_algebra_functions(
     | "IndefiniteMatrixQ"
       if args.len() == 1 =>
     {
-      let holds = hermitian_part_signs(&args[0]).is_some_and(
-        |(positive, zero, negative)| match name {
-          "PositiveDefiniteMatrixQ" => !zero && !negative,
-          "PositiveSemidefiniteMatrixQ" => !negative,
-          "NegativeDefiniteMatrixQ" => !zero && !positive,
-          "NegativeSemidefiniteMatrixQ" => !positive,
-          _ => positive && negative,
-        },
-      );
+      // (Only numbers are worked out as such, with what they report.)
+      let numbers = matches!(&args[0], Expr::List(rows)
+        if rows.iter().all(|row| matches!(row, Expr::List(row)
+          if row.iter().all(crate::functions::predicate_ast::is_numeric_q))));
+      let signs = if numbers {
+        hermitian_part_signs(&args[0])
+      } else {
+        crate::quietly(|| hermitian_part_signs(&args[0]))
+      };
+      let holds = signs.is_some_and(|(positive, zero, negative)| match name {
+        "PositiveDefiniteMatrixQ" => !zero && !negative,
+        "PositiveSemidefiniteMatrixQ" => !negative,
+        "NegativeDefiniteMatrixQ" => !zero && !positive,
+        "NegativeSemidefiniteMatrixQ" => !positive,
+        _ => positive && negative,
+      });
       return Some(Ok(bool_expr(holds)));
     }
     "Eigenvectors" if args.len() == 1 => {
@@ -2411,7 +2418,7 @@ pub fn dispatch_linear_algebra_functions(
         }
       }
     }
-    "MatrixMinimalPolynomial" if args.len() == 2 => {
+    "MatrixMinimalPolynomial" if args.len() == 1 || args.len() == 2 => {
       // A non-(square matrix) first argument is a matsq error in wolframscript
       // (returns unevaluated). A square matrix that we cannot reduce — e.g. one
       // with symbolic entries — simply stays unevaluated without a message.
@@ -2427,8 +2434,17 @@ pub fn dispatch_linear_algebra_functions(
         ));
         return Some(Ok(unevaluated("MatrixMinimalPolynomial", args)));
       }
-      if let Some(result) = matrix_minimal_polynomial(&args[0], &args[1]) {
-        return Some(result);
+      // Without a variable the polynomial is a pure function.
+      let slot = Expr::Slot(1);
+      let variable = args.get(1).unwrap_or(&slot);
+      if let Some(result) = matrix_minimal_polynomial(&args[0], variable) {
+        return Some(if args.len() == 1 {
+          result.map(|body| Expr::Function {
+            body: Box::new(body),
+          })
+        } else {
+          result
+        });
       }
     }
     "DrazinInverse" if args.len() == 1 => {
@@ -2975,8 +2991,8 @@ pub fn dispatch_linear_algebra_functions(
     "RotationMatrix" if args.len() == 1 => {
       // 2D rotation matrix: {{Cos[θ], -Sin[θ]}, {Sin[θ], Cos[θ]}}
       let theta = &args[0];
-      let cos = call1("Cos", theta.clone());
-      let sin = call1("Sin", theta.clone());
+      let cos = rotation_entry("Cos", theta);
+      let sin = rotation_entry("Sin", theta);
       let neg_sin = neg(sin.clone());
       let mat = Expr::List(
         vec![
@@ -3453,8 +3469,8 @@ pub fn dispatch_linear_algebra_functions(
         return Some(Ok(unevaluated("RotationTransform", args)));
       }
       let theta = &args[0];
-      let cos_t = call1("Cos", theta.clone());
-      let sin_t = call1("Sin", theta.clone());
+      let cos_t = rotation_entry("Cos", theta);
+      let sin_t = rotation_entry("Sin", theta);
       let neg_sin_t = neg(sin_t.clone());
       // Default last column is the zero translation
       let (tx, ty) = if args.len() == 2 {
@@ -7957,5 +7973,16 @@ fn is_triangularize_subject(m: &Expr) -> bool {
       })
     }
     _ => false,
+  }
+}
+
+/// The sine or cosine in a plane rotation matrix; those of exact angles are
+/// put over their common denominator (`Sqrt[(5 - Sqrt[5])/2]/2`).
+fn rotation_entry(function: &str, theta: &Expr) -> Expr {
+  let value = call1(function, theta.clone());
+  if crate::functions::predicate_ast::is_numeric_q(theta) {
+    call1("Together", value)
+  } else {
+    value
   }
 }

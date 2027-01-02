@@ -7747,13 +7747,8 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
     "::" => {
       // MessageName[sym, "tag"]. The right-hand side is treated as a string tag:
       // identifiers become strings, integers become their decimal string form.
-      let tag = match right {
-        Expr::Identifier(name) => Expr::String(name.clone()),
-        Expr::Integer(n) => Expr::String(n.to_string()),
-        other => other.clone(),
-      };
       // `f::a::b` is one name with a language: MessageName[f, "a", "b"].
-      match left {
+      let message = |tag: Expr| match left {
         Expr::FunctionCall { name, args }
           if name == "MessageName"
             && args.len() == 2
@@ -7764,6 +7759,22 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
           call("MessageName", parts)
         }
         _ => call("MessageName", vec![left.clone(), tag]),
+      };
+      match right {
+        Expr::Identifier(name) => message(Expr::String(name.clone())),
+        Expr::Integer(n) => message(Expr::String(n.to_string())),
+        // `f::a[x]` is the message `f::a` applied to `x`.
+        Expr::FunctionCall { name, args }
+          if name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '$' | '`')) =>
+        {
+          Expr::CurriedCall {
+            func: Box::new(message(Expr::String(name.clone()))),
+            args: args.to_vec(),
+          }
+        }
+        other => message(other.clone()),
       }
     }
     "/;" => call("Condition", vec![left.clone(), right.clone()]),
@@ -12541,11 +12552,14 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // `a <-> b <-> c` for a right-nested one. The edges use their Wolfram
       // private-use glyphs, as `wolframscript -code` prints them, and a
       // `TwoWayRule` of more than two operands prints with its glyph U+F120.
+      // (In the text of `ToString` and of messages an edge with a tag is a
+      // call, `DirectedEdge[a, b, t]`.)
+      let infix_edge = args.len() == 2 || !AS_TEXT.with(std::cell::Cell::get);
       if let Some((precedence, glyph)) = match name.as_str() {
         "TwoWayRule" if args.len() == 2 => Some((125, "<->")),
         "TwoWayRule" => Some((125, "\u{F120}")),
-        "DirectedEdge" => Some((295, "\u{F3D5}")),
-        "UndirectedEdge" => Some((295, "\u{F3D4}")),
+        "DirectedEdge" if infix_edge => Some((295, "\u{F3D5}")),
+        "UndirectedEdge" if infix_edge => Some((295, "\u{F3D4}")),
         _ => None,
       } && args.len() >= 2
       {
@@ -20390,7 +20404,166 @@ pub fn substitute_pattern_bindings(
   expr: &Expr,
   bindings: &[(&str, &Expr)],
 ) -> Expr {
-  substitute_variables_impl(expr, bindings, true)
+  let names: Vec<&str> = bindings.iter().map(|(name, _)| *name).collect();
+  match with_fresh_locals(expr, &names) {
+    Some(fresh) => substitute_variables_impl(&fresh, bindings, true),
+    None => substitute_variables_impl(expr, bindings, true),
+  }
+}
+
+/// Substitute the arguments of a pure function for its named parameters.
+pub fn substitute_parameters(body: &Expr, bindings: &[(&str, &Expr)]) -> Expr {
+  let names: Vec<&str> = bindings.iter().map(|(name, _)| *name).collect();
+  match with_fresh_locals(body, &names) {
+    Some(fresh) => substitute_variables_impl(&fresh, bindings, false),
+    None => substitute_variables_impl(body, bindings, false),
+  }
+}
+
+/// The names a scoping construct binds: the parameters of a `Function`, the
+/// locals of `With`, `Module` and `Compile`, and the pattern variables of
+/// rules, definitions and conditions.
+fn names_bound_by(expr: &Expr) -> Vec<String> {
+  let symbol = |e: &Expr| match e {
+    Expr::Identifier(name) if name != "Null" => Some(name.clone()),
+    _ => None,
+  };
+  match expr {
+    Expr::NamedFunction { params, .. } => {
+      params.iter().filter(|p| *p != "Null").cloned().collect()
+    }
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      crate::evaluator::pattern_variable_names(pattern)
+    }
+    Expr::FunctionCall { name, args } if args.len() >= 2 => {
+      match name.as_str() {
+        "Function" => match &args[0] {
+          Expr::List(items) => items.iter().filter_map(symbol).collect(),
+          other => symbol(other).into_iter().collect(),
+        },
+        "Compile" => match &args[0] {
+          Expr::List(items) => items
+            .iter()
+            .filter_map(|item| match item {
+              // (Locals with a type keep their names.)
+              Expr::List(_) => None,
+              other => symbol(other),
+            })
+            .collect(),
+          _ => Vec::new(),
+        },
+        "With" | "Module" => args[..args.len() - 1]
+          .iter()
+          .flat_map(scoping_binder_names)
+          .collect(),
+        "Set" | "SetDelayed" | "UpSet" | "UpSetDelayed" | "Condition" => {
+          crate::evaluator::pattern_variable_names(&args[0])
+        }
+        "TagSet" | "TagSetDelayed" => {
+          crate::evaluator::pattern_variable_names(&args[1])
+        }
+        _ => Vec::new(),
+      }
+    }
+    _ => Vec::new(),
+  }
+}
+
+/// `expr` with the local names of every scoping construct that one of
+/// `names` is substituted into renamed from `t` to `t$`, which Wolfram does
+/// whether or not they clash with anything: with `f[s_] := Function[t, s +
+/// t]`, `f[3]` is `Function[t$, 3 + t$]`. `None` when nothing is renamed.
+fn with_fresh_locals(expr: &Expr, names: &[&str]) -> Option<Expr> {
+  fn mentions(e: &Expr, names: &[String]) -> bool {
+    let is_name = |s: &String| names.contains(s);
+    match e {
+      Expr::Identifier(s) => is_name(s),
+      Expr::NamedFunction { params, body, .. } => {
+        params.iter().any(is_name) || mentions(body, names)
+      }
+      Expr::FunctionCall { name, args } => {
+        is_name(name) || args.iter().any(|a| mentions(a, names))
+      }
+      Expr::List(items) if crate::evaluator::is_shared_inert_list(items) => {
+        false
+      }
+      Expr::Pattern { name, head, .. } => {
+        is_name(name) || head.as_ref().is_some_and(is_name)
+      }
+      other => expr_children(other).iter().any(|c| mentions(c, names)),
+    }
+  }
+  /// The names that reach into `e` are `names`: what is substituted, and
+  /// the locals already renamed.
+  fn fresh(e: &Expr, names: &[String]) -> Expr {
+    let locals: Vec<String> = names_bound_by(e)
+      .into_iter()
+      .filter(|n| {
+        !n.is_empty()
+          && !n.ends_with('$')
+          && !n.starts_with("_lp")
+          && !names.contains(n)
+      })
+      .collect();
+    let reached = match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "With" | "Module") =>
+      {
+        args.last().is_some_and(|body| mentions(body, names))
+      }
+      _ => mentions(e, names),
+    };
+    if locals.is_empty() || !reached {
+      return map_children(e, &|c| fresh(c, names));
+    }
+    let renamed = |part: &Expr| {
+      locals.iter().fold(part.clone(), |part, old| {
+        rename_symbol(&part, old, &format!("{old}$"))
+      })
+    };
+    let whole = match e {
+      Expr::NamedFunction {
+        params,
+        body,
+        bracketed,
+      } => Expr::NamedFunction {
+        params: params
+          .iter()
+          .map(|p| {
+            if locals.contains(p) {
+              format!("{p}$")
+            } else {
+              p.clone()
+            }
+          })
+          .collect(),
+        body: Box::new(renamed(body)),
+        bracketed: *bracketed,
+      },
+      Expr::FunctionCall { name, args } => Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(renamed).collect(),
+      },
+      other => map_children(other, &renamed),
+    };
+    let mut names = names.to_vec();
+    names.extend(locals.iter().map(|n| format!("{n}$")));
+    map_children(&whole, &|c| fresh(c, &names))
+  }
+  fn binds(e: &Expr) -> bool {
+    match e {
+      Expr::List(items) if crate::evaluator::is_shared_inert_list(items) => {
+        false
+      }
+      Expr::FunctionCall { name, .. } if name == "ParametricFunction" => false,
+      _ => !names_bound_by(e).is_empty() || any_child(e, binds),
+    }
+  }
+  if names.is_empty() || !binds(expr) {
+    return None;
+  }
+  let names: Vec<String> = names.iter().map(|n| (*n).to_string()).collect();
+  Some(fresh(expr, &names))
 }
 
 /// Substitute into each part of a list or a call, splicing a part that was a
@@ -20448,13 +20621,13 @@ fn resolve_function_params<'a>(
   body: &Expr,
   bindings: &[(&'a str, &'a Expr)],
   template: bool,
-) -> Option<(Vec<String>, Vec<(&'a str, &'a Expr)>, Expr)> {
+) -> Option<(Vec<Expr>, Vec<(&'a str, &'a Expr)>, Expr)> {
   if bindings.is_empty() {
     return None;
   }
-  // Parameter names the caller supplied (template mode only). A non-symbol
-  // value can't name a parameter, so such a parameter keeps binding.
-  let supplied: Vec<Option<String>> = params
+  // Parameters the caller supplied (template mode only). Something else than
+  // a symbol makes the function an invalid one.
+  let supplied: Vec<Option<Expr>> = params
     .iter()
     .map(|p| {
       if !template {
@@ -20463,10 +20636,7 @@ fn resolve_function_params<'a>(
       bindings
         .iter()
         .find(|(var_name, _)| var_name == p)
-        .and_then(|(_, value)| match value {
-          Expr::Identifier(n) => Some(n.clone()),
-          _ => None,
-        })
+        .map(|(_, value)| (*value).clone())
     })
     .collect();
   let filtered: Vec<(&'a str, &'a Expr)> = bindings
@@ -20490,7 +20660,7 @@ fn resolve_function_params<'a>(
   let mut new_body = body.clone();
   for (param, supplied_name) in params.iter().zip(&supplied) {
     match supplied_name {
-      Some(name) => new_params.push(name.clone()),
+      Some(value) => new_params.push(value.clone()),
       None if value_names.contains(param) => {
         let fresh = format!("{param}$");
         new_body = substitute_variable(
@@ -20498,9 +20668,9 @@ fn resolve_function_params<'a>(
           param,
           &Expr::Identifier(fresh.clone()),
         );
-        new_params.push(fresh);
+        new_params.push(Expr::Identifier(fresh));
       }
-      None => new_params.push(param.clone()),
+      None => new_params.push(Expr::Identifier(param.clone())),
     }
   }
   Some((new_params, filtered, new_body))
@@ -20827,10 +20997,9 @@ fn substitute_variables_impl(
           let substituted_body =
             substitute_variables_impl(&new_body, &filtered, template);
           let new_params_arg = if matches!(params_arg, Expr::List(_)) {
-            Expr::List(new_params.into_iter().map(Expr::Identifier).collect())
+            Expr::List(new_params.into())
           } else {
-            // Bare identifier form; must still be a list of 1 after rename.
-            Expr::Identifier(new_params.into_iter().next().unwrap_or_default())
+            new_params.into_iter().next().unwrap_or_else(null_expr)
           };
           return call("Function", vec![new_params_arg, substituted_body]);
         }
@@ -21085,13 +21254,13 @@ fn substitute_variables_impl(
       bracketed,
     } => match resolve_function_params(params, body, bindings, template) {
       None => expr.clone(),
-      Some((new_params, filtered, new_body)) => Expr::NamedFunction {
-        params: new_params,
-        body: Box::new(substitute_variables_impl(
-          &new_body, &filtered, template,
-        )),
-        bracketed: *bracketed,
-      },
+      Some((new_params, filtered, new_body)) => {
+        crate::evaluator::pattern_matching::with_parameters(
+          new_params,
+          substitute_variables_impl(&new_body, &filtered, template),
+          *bracketed,
+        )
+      }
     },
     Expr::PatternOptional {
       name,
@@ -21614,6 +21783,23 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
         expr_to_textbox(&call("Plus", terms))
       }
     }
+    // `BaseForm[expr, b]` shows the numbers in `expr` with their base below.
+    Expr::FunctionCall { name, args }
+      if name == "BaseForm"
+        && IN_TO_STRING_OUTPUT.with(std::cell::Cell::get)
+        && let [shown, Expr::Integer(base @ 2..=36)] = &args[..] =>
+    {
+      match crate::functions::string_ast::base_form_digits(shown, *base) {
+        Some(digits) if *base == 10 => TextBox::atom(&digits),
+        Some(digits) => TextBox::subscript(
+          &TextBox::atom(&digits),
+          &TextBox::atom(&base.to_string()),
+        ),
+        None => expr_to_textbox(
+          &crate::functions::string_ast::numbers_in_base(shown, *base),
+        ),
+      }
+    }
     // `HoldForm` is invisible in 2D OutputForm at any depth:
     // `ToString[OutputForm[Hold[HoldForm[1/3]]]]` sets `Hold[1/3]` as a
     // fraction without the wrapper.
@@ -21979,14 +22165,45 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       TextBox::fraction(&num, &denom)
     }
 
-    // UnaryOp Minus. A multi-line operand (a fraction) parenthesizes so
-    // the sign reads on the bar row: `-(x/y)`.
+    // UnaryOp Minus. A fraction parenthesizes so the sign reads on the bar
+    // row, `-(x/y)`, and so does a sum; a power does not.
     Expr::UnaryOp {
       op: UnaryOperator::Minus,
       operand,
     } => {
+      fn is_power_product(e: &Expr) -> bool {
+        match e {
+          Expr::BinaryOp {
+            op: BinaryOperator::Times,
+            left,
+            right,
+          } => is_power_product(left) && is_power_product(right),
+          Expr::Identifier(_) | Expr::Constant(_) | Expr::Integer(_) => true,
+          _ => crate::functions::symbolic_sums::as_power(e).is_some_and(
+            |(base, exponent)| {
+              matches!(base, Expr::Identifier(_) | Expr::Constant(_))
+                && !matches!(exponent, Expr::Integer(..=0))
+                && !matches!(
+                  exponent,
+                  Expr::UnaryOp {
+                    op: UnaryOperator::Minus,
+                    ..
+                  }
+                )
+            },
+          ),
+        }
+      }
+      let is_sum = matches!(
+        operand.as_ref(),
+        Expr::BinaryOp {
+          op: BinaryOperator::Plus | BinaryOperator::Minus,
+          ..
+        }
+      ) || matches!(operand.as_ref(), Expr::FunctionCall { name, .. }
+        if name == "Plus");
       let inner = expr_to_textbox(operand);
-      if inner.height() > 1 {
+      if is_sum || inner.height() > 1 && !is_power_product(operand) {
         TextBox::hconcat(&[TextBox::atom("-"), parenthesize(&inner)])
       } else {
         TextBox::hconcat(&[TextBox::atom("-"), inner])
@@ -22741,10 +22958,90 @@ fn exponent_textbox(exp: &Expr) -> TextBox {
     return expr_to_textbox(exp);
   }
   if has_fraction(exp) {
-    TextBox::atom(&exponent_linear_form(exp))
+    let text = exponent_linear_form(exp);
+    fn has_string(e: &Expr) -> bool {
+      matches!(e, Expr::String(_) | Expr::Raw(_))
+        || expr_children(e).into_iter().any(has_string)
+    }
+    if has_string(exp) {
+      TextBox::atom(&text)
+    } else {
+      with_raised_exponents(&text)
+    }
   } else {
     expr_to_textbox(exp)
   }
+}
+
+/// The linear `text` of an exponent with the exponents in it raised:
+/// `-3/x^2` has its `2` a line higher.
+fn with_raised_exponents(text: &str) -> TextBox {
+  let chars: Vec<char> = text.chars().collect();
+  // The end of the operand that starts at `from`, calls and groups whole.
+  let operand_end = |from: usize| {
+    let mut i = from + usize::from(chars.get(from) == Some(&'-'));
+    while i < chars.len() {
+      match chars[i] {
+        '(' | '[' | '{' => {
+          let mut depth = 0;
+          while i < chars.len() {
+            match chars[i] {
+              '(' | '[' | '{' => depth += 1,
+              ')' | ']' | '}' => depth -= 1,
+              _ => {}
+            }
+            i += 1;
+            if depth == 0 {
+              break;
+            }
+          }
+        }
+        // (A power of a power is raised as a whole.)
+        '^' => i += 1,
+        c if c.is_alphanumeric() || matches!(c, '$' | '`' | '.') => i += 1,
+        _ => break,
+      }
+    }
+    i
+  };
+  let mut row = TextBox::atom("");
+  let mut flat = String::new();
+  let mut i = 0;
+  while i < chars.len() {
+    if chars[i] != '^' {
+      flat.push(chars[i]);
+      i += 1;
+      continue;
+    }
+    let end = operand_end(i + 1);
+    let exponent: String = chars[i + 1..end].iter().collect();
+    let inner = exponent
+      .strip_prefix('(')
+      .and_then(|e| e.strip_suffix(')'))
+      .filter(|e| {
+        // (The brackets are one pair.)
+        let mut depth = 0i32;
+        e.chars().all(|c| {
+          depth += i32::from(c == '(') - i32::from(c == ')');
+          depth >= 0
+        })
+      })
+      .unwrap_or(&exponent);
+    let inner = match inner.strip_prefix('-') {
+      Some(fraction)
+        if fraction.contains('/')
+          && fraction.chars().all(|c| c.is_ascii_digit() || c == '/') =>
+      {
+        format!("-({fraction})")
+      }
+      _ => inner.to_string(),
+    };
+    let base =
+      TextBox::hconcat(&[row, TextBox::atom(&std::mem::take(&mut flat))]);
+    row = TextBox::superscript(&base, &with_raised_exponents(&inner));
+    i = end;
+  }
+  TextBox::hconcat(&[row, TextBox::atom(&flat)])
 }
 
 fn exponent_linear_form(exp: &Expr) -> String {
@@ -22876,6 +23173,28 @@ fn negative_power_parts(e: &Expr) -> Option<(Expr, Expr)> {
     }
     _ => None,
   }
+}
+
+/// `(base, x)` of a `base^(-x)`, where the product `-x` has a negative
+/// number in front (`-x - y` is no such product).
+fn negated_power_parts(e: &Expr) -> Option<(Expr, Expr)> {
+  let (base, exponent) = crate::functions::symbolic_sums::as_power(e)?;
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&exponent);
+  let negative = factors.len() > 1
+    && factors.iter().any(|f| {
+      crate::functions::math_ast::expr_to_rational(f)
+        .is_some_and(|(p, _)| p < 0)
+    });
+  negative.then(|| {
+    (
+      base,
+      crate::evaluator::evaluate_expr_to_expr(&crate::helpers::neg(
+        exponent.clone(),
+      ))
+      .unwrap_or(exponent),
+    )
+  })
 }
 
 /// Join boxes with single-space separators, Wolfram's product row.
@@ -23182,6 +23501,20 @@ fn imaginary_coefficient_textbox(
 }
 
 fn render_times_textbox(args: &[Expr]) -> TextBox {
+  // The sign of a negative power alone keeps it a power: `-x^-2` (a plain
+  // reciprocal or one of a square root is a fraction, `-(1/x)`).
+  if let [Expr::Integer(-1), power] = args
+    && let Some((_, exponent)) = negative_power_parts(power)
+    && !matches!(exponent, Expr::Integer(1))
+    && !matches!(
+      crate::functions::math_ast::expr_to_rational(&exponent),
+      Some((1, 2))
+    )
+  {
+    let mut boxes = vec![TextBox::atom("-")];
+    boxes.extend(factor_boxes(&[power], 1));
+    return TextBox::hconcat(&boxes);
+  }
   // Split into: exact numeric coefficient p/q, numerator factors, and
   // denominator factors (bases of negative powers, with |exp|).
   let mut coeff_num: Option<Expr> = None; // p (Integer or BigInteger)
@@ -23201,7 +23534,9 @@ fn render_times_textbox(args: &[Expr]) -> TextBox {
         coeff_den = Some(rargs[1].clone());
       }
       _ => {
-        if let Some((base, pos_exp)) = negative_power_parts(arg) {
+        if let Some((base, pos_exp)) =
+          negative_power_parts(arg).or_else(|| negated_power_parts(arg))
+        {
           if matches!(pos_exp, Expr::Integer(1)) {
             denom_factors.push(base);
           } else {
@@ -23286,6 +23621,20 @@ fn render_times_textbox(args: &[Expr]) -> TextBox {
   }
 
   if p_is_minus_one {
+    // A unit fraction stands before the fraction of the other factors:
+    // `-(1/2) y/x`.
+    if coeff_den.is_some() && !denom_factors.is_empty() {
+      let unit = TextBox::fraction(&TextBox::atom("1"), &den_boxes[0]);
+      let num_box = if num_boxes.is_empty() {
+        TextBox::atom("1")
+      } else {
+        product_row(&factor_boxes(&num_refs, 0))
+      };
+      return product_row(&[
+        TextBox::hconcat(&[TextBox::atom("-"), parenthesize(&unit)]),
+        TextBox::fraction(&num_box, &product_row(&factor_boxes(&den_refs, 0))),
+      ]);
+    }
     // The sign pulls out in front of a parenthesized fraction. With
     // numerator factors and a rational coefficient the factors stay
     // OUTSIDE the parens (`-x/3` → `-(1/3) x`); with an integer
@@ -23662,6 +24011,7 @@ pub(crate) fn lay_out_pieces(pieces: &[MessagePiece]) -> String {
 }
 
 fn format_message_pieces_plain(pieces: &[MessagePiece]) -> String {
+  let _text = AsText::new();
   // (`!x` has no space before it, as in the text ToString makes.)
   rendering_to_string_output(|| lay_out_message_pieces(pieces))
 }
@@ -23678,8 +24028,12 @@ fn lay_out_message_pieces(pieces: &[MessagePiece]) -> String {
         // An arbitrary-precision number shows its digits, as in OutputForm
         // (`5.000000000000000`, not `` 5.`16. ``), and a machine real its
         // six significant ones (`1.23457`).
+        let plain = without_root_isolation(e);
+        let plain = crate::functions::string_ast::resolve_form_wrappers(
+          plain.as_ref().unwrap_or(e),
+        );
         let rounded =
-          crate::functions::string_ast::round_machine_reals_for_display(e);
+          crate::functions::string_ast::round_machine_reals_for_display(&plain);
         // A sparse array shows its count of explicit entries and its
         // dimensions (`SparseArray[<1>, {1}]`).
         let rounded =

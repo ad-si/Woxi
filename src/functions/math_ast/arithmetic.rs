@@ -942,7 +942,9 @@ pub fn try_threaded_op(
       &shown,
       ".",
     ));
-    return Some(Ok(shown));
+    let mut sorted = args.to_vec();
+    sorted.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+    return Some(Ok(unevaluated(name, &sorted)));
   }
   // The threaded array must match the lowest-level dimensions of every
   // array it is combined with.
@@ -4714,6 +4716,79 @@ fn mentions_infinity(e: &Expr) -> bool {
 }
 
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // A power of a number comes before a string: `3^y + "a"`.
+  {
+    fn base(e: &Expr) -> &Expr {
+      match e {
+        Expr::FunctionCall { name, args }
+          if name == "Times" && !args.is_empty() =>
+        {
+          base(&args[args.len() - 1])
+        }
+        Expr::FunctionCall { name, args }
+          if name == "Power" && args.len() == 2 =>
+        {
+          &args[0]
+        }
+        Expr::BinaryOp {
+          op: BinaryOperator::Times,
+          right,
+          ..
+        } => base(right),
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          ..
+        } => left,
+        _ => e,
+      }
+    }
+    let string = |e: &Expr| matches!(base(e), Expr::String(_));
+    let number_power = |e: &Expr| {
+      !std::ptr::eq(base(e), e)
+        && !crate::functions::predicate_ast::is_numeric_q(e)
+        && (matches!(
+          base(e),
+          Expr::Integer(_)
+            | Expr::BigInteger(_)
+            | Expr::Real(_)
+            | Expr::BigFloat(..)
+        ) || matches!(base(e), Expr::FunctionCall { name, .. }
+          if name == "Rational")
+          || crate::functions::predicate_ast::is_complex_number(base(e)))
+    };
+    // (Strings among other factors do not count.)
+    let without_strings = |e: &Expr| match e {
+      Expr::FunctionCall { name, args }
+        if name == "Times" && args.iter().any(string) && !string(e) =>
+      {
+        let mut rest: Vec<Expr> =
+          args.iter().filter(|f| !string(f)).cloned().collect();
+        Some(if rest.len() == 1 {
+          rest.remove(0)
+        } else {
+          times(rest)
+        })
+      }
+      _ => None,
+    };
+    if number_power(b)
+      && let Some(rest) = without_strings(a)
+    {
+      return compare_plus_terms(&rest, b);
+    }
+    if number_power(a)
+      && let Some(rest) = without_strings(b)
+    {
+      return compare_plus_terms(a, &rest);
+    }
+    if string(a) && number_power(b) {
+      return std::cmp::Ordering::Greater;
+    }
+    if string(b) && number_power(a) {
+      return std::cmp::Ordering::Less;
+    }
+  }
   // `#n` orders as the call `Slot[n]` it is: `-#1 + x*#1^3`.
   if has_slot_factor(a) || has_slot_factor(b) {
     return compare_plus_terms(&as_calls(a), &as_calls(b));
@@ -9470,7 +9545,27 @@ fn symbolic_exponent(e: &Expr) -> bool {
   !crate::functions::predicate_ast::is_numeric_q(exponent.as_ref())
 }
 
+/// Whether `e` is a complex number with an inexact part.
+fn is_inexact_complex(e: &Expr) -> bool {
+  let sum = match e {
+    Expr::FunctionCall { name, .. } => name == "Plus" || name == "Complex",
+    Expr::BinaryOp { op, .. } => {
+      matches!(op, BinaryOperator::Plus | BinaryOperator::Minus)
+    }
+    _ => false,
+  };
+  sum
+    && crate::functions::predicate_ast::is_complex_number(e)
+    && super::numeric_utils::contains_inexact_real(e)
+}
+
 pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // An inexact complex number is the coefficient: `(0.5 - 0.6*I)*a`.
+  match (is_inexact_complex(a), is_inexact_complex(b)) {
+    (true, false) => return std::cmp::Ordering::Less,
+    (false, true) => return std::cmp::Ordering::Greater,
+    _ => {}
+  }
   // Strings and their powers order as Sort orders them: the rules below
   // are for algebraic factors, and mixing them with the string order made
   // the comparison intransitive (and the factor sort panic).
@@ -13279,6 +13374,19 @@ fn try_series_data_times_var_power(
     _ => return None,
   };
 
+  // At infinity the series is one in 1/x; about another point than 0 the
+  // power is a series itself.
+  let at_infinity = crate::functions::calculus_ast::is_infinity(&x0)
+    || is_neg_infinity(&x0)
+    || matches!(&x0, Expr::Identifier(s) if s == "ComplexInfinity");
+  if !at_infinity
+    && crate::functions::math_ast::try_eval_to_f64(&x0)
+      .is_some_and(|center| center != 0.0)
+  {
+    return None;
+  }
+  let p = if at_infinity { -p } else { p };
+
   // Lift to the common denominator d = lcm(denom, q).
   let g = gcd_i128(denom, q);
   if g == 0 {
@@ -13295,7 +13403,7 @@ fn try_series_data_times_var_power(
   // truncates exactly at the new slot of the original's last
   // coefficient, dropping it. So `len(coefs)` shrinks by one and
   // `nmax = (orig_nmax - 1) * scale + new-denom shift`.
-  let (new_nmax, new_coeffs) = if q == 1 {
+  let (new_nmax, new_coeffs) = if q == 1 || at_infinity {
     let mut out: Vec<Expr> = Vec::new();
     for (i, c) in coeffs.iter().enumerate() {
       if i > 0 {
@@ -14084,7 +14192,13 @@ fn fold_complex_coefficient(
   };
   let is_nonreal_complex =
     |e: &Expr| is_nonreal_complex(e) || complex_valued(e);
-  let is_number = |e: &Expr| is_number(e) || complex_valued(e);
+  // (So is an exact real one beside an inexact complex number.)
+  let inexact_complex = factors.iter().any(|f| is_inexact_complex(f));
+  let is_number = |e: &Expr| {
+    is_number(e)
+      || complex_valued(e)
+      || (inexact_complex && crate::functions::predicate_ast::is_numeric_q(e))
+  };
   let numbers: Vec<Expr> = factors
     .iter()
     .filter(|f| is_number(f))
@@ -14573,6 +14687,18 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Around (uncertain-value) error propagation.
+  if let Some((value, mut others)) =
+    crate::functions::music_ast::scaled_music_duration(args)
+  {
+    let scaled = crate::functions::music_ast::music_duration_from_value(
+      crate::evaluator::evaluate_expr_to_expr(&value)?,
+    );
+    if others.is_empty() {
+      return Ok(scaled);
+    }
+    others.push(scaled);
+    return times_ast(&others);
+  }
   if let Some(result) = try_around_times(args) {
     return Ok(result);
   }
@@ -18021,7 +18147,7 @@ fn infinite_power(base: &Expr, exp: &Expr) -> Option<Expr> {
         emit_power_indet(
           "Infinity",
           &expr_to_string(base),
-          &expr_to_string(exp),
+          &crate::syntax::expr_to_message_form(exp),
         );
         return Some(indet());
       }
@@ -18414,7 +18540,7 @@ fn zero_power_message_exponent(exp: &Expr) -> String {
     }
   }
   if !symbolic(exp) || super::numeric_utils::contains_inexact_real(exp) {
-    return expr_to_string(exp);
+    return crate::syntax::expr_to_message_form(exp);
   }
   crate::evaluator::evaluate_function_call_ast(
     "N",
@@ -21354,11 +21480,8 @@ fn as_around(e: &Expr) -> Option<AroundNum> {
   let Expr::FunctionCall { name, args } = e else {
     return None;
   };
-  // (A name behind the uncertainty is lost in sums, products and powers.)
-  if name != "Around"
-    || !(args.len() == 2
-      || args.len() == 3 && matches!(args[2], Expr::String(_)))
-  {
+  // (A third argument is lost in sums, products and powers.)
+  if name != "Around" || !(2..=3).contains(&args.len()) {
     return None;
   }
   let value = around_literal(&args[0])?;

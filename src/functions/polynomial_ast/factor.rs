@@ -67,6 +67,14 @@ pub fn factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(product);
   }
+  if let [e] = args
+    && let Some(factored) =
+      super::numeric_kernels::with_numeric_kernels_as_symbols(e, |e| {
+        factor_ast(std::slice::from_ref(e))
+      })
+  {
+    return factored;
+  }
   let factored = factor_ast_impl(args)?;
   // (What stays is not taken for a product to put in order.)
   if matches!(&factored, Expr::FunctionCall { name, .. } if name == "Factor") {
@@ -90,9 +98,35 @@ pub fn with_square_free_radicands(
       if terms.len() < 2
         || crate::syntax::contains_inexact(&base)
         || crate::functions::predicate_ast::is_numeric_q(&base)
-        || !super::simplify::polynomial_like(&base)
       {
         return None;
+      }
+      if !super::simplify::polynomial_like(&base) {
+        // A sum with fractions is brought over one denominator.
+        let fraction = factor_ast(std::slice::from_ref(&base)).ok()?;
+        let (above, below) = super::together::extract_num_den(&fraction);
+        // (One that would be left with a sign stays as it is.)
+        let expanded = expand_expr(&above);
+        let negative = |t: &Expr| {
+          collect_multiplicative_factors(t).iter().any(|f| {
+            crate::functions::math_ast::expr_to_rational(f)
+              .is_some_and(|(n, _)| n < 0)
+          })
+        };
+        let terms = collect_additive_terms(&expanded);
+        let turned =
+          terms.last().is_some_and(negative) && !terms.iter().all(negative);
+        if matches!(below, Expr::Integer(_))
+          || turned
+          || !super::simplify::polynomial_like(&above)
+          || !super::simplify::polynomial_like(&below)
+        {
+          return None;
+        }
+        return crate::evaluator::evaluate_expr_to_expr(&pow2(
+          fraction, exponent,
+        ))
+        .ok();
       }
       let factored = crate::evaluator::evaluate_function_call_ast(
         "FactorSquareFree",
@@ -1458,6 +1492,9 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     if crate::functions::math_ast::expr_to_rational(&args[0]).is_some() {
       return Ok(args[0].clone());
+    }
+    if has_foreign_number(&args[0], Some(d)) {
+      return factor_ast(&args[..1]);
     }
     if d == -1
       && let Some(factored) =
@@ -3064,11 +3101,49 @@ pub fn irreducible_polynomial_q_ast(
   // Sums of powers with machine numbers do not factor.
   if super::real_powers::has_real_powers(&args[0])
     && collect_additive_terms(&args[0]).len() > 1
+    && !collect_additive_terms(&args[0]).iter().any(|term| {
+      crate::functions::symbolic_sums::as_power(term).is_some_and(
+        |(base, exponent)| {
+          super::simplify::contains_symbols(&base)
+            && matches!(exponent, Expr::Integer(..0))
+        },
+      )
+    })
   {
     return Ok(bool_expr(true));
   }
 
-  if has_non_polynomial_power(&args[0]) {
+  // Relations, statements and strings are no polynomials.
+  fn has_other_part(e: &Expr) -> bool {
+    match e {
+      Expr::String(_)
+      | Expr::Comparison { .. }
+      | Expr::Rule { .. }
+      | Expr::RuleDelayed { .. } => true,
+      Expr::BinaryOp { op, left, right } => {
+        matches!(op, BinaryOperator::And | BinaryOperator::Or)
+          || has_other_part(left)
+          || has_other_part(right)
+      }
+      Expr::UnaryOp { op, operand } => {
+        matches!(op, UnaryOperator::Not) || has_other_part(operand)
+      }
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "And" | "Or" | "Not" => true,
+        "Plus" | "Times" | "Power" => args.iter().any(has_other_part),
+        _ => false,
+      },
+      _ => false,
+    }
+  }
+  if matches!(args[0], Expr::String(_)) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "General::ivar: ",
+      &args[0],
+      " is not a valid variable.",
+    ));
+  }
+  if has_non_polynomial_power(&args[0]) || has_other_part(&args[0]) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "IrreduciblePolynomialQ::poly: ",
       &args[0],
@@ -3262,6 +3337,13 @@ pub fn factor_terms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if terms.len() == 1 {
     return Ok(expanded);
+  }
+
+  if let Some(Expr::List(variables)) = args.get(1)
+    && let Some(Expr::List(parts)) =
+      &factor_terms_in_variables(&expanded, variables)?
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&times(parts.to_vec()));
   }
 
   // First, factor out the numeric GCD from all terms
@@ -5320,6 +5402,64 @@ fn split_integer_power(e: &Expr) -> Option<(Expr, i128)> {
   }
 }
 
+/// `FactorTermsList[p, {x1, …, xn}]`: the number, and then the factors of `p`
+/// without any of the variables, those without `x1, …, x(n-1)`, and so on, up
+/// to the factors with `x1`. `None` if `p` is no polynomial in them.
+fn factor_terms_in_variables(
+  expanded: &Expr,
+  variables: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let mut names = Vec::with_capacity(variables.len());
+  for variable in variables {
+    let Expr::Identifier(name) = variable else {
+      return Ok(None);
+    };
+    names.push(name.as_str());
+  }
+  let list = Expr::List(variables.to_vec().into());
+  let polynomial = crate::evaluator::evaluate_function_call_ast(
+    "PolynomialQ",
+    &[expanded.clone(), list],
+  )?;
+  if names.is_empty()
+    || !matches!(&polynomial, Expr::Identifier(t) if t == "True")
+  {
+    return Ok(None);
+  }
+  let content_and_rest = factor_terms_list_ast(std::slice::from_ref(expanded))?;
+  let Expr::List(parts) = &content_and_rest else {
+    return Ok(None);
+  };
+  let [content, primitive] = parts.as_slice() else {
+    return Ok(None);
+  };
+  let factored = factor_ast(std::slice::from_ref(primitive))?;
+  let mut groups: Vec<Vec<Expr>> = vec![Vec::new(); names.len() + 1];
+  let mut content = content.clone();
+  for factor in collect_times_factors(&factored) {
+    if matches!(factor, Expr::Integer(_)) {
+      content =
+        crate::evaluator::evaluate_expr_to_expr(&times2(content, factor))?;
+      continue;
+    }
+    // The group is the one of the first variable in the factor.
+    let first = names
+      .iter()
+      .position(|name| contains_var(&factor, name))
+      .unwrap_or(names.len());
+    groups[names.len() - first].push(factor);
+  }
+  let mut result = vec![content];
+  result.extend(groups.into_iter().map(|group| {
+    if group.is_empty() {
+      Expr::Integer(1)
+    } else {
+      expand_and_combine(&times(group))
+    }
+  }));
+  Ok(Some(Expr::List(result.into())))
+}
+
 pub fn factor_terms_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -5375,6 +5515,12 @@ pub fn factor_terms_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     find_single_variable(&expanded)
   };
+
+  if let Some(Expr::List(variables)) = args.get(1)
+    && let Some(parts) = factor_terms_in_variables(&expanded, variables)?
+  {
+    return Ok(parts);
+  }
 
   let Some(var) = var else {
     // Multi-variable polynomial — extract the integer GCD content of the
@@ -6076,6 +6222,33 @@ fn extension_field(expr: &Expr, opt: &Expr) -> Option<Option<i128>> {
   }
 }
 
+/// Whether `e` has an irrational number that is not in `Q(Sqrt[d])`, for
+/// `None` one that is in no quadratic field.
+fn has_foreign_number(e: &Expr, d: Option<i128>) -> bool {
+  let irrational = |e: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(e)
+      && !crate::syntax::contains_inexact(e)
+  };
+  match e {
+    Expr::Constant(_) => true,
+    _ if let Some((base, exponent)) =
+      crate::functions::symbolic_sums::as_power(e)
+      && irrational(&base)
+      && !matches!(exponent, Expr::Integer(_)) =>
+    {
+      let mut found = std::collections::BTreeSet::new();
+      irrational(&exponent)
+        && (!matches!(&exponent, Expr::FunctionCall { name, .. }
+          if name == "Rational")
+          || !collect_square_roots(e, &mut found)
+          || d.is_some_and(|d| found.iter().any(|other| *other != d)))
+    }
+    _ => crate::syntax::expr_children(e)
+      .into_iter()
+      .any(|child| has_foreign_number(child, d)),
+  }
+}
+
 /// Collect the radicands d of the square roots Sqrt[d] (d an integer, -1
 /// for I) occurring in e. Returns false for other algebraic numbers.
 fn collect_square_roots(
@@ -6390,6 +6563,9 @@ pub fn extension_rational_operation(
   } else {
     &args[1]
   };
+  if name == "FactorSquareFree" && has_foreign_number(&args[0], None) {
+    return factor_ast(&args[..1]).map(Some);
+  }
   let Some(field) = extension_field(&args[0], option) else {
     return Ok(None);
   };

@@ -1149,7 +1149,7 @@ pub fn apply_apply_ast(
         .zip(items.iter())
         .map(|(p, a)| (p.as_str(), a))
         .collect();
-      let substituted = crate::syntax::substitute_variables(body, &bindings);
+      let substituted = crate::syntax::substitute_parameters(body, &bindings);
       evaluate_expr_to_expr(&substituted)
     }
     // Apply replaces the head of `list` with the whole `func`, whatever it
@@ -1328,8 +1328,10 @@ pub fn apply_function_to_arg(
       }
       let mut substituted = (**body).clone();
       if let Some(param) = params.first() {
-        substituted =
-          crate::syntax::substitute_variable(&substituted, param, arg);
+        substituted = crate::syntax::substitute_parameters(
+          &substituted,
+          &[(param.as_str(), arg)],
+        );
       }
       evaluate_expr_to_expr(&substituted)
     }
@@ -2596,12 +2598,40 @@ pub fn apply_curried_call(
       crate::functions::string_ast::emit_operator_options(name, func_args);
       return Ok(curried_call(func, args));
     }
-    if matches!(name.as_str(), "Append" | "Prepend" | "Delete") {
+    if matches!(
+      name.as_str(),
+      "Append"
+        | "Prepend"
+        | "Delete"
+        | "KeyTake"
+        | "KeyDrop"
+        | "KeySelect"
+        | "KeyMap"
+        | "KeySortBy"
+        | "Select"
+        | "GroupBy"
+        | "SortBy"
+    ) {
       crate::emit_message(&format!(
         "{name}::argx: {name} called with 2 arguments; 1 argument is expected."
       ));
       return Ok(curried_call(func, args));
     }
+  }
+  if let Expr::FunctionCall {
+    name,
+    args: func_args,
+  } = func
+    && name == "Lookup"
+    && func_args.len() > 1
+  {
+    let whole = curried_call(func, args);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Lookup::luarg: ",
+      &whole,
+      " has an incorrect number of arguments.",
+    ));
+    return Ok(whole);
   }
   if let Some(result) = try_apply_curry(func, args) {
     return result;
@@ -2695,7 +2725,7 @@ body,
         .zip(args.iter())
         .map(|(p, a)| (p.as_str(), a))
         .collect();
-      let substituted = crate::syntax::substitute_variables(body, &bindings);
+      let substituted = crate::syntax::substitute_parameters(body, &bindings);
       evaluate_expr_to_expr(&substituted)
     }
     // TemplateObject[…][args…] fills the template's slots with the arguments.
@@ -3055,6 +3085,16 @@ body,
         func_args, &args[0],
       )
     }
+    // One answer is graded at a time.
+    Expr::FunctionCall {
+      name,
+      args: func_args,
+    } if name == "AssessmentFunction"
+      && func_args.len() == 1
+      && args.len() > 1 =>
+    {
+      Ok(crate::functions::assessment_ast::too_many_answers(args.len()))
+    }
     // QuestionObject[q, assess][answer] — grade the answer through the
     // embedded assessment.
     Expr::FunctionCall {
@@ -3319,6 +3359,42 @@ body,
         &linear_solve_operator_args(func_args, &args[0]).unwrap(),
       )
     }
+    // The second argument takes the matrix as it is, transposed or
+    // conjugated.
+    Expr::FunctionCall {
+      name,
+      args: func_args,
+    } if name == "LinearSolve"
+      && args.len() == 2
+      && linear_solve_operator_args(func_args, &args[0]).is_some() =>
+    {
+      let form = match &args[1] {
+        Expr::String(form) => form.as_str(),
+        _ => "",
+      };
+      let head = match form {
+        "N" => None,
+        "T" => Some("Transpose"),
+        "C" => Some("ConjugateTranspose"),
+        "J" => Some("Conjugate"),
+        _ => {
+          crate::emit_message(
+            "LinearSolve::notrhsm: Incorrect value of the second argument. \
+             Only the strings \"N\", \"T\", \"C\" or \"J\" are valid.",
+          );
+          return Ok(curried_call(func, args));
+        }
+      };
+      let mut matrix = func_args.to_vec();
+      if let Some(head) = head {
+        matrix[0] =
+          evaluate_function_call_ast(head, std::slice::from_ref(&matrix[0]))?;
+      }
+      evaluate_function_call_ast(
+        name,
+        &linear_solve_operator_args(&matrix, &args[0]).unwrap_or(matrix),
+      )
+    }
     // TreeFold/TreeMap operator form: T[f][tree] -> T[f, tree].
     Expr::FunctionCall {
       name,
@@ -3375,6 +3451,11 @@ body,
         crate::functions::list_helpers_ast::sparse_array_property(sa_args, prop)
       {
         Ok(result)
+      } else if crate::functions::list_helpers_ast::densify_sparse_array(func)
+        .is_none_or(|d| !matches!(d, Expr::List(_)))
+      {
+        // (No array, no properties.)
+        Ok(curried_call(func, args))
       } else {
         crate::emit_message(&format!(
           "SparseArray::nomthd: There is no method {prop} for SparseArray objects."
@@ -3720,11 +3801,22 @@ body,
       && func_args.len() == 1
       && args.len() == 1 =>
     {
-      // CellularAutomaton[rule][init] — the operator form is one step.
-      crate::functions::cellular_automaton_ast::cellular_automaton_ast(&[
-        func_args[0].clone(),
-        args[0].clone(),
-      ])
+      // CellularAutomaton[rule][init] — the operator form is one step. (A
+      // call that stays as it is gets evaluated once more.)
+      let whole = [func_args[0].clone(), args[0].clone()];
+      let value =
+        crate::functions::cellular_automaton_ast::cellular_automaton_ast(
+          &whole,
+        )?;
+      if matches!(&value, Expr::FunctionCall { name, .. }
+        if name == "CellularAutomaton")
+      {
+        return crate::evaluator::evaluate_function_call_ast(
+          "CellularAutomaton",
+          &whole,
+        );
+      }
+      Ok(value)
     }
     Expr::FunctionCall {
       name,
@@ -3987,7 +4079,7 @@ body,
         .collect();
       let bindings: Vec<(&str, &Expr)> =
         bound.iter().map(|(p, a)| (p.as_str(), a)).collect();
-      let substituted = crate::syntax::substitute_variables(body, &bindings);
+      let substituted = crate::syntax::substitute_parameters(body, &bindings);
       let result = evaluate_expr_to_expr(&substituted)?;
       // A compiled function whose arguments include a real works in machine
       // reals throughout, so exact numbers that leaked in from literals come
@@ -4212,6 +4304,13 @@ body,
         } else {
           result
         });
+      }
+      // (`Merge[f, g]` has reported its data already.)
+      if name == "Merge" && func_args.len() > 1 {
+        crate::emit_message(&format!(
+          "Merge::argx: Merge called with {} arguments; 1 argument is expected.",
+          func_args.len()
+        ));
       }
       if is_subject_first_operator(name)
         && func_args.len() == 1
@@ -4694,6 +4793,7 @@ body,
           ) || matches!(
             arg0,
             Expr::Identifier(s) if s == "I"
+              || crate::functions::predicate_ast::is_numeric_q(arg0)
           );
           if is_constant_arg {
             // Integer order: 0 -> const&, otherwise 0&. Non-integer order:
@@ -4850,7 +4950,7 @@ body,
             .map(|(p, a)| (p.as_str(), a))
             .collect();
           let substituted =
-            crate::syntax::substitute_variables(body, &bindings);
+            crate::syntax::substitute_parameters(body, &bindings);
           evaluate_expr_to_expr(&substituted)
         }
       } else if let Some(result) = try_sub_value_curried_match(func, args) {

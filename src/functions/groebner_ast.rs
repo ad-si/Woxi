@@ -590,6 +590,11 @@ pub fn groebner_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else if args.len() != 2 {
     return Ok(uneval());
   }
+  if modulus.is_none()
+    && let Some(basis) = basis_with_reciprocals(&args[0], &args[1])?
+  {
+    return Ok(basis);
+  }
   let _guard = modulus.map(set_modulus);
   let polys_in: Vec<Expr> = match &args[0] {
     Expr::List(items) if !items.is_empty() => items.iter().cloned().collect(),
@@ -658,6 +663,83 @@ pub fn groebner_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(
     groebner_basis_of(&polys_in, &vars, modulus, false)?.unwrap_or_else(uneval),
   )
+}
+
+/// The basis of polynomials in which variables have negative powers: the
+/// reciprocal of each such variable is a variable of its own, before all
+/// others, with `x (1/x) - 1` among the polynomials.
+fn basis_with_reciprocals(
+  polys: &Expr,
+  vars: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let listed = |e: &Expr| match e {
+    Expr::List(items) => items.to_vec(),
+    one => vec![one.clone()],
+  };
+  let vars = listed(vars);
+  let negative_power = |e: &Expr| -> Option<(usize, i128)> {
+    let (base, exponent) = crate::functions::symbolic_sums::as_power(e)?;
+    let Expr::Integer(n) = exponent else {
+      return None;
+    };
+    let at = vars
+      .iter()
+      .position(|v| crate::evaluator::expr_equal(v, &base))?;
+    (n < 0).then_some((at, -n))
+  };
+  let symbol =
+    |at: usize| Expr::Identifier(format!("System`Private`reciprocal{at}"));
+  let used = std::cell::RefCell::new(std::collections::BTreeSet::new());
+  let mut system: Vec<Expr> = listed(polys)
+    .iter()
+    .map(|p| {
+      crate::functions::string_ast::map_expr_tree(p, &|e: &Expr| {
+        let (at, n) = negative_power(e)?;
+        used.borrow_mut().insert(at);
+        Some(crate::helpers::pow2(symbol(at), Expr::Integer(n)))
+      })
+    })
+    .collect();
+  let used = used.into_inner();
+  if used.is_empty() {
+    return Ok(None);
+  }
+  for &at in &used {
+    system.push(crate::helpers::minus2(
+      crate::helpers::times2(vars[at].clone(), symbol(at)),
+      Expr::Integer(1),
+    ));
+  }
+  let mut order: Vec<Expr> = used.iter().map(|&at| symbol(at)).collect();
+  order.extend(vars.iter().cloned());
+  let basis =
+    groebner_basis_ast(&[Expr::List(system.into()), Expr::List(order.into())])?;
+  if !matches!(basis, Expr::List(_)) {
+    return Ok(None);
+  }
+  let mut basis = basis;
+  for &at in &used {
+    let Expr::Identifier(name) = &symbol(at) else {
+      continue;
+    };
+    basis = crate::syntax::substitute_variable(
+      &basis,
+      name,
+      &crate::helpers::pow2(vars[at].clone(), Expr::Integer(-1)),
+    );
+  }
+  // (`x (1/x) - 1` itself is none.)
+  let basis = crate::evaluator::evaluate_expr_to_expr(&basis)?;
+  let Expr::List(items) = &basis else {
+    return Ok(None);
+  };
+  Ok(Some(Expr::List(
+    items
+      .iter()
+      .filter(|p| !matches!(p, Expr::Integer(0)))
+      .cloned()
+      .collect(),
+  )))
 }
 
 /// The reduced lex Gröbner basis of `polys` in `vars`, as `GroebnerBasis`

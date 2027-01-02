@@ -1022,6 +1022,17 @@ pub fn min_max_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       new_args[0] = Expr::List(vec![mn, mx].into());
       return min_max_ast(&new_args);
     }
+    // What is no interval is a list of one on both ends.
+    if let (Expr::FunctionCall { args: pairs, .. }, [whole]) = (&args[0], args)
+      && !pairs.is_empty()
+      && pairs.iter().any(|p| {
+        matches!(p, Expr::List(p)
+          if p.len() != 2 || p.iter().any(|e| matches!(e, Expr::List(_))))
+      })
+    {
+      let alone = Expr::List(vec![whole.clone()].into());
+      return Ok(Expr::List(vec![alone.clone(), alone].into()));
+    }
     return Ok(unevaluated("MinMax", args));
   }
   let list = &args[0];
@@ -1033,6 +1044,28 @@ pub fn min_max_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(
       vec![id_expr("Infinity"), neg1(id_expr("Infinity"))].into(),
     ));
+  }
+
+  // Complex numbers have no order.
+  fn without_order(list: &Expr) -> Option<&Expr> {
+    let Expr::List(items) = list else {
+      return None;
+    };
+    if items.len() > 1
+      && items
+        .iter()
+        .any(crate::functions::predicate_ast::is_complex_number)
+    {
+      return Some(list);
+    }
+    items.iter().find_map(without_order)
+  }
+  if let Some(bad) = without_order(list) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "MinMax::nord: Invalid comparison with {} attempted.",
+      &[bad],
+    ));
+    return Ok(unevaluated("MinMax", args));
   }
 
   // Evaluate Min and Max through the normal evaluator so the result keeps
@@ -1306,6 +1339,38 @@ pub fn split_by_ast(
   func: &Expr,
   list: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // The parts of any expression split, into groups with its head.
+  if let Expr::FunctionCall { name, args } = list
+    && !crate::functions::list_helpers_ast::sorting::is_atomic_arg(list)
+    && !crate::functions::predicate_ast::is_atomic_object(list)
+  {
+    fn with_head(e: &Expr, name: &str, depth: usize) -> Expr {
+      match e {
+        Expr::List(items) if depth > 0 => call(
+          name,
+          items
+            .iter()
+            .map(|i| with_head(i, name, depth - 1))
+            .collect::<Vec<_>>(),
+        ),
+        other => other.clone(),
+      }
+    }
+    let levels = match func {
+      Expr::List(functions) => functions.len(),
+      _ => 1,
+    };
+    let split = split_by_ast(func, &Expr::List(args.to_vec().into()))?;
+    return Ok(with_head(&split, name, levels + 1));
+  }
+  // (A list of functions that cannot split anything stays.)
+  if let Expr::List(functions) = func
+    && let Some(first) = functions.first()
+    && !matches!(list, Expr::List(_))
+  {
+    split_by_ast(first, list)?;
+    return Ok(call("SplitBy", vec![list.clone(), func.clone()]));
+  }
   // If `func` is a list of functions, apply them hierarchically.
   if let Expr::List(funcs) = func {
     // The base case `SplitBy[list, {}]` is a no-op wrap — Mathematica
@@ -1590,6 +1655,9 @@ fn bin_points_nd(
     return None;
   };
   let specs = &args[1..];
+  if report_bin_dimensions(head, data, specs.len()) {
+    return None;
+  }
   let mut points: Vec<(Vec<f64>, &Expr)> = Vec::with_capacity(data.len());
   for e in data {
     let Expr::List(coords) = e else {
@@ -1694,6 +1762,31 @@ pub fn bin_lists_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   })
 }
 
+/// The message about data with another number of coordinates than `specs`,
+/// or with different numbers of them; whether there is one.
+fn report_bin_dimensions(head: &str, data: &[Expr], specs: usize) -> bool {
+  let coordinates = |e: &Expr| match e {
+    Expr::List(items) => items.len(),
+    _ => 0,
+  };
+  let Some(first) = data.first().map(coordinates) else {
+    return false;
+  };
+  if data.iter().any(|e| coordinates(e) != first) {
+    vectmat_message(head);
+    return true;
+  }
+  let dimension = first.max(1);
+  if dimension == specs {
+    return false;
+  }
+  crate::emit_message(&format!(
+    "{head}::dims: The dimension {dimension} of the first argument is not the \
+     same as the number of binning specifications {specs}."
+  ));
+  true
+}
+
 fn vectmat_message(head: &str) {
   crate::emit_message(&format!(
     "{head}::vectmat: The first argument is expected to be a unit-compatible vector or a matrix with unit-compatible columns."
@@ -1712,6 +1805,13 @@ fn bin_lists_1d(
     .iter()
     .filter_map(|e| numeric_expr_to_f64(e).map(|v| (v, e)))
     .collect();
+  if data
+    .iter()
+    .all(|e| matches!(e, Expr::List(items) if items.len() > 1))
+    && report_bin_dimensions(head, data, 1)
+  {
+    return None;
+  }
   if values.is_empty() {
     vectmat_message(head);
     return None;

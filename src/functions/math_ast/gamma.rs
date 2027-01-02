@@ -1289,9 +1289,20 @@ fn incomplete_beta_ast(
   let is_symbolic =
     |e: &Expr| !crate::functions::predicate_ast::is_numeric_q(e);
   if !z_is_numeric || is_symbolic(a) || is_symbolic(b) {
-    if matches!(a, Expr::Integer(1)) {
+    let machine_one = matches!(a, Expr::Real(f) if *f == 1.0)
+      && crate::functions::predicate_ast::is_numeric_q(b);
+    if matches!(a, Expr::Integer(1)) || machine_one {
+      let b = &if machine_one {
+        n_ast(std::slice::from_ref(b))?
+      } else {
+        b.clone()
+      };
       let num = minus2(
-        Expr::Integer(1),
+        if matches!(b, Expr::Real(_)) {
+          Expr::Real(1.0)
+        } else {
+          Expr::Integer(1)
+        },
         pow2(minus2(Expr::Integer(1), z.clone()), b.clone()),
       );
       return crate::evaluator::evaluate_expr_to_expr(&div2(num, b.clone()));
@@ -1626,8 +1637,11 @@ pub fn beta_regularized_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(0));
   }
 
-  // BetaRegularized[1, a, b] = 1 (when b > 0)
-  if matches!(z_expr, Expr::Integer(1)) && is_positive_numeric(b_expr) {
+  // BetaRegularized[1, a, b] = 1 (for any number b but a pole)
+  if matches!(z_expr, Expr::Integer(1))
+    && !matches!(b_expr, Expr::Integer(..=0))
+    && crate::functions::predicate_ast::is_numeric_q(b_expr)
+  {
     return Ok(Expr::Integer(1));
   }
 
@@ -1638,6 +1652,32 @@ pub fn beta_regularized_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if matches!(b_expr, Expr::Integer(0)) {
     return Ok(Expr::Integer(0));
+  }
+  // So has it at a negative one, but for a + b == 0, where the poles cancel:
+  // `I_z(n, -n)` is `(z/(z - 1))^n`.
+  if let Expr::Integer(b) = b_expr
+    && *b < 0
+  {
+    let z = z_expr.clone();
+    return match a_expr {
+      Expr::Integer(a) if *a == -b => {
+        if *a == 1 {
+          // `1 - 1/(1 - z)`
+          return crate::evaluator::evaluate_expr_to_expr(&minus2(
+            Expr::Integer(1),
+            pow(minus2(Expr::Integer(1), z), Expr::Integer(-1)),
+          ));
+        }
+        let sign = Expr::Integer(if a % 2 == 0 { 1 } else { -1 });
+        crate::evaluator::evaluate_expr_to_expr(&times(vec![
+          sign,
+          pow(z.clone(), Expr::Integer(*a)),
+          pow(minus2(Expr::Integer(1), z), Expr::Integer(-a)),
+        ]))
+      }
+      _ if matches!(z_expr, Expr::Real(_)) => Ok(Expr::Real(0.0)),
+      _ => Ok(Expr::Integer(0)),
+    };
   }
 
   // Elementary closed forms when one shape parameter is 1 (matching

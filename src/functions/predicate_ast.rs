@@ -492,7 +492,10 @@ pub fn is_atomic_object(expr: &Expr) -> bool {
       || name == "SparseArray")
     // (Without a type it holds no valid data.)
     || matches!(expr, Expr::FunctionCall { name, args }
-      if name == "NumericArray" && args.len() == 2)
+      if name == "NumericArray" && args.len() == 2
+        && matches!(&args[1], Expr::String(t)
+          if crate::evaluator::dispatch::evaluation_control::NUMERIC_ARRAY_TYPES
+            .contains(&t.as_str())))
     || crate::functions::linear_algebra_ast::is_structured_matrix(expr)
     || is_fully_atomic_object(expr)
 }
@@ -681,9 +684,11 @@ pub fn is_numeric_q(expr: &Expr) -> bool {
     Expr::FunctionCall { name, args, .. } => {
       // A built-in numeric function also takes a list of numbers as a
       // parameter (the invariants of `WeierstrassP[u, {g2, g3}]`); a
-      // user's function does not.
-      let builtin = crate::evaluator::get_builtin_attributes(name)
-        .contains(Attributes::NumericFunction)
+      // user's function does not, and arithmetic threads over its lists:
+      // `{1, 2} + {1, 2, 3}` is no number.
+      let builtin = !matches!(name.as_str(), "Plus" | "Times" | "Power")
+        && crate::evaluator::get_builtin_attributes(name)
+          .contains(Attributes::NumericFunction)
         && !crate::func_attrs_removed_contains(
           name,
           Attributes::NumericFunction,

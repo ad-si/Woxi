@@ -83,6 +83,25 @@ fn dispatch_resolved(
     "StringExtract" if args.len() >= 2 => {
       return Some(crate::functions::string_ast::string_extract_ast(args));
     }
+    // Without patterns nothing is counted or split.
+    "StringSplit" if matches!(args, [_, Expr::List(patterns), ..] if patterns.is_empty()) =>
+    {
+      return Some(Ok(args[0].clone()));
+    }
+    "StringCount" if matches!(args, [_, Expr::List(patterns), ..] if patterns.is_empty()) =>
+    {
+      return Some(Ok(Expr::List(vec![].into())));
+    }
+    "StringPosition" if matches!(args, [_, Expr::List(patterns), ..] if patterns.is_empty()) =>
+    {
+      if args.get(2).is_some_and(|n| !crate::syntax::is_rule_expr(n)) {
+        return Some(Ok(Expr::List(vec![].into())));
+      }
+      crate::emit_message(
+        "StringPosition::argctu: StringPosition called with 1 argument.",
+      );
+      return Some(Ok(unevaluated(name, args)));
+    }
     "StringSplit" if !args.is_empty() => {
       return Some(crate::functions::string_ast::string_split_ast(args));
     }

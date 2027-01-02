@@ -338,6 +338,32 @@ pub fn n_eval(expr: &Expr) -> Result<Expr, InterpreterError> {
   Ok(value)
 }
 
+/// An association with `n` applied to its values; the keys stay.
+fn of_values(
+  pairs: &[(Expr, Expr)],
+  mut n: impl FnMut(&Expr) -> Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  let pairs: Result<Vec<_>, InterpreterError> = pairs
+    .iter()
+    .map(|(key, value)| {
+      let value = match value {
+        Expr::RuleDelayed {
+          pattern,
+          replacement,
+        } if crate::syntax::assoc_marker_matches(key, pattern) => {
+          Expr::RuleDelayed {
+            pattern: pattern.clone(),
+            replacement: Box::new(n(replacement)?),
+          }
+        }
+        value => n(value)?,
+      };
+      Ok((key.clone(), value))
+    })
+    .collect();
+  Ok(Expr::Association(pairs?))
+}
+
 /// What `expr[[i, j, …]]`, stored as nested parts, is taken from, with `n`
 /// applied to it.
 fn part_base(
@@ -501,6 +527,16 @@ fn n_exp_of_real(
   Some(crate::evaluator::evaluate_function_call_ast("Exp", &[x]))
 }
 
+/// Whether `e` or one of its arguments is a call with too few or too many
+/// arguments.
+fn has_wrong_arg_count(e: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = e else {
+    return false;
+  };
+  !crate::evaluator::dispatch::arg_count::takes_arg_count(name, args.len())
+    || args.iter().any(has_wrong_arg_count)
+}
+
 fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
   match expr {
     Expr::Integer(n) => Ok(Expr::Real(*n as f64)),
@@ -519,6 +555,7 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       let results: Result<Vec<Expr>, _> = items.iter().map(n_eval).collect();
       Ok(Expr::List(results?.into()))
     }
+    Expr::Association(pairs) => of_values(pairs, n_eval),
     // A pure function's body is held, so N reaches only its numbers:
     // `N[FoldList[Plus, 0, #] &]` is `FoldList[Plus, 0., #] &`.
     Expr::Function { body } => Ok(Expr::Function {
@@ -687,7 +724,16 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
         name: name.clone(),
         args: new_args.into(),
       };
-      match crate::evaluator::evaluate_expr_to_expr(&new_expr) {
+      // An argument that was just reported is not evaluated again.
+      let evaluated = match &new_expr {
+        Expr::FunctionCall { args, .. }
+          if args.iter().any(has_wrong_arg_count) =>
+        {
+          crate::evaluator::evaluate_function_call_ast(name, args)
+        }
+        _ => crate::evaluator::evaluate_expr_to_expr(&new_expr),
+      };
+      match evaluated {
         Ok(result) => Ok(result),
         Err(_) => Ok(new_expr),
       }
@@ -2331,6 +2377,9 @@ fn set_precision_walk(
       }
       Ok(Expr::List(out.into()))
     }
+    Expr::Association(pairs) => {
+      of_values(pairs, |e| set_precision_walk(e, precision, bits, rm, cc))
+    }
     Expr::FunctionCall { name, args } => {
       let mut out = Vec::with_capacity(args.len());
       for (i, a) in args.iter().enumerate() {
@@ -2666,6 +2715,9 @@ fn set_accuracy_walk(
       }
       Ok(Expr::List(out.into()))
     }
+    Expr::Association(pairs) => {
+      of_values(pairs, |e| set_accuracy_walk(e, accuracy, rm, cc))
+    }
     Expr::FunctionCall { name, args } => {
       let mut out = Vec::with_capacity(args.len());
       for (i, a) in args.iter().enumerate() {
@@ -2778,6 +2830,7 @@ fn set_precision_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       }
       Ok(Expr::List(out.into()))
     }
+    Expr::Association(pairs) => of_values(pairs, set_precision_machine),
     Expr::FunctionCall { name, args } => {
       let mut out = Vec::with_capacity(args.len());
       for (i, a) in args.iter().enumerate() {
@@ -2984,6 +3037,59 @@ fn has_non_finite_part(expr: &Expr) -> bool {
   }
 }
 
+/// `base^exponent` of a number past the machine range and a machine number.
+/// wolframscript takes it as `Exp[y]` of the machine number
+/// `y = exponent Log[Abs[base]]`, whose rounding leaves `Log10[y]` digits
+/// less, times the machine `Cos` and `Sin` of `exponent Pi` for a negative
+/// base. `None` when the value is too small for a machine number or out of
+/// range altogether.
+fn big_power_of_machine_exponent(digits: &str, exponent: f64) -> Option<Expr> {
+  use astro_float::{BigFloat, RoundingMode};
+  const BITS: usize = 192;
+  let rm = RoundingMode::ToEven;
+  with_astro_consts(|cc| {
+    let base = parse_bigfloat_digits(digits, BITS, rm, cc);
+    let log = crate::functions::math_ast::bigfloat_to_f64_approx(
+      &base.abs().ln(BITS, rm, cc),
+    )?;
+    let y = exponent * log;
+    if !y.is_finite()
+      || y < f64::MIN_POSITIVE.ln()
+      || y * std::f64::consts::LOG10_E > MAX_BIGFLOAT_DECIMAL_EXPONENT
+    {
+      return None;
+    }
+    let size = BigFloat::from_f64(y, BITS).exp(BITS, rm, cc);
+    let in_range = y < f64::MAX.ln();
+    let mut part = |factor: f64, precision: f64| {
+      let value = size.mul(&BigFloat::from_f64(factor, BITS), BITS, rm);
+      if in_range || factor == 0.0 {
+        return crate::functions::math_ast::bigfloat_to_f64_approx(&value)
+          .map(Expr::Real);
+      }
+      let shown = wl_fraction_digits(&value, precision);
+      bigfloat_to_string(&value, Some(shown), rm, cc)
+        .ok()
+        .map(|s| Expr::BigFloat(s, precision))
+    };
+    if !base.is_negative() {
+      return part(1.0, MACHINE_OVERFLOW_PRECISION - y.abs().log10());
+    }
+    let (sin, cos) = (exponent * std::f64::consts::PI).sin_cos();
+    let re = part(cos, MACHINE_OVERFLOW_PRECISION)?;
+    if exponent.fract() == 0.0 {
+      return Some(re);
+    }
+    let im = part(sin, MACHINE_OVERFLOW_PRECISION)?;
+    Some(crate::helpers::plus2(
+      re,
+      crate::helpers::times2(im, crate::helpers::id_expr("I")),
+    ))
+  })
+  .ok()
+  .flatten()
+}
+
 /// The value of `head[args]` for a numeric function whose machine
 /// evaluation of finite numbers overflowed on the way. wolframscript
 /// carries such a computation on with arbitrary-precision numbers, so the
@@ -3003,6 +3109,12 @@ pub(crate) fn continue_past_machine_range(
       .contains(crate::evaluator::attributes::Attributes::NumericFunction)
   {
     return None;
+  }
+  if let ("Power", [Expr::BigFloat(digits, _), Expr::Real(exponent)]) =
+    (head, args)
+    && let Some(power) = big_power_of_machine_exponent(digits, *exponent)
+  {
+    return Some(power);
   }
   // The exact call may come back to the machine one: a pole is no overflow.
   thread_local! {
@@ -3530,6 +3642,9 @@ pub fn n_eval_arbitrary(
   crate::evaluator::reserve_memory(
     (precision * std::f64::consts::LOG2_10 / 8.0) as u128,
   )?;
+  if let Expr::Association(pairs) = expr {
+    return of_values(pairs, |e| n_eval_arbitrary(e, precision));
+  }
   // Handle List recursively at the Expr level
   if let Expr::List(items) = expr {
     let results: Result<Vec<Expr>, _> = items
@@ -3754,7 +3869,12 @@ fn n_eval_arbitrary_partial(
       } else {
         n_eval_arbitrary_partial(right, precision, bits, rm, cc)?
       };
-      Ok(binop(*op, l, r))
+      let result = binop(*op, l, r);
+      // (A numeric denominator is divided by.)
+      if *op == BinaryOperator::Divide {
+        return crate::evaluator::evaluate_expr_to_expr(&result);
+      }
+      Ok(result)
     }
     // Comparison chains: N maps over the operands (`N[x == 1/3, 5]` →
     // `x == 0.33333`).
@@ -5535,6 +5655,31 @@ fn rescale_symbolic(
   }
   if crate::functions::boolean_ast::same_q_pair(x, b) {
     return Ok(d.clone());
+  }
+  // Over a single point the quotients are infinite, and so is what they are
+  // multiplied by, unless it is a number.
+  if crate::functions::boolean_ast::same_q_pair(a, b) {
+    let over_zero = |numerator: Expr| Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left: Box::new(numerator),
+      right: Box::new(Expr::Integer(0)),
+    };
+    let span =
+      crate::evaluator::evaluate_expr_to_expr(&minus2(d.clone(), c.clone()))?;
+    for (head, numerator) in [("Divide", span), ("Power", Expr::Integer(1))] {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!("{head}::infy: Infinite expression {{}} encountered."),
+        &[&over_zero(numerator)],
+      ));
+    }
+    if crate::functions::predicate_ast::is_numeric_q(x) {
+      return Ok(id_expr("ComplexInfinity"));
+    }
+    crate::emit_message(
+      "Infinity::indet: Indeterminate expression ComplexInfinity + \
+       ComplexInfinity encountered.",
+    );
+    return Ok(id_expr("Indeterminate"));
   }
   let inv_span = pow(plus(vec![b.clone(), neg(a.clone())]), Expr::Integer(-1));
   let constant = times(vec![
@@ -12513,14 +12658,26 @@ pub fn highpass_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let order = explicit_order.unwrap_or(items.len());
 
   let data: Vec<f64> = items.iter().filter_map(try_eval_to_f64).collect();
-  if data.len() != items.len() {
-    return Ok(unevaluated("HighpassFilter", args));
-  }
-
   let kernel = highpass_kernel(order, wc);
+  if data.len() != items.len() {
+    return Ok(Expr::List(
+      convolve_edge_padded_symbolic(items, &kernel)?.into(),
+    ));
+  }
   let result = convolve_edge_padded(&data, &kernel);
 
   Ok(Expr::List(result.into_iter().map(Expr::Real).collect()))
+}
+
+/// `Sin[Pi t]` at an integer or half-integer.
+fn all_frequencies(t: f64) -> f64 {
+  if t.fract() == 0.0 {
+    0.0
+  } else if t.floor() % 2.0 == 0.0 {
+    1.0
+  } else {
+    -1.0
+  }
 }
 
 /// Compute the highpass FIR kernel of length n.
@@ -12536,11 +12693,12 @@ fn highpass_kernel(n: usize, omega_c: f64) -> Vec<f64> {
         - 21.0 / 46.0
           * (2.0 * std::f64::consts::PI * j as f64 / (n as f64 - 1.0)).cos()
     };
-    // Ideal highpass: delta(t) - sinc_lp(t) for the windowed version
+    // Ideal highpass: all frequencies less the low ones. (At half-integers,
+    // in kernels of even length, the former are not zero.)
     let sinc_hp = if t.abs() < 1e-15 {
       1.0 - omega_c / std::f64::consts::PI
     } else {
-      -(omega_c * t).sin() / (std::f64::consts::PI * t)
+      (all_frequencies(t) - (omega_c * t).sin()) / (std::f64::consts::PI * t)
     };
     kernel.push(w * sinc_hp);
   }
@@ -12662,11 +12820,12 @@ pub fn bandstop_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let order = explicit_order.unwrap_or(items.len());
 
   let data: Vec<f64> = items.iter().filter_map(try_eval_to_f64).collect();
-  if data.len() != items.len() {
-    return Ok(unevaluated("BandstopFilter", args));
-  }
-
   let kernel = bandstop_kernel(order, w1, w2);
+  if data.len() != items.len() {
+    return Ok(Expr::List(
+      convolve_edge_padded_symbolic(items, &kernel)?.into(),
+    ));
+  }
   let result = convolve_edge_padded(&data, &kernel);
 
   Ok(Expr::List(result.into_iter().map(Expr::Real).collect()))
@@ -12688,7 +12847,8 @@ fn bandstop_kernel(n: usize, omega1: f64, omega2: f64) -> Vec<f64> {
     let sinc_bs = if t.abs() < 1e-15 {
       1.0 - (omega2 - omega1) / std::f64::consts::PI
     } else {
-      -((omega2 * t).sin() - (omega1 * t).sin()) / (std::f64::consts::PI * t)
+      (all_frequencies(t) - ((omega2 * t).sin() - (omega1 * t).sin()))
+        / (std::f64::consts::PI * t)
     };
     kernel.push(w * sinc_bs);
   }
@@ -12773,6 +12933,59 @@ pub(crate) fn root_sum_n_eval(poly_arg: &Expr, fn_arg: &Expr) -> Option<Expr> {
 /// caller ultimately wants. Both evaluators therefore agree on which root
 /// `k` names — refining the same seed to more digits, not risking a
 /// different root at high precision.
+/// A coefficient of the polynomial of a `Root`: an integer, or any other
+/// exact real number (`Pi`).
+enum RootCoefficient {
+  Integer(num_bigint::BigInt),
+  Real(Expr),
+}
+
+impl RootCoefficient {
+  fn to_bigfloat(
+    &self,
+    bits: usize,
+    rm: astro_float::RoundingMode,
+  ) -> astro_float::BigFloat {
+    match self {
+      RootCoefficient::Integer(c) => bigint_to_bigfloat(c, bits, rm),
+      RootCoefficient::Real(c) => astro_consts()
+        .ok()
+        .and_then(|mut cc| expr_to_bigfloat(c, bits, rm, &mut cc).ok())
+        .unwrap_or_else(|| astro_float::BigFloat::nan(None)),
+    }
+  }
+}
+
+/// The coefficients of the polynomial `f` of `Root[f, k]`, lowest power
+/// first, whether the root is real, and its machine value.
+fn numbered_root(
+  poly_arg: &Expr,
+  k_arg: &Expr,
+) -> Option<(Vec<RootCoefficient>, bool, f64, f64)> {
+  if let Some((coeffs, real, re, im)) = root_coeffs_and_seed(poly_arg, k_arg) {
+    let coeffs = coeffs.into_iter().map(RootCoefficient::Integer).collect();
+    return Some((coeffs, real, re, im));
+  }
+  let Expr::Function { body } = poly_arg else {
+    return None;
+  };
+  let var = "__root_x__";
+  let poly = crate::syntax::substitute_slots(body, &[id_expr(var)]);
+  let listed = crate::evaluator::evaluate_function_call_ast(
+    "CoefficientList",
+    &[poly, id_expr(var)],
+  )
+  .ok()?;
+  let Expr::List(coeffs) = &listed else {
+    return None;
+  };
+  let machine: Vec<f64> =
+    coeffs.iter().map(try_eval_to_f64).collect::<Option<_>>()?;
+  let (re, im, real) = kth_ordered_root(&machine, expr_to_i128(k_arg)?)?;
+  let coeffs = coeffs.iter().cloned().map(RootCoefficient::Real).collect();
+  Some((coeffs, real, re, im))
+}
+
 fn root_coeffs_and_seed(
   poly_arg: &Expr,
   k_arg: &Expr,
@@ -13035,7 +13248,7 @@ pub(crate) fn root_n_eval(poly_arg: &Expr, k_arg: &Expr) -> Option<Expr> {
 }
 
 fn root_n_eval_uncached(poly_arg: &Expr, k_arg: &Expr) -> Option<Expr> {
-  let (coeffs, is_real, re, im) = root_coeffs_and_seed(poly_arg, k_arg)?;
+  let (coeffs, is_real, re, im) = numbered_root(poly_arg, k_arg)?;
   if is_real {
     // The machine seed can be an ulp off; Wolfram's is correctly rounded.
     let refined = bigfloat_to_f64_approx(&refine_real_root(
@@ -13066,17 +13279,17 @@ pub(crate) fn root_n_eval_arbitrary(
   bits: usize,
   rm: astro_float::RoundingMode,
 ) -> Option<astro_float::BigFloat> {
-  let (coeffs_i, is_real, re0, _im0) = root_coeffs_and_seed(poly_arg, k_arg)?;
+  let (coeffs, is_real, re0, _im0) = numbered_root(poly_arg, k_arg)?;
   if !is_real {
     return None;
   }
-  Some(refine_real_root(&coeffs_i, re0, bits, rm))
+  Some(refine_real_root(&coeffs, re0, bits, rm))
 }
 
 /// Newton-refine the real root seed `re0` of the integer polynomial
 /// `coeffs_i` to `bits` of working precision.
 fn refine_real_root(
-  coeffs_i: &[num_bigint::BigInt],
+  coeffs: &[RootCoefficient],
   re0: f64,
   bits: usize,
   rm: astro_float::RoundingMode,
@@ -13087,10 +13300,8 @@ fn refine_real_root(
   // the last few bits to rounding before the final result is rounded down
   // to `bits`.
   let wbits = bits + 64;
-  let coeffs_bf: Vec<BigFloat> = coeffs_i
-    .iter()
-    .map(|c| bigint_to_bigfloat(c, wbits, rm))
-    .collect();
+  let coeffs_bf: Vec<BigFloat> =
+    coeffs.iter().map(|c| c.to_bigfloat(wbits, rm)).collect();
   let n = coeffs_bf.len() - 1;
   let eval = |x: &BigFloat| -> (BigFloat, BigFloat) {
     // Horner's method for p(x) and, alongside it, p'(x) via the standard
@@ -13131,12 +13342,10 @@ pub(crate) fn root_n_eval_arbitrary_complex(
   rm: astro_float::RoundingMode,
 ) -> Option<(astro_float::BigFloat, astro_float::BigFloat)> {
   use astro_float::BigFloat;
-  let (coeffs_i, _, re0, im0) = root_coeffs_and_seed(poly_arg, k_arg)?;
+  let (coeffs, _, re0, im0) = numbered_root(poly_arg, k_arg)?;
   let wbits = bits + 64;
-  let coeffs: Vec<BigFloat> = coeffs_i
-    .iter()
-    .map(|c| bigint_to_bigfloat(c, wbits, rm))
-    .collect();
+  let coeffs: Vec<BigFloat> =
+    coeffs.iter().map(|c| c.to_bigfloat(wbits, rm)).collect();
   let n = coeffs.len() - 1;
   let zero = || BigFloat::from_i32(0, wbits);
   let mul = |(a, b): (&BigFloat, &BigFloat), (c, d): (&BigFloat, &BigFloat)| {

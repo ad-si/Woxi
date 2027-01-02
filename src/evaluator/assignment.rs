@@ -618,8 +618,7 @@ fn forget_memo_value(func_name: &str, args: &[Expr]) {
   crate::MEMO_VALUES.with(|m| {
     let mut map = m.borrow_mut();
     if let Some(cache) = map.get_mut(func_name) {
-      let key = crate::memo_key(cache, args);
-      cache.remove(&key);
+      cache.remove(&crate::definition_memo_key(args));
     }
   });
 }
@@ -2579,6 +2578,35 @@ fn refuses_rule_list(head: &str, sym: &str, value: &Expr) -> bool {
   true
 }
 
+/// `a["x"]["y", "z"]` for a symbol `a` that holds an association as the
+/// entry `a["x", "y", "z"]` of it.
+fn association_path(lhs: &Expr) -> Option<Expr> {
+  // (A number or string on the way takes no entry.)
+  if let Expr::CurriedCall { func, .. } = lhs
+    && matches!(
+      evaluate_expr_to_expr(func),
+      Ok(Expr::Integer(_) | Expr::Real(_) | Expr::String(_))
+    )
+  {
+    return None;
+  }
+  let mut keys: Vec<Expr> = Vec::new();
+  let mut inner = lhs;
+  while let Expr::CurriedCall { func, args } = inner {
+    keys.splice(0..0, args.iter().cloned());
+    inner = func.as_ref();
+  }
+  let Expr::FunctionCall { name, args } = inner else {
+    return None;
+  };
+  keys.splice(0..0, args.iter().cloned());
+  matches!(
+    evaluate_expr_to_expr(&Expr::Identifier(name.clone())),
+    Ok(Expr::Association(_))
+  )
+  .then(|| crate::helpers::call(name, keys))
+}
+
 /// A key on the way to the entry to set that the association lacks.
 fn report_missing_key(head: &str, key: &Expr) {
   crate::emit_message(&crate::syntax::format_message_slots(
@@ -3201,9 +3229,19 @@ pub(crate) fn evaluated_arithmetic_lhs(lhs: &Expr) -> Expr {
     if head == "Times" && args.len() > 1 {
       args.retain(|a| !matches!(a, Expr::Integer(1)));
     }
+    // (`I` orders among the numbers by its real part 0.)
+    let imaginary = |e: &Expr| matches!(e, Expr::Identifier(s) | Expr::Constant(s) if s == "I");
     crate::functions::list_helpers_ast::sort_by_tolerant(
       &mut args,
-      crate::functions::list_helpers_ast::sorting::canonical_cmp,
+      |a: &Expr, b: &Expr| {
+        let value = crate::functions::math_ast::try_eval_to_f64;
+        let zero = std::cmp::Ordering::Equal;
+        match (imaginary(a), imaginary(b), value(a), value(b)) {
+          (true, false, _, Some(v)) => 0.0.partial_cmp(&v).unwrap_or(zero),
+          (false, true, Some(v), _) => v.partial_cmp(&0.0).unwrap_or(zero),
+          _ => crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b),
+        }
+      },
     );
   }
   match <[Expr; 1]>::try_from(args) {
@@ -4233,6 +4271,17 @@ fn assign_part(
     }
   }
 
+  if let Some(bad) = eval_indices
+    .iter()
+    .find(|i| crate::evaluator::part_extraction::is_malformed_key(i))
+  {
+    emit_part_message(&crate::syntax::format_message_slots(
+      "Set::pspec1: Part specification {} is not applicable.",
+      &[bad],
+    ));
+    return Ok(rhs_value);
+  }
+
   // Part assignment into a variable bound to an Association (stored in the
   // string-keyed `StoredValue::Association` form). Convert it to an
   // `Expr::Association`, apply the assignment via `set_part_deep` — which
@@ -5254,15 +5303,10 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
         crate::MEMO_VALUES.with(|m| {
           let mut map = m.borrow_mut();
           let cache = map.entry(func_name.clone()).or_default();
-          // An earlier definition for SameQ arguments is replaced, its
-          // left-hand side too.
-          cache.remove(&crate::memo_key(cache, &arg_exprs));
-          let key = arg_exprs
-            .iter()
-            .map(expr_to_string)
-            .collect::<Vec<_>>()
-            .join("\u{1}");
-          cache.insert(key, (arg_exprs, rhs_value.clone()));
+          cache.insert(
+            crate::definition_memo_key(&arg_exprs),
+            (arg_exprs, rhs_value.clone()),
+          );
         });
         // Like a symbol's value, the value is stored as already evaluated:
         // reading `f[lit]` before anything changes must not put a long
@@ -5349,7 +5393,19 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   // idiom for a family of point-transform functions) actually fire on
   // later calls instead of leaving them unevaluated.
   if let Expr::CurriedCall { .. } = lhs {
-    let evaluated_lhs = evaluate_curried_lhs_non_pattern_parts(lhs)?;
+    let evaluated_lhs = evaluated_curried_lhs(lhs)?;
+    if matches!(evaluated_lhs, Expr::FunctionCall { .. }) {
+      return set_ast(&evaluated_lhs, rhs);
+    }
+    if has_pattern_head(&evaluated_lhs) {
+      let rhs_value = evaluate_expr_to_expr(rhs)?;
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Set::nosym: ",
+        &evaluated_lhs,
+        " does not contain a symbol to attach a rule to.",
+      ));
+      return Ok(rhs_value);
+    }
     let outer_head = if let Expr::CurriedCall { func, .. } = &evaluated_lhs {
       let mut inner = func.as_ref();
       loop {
@@ -5362,6 +5418,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     } else {
       None
     };
+    if let Some(path) = association_path(lhs) {
+      return set_ast(&path, rhs);
+    }
     if let Some(tag) = protected_operator_tag(&evaluated_lhs) {
       let rhs_value = evaluate_expr_to_expr(rhs)?;
       emit_part_message(&crate::syntax::format_message_with_expr(
@@ -5528,6 +5587,53 @@ fn evaluate_curried_lhs_non_pattern_parts(
     }
     other => Ok(other.clone()),
   }
+}
+
+/// What the left-hand side `f[a][b]` of an assignment names once its head is
+/// evaluated: after `f[x_] := g[x]` the definition `f[x_][y_] := …` belongs
+/// to `g[x_][y_]`. Only heads of symbols that are not built in can have such
+/// values.
+pub(crate) fn evaluated_curried_lhs(
+  lhs: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let parts = evaluate_curried_lhs_non_pattern_parts(lhs)?;
+  let mut inner = &parts;
+  while let Expr::CurriedCall { func, .. } = inner {
+    inner = func;
+  }
+  match inner {
+    Expr::FunctionCall { name, .. }
+      if !crate::evaluator::functions::is_builtin_symbol(name) => {}
+    _ => return Ok(parts),
+  }
+  let Expr::CurriedCall { func, args } = &parts else {
+    return Ok(parts);
+  };
+  let head = evaluate_expr_to_expr(func)?;
+  Ok(match &head {
+    Expr::Identifier(symbol) | Expr::Constant(symbol) => {
+      call(symbol, args.clone())
+    }
+    _ => Expr::CurriedCall {
+      func: Box::new(head),
+      args: args.clone(),
+    },
+  })
+}
+
+/// The pattern at the bottom of a curried left-hand side: `(x_)[y_]` has no
+/// symbol a rule could be attached to.
+fn has_pattern_head(lhs: &Expr) -> bool {
+  let mut inner = lhs;
+  while let Expr::CurriedCall { func, .. } = inner {
+    inner = func;
+  }
+  !matches!(inner, Expr::FunctionCall { name, .. } if name != "Pattern" && name != "Blank")
+    && crate::evaluator::pattern_matching::contains_pattern(inner)
+    && matches!(
+      crate::evaluator::pattern_matching::get_expr_head(inner).as_str(),
+      "Pattern" | "Blank"
+    )
 }
 
 /// The body stored for a delayed definition `lhs := Evaluate[inner]`: the
@@ -6160,7 +6266,24 @@ fn store_definition(
   // idiom for building an indexed family of functions), rather than storing
   // a rule keyed on the literal symbol `n`, which could never fire.
   if let Expr::CurriedCall { .. } = lhs {
-    let evaluated_lhs = evaluate_curried_lhs_non_pattern_parts(lhs)?;
+    let evaluated_lhs = evaluated_curried_lhs(lhs)?;
+    if matches!(evaluated_lhs, Expr::FunctionCall { .. }) {
+      let conditional = match body_condition {
+        Some(cond) => {
+          call("Condition", vec![evaluated_lhs.clone(), cond.clone()])
+        }
+        None => evaluated_lhs.clone(),
+      };
+      return store_definition(&conditional, body, delayed);
+    }
+    if has_pattern_head(&evaluated_lhs) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "SetDelayed::nosym: ",
+        &evaluated_lhs,
+        " does not contain a symbol to attach a rule to.",
+      ));
+      return Ok(fail_expr());
+    }
     let outer_head = if let Expr::CurriedCall { func, .. } = &evaluated_lhs {
       let mut inner = func.as_ref();
       loop {

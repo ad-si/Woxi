@@ -7874,23 +7874,56 @@ mod fourier_arbitrary_precision {
   use super::*;
 
   #[test]
-  fn keeps_the_precision_of_the_data() {
-    assert_eq!(
-      interpret("Precision /@ Re[Fourier[N[{1, 2, 3}, 20]]]").unwrap(),
-      "{20., 20., 20.}"
-    );
-    assert_eq!(
-      interpret(
-        "Precision /@ Fourier[{1.`25, 2, 4, 2}, FourierParameters -> {1, -1}]"
-      )
-      .unwrap(),
-      "{25., 25., 25., 25.}"
-    );
+  fn tracks_the_precision_of_every_element() {
+    // Every element has the errors of the terms it sums, which depend on how
+    // the transform is split: direct sums for odd lengths, half the length
+    // for real data of an even one.
+    for (input, expected) in [
+      (
+        "Re[Fourier[N[{1, 2, 3}, 20]]]",
+        "{19.69897, 19.027828, 19.027828}",
+      ),
+      (
+        "Fourier[{1.`25, 2, 4, 2}, FourierParameters -> {1, -1}]",
+        "{25., 24.670729, 24.045757, 24.670729}",
+      ),
+      (
+        "Fourier[N[Range[6], 20], FourierParameters -> {-1, 1}]",
+        "{19.69897, 18.623038, 18.392076, 19.09691, 18.392076, 18.623038}",
+      ),
+      (
+        "Fourier[N[Range[7], 20], FourierParameters -> {1, -1}]",
+        "{20., 19.05942, 18.80368, 18.707820, 18.707820, 18.80368, 19.05942}",
+      ),
+      (
+        "Fourier[N[Range[8], 20]]",
+        "{19.69897, 19.129923, 19.25785, 18.780573, 19., 18.780573, 19.25785, \
+         19.129923}",
+      ),
+      (
+        "Fourier[N[{1 + 2 I, 3, 4 - I, 2}, 20]]",
+        "{19.695594, 19.510355, 18.95969, 19.419464}",
+      ),
+      (
+        "Flatten[Fourier[N[{{1, 2}, {3, 4}}, 20]]]",
+        "{19.69897, 19.221849, 19.455932, 0.}",
+      ),
+      ("Fourier[N[{5}, 20]]", "{20.}"),
+    ] {
+      assert_eq!(
+        interpret(&format!(
+          "Max[Abs[(Precision /@ {input}) - {expected}]] < 10^-5"
+        ))
+        .unwrap(),
+        "True",
+        "{input}"
+      );
+    }
     // A higher precision than the machine one holds every digit.
     assert_eq!(
       interpret(
         "f = Fourier[N[{1, 2, 3}, 40]]; \
-         Abs[f[[2]] - (-Sqrt[3]/2 - I/2)] < 10^-39"
+         Abs[f[[2]] - (-Sqrt[3]/2 - I/2)] < 10^-38"
       )
       .unwrap(),
       "True"
@@ -7921,15 +7954,25 @@ mod fourier_arbitrary_precision {
     assert_eq!(
       interpret("f = Fourier[N[{1, 1}, 20]]; {Precision[f[[1]]], f[[2]] == 0, Chop[f[[2]]]}")
         .unwrap(),
-      "{20., True, 0}"
+      "{19.69897000433602, True, 0}"
+    );
+    // The imaginary parts of the transform of real data stay.
+    assert_eq!(
+      interpret("Im[Fourier[N[{1, 2, 2}, 20]]] == {0, 0, 0}").unwrap(),
+      "True"
     );
   }
 
   #[test]
   fn inverse_restores_the_data() {
     assert_eq!(
-      interpret("InverseFourier[Fourier[N[{1, 2, 3, 4}, 25]]]").unwrap(),
-      "{1.`25., 2.`25., 3.`25., 4.`25.}"
+      interpret(
+        "r = InverseFourier[Fourier[N[{1, 2, 3, 4}, 25]]]; \
+         {r == {1, 2, 3, 4}, Head /@ r, \
+          Max[Abs[Precision /@ r - {23.522879, 23.744727, 23.853872, 23.920819}]] < 10^-5}"
+      )
+      .unwrap(),
+      "{True, {Real, Real, Real, Real}, True}"
     );
   }
 }

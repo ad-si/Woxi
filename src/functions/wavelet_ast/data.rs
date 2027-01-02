@@ -48,6 +48,27 @@ pub(super) fn report_wavelet_order(wavelet: &Expr) -> bool {
   let Some(order) = args.first() else {
     return false;
   };
+  if let (
+    "BiorthogonalSplineWavelet" | "ReverseBiorthogonalSplineWavelet",
+    [n, m],
+  ) = (name.as_str(), &args[..])
+  {
+    let bad = [n, m]
+      .into_iter()
+      .find(|o| !matches!(o, Expr::Integer(1..)));
+    let message = match (bad, n, m) {
+      (Some(bad), ..) => crate::syntax::format_message_slots(
+        &format!("{name}::ord: -- Message text not found -- ({{}})"),
+        &[bad],
+      ),
+      (None, Expr::Integer(n), Expr::Integer(m)) if (n + m) % 2 != 0 => {
+        format!("{name}::odd: The orders should be both odd or both even.")
+      }
+      _ => return false,
+    };
+    crate::emit_message(&message);
+    return true;
+  }
   let text = match (name.as_str(), order) {
     ("SymletWavelet", Expr::Integer(1..=20))
     | ("CoifletWavelet", Expr::Integer(1..=5))
@@ -626,7 +647,7 @@ pub fn wavelet_transform_ast(
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
     report_wavelet_order(&wavelet_expr);
-    if matches!(wavelet_expr, Expr::List(_)) {
+    if !names_a_wavelet(&wavelet_expr) {
       crate::emit_message(&crate::syntax::format_message_slots(
         &format!(
           "{fname}::bbdwave: The specification {{}} is not a valid wavelet \
@@ -671,11 +692,12 @@ pub fn wavelet_transform_ast(
     // (Checked above.)
     Some(_) => return Ok(unevaluated(fname, args)),
   };
-  // Sanity cap: the coarsest level must still hold data.
+  // The coarsest level must still hold data.
   let max_r = ((min_dim as f64).log2() + 0.5).floor().max(1.0) as usize;
-  if !kind.is_stationary() && r > max_r.max(1) + 8 {
+  if r > max_r {
     crate::emit_message(&format!(
-      "{fname}::invr: The refinement level {r} is too large for the given data."
+      "{fname}::maxl: The refinement specification {r} exceeds maximum \
+       allowable decomposition level {max_r}."
     ));
     return Ok(unevaluated(fname, args));
   }
@@ -778,7 +800,7 @@ pub fn inverse_wavelet_transform_ast(
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
     report_wavelet_order(&wavelet_expr);
-    if matches!(wavelet_expr, Expr::List(_)) {
+    if !names_a_wavelet(&wavelet_expr) {
       crate::emit_message(&crate::syntax::format_message_slots(
         &format!(
           "{fname}::bbdwave: The specification {{}} is not a valid wavelet \
@@ -1095,7 +1117,8 @@ pub fn select_winds(dwd: &Dwd, spec: &Expr) -> Option<Vec<Vec<u8>>> {
   // Single explicit wind.
   if let Some(w) = expr_to_wind(spec) {
     if !w.is_empty() {
-      return Some(vec![w]);
+      // (An index without coefficients is none.)
+      return dwd.coef(&w).is_some().then(|| vec![w]);
     }
     return Some(vec![]);
   }
@@ -1926,6 +1949,19 @@ fn pos_real(e: &Expr) -> Option<f64> {
 
 /// Recognize (and validate) a discrete wavelet family expression,
 /// filling in the documented default parameters.
+/// Whether `e` is a symbol, which may become a wavelet, or a call of one of
+/// the wavelets.
+pub(super) fn names_a_wavelet(e: &Expr) -> bool {
+  match e {
+    Expr::List(_) => false,
+    Expr::FunctionCall { name, .. } => {
+      name.ends_with("Wavelet")
+        && crate::evaluator::pattern_matching::is_symbol_protected(name)
+    }
+    _ => true,
+  }
+}
+
 pub fn parse_discrete_wavelet(e: &Expr) -> Option<WaveletSpec> {
   let Expr::FunctionCall { name, args } = e else {
     return None;

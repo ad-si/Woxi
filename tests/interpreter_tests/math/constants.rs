@@ -128,8 +128,9 @@ mod degree_constant {
     assert_eq!(interpret("Cot[-Pi/12]").unwrap(), "-2 - Sqrt[3]");
   }
 
-  // A sum of Pi and Degree multiples stays a sum, but its trig values are
-  // those of the rational multiple of Pi it adds up to.
+  // A sum of Pi and Degree multiples stays a sum. Its trig values are those
+  // of the rational multiple of Pi it adds up to only when one of the two is
+  // a multiple of a right angle.
   #[test]
   fn trig_of_mixed_pi_and_degree_sum() {
     assert_eq!(interpret("Cos[90 Degree + Pi]").unwrap(), "0");
@@ -138,8 +139,14 @@ mod degree_constant {
       interpret("Sin[90 Degree - 3 Pi/4]").unwrap(),
       "-(1/Sqrt[2])"
     );
-    assert_eq!(interpret("Sin[45 Degree + Pi/4]").unwrap(), "1");
-    assert_eq!(interpret("Tan[30 Degree + Pi/6]").unwrap(), "Sqrt[3]");
+    assert_eq!(
+      interpret("Sin[45 Degree + Pi/4]").unwrap(),
+      "Sin[45*Degree + Pi/4]"
+    );
+    assert_eq!(
+      interpret("Tan[30 Degree + Pi/6]").unwrap(),
+      "Tan[30*Degree + Pi/6]"
+    );
     assert_eq!(interpret("Tan[90 Degree + Pi]").unwrap(), "ComplexInfinity");
     // A symbolic term keeps the sum out of the exact table.
     assert_eq!(

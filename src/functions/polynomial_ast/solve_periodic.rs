@@ -90,6 +90,20 @@ fn collect_calls(e: &Expr, var: &str, out: &mut Vec<Expr>) {
   }
 }
 
+/// Whether a circular, hyperbolic or exponential function of `var` stands
+/// in `e`.
+pub(super) fn has_periodic_function(e: &Expr, var: &str) -> bool {
+  let mut calls = Vec::new();
+  collect_calls(e, var, &mut calls);
+  !calls.is_empty() || has_exponential(e, var)
+}
+
+/// Whether `Pi` stands in `e`.
+pub(super) fn holds_pi(e: &Expr) -> bool {
+  matches!(e, Expr::Constant(c) | Expr::Identifier(c) if c == "Pi")
+    || crate::syntax::expr_children(e).into_iter().any(holds_pi)
+}
+
 /// Split `e` into its factors, powers with whole exponents reduced to their
 /// base; the factors free of `var` are dropped.
 fn dependent_factors(e: &Expr, var: &str, out: &mut Vec<Expr>) {
@@ -1623,8 +1637,14 @@ pub(super) fn solve_bounded_product(args: &[Expr]) -> Option<Expr> {
       values.push((at, value));
     }
   }
-  values
-    .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+  // Values without `Pi` come before its multiples, and a value that two
+  // factors share counts once.
+  values.sort_by(|a, b| {
+    holds_pi(&a.1)
+      .cmp(&holds_pi(&b.1))
+      .then(a.0.total_cmp(&b.0))
+  });
+  values.dedup_by(|a, b| same(&a.1, &b.1));
   Some(families_of(
     var,
     values.into_iter().map(|(_, value)| value).collect(),
@@ -1643,11 +1663,9 @@ pub(crate) fn has_exponential(e: &Expr, var: &str) -> bool {
       (name == "Power" && args.len() == 2 && contains_var(&args[1], var))
         || args.iter().any(|a| has_exponential(a, var))
     }
-    Expr::BinaryOp { left, right, .. } => {
-      has_exponential(left, var) || has_exponential(right, var)
-    }
-    Expr::UnaryOp { operand, .. } => has_exponential(operand, var),
-    _ => false,
+    _ => crate::syntax::expr_children(e)
+      .into_iter()
+      .any(|child| has_exponential(child, var)),
   }
 }
 

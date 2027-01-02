@@ -1383,6 +1383,12 @@ fn evaluate_expr_to_expr_early_dispatch(
         evaluate_expr_to_expr(&call(name, rewritten))
       })?));
     }
+    "Sum" | "ParallelSum"
+      if let Some(value) =
+        crate::functions::list_helpers_ast::endlessly_repeated(args)? =>
+    {
+      return Ok(Some(value));
+    }
     "Sum" | "ParallelSum" | "Product" | "ParallelProduct"
       if let Some((rewritten, fresh)) = name_count_only_iterators(args) =>
     {
@@ -1531,7 +1537,7 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
     ));
     return Some(crate::helpers::unevaluated(name, args));
   }
-  if matches!(name, "Sum" | "Product")
+  if matches!(name, "Sum" | "Product" | "NSum" | "NProduct")
     && args.len() > 2
     && let Some(Ok(result)) =
       crate::evaluator::dispatch::unknown_options::check_unknown_options(
@@ -1628,6 +1634,28 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
   Some(crate::helpers::unevaluated(name, args))
 }
 
+fn arithmetic_or_ratio(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::BinaryOp { .. } | Expr::UnaryOp { .. } | Expr::FunctionCall { .. }
+  )
+}
+
+/// Whether an iterator with these bounds takes no value.
+fn empty_range(bounds: &[Expr]) -> bool {
+  let (min, max, step) = match bounds {
+    [max] => (Expr::Integer(1), max.clone(), Expr::Integer(1)),
+    [min, max] => (min.clone(), max.clone(), Expr::Integer(1)),
+    [min, max, step] => (min.clone(), max.clone(), step.clone()),
+    _ => return false,
+  };
+  let steps = crate::helpers::div2(crate::helpers::minus2(max, min), step);
+  evaluate_expr_to_expr(&steps).is_ok_and(|steps| {
+    crate::functions::math_ast::try_eval_to_f64(&steps)
+      .is_some_and(|steps| steps < 0.0)
+  })
+}
+
 /// A number or an arithmetic expression in place of the variable of `Sum` or
 /// `Product` cannot take values: the call stays as written.
 fn unusable_sum_variable(
@@ -1687,6 +1715,13 @@ fn unusable_sum_variable(
         }
         other => arithmetic(other).then_some((i, other, None)),
       })?;
+  // No value to take is no failure: the sum is empty.
+  if let Expr::List(items) = &args[position + 1]
+    && arithmetic_or_ratio(&items[0])
+    && empty_range(&items[1..])
+  {
+    return Some(Expr::Integer(neutral));
+  }
   // (An inner iterator fails on each attempt.)
   for _ in 0..if position == 0 { 1 } else { 4 } {
     if let Some(message) = &message {
@@ -3486,8 +3521,9 @@ fn evaluate_expr_to_expr_uncached(
               let Some(cache) = map.get_mut(head) else {
                 return false;
               };
-              let key = crate::memo_key(cache, &evaluated_args);
-              cache.remove(&key).is_some()
+              cache
+                .remove(&crate::definition_memo_key(&evaluated_args))
+                .is_some()
             });
             if removed_memo {
               return Ok(null_expr());
@@ -3575,6 +3611,37 @@ fn evaluate_expr_to_expr_uncached(
             }
             let _ = lhs_args;
             return Ok(null_expr());
+          }
+          // `f[a][b] =.` removes the rule stored for that left-hand side.
+          if matches!(&args[0], Expr::CurriedCall { .. }) {
+            let lhs =
+              crate::evaluator::assignment::evaluated_curried_lhs(&args[0])?;
+            if matches!(lhs, Expr::FunctionCall { .. }) {
+              return crate::evaluator::evaluate_expr_to_expr(&call1(
+                "Unset", lhs,
+              ));
+            }
+            let mut inner = &lhs;
+            while let Expr::CurriedCall { func, .. } = inner {
+              inner = func;
+            }
+            if let Expr::FunctionCall { name: head, .. } = inner {
+              let written = expr_to_string(&lhs);
+              let removed =
+                crate::evaluator::assignment::SUB_VALUES.with(|m| {
+                  m.borrow_mut().get_mut(head).is_some_and(|rules| {
+                    let before = rules.len();
+                    rules.retain(|(rule, ..)| expr_to_string(rule) != written);
+                    rules.len() < before
+                  })
+                });
+              if !removed {
+                crate::emit_message(&format!(
+                  "Unset::norep: Assignment on {head} for {written} not found."
+                ));
+                return Ok(fail_expr());
+              }
+            }
           }
           return Ok(null_expr());
         }
@@ -4976,6 +5043,17 @@ fn evaluate_expr_to_expr_uncached(
             let mut evaluated = vec![args[0].clone()];
             for a in &args[1..] {
               evaluated.push(evaluate_expr_to_expr(a)?);
+              if let Some(range) = evaluated.last()
+                && !crate::syntax::is_rule_expr(range)
+                && !is_numeric_range(range)
+              {
+                crate::emit_message(&crate::syntax::format_message_slots(
+                  "FunctionInterpolation::range: Argument {} is not in the \
+                   form of a range specification, {x, xmin, xmax}.",
+                  &[a],
+                ));
+                return Ok(unevaluated(name, args));
+              }
             }
             evaluate_function_call_ast(name, &evaluated)
           })?;
@@ -5024,7 +5102,11 @@ fn evaluate_expr_to_expr_uncached(
             if name != "NIntegrate"
               && refused(&evaluated)
               && let Some(mut rejected) =
-                crate::evaluator::dispatch::reject_search_spec(name, &evaluated)
+                crate::evaluator::dispatch::reject_search_spec(name, &{
+                  let mut written = evaluated.clone();
+                  written[0] = args[0].clone();
+                  written
+                })
             {
               if let Expr::FunctionCall { args: shown, .. } = &mut rejected
                 && let Some(first) = shown.first_mut()
@@ -5055,7 +5137,10 @@ fn evaluate_expr_to_expr_uncached(
           // Like FindRoot, the Find* optimizers name a variable that has a
           // value by that value in the solution rules
           // (`th = 0.3; FindMinimum[…, {th, 0}]` is `{…, {0.3 -> 1.}}`).
-          if name == "NIntegrate" {
+          if name == "NIntegrate"
+            && !matches!(&result, Expr::FunctionCall { name: h, .. }
+              if h == name)
+          {
             return Ok(result);
           }
           // A search that stays unevaluated shows its arguments as written
@@ -5701,6 +5786,7 @@ fn evaluate_expr_to_expr_uncached(
       // (or list of such, possibly nested for multi-solution forms).
       // Mirror that here so `eqs /. sol` with `sol` unbound surfaces the
       // same diagnostic instead of silently returning `eqs`.
+      let before = crate::shown_message_count();
       if let Some(results) =
         replace_by_each_list("ReplaceAll", &evaluated_expr, unwrapped)
       {
@@ -5720,8 +5806,10 @@ fn evaluate_expr_to_expr_uncached(
         None => apply_replace_all_ast(&evaluated_expr, unwrapped)?,
       };
       // What the expression has reported is not reported again by the parts
-      // that no rule changed.
+      // that no rule changed, nor what the values of delayed rules have.
       if crate::shown_message_count() > shown {
+        let _replaced =
+          crate::SettledMessages::since(before, std::slice::from_ref(&result));
         let _settled = crate::SettledMessages::since(
           shown,
           &[evaluated_expr, evaluated_rules.clone()],
@@ -7780,6 +7868,11 @@ pub fn compare_values(
   // to be distinct, not just adjacent ones. Delegate to unsame_q_ast,
   // which implements the correct all-pairs check.
   if operators.len() >= 2
+    && operators.iter().all(|op| *op == ComparisonOp::SameQ)
+  {
+    return crate::functions::boolean_ast::same_q_ast(&values);
+  }
+  if operators.len() >= 2
     && operators.iter().all(|op| *op == ComparisonOp::UnsameQ)
   {
     return crate::functions::boolean_ast::unsame_q_ast(&values);
@@ -8300,4 +8393,13 @@ pub fn compare_values(
     }
   }
   Ok(bool_expr(true))
+}
+
+/// `{x, xmin, xmax}` with a symbol and two real numbers.
+fn is_numeric_range(e: &Expr) -> bool {
+  matches!(e, Expr::List(range)
+  if matches!(&range[..], [Expr::Identifier(_), low, high]
+    if [low, high].iter().all(|b| {
+      crate::functions::math_ast::try_eval_to_f64(b).is_some()
+    })))
 }

@@ -7616,10 +7616,10 @@ mod range_padding {
          VectorPoints -> 4]; \
          {Max[Abs[Cases[g, Arrowheads[{{s_, _}}, ___] :> s, Infinity] - \
          0.27/5.5]] < 10^-9, Max[Abs[Cases[g, Tube[_, r_] :> r, Infinity] - \
-         0.09/5.5]] < 10^-9, Count[g, CapForm[\"Butt\"], Infinity]}"
+         0.09/5.5]] < 10^-9, MemberQ[g, CapForm[\"Butt\"], Infinity]}"
       )
       .unwrap(),
-      "{True, True, 1}"
+      "{True, True, True}"
     );
   }
 

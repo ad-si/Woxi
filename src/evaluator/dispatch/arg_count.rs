@@ -218,7 +218,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "BitNot" => Some((1, 1)),
     "BitShiftLeft" => Some((1, 2)),
     "BitShiftRight" => Some((1, 2)),
-    "BlankSequence" => Some((1, 1)),
     "BlockMap" => Some((3, 4)),
     "Blur" => Some((1, 2)),
     "Boole" => Some((1, 1)),
@@ -573,6 +572,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "FindPeaks" => Some((1, 4)),
     "FindPath" => Some((3, 5)),
     "FiniteAbelianGroupCount" => Some((1, 1)),
+    "ExpressionGraph" => Some((1, 3)),
     "FiniteGroupCount" => Some((1, 1)),
     "FindFit" => Some((4, 5)),
     "CirculantGraph" => Some((2, 2)),
@@ -881,7 +881,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Laplacian" => Some((2, 3)),
     "Last" => Some((1, 2)),
     "Latitude" => Some((0, 2)),
-    "LatitudeLongitude" => Some((1, 1)),
+    "LatitudeLongitude" => Some((0, 2)),
     "LatticeReduce" => Some((1, 1)),
     "LeafCount" => Some((1, 1)),
     "LeapYearQ" => Some((1, 1)),
@@ -2026,6 +2026,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "GeoPosition" => Some((1, 2)),
     "GeoRegionValuePlot" => Some((1, 1)),
     "GeometricMeanFilter" => Some((2, 2)),
+    "HarmonicMeanFilter" | "RangeFilter" => Some((2, 2)),
     "GoodmanKruskalGamma" => Some((1, 3)),
     "GradientFilter" => Some((1, 2)),
     "GraphCenter" => Some((1, 1)),
@@ -2487,6 +2488,7 @@ static FUNCTIONS_WITH_OPTIONS: std::sync::LazyLock<
 /// Functions without options that still read a surplus argument as a
 /// malformed option (`nonopt`), as wolframscript does.
 const NONOPT_WITHOUT_OPTIONS: &[&str] = &[
+  "FindClique",
   "MovingMap",
   "SmoothHistogram3D",
   "SubsetPosition",
@@ -3140,17 +3142,25 @@ pub(crate) fn check_arg_count_with_message(
   if max != usize::MAX
     && args.len() > max
     && reads_options(name)
-    && let Some(bad_rule) = args[max..].iter().find(|a| {
-      matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
-        if !matches!(pattern.as_ref(), Expr::Identifier(_) | Expr::String(_)))
-    })
+    && let Some(bad_rule) = args[max..]
+      .iter()
+      .flat_map(|a| match a {
+        Expr::List(rules) if rules.iter().all(crate::syntax::is_rule_expr) => {
+          rules.to_vec()
+        }
+        _ => vec![a.clone()],
+      })
+      .find(|a| {
+        matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+          if !matches!(pattern.as_ref(), Expr::Identifier(_) | Expr::String(_)))
+      })
     && !crate::evaluator::attributes::get_builtin_attributes(name)
       .contains(crate::evaluator::attributes::Attributes::HoldAll)
   {
     use crate::syntax::MessagePiece;
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       MessagePiece::Text(format!("{name}::optrs: Option specification ")),
-      MessagePiece::Expr(bad_rule),
+      MessagePiece::Expr(&bad_rule),
       MessagePiece::Text(" in ".to_string()),
       MessagePiece::Expr(&unevaluated(name, args)),
       MessagePiece::Text(" is not a rule for a symbol or string.".to_string()),
@@ -3220,8 +3230,8 @@ pub(crate) fn check_arg_count_with_message(
   // reads the surplus as a malformed option and names the last argument
   // that is not one — `Total[{1}, 1, 2]` is `Total::nonopt`, not
   // `Total::argt`. A few functions check their count first instead, and
-  // `InputForm` says nothing.
-  if name == "InputForm" && n > max {
+  // `InputForm` and `FullForm` say nothing.
+  if matches!(name, "InputForm" | "FullForm") && n > max {
     return Some(Ok(unevaluated(name, args)));
   }
   if n > max
@@ -3275,6 +3285,7 @@ pub(crate) fn check_arg_count_with_message(
         )));
       }
     }
+    let threaded = call_on_first_side(name, args);
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       MessagePiece::Text(format!(
         "{name}::nonopt: Options expected (instead of "
@@ -3287,7 +3298,7 @@ pub(crate) fn check_arg_count_with_message(
           args.iter().map(crate::syntax::expr_to_output).collect();
         MessagePiece::Text(format!("Tree[{}]", shown.join(", ")))
       } else {
-        MessagePiece::Expr(&held)
+        MessagePiece::Expr(threaded.as_ref().unwrap_or(&held))
       },
       MessagePiece::Text(
         ". An option must be a rule or a list of rules.".to_string(),
@@ -7727,4 +7738,45 @@ fn is_compiled_function_value(args: &[Expr]) -> bool {
       matches!(a, Expr::FunctionCall { name, .. } if name == "Function")
         || matches!(a, Expr::NamedFunction { .. } | Expr::Function { .. })
     })
+}
+
+/// The algebraic functions work on the sides of equations and the parts of
+/// logical combinations: what they report names the call on the first one.
+pub(crate) fn call_on_first_side(name: &str, args: &[Expr]) -> Option<Expr> {
+  if !matches!(
+    name,
+    "Factor"
+      | "FactorTerms"
+      | "FactorSquareFree"
+      | "Together"
+      | "Cancel"
+      | "Apart"
+  ) {
+    return None;
+  }
+  fn first_side(e: &Expr) -> Option<&Expr> {
+    let side = match e {
+      Expr::Comparison { operands, .. } => operands.first()?,
+      Expr::BinaryOp {
+        op: BinaryOperator::And | BinaryOperator::Or,
+        left,
+        ..
+      } => left,
+      Expr::UnaryOp {
+        op: UnaryOperator::Not,
+        operand,
+      } => operand,
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "And" | "Or" | "Not") =>
+      {
+        args.first()?
+      }
+      _ => return None,
+    };
+    Some(first_side(side).unwrap_or(side))
+  }
+  let side = first_side(args.first()?)?.clone();
+  let mut own = vec![side];
+  own.extend_from_slice(&args[1..]);
+  Some(unevaluated(name, &own))
 }

@@ -2266,6 +2266,98 @@ pub(crate) fn hypergeometric_1f1_complex(
   hypergeometric_pfq_complex(&[a], &[b], z)
 }
 
+/// `U(a, b, z)` of a symbol `z` (or a multiple of one) in closed form: for a
+/// natural number `n = b - a - 1` it is
+/// `z^-a Sum[Binomial[n, k] Pochhammer[a, k] z^-k, {k, 0, n}]`, and for
+/// `b = 2 a` a modified Bessel function of `z/2`.
+fn hypergeometric_u_elementary(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr as ev;
+  let [a, b, z] = args else {
+    return Ok(None);
+  };
+  let is_multiple_of_symbol = |e: &Expr| {
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(e);
+    let others: Vec<&Expr> = factors
+      .iter()
+      .filter(|f| !matches!(f, Expr::Integer(_)))
+      .collect();
+    matches!(others.as_slice(), [symbol @ Expr::Identifier(_)]
+      if !crate::functions::predicate_ast::is_numeric_q(symbol))
+  };
+  if !is_multiple_of_symbol(z)
+    || matches!(a, Expr::Integer(..=1))
+    || args.iter().any(super::numeric_utils::contains_inexact_real)
+  {
+    return Ok(None);
+  }
+  let n = ev(&plus(vec![
+    b.clone(),
+    times(vec![Expr::Integer(-1), a.clone()]),
+    Expr::Integer(-1),
+  ]))?;
+  let twice = ev(&times(vec![Expr::Integer(2), a.clone()]))?;
+  let is_bessel = crate::evaluator::expr_equal(&twice, b);
+  let Expr::Integer(n @ 0..=50) = n else {
+    if !is_bessel {
+      return Ok(None);
+    }
+    let order = ev(&plus(vec![
+      a.clone(),
+      crate::functions::math_ast::make_rational(-1, 2),
+    ]))?;
+    let half = times(vec![
+      crate::functions::math_ast::make_rational(1, 2),
+      z.clone(),
+    ]);
+    return ev(&times(vec![
+      pow(const_expr("E"), half.clone()),
+      pow(z.clone(), times(vec![Expr::Integer(-1), order.clone()])),
+      call("BesselK", vec![order, half]),
+      pow(call1("Sqrt", const_expr("Pi")), Expr::Integer(-1)),
+    ]))
+    .map(Some);
+  };
+  let mut rising = Expr::Integer(1);
+  let mut coefficients = Vec::new();
+  for k in 0..=n {
+    coefficients.push(ev(&times(vec![
+      Expr::Integer(crate::functions::binomial_coeff(n, k)),
+      rising.clone(),
+    ]))?);
+    rising = ev(&times(vec![
+      rising,
+      plus(vec![a.clone(), Expr::Integer(k)]),
+    ]))?;
+  }
+  // Over one denominator for a natural number `a`.
+  let over_one = matches!(a, Expr::Integer(_)) && !is_bessel;
+  let terms = coefficients
+    .into_iter()
+    .enumerate()
+    .map(|(k, c)| {
+      let power = if over_one {
+        n - k as i128
+      } else {
+        -(k as i128)
+      };
+      times(vec![c, pow(z.clone(), Expr::Integer(power))])
+    })
+    .collect();
+  let degree = if over_one {
+    plus(vec![a.clone(), Expr::Integer(n)])
+  } else {
+    a.clone()
+  };
+  ev(&times(vec![
+    ev(&plus(terms))?,
+    pow(z.clone(), times(vec![Expr::Integer(-1), degree])),
+  ]))
+  .map(Some)
+}
+
 /// HypergeometricU[a, b, z] - confluent hypergeometric function of the second kind
 pub fn hypergeometric_u_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
@@ -2324,6 +2416,10 @@ pub fn hypergeometric_u_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&sum);
   }
 
+  if let Some(closed) = hypergeometric_u_elementary(args)? {
+    return Ok(closed);
+  }
+
   // Numeric evaluation when at least one argument is Real and all are numeric.
   // Skip this fast-path when integer (a, b) match a symbolic closed-form
   // pattern below — the recurrence stays exact at machine precision, while
@@ -2374,15 +2470,16 @@ pub fn hypergeometric_u_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // U[1, b, z] = z^{1-b} · E^z · Gamma[b-1, z] for integer b ≥ 2.
   // Combined with the integer-a Gamma closed form this collapses cases
-  // like `HypergeometricU[1, 4, 8] → 41/256` exactly.
+  // like `HypergeometricU[1, 4, 8] → 41/256` exactly. Any other b but 1
+  // has the same form with an incomplete Gamma function.
   if matches!(&args[0], Expr::Integer(1))
-    && let Expr::Integer(b) = &args[1]
-    && *b >= 2
+    && !matches!(&args[1], Expr::Integer(1))
   {
-    let z = &args[2];
-    let pow_z = pow(z.clone(), Expr::Integer(1 - *b));
+    let (b, z) = (&args[1], &args[2]);
+    let pow_z = pow(z.clone(), minus2(Expr::Integer(1), b.clone()));
     let exp_z = pow(id_expr("E"), z.clone());
-    let gamma = call("Gamma", vec![Expr::Integer(*b - 1), z.clone()]);
+    let order = minus2(b.clone(), Expr::Integer(1));
+    let gamma = call("Gamma", vec![order, z.clone()]);
     return crate::evaluator::evaluate_expr_to_expr(&times(vec![
       pow_z, exp_z, gamma,
     ]));

@@ -1412,6 +1412,126 @@ fn outer_iteration_values(specs: &[Expr]) -> Option<(String, Vec<Expr>)> {
   dependent.then_some((var, values))
 }
 
+/// A sum with an iterator `{Infinity}`: the summand that many times.
+pub(crate) fn endlessly_repeated(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let endless = |e: &Expr| {
+    matches!(e, Expr::List(spec) if matches!(&spec[..], [end]
+      if crate::functions::calculus_ast::is_infinity(end)))
+  };
+  let Some(at) = args.iter().skip(1).position(endless) else {
+    return Ok(None);
+  };
+  let mut rest = args.to_vec();
+  rest.remove(at + 1);
+  if !rest[1..]
+    .iter()
+    .all(|e| matches!(e, Expr::List(spec) if spec.len() > 1))
+  {
+    return Ok(None);
+  }
+  // The innermost sum is taken first.
+  if rest.len() > 1 && at + 1 == args.len() - 1 {
+    rest[0] = times2(rest[0].clone(), id_expr("Infinity"));
+    return crate::evaluator::evaluate_expr_to_expr(&call("Sum", rest))
+      .map(Some);
+  }
+  let once = if rest.len() == 1 {
+    crate::evaluator::evaluate_expr_to_expr(&rest[0])?
+  } else {
+    let sum = crate::evaluator::evaluate_expr_to_expr(&call("Sum", rest))?;
+    if crate::functions::dsolve_tools::mentions_head(&sum, "Sum") {
+      return Ok(None);
+    }
+    sum
+  };
+  if matches!(once, Expr::Integer(0)) {
+    return Ok(Some(once));
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times2(once, id_expr("Infinity")))
+    .map(Some)
+}
+
+/// Whether the terms of an infinite sum have a pole at a whole number after
+/// the first index (from a fraction on a multiple one, `1/n^2` from `-1/2`).
+fn passes_through_pole(args: &[Expr]) -> bool {
+  has_pole(args, |pole, from| pole > from)
+}
+
+fn has_pole(args: &[Expr], reached: impl Fn(f64, f64) -> bool) -> bool {
+  use crate::functions::math_ast::{expr_to_rational, try_eval_to_f64};
+  let [body, Expr::List(spec)] = args else {
+    return false;
+  };
+  let [Expr::Identifier(n), start, end] = &spec[..] else {
+    return false;
+  };
+  if !crate::functions::calculus_ast::is_infinity(end) {
+    return false;
+  }
+  let Some(from) = try_eval_to_f64(start) else {
+    return false;
+  };
+  let whole = matches!(start, Expr::Integer(_));
+  if !whole && from.fract() == 0.0 {
+    return false;
+  }
+  let Ok(denominator) = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Factor",
+      call1("Denominator", call1("Together", body.clone())),
+    ))
+  }) else {
+    return false;
+  };
+  crate::functions::polynomial_ast::collect_multiplicative_factors(&denominator)
+    .iter()
+    .map(|f| {
+      crate::functions::symbolic_sums::as_power(f)
+        .unwrap_or_else(|| (f.clone(), Expr::Integer(1)))
+    })
+    .filter(|(_, k)| {
+      matches!(k, Expr::Integer(2..)) || whole && matches!(k, Expr::Integer(1))
+    })
+    .filter_map(|(base, _)| crate::functions::symbolic_sums::linear(&base, n))
+    .any(|(slope, constant)| {
+      let (Some((a, b)), Some((c, d))) =
+        (expr_to_rational(&slope), expr_to_rational(&constant))
+      else {
+        return false;
+      };
+      // The root `-(c/d)/(a/b)`.
+      a != 0
+        && (b * c) % (a * d) == 0
+        && reached(-((b * c) / (a * d)) as f64, from)
+    })
+}
+
+/// An infinite sum whose very first term is infinite is not taken: the term
+/// is reported. (But for a power of the index itself, `1/n^2` from 0.)
+fn starts_at_pole(args: &[Expr]) -> bool {
+  let [body, Expr::List(spec)] = args else {
+    return false;
+  };
+  let [Expr::Identifier(n), Expr::Integer(start), _] = &spec[..] else {
+    return false;
+  };
+  let power_of_index = *start == 0
+    && crate::functions::polynomial_ast::collect_multiplicative_factors(body)
+      .iter()
+      .all(|f| {
+        crate::functions::calculus_ast::is_constant_wrt(f, n)
+          || crate::functions::symbolic_sums::as_power(f).is_some_and(
+            |(base, exponent)| {
+              matches!(base, Expr::Identifier(ref b) if b == n)
+                && crate::functions::calculus_ast::is_constant_wrt(&exponent, n)
+            },
+          )
+      });
+  !power_of_index && has_pole(args, |pole, from| pole == from)
+}
+
 /// A sum or a product of anything but nothing that starts at `Infinity`
 /// stays.
 fn from_infinity(head: &str, args: &[Expr]) -> Option<Expr> {
@@ -1465,6 +1585,33 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(value) = doubling_product(args) {
     return Ok(value);
+  }
+  // Factors of zero leave zero, however many a symbolic range has.
+  if let [body, outer @ .., Expr::List(spec)] = args
+    && let [Expr::Identifier(_), bounds @ ..] = &spec[..]
+    && let [last] | [_, last] | [_, last, _] = bounds
+  {
+    let first = if bounds.len() > 1 {
+      bounds[0].clone()
+    } else {
+      Expr::Integer(1)
+    };
+    let length =
+      crate::evaluator::evaluate_expr_to_expr(&minus2(last.clone(), first))?;
+    if !matches!(last, Expr::List(_))
+      && !crate::functions::predicate_ast::is_numeric_q(&length)
+      && !crate::functions::calculus_ast::is_infinity(&length)
+      && let factor =
+        crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body))?
+      && matches!(factor, Expr::Integer(0) | Expr::Real(0.0))
+    {
+      if outer.is_empty() {
+        return Ok(factor);
+      }
+      let mut rest = vec![factor];
+      rest.extend(outer.iter().cloned());
+      return product_ast(&rest);
+    }
   }
   // Steps are counted.
   if let [body, Expr::List(spec)] = args
@@ -4064,6 +4211,25 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(whole) = from_infinity("Sum", args) {
     return Ok(whole);
   }
+  if let [body, range @ Expr::List(spec)] = args
+    && let [Expr::Identifier(n), start, end] = &spec[..]
+    && crate::functions::calculus_ast::is_infinity(end)
+    && let Ok(body) =
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body))
+    && let own = [body, range.clone()]
+    && starts_at_pole(&own)
+  {
+    crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(&own[0], n, start),
+    )?;
+    return Ok(unevaluated("Sum", &own));
+  }
+  if passes_through_pole(args) {
+    return crate::evaluator::evaluate_expr_to_expr(&pow2(
+      Expr::Integer(0),
+      Expr::Integer(-1),
+    ));
+  }
   // Nothing adds up to nothing, however often.
   if let [body, Expr::List(spec)] = args
     && let [Expr::Identifier(_), _, end] = &spec[..]
@@ -5539,6 +5705,81 @@ fn sum_polynomial_over_var(
   crate::evaluator::evaluate_expr_to_expr(&plus(terms))
 }
 
+/// `Sum[Binomial[n, k]^p x^k, {k, 0, n}]` for a power `p` above 1 (above 2
+/// without `x`).
+fn binomial_power_sum(body: &Expr, k: &str, n: &Expr) -> Option<Expr> {
+  let index = |e: &Expr| matches!(e, Expr::Identifier(v) if v == k);
+  let (mut power, mut bases) = (None, Vec::new());
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(body)
+  {
+    let (base, exponent) = crate::functions::symbolic_sums::as_power(&factor)?;
+    if let (Expr::FunctionCall { name, args }, Expr::Integer(p @ 2..=20)) =
+      (&base, &exponent)
+      && name == "Binomial"
+      && args.len() == 2
+      && index(&args[1])
+      && expr_to_string(&args[0]) == expr_to_string(n)
+      && power.is_none()
+    {
+      power = Some(*p);
+      continue;
+    }
+    // `c^(m k)` is the k-th power of `c^m`.
+    let (slope, start) = crate::functions::symbolic_sums::linear(&exponent, k)?;
+    if !crate::functions::calculus_ast::is_constant_wrt(&base, k)
+      || !matches!(start, Expr::Integer(0))
+    {
+      return None;
+    }
+    bases.push(pow(base, slope));
+  }
+  let p = power?;
+  let x = crate::evaluator::evaluate_expr_to_expr(&times(bases)).ok()?;
+  let one = || Expr::Integer(1);
+  let of =
+    |value: Expr, count: i128| Expr::List(vec![value; count as usize].into());
+  let minus_n = neg(n.clone());
+  match (p, &x) {
+    (2, Expr::Integer(1 | -1)) => None,
+    (2, x) if crate::functions::predicate_ast::is_numeric_q(x) => Some(call(
+      "Hypergeometric2F1",
+      vec![minus_n.clone(), minus_n, one(), x.clone()],
+    )),
+    (2, x) => Some(times2(
+      pow(minus2(one(), x.clone()), n.clone()),
+      call(
+        "LegendreP",
+        vec![
+          n.clone(),
+          div2(plus2(one(), x.clone()), minus2(one(), x.clone())),
+        ],
+      ),
+    )),
+    // Dixon's identity: only an even `n` leaves something.
+    (3, Expr::Integer(-1)) => {
+      let half = div2(n.clone(), Expr::Integer(2));
+      Some(div2(
+        times(vec![
+          pow(id_expr("I"), n.clone()),
+          plus2(one(), pow(Expr::Integer(-1), n.clone())),
+          call("Binomial", vec![n.clone(), half.clone()]),
+          call("Binomial", vec![times2(Expr::Integer(3), half), n.clone()]),
+        ]),
+        Expr::Integer(2),
+      ))
+    }
+    _ => Some(call(
+      "HypergeometricPFQ",
+      vec![
+        of(minus_n, p),
+        of(one(), p - 1),
+        times2(Expr::Integer(if p % 2 == 0 { 1 } else { -1 }), x),
+      ],
+    )),
+  }
+}
+
 /// Binomial theorem with a polynomial weight P of the index:
 /// `Sum[c P(k) Binomial[n, k] a^k b^(n-k), {k, 0, n}]`, where the upper limit
 /// equals the Binomial's first argument. `k (k-1) … (k-l+1)` contributes
@@ -5930,6 +6171,18 @@ fn try_symbolic_sum(
   {
     let two_n = times2(Expr::Integer(2), max_expr.clone());
     let result = call("Binomial", vec![two_n, max_expr.clone()]);
+    return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
+  }
+
+  // Higher powers, and those with `x^k`, are Legendre and hypergeometric
+  // functions.
+  if let Some(min @ ..=1) = min_concrete
+    && let Some(mut result) = binomial_power_sum(body, var_name, max_expr)
+  {
+    // (The term at 0 is 1, those below it are 0.)
+    if min == 1 {
+      result = plus2(Expr::Integer(-1), result);
+    }
     return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
   }
 

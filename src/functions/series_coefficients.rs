@@ -363,6 +363,126 @@ fn coefficient(f: &Expr, x: &str, n: &str) -> Option<Coefficient> {
 }
 
 /// `SeriesCoefficient[f, {x, x0, n}]` as a `Piecewise` in `n`.
+/// The coefficients of a sum of powers of `x` (of one factor each), by
+/// value. Away from 0 only those of linear ones are written out.
+fn finitely_many(f: &Expr, x: &str, center: &Expr, n: &str) -> Option<Expr> {
+  let constant = !contains_var(f, x);
+  let at_zero = matches!(center, Expr::Integer(0));
+  if !constant && (contains_var(f, n) || contains_var(center, x)) {
+    return None;
+  }
+  let f = match f {
+    exact if !crate::syntax::contains_inexact(exact) => f.clone(),
+    machine => ev(&call("Rationalize", vec![machine.clone(), int(0)]))?,
+  };
+  let f = if constant || at_zero {
+    f
+  } else {
+    // (A power alone is given by a binomial.)
+    let coefficients = polynomial(&f, x)?;
+    if coefficients.len() > 2 && collect_additive_terms(&f).len() < 2 {
+      let degree = int(coefficients.len() as i128 - 1);
+      let value = ev(&times(vec![
+        coefficients.last()?.clone(),
+        pow2(center.clone(), minus2(degree.clone(), id_expr(n))),
+        call("Binomial", vec![degree.clone(), id_expr(n)]),
+      ]))?;
+      let range = call(
+        "Inequality",
+        vec![
+          int(0),
+          id_expr("LessEqual"),
+          id_expr(n),
+          id_expr("LessEqual"),
+          degree,
+        ],
+      );
+      let case = Expr::List(vec![value, range].into());
+      return Some(call(
+        "Piecewise",
+        vec![Expr::List(vec![case].into()), int(0)],
+      ));
+    }
+    ev(&call1(
+      "Expand",
+      substitute_variable(&f, x, &plus2(id_expr(x), center.clone())),
+    ))?
+  };
+  if matches!(f, Expr::Integer(0)) {
+    return Some(int(0));
+  }
+  // (Values with the indices that have them.)
+  let mut rows: Vec<(Expr, Vec<i128>)> = Vec::new();
+  let mut seen = Vec::new();
+  for term in collect_additive_terms(&f) {
+    let mut factors = Vec::new();
+    let mut index = 0;
+    for factor in collect_multiplicative_factors(&term) {
+      match as_power(&factor) {
+        Some((Expr::Identifier(ref b), Expr::Integer(p))) if b == x => {
+          index += p;
+        }
+        _ if matches!(&factor, Expr::Identifier(b) if b == x) => index += 1,
+        _ if contains_var(&factor, x) => return None,
+        _ => factors.push(factor),
+      }
+    }
+    seen.push(index);
+    let value = ev(&times(factors))?;
+    match rows
+      .iter_mut()
+      .find(|(other, _)| crate::evaluator::expr_equal(other, &value))
+    {
+      Some((_, indices)) => indices.push(index),
+      None => rows.push((value, vec![index])),
+    }
+  }
+  // (Coefficients of several terms are sums.)
+  seen.sort_unstable();
+  if !constant && seen.windows(2).any(|w| w[0] == w[1]) {
+    return None;
+  }
+  if constant {
+    rows = vec![(f, vec![0])];
+  }
+  crate::functions::list_helpers_ast::stable_sort_by(&mut rows, |a, b| {
+    crate::functions::list_helpers_ast::sorting::canonical_cmp(&a.0, &b.0)
+  });
+  let compare = |op: ComparisonOp, bound: i128| Expr::Comparison {
+    operands: vec![id_expr(n), int(bound)],
+    operators: vec![op],
+  };
+  let rows: Vec<Expr> = rows
+    .into_iter()
+    .map(|(value, mut at)| {
+      at.sort_unstable();
+      let (first, last) = (at[0], at[at.len() - 1]);
+      let condition = if at.len() > 2 && last - first + 1 == at.len() as i128 {
+        let (low, op, high) = if first == 0 {
+          (0, "LessEqual", last)
+        } else {
+          (first - 1, "Less", last + 1)
+        };
+        call(
+          "Inequality",
+          vec![int(low), id_expr(op), id_expr(n), id_expr(op), int(high)],
+        )
+      } else if let [only] = at[..] {
+        compare(ComparisonOp::Equal, only)
+      } else {
+        call(
+          "Or",
+          at.iter()
+            .map(|i| compare(ComparisonOp::Equal, *i))
+            .collect(),
+        )
+      };
+      Expr::List(vec![value, condition].into())
+    })
+    .collect();
+  Some(call("Piecewise", vec![Expr::List(rows.into()), int(0)]))
+}
+
 pub(crate) fn symbolic_index(f: &Expr, spec: &Expr) -> Option<Expr> {
   let Expr::List(parts) = spec else {
     return None;
@@ -371,6 +491,9 @@ pub(crate) fn symbolic_index(f: &Expr, spec: &Expr) -> Option<Expr> {
   else {
     return None;
   };
+  if let Some(finite) = finitely_many(f, x, center, n) {
+    return Some(finite);
+  }
   if !contains_var(f, x) || contains_var(f, n) || contains_var(center, x) {
     return None;
   }

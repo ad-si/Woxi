@@ -424,7 +424,7 @@ mod table_symbolic_bounds {
     );
     assert_eq!(
       woxi::get_captured_messages_raw(),
-      ["Table::iterb: Iterator {i, x, 3} does not have appropriate bounds."]
+      ["Table::iterb: Iterator {i, x, 3} does not have appropriate bounds."; 2]
     );
   }
 
@@ -649,21 +649,19 @@ mod union_sorting {
   use super::*;
 
   #[test]
-  fn union_merges_machine_reals_one_ulp_apart() {
-    // Like SameQ, Union counts machine reals one ulp apart as one element;
-    // each is compared with the last one kept, so three neighboring floats
-    // leave the first and the third.
+  fn union_keeps_machine_reals_one_ulp_apart() {
+    // Unlike SameQ, Union tells machine reals one ulp apart from each other.
     assert_eq!(
       interpret("Union[{1.0000000000000002, 1., 2.}]").unwrap(),
-      "{1., 2.}"
+      "{1., 1.0000000000000002, 2.}"
     );
     assert_eq!(
       interpret("Union[{1.0000000000000004, 1.0000000000000002, 1.}]").unwrap(),
-      "{1., 1.0000000000000004}"
+      "{1., 1.0000000000000002, 1.0000000000000004}"
     );
     assert_eq!(
       interpret("Union[{{1., x}}, {{1.0000000000000002, x}}]").unwrap(),
-      "{{1., x}}"
+      "{{1., x}, {1.0000000000000002, x}}"
     );
   }
 
@@ -679,6 +677,26 @@ mod union_sorting {
       )
       .unwrap(),
       "True"
+    );
+  }
+
+  #[test]
+  fn definitions_for_neighboring_reals_stand_side_by_side() {
+    assert_eq!(
+      interpret(
+        "g[1.] = 1; g[1.0000000000000002] = 2; \
+         {Length[DownValues[g]], g[1.], g[1.0000000000000002], \
+          g[1.0000000000000004], g[0.9999999999999999]}"
+      )
+      .unwrap(),
+      "{2, 1, 2, 2, 1}"
+    );
+    assert_eq!(
+      interpret(
+        "k[1.] = 1; Quiet[k[1.0000000000000002] =.]; Length[DownValues[k]]"
+      )
+      .unwrap(),
+      "1"
     );
   }
 

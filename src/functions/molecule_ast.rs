@@ -1052,21 +1052,26 @@ fn report_invalid_atom(atoms: &[Expr]) -> bool {
 fn report_invalid_bond(atoms: &[Expr], bonds: &[Expr]) {
   use crate::syntax::format_message_slots;
   for bond in bonds {
-    let Expr::FunctionCall { name, args } = bond else {
-      return;
+    let ends = match bond {
+      Expr::FunctionCall { name, args } if name == "Bond" => {
+        match args.as_slice() {
+          [Expr::List(ends), Expr::String(kind)]
+            if BondKind::from_str(kind).is_some() =>
+          {
+            Some(ends)
+          }
+          _ => None,
+        }
+      }
+      _ => None,
     };
-    let (true, [Expr::List(ends), kind @ ..]) =
-      (name == "Bond", args.as_slice())
-    else {
-      return;
-    };
-    if kind.is_empty() {
+    let Some(ends) = ends else {
       crate::emit_message(&format_message_slots(
         "Molecule::bond: {} is not a valid bond specification.",
         &[bond],
       ));
       return;
-    }
+    };
     let missing = ends
       .iter()
       .find(|end| matches!(end, Expr::Integer(k) if *k > atoms.len() as i128));

@@ -3245,6 +3245,14 @@ fn infinite_mod_quotient(
     return None;
   }
   if m_inf {
+    // Of an unknown divisor nothing is subtracted.
+    if !quotient
+      && !n_inf
+      && !matches!(m, Expr::Identifier(s) if s == "ComplexInfinity")
+      && !crate::functions::predicate_ast::is_numeric_q(n)
+    {
+      return Some(Ok(m.clone()));
+    }
     // An infinite divisor as well leaves nothing determined either way.
     if n_inf || !quotient {
       let endless = crate::functions::calculus_ast::is_infinity(n);
@@ -3323,6 +3331,47 @@ pub(crate) fn has_nonreal_numeric_value(e: &Expr) -> bool {
   })
 }
 
+/// `Quotient[m, n, d]` for an infinite `d`, where `m` counts for nothing:
+/// `-d` with the sign of a number `n`, or `Floor[-d/n]`.
+fn quotient_from_infinite_offset(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let [dividend, step, offset] = args else {
+    return None;
+  };
+  let directed = crate::functions::calculus_ast::is_infinity(offset)
+    || crate::functions::calculus_ast::is_negative_infinity(offset);
+  if !is_infinite_expr(offset)
+    || is_infinite_expr(step)
+    || is_literal_zero(step)
+    || is_infinite_expr(dividend) && !directed
+  {
+    return None;
+  }
+  let opposite = |e: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&times2(
+      Expr::Integer(-1),
+      e.clone(),
+    ))
+  };
+  match try_eval_to_f64(step) {
+    Some(n) if n > 0.0 => Some(opposite(offset)),
+    Some(n) if n < 0.0 => Some(Ok(offset.clone())),
+    Some(_) => None,
+    None
+      if directed && !crate::functions::predicate_ast::is_numeric_q(step) =>
+    {
+      Some(opposite(offset).and_then(|d| {
+        crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Floor",
+          div2(d, step.clone()),
+        ))
+      }))
+    }
+    None => None,
+  }
+}
+
 pub fn mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 || args.len() > 3 {
     return Err(InterpreterError::EvaluationError(format!(
@@ -3354,13 +3403,22 @@ pub fn mod_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
       return Ok(id_expr("Indeterminate"));
     }
-    if (crate::functions::calculus_ast::is_infinity(&args[2])
-      || crate::functions::calculus_ast::is_negative_infinity(&args[2]))
-      && args[..2]
-        .iter()
-        .all(|e| try_eval_to_f64(e).is_some_and(f64::is_finite))
-    {
-      return Ok(args[2].clone());
+    if let Some(quotient) = quotient_from_infinite_offset(args) {
+      // (Infinity less infinitely much is indeterminate.)
+      if is_infinite_expr(&args[0]) {
+        crate::emit_message(
+          "Infinity::indet: Indeterminate expression Infinity - Infinity \
+           encountered.",
+        );
+        return Ok(id_expr("Indeterminate"));
+      }
+      if try_eval_to_f64(&args[1]).is_some() {
+        return Ok(args[2].clone());
+      }
+      return crate::evaluator::evaluate_expr_to_expr(&minus2(
+        args[0].clone(),
+        times2(args[1].clone(), quotient?),
+      ));
     }
     return mod3_ast(&args[0], &args[1], &args[2]);
   }
@@ -3683,6 +3741,20 @@ pub fn quotient_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return result;
   }
+  if !args.first().is_some_and(is_infinite_expr)
+    && let Some(quotient) = quotient_from_infinite_offset(args)
+  {
+    return quotient;
+  }
+  // Any finite distance is nothing in an infinite step.
+  if args.len() == 3
+    && is_infinite_expr(&args[1])
+    && !is_infinite_expr(&args[0])
+    && !is_infinite_expr(&args[2])
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    return Ok(Expr::Integer(0));
+  }
 
   // Zero divisor (args[1] == 0). Matches wolframscript:
   //   Quotient[n, 0]    -> ComplexInfinity   (Quotient[0, 0] -> Indeterminate)
@@ -3701,15 +3773,17 @@ pub fn quotient_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       is_literal_zero(&args[0])
     };
-    let call = expr_to_string(&unevaluated("Quotient", args));
+    let call = unevaluated("Quotient", args);
     if numerator_is_zero {
-      crate::emit_message(&format!(
-        "Quotient::indet: Indeterminate expression {call} encountered."
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Quotient::indet: Indeterminate expression {} encountered.",
+        &[&call],
       ));
       return Ok(id_expr("Indeterminate"));
     }
-    crate::emit_message(&format!(
-      "Quotient::infy: Infinite expression {call} encountered."
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Quotient::infy: Infinite expression {} encountered.",
+      &[&call],
     ));
     return Ok(id_expr("ComplexInfinity"));
   }
@@ -4745,7 +4819,9 @@ pub fn subdivide_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     // Any other concrete number (a non-positive integer, a non-integral Real,
     // or a Rational) is invalid.
-    _ if is_concrete_number(&n_expr) => {
+    _ if is_concrete_number(&n_expr)
+      || crate::functions::predicate_ast::is_complex_number(&n_expr) =>
+    {
       subdivide_sdmint(args);
       return Ok(uneval());
     }

@@ -484,6 +484,21 @@ fn array_object_summary(e: &Expr) -> Option<Expr> {
       expr_to_string(&args[1])
     )));
   }
+  // `BooleanFunction[<2>]` names the number of variables.
+  if name == "BooleanFunction"
+    && let [
+      Expr::Rule {
+        pattern,
+        replacement,
+      },
+    ] = &args[..]
+    && matches!(pattern.as_ref(),
+      Expr::Identifier(k) | Expr::String(k) if k == "BDD")
+    && let Expr::List(diagram) = replacement.as_ref()
+    && let Some(Expr::Integer(count)) = diagram.first()
+  {
+    return Some(Expr::Raw(format!("BooleanFunction[<{}>]", count.abs())));
+  }
   if !is_structured_matrix(e) {
     return None;
   }

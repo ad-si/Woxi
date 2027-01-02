@@ -972,6 +972,11 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Constant-coefficient with non-constant forcing — solve homogeneous part
     // TODO: add variation of parameters for non-constant forcing
     solve_constant_coefficient_ode(&terms, max_order as usize, &x_name)?
+  } else if max_order == 2
+    && !terms.iter().any(|t| t.order == 0)
+    && let Some(solution) = solve_cauchy_euler(&terms, &x_name)?
+  {
+    solution
   } else if max_order == 2 && !terms.iter().any(|t| t.order == 0) {
     // The unknown itself is absent (`x y'' + k y' == 0`): with v = y' the
     // equation is first order linear in v, and y is the integral of v.
@@ -16469,7 +16474,7 @@ fn solve_cauchy_euler(
     coefficient(0)?,
     coefficient(-1)?,
   );
-  if matches!(a2, Expr::Integer(0)) || matches!(a0, Expr::Integer(0)) {
+  if matches!(a2, Expr::Integer(0)) {
     return Ok(None);
   }
   let x = id_expr(x_name);
@@ -16477,13 +16482,36 @@ fn solve_cauchy_euler(
   // Scaled to `x^2 y'' + b x y' + q y + g == 0`.
   let b = simplify(div2(times2(x.clone(), a1), a2.clone()))?;
   let q = simplify(div2(
-    times2(pow2(x.clone(), Expr::Integer(2)), a0),
+    times2(pow2(x.clone(), Expr::Integer(2)), a0.clone()),
     a2.clone(),
   ))?;
   if !is_constant_wrt(&b, x_name) || !is_constant_wrt(&q, x_name) {
     return Ok(None);
   }
   let p = eval(&plus2(b, Expr::Integer(-1)))?;
+  // `(x y')' == -g/x` integrates twice in `Log[x]`.
+  if matches!((&p, &q), (Expr::Integer(0), Expr::Integer(0))) {
+    let g = simplify(div2(
+      times2(pow2(x.clone(), Expr::Integer(2)), f.clone()),
+      a2.clone(),
+    ))?;
+    if is_constant_wrt(&g, x_name) && !matches!(g, Expr::Integer(0)) {
+      let log = call1("Log", x);
+      return eval(&plus(vec![
+        call1("C", Expr::Integer(2)),
+        times2(call1("C", Expr::Integer(1)), log.clone()),
+        times(vec![
+          crate::functions::math_ast::make_rational(-1, 2),
+          g,
+          pow2(log, Expr::Integer(2)),
+        ]),
+      ]))
+      .map(Some);
+    }
+  }
+  if matches!(a0, Expr::Integer(0)) {
+    return Ok(None);
+  }
   let numeric = |e: &Expr| eval_to_f64(e).ok();
   let c = |i: i128| call1("C", Expr::Integer(i));
   let log_x = call1("Log", x.clone());
@@ -16931,6 +16959,20 @@ fn solve_first_order_linear(
 
   let mu = with_joined_sums(pow2(const_expr("E"), p_integral.clone()), x_name);
 
+  // Exponentials of the forcing term, two or more, with no constant.
+  let forced_by_exponentials = {
+    let terms =
+      crate::functions::polynomial_ast::collect_additive_terms(&q_expr);
+    terms.len() > 1
+      && terms.iter().all(|t| {
+        let rate = div2(call("D", vec![t.clone(), id_expr(x_name)]), t.clone());
+        crate::evaluator::evaluate_expr_to_expr(&call1("Simplify", rate))
+          .is_ok_and(|rate| {
+            is_constant_wrt(&rate, x_name) && !matches!(rate, Expr::Integer(0))
+          })
+      })
+  };
+
   // Evaluated before simplifying, so `x/x^2` is `1/x` and its primitive
   // `Log[x]`, not `Log[x^2]/2`.
   let mu_q = {
@@ -16961,9 +17003,13 @@ fn solve_first_order_linear(
     // `(p^2/2 - p^3/3)/(-1 + p)^2`, as in wolframscript.
     Expr::FunctionCall { name, args } if name == "Plus" => {
       let factor = crate::evaluator::evaluate_expr_to_expr(&inv_mu)?;
-      if !crate::functions::polynomial_ast::solve_periodic::has_exponential(
-        &factor, x_name,
-      ) {
+      // So does any factor if the sum is one of exponentials:
+      // `(E^(3*x)/3 + E^(5*x)/5)/E^(2*x)`.
+      if forced_by_exponentials
+        || !crate::functions::polynomial_ast::solve_periodic::has_exponential(
+          &factor, x_name,
+        )
+      {
         return Ok(plus2(
           crate::evaluator::evaluate_expr_to_expr(&times2(
             factor.clone(),
@@ -20187,6 +20233,13 @@ fn exact_coordinate(source: &Expr, value: f64) -> Expr {
     {
       evaluated
     }
+    // (`Sqrt[2]` stays what it is, too.)
+    other
+      if !crate::syntax::contains_inexact(other)
+        && crate::functions::predicate_ast::is_numeric_q(other) =>
+    {
+      evaluated
+    }
     _ => Expr::Real(value),
   }
 }
@@ -20903,7 +20956,7 @@ fn nested_symbolic_interpolation(
   }
   let order = (*order as usize).min(n - 1);
   let window = piece_lagrange_window(&places, n, idx, order);
-  newton_piece_value(rows, &x, window, idx, derivative)
+  newton_piece_value(rows, &x, window, idx, usize::from(derivative))
 }
 
 /// A one-dimensional InterpolatingFunction with numeric values at a point.
@@ -21162,7 +21215,14 @@ fn evaluate_interpolating_function_values(
 
   // Binary search for the interval containing x; a point outside the data
   // range picks up the nearest interval and extrapolates along it.
-  let idx = find_interval(data_points, x_val.max(x_first).min(x_last), n)?;
+  let mut idx = find_interval(data_points, x_val.max(x_first).min(x_last), n)?;
+  // The pieces belong to their right ends, which tells for the derivatives.
+  if derivative_order > 0
+    && idx > 0
+    && x_val <= extract_point(&data_points[idx])?.0
+  {
+    idx -= 1;
+  }
 
   // Check for exact grid point match — return the stored y-value directly
   // to preserve original types (e.g. Integer for ListInterpolation with integer data).
@@ -21203,13 +21263,12 @@ fn evaluate_interpolating_function_values(
       |p| matches!(p, Expr::List(pair) if pair.iter().all(is_exact_number)),
     ))
     && !crate::syntax::contains_inexact(&x_val_expr)
-    && derivative_order <= 1
     && let Some(value) = newton_piece_value(
       data_points,
       &x_val_expr,
       (start, end),
       idx,
-      derivative_order == 1,
+      derivative_order,
     )?
   {
     return Ok(value);
@@ -21433,7 +21492,7 @@ fn newton_piece_value(
   x: &Expr,
   (start, end): (usize, usize),
   idx: usize,
-  derivative: bool,
+  derivative: usize,
 ) -> Result<Option<Expr>, InterpreterError> {
   let value_of = crate::evaluator::evaluate_expr_to_expr;
   let mut order: Vec<usize> = Vec::with_capacity(end - start);
@@ -21481,7 +21540,7 @@ fn newton_piece_value(
   let last = coefficients.len() - 1;
   let from_node = |k: usize| minus2(x.clone(), nodes[k].clone());
   // The derivative of a parabola has one term for both nodes.
-  if derivative && last == 2 {
+  if derivative == 1 && last == 2 {
     return value_of(&plus2(
       coefficients[1].clone(),
       times2(
@@ -21491,16 +21550,22 @@ fn newton_piece_value(
     ))
     .map(Some);
   }
-  let mut value = coefficients[last].clone();
-  let mut slope = Expr::Integer(0);
+  // The value and the derivatives up to the one asked for.
+  let mut values = vec![Expr::Integer(0); derivative + 1];
+  values[0] = coefficients[last].clone();
   for k in (0..last).rev() {
-    if derivative {
-      slope = value_of(&plus2(value.clone(), times2(from_node(k), slope)))?;
+    for order in (1..=derivative).rev() {
+      values[order] = value_of(&plus2(
+        times2(Expr::Integer(order as i128), values[order - 1].clone()),
+        times2(from_node(k), values[order].clone()),
+      ))?;
     }
-    value =
-      value_of(&plus2(coefficients[k].clone(), times2(from_node(k), value)))?;
+    values[0] = value_of(&plus2(
+      coefficients[k].clone(),
+      times2(from_node(k), values[0].clone()),
+    ))?;
   }
-  Ok(Some(if derivative { slope } else { value }))
+  Ok(values.pop())
 }
 
 /// Lagrange interpolation over the stencil carried out in exact arithmetic.

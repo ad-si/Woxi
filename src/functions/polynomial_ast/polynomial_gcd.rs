@@ -1370,6 +1370,55 @@ fn gcd_with_kernels_as_variables(
   Some(crate::evaluator::evaluate_expr_to_expr(&back))
 }
 
+/// A power of a constant with an exponent that is no rational number
+/// (`E^(2 Sin[10])`) as the generator it is a whole power of (`E^Sin[10]`)
+/// with that whole number.
+fn transcendental_power(e: &Expr) -> Option<(Expr, i128)> {
+  use crate::functions::predicate_ast::is_numeric_q;
+  let (base, exponent) = crate::functions::symbolic_sums::as_power(e)?;
+  let rational = |e: &Expr| {
+    matches!(e, Expr::Integer(_) | Expr::BigInteger(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  if rational(&exponent) || !is_numeric_q(&base) || !is_numeric_q(&exponent) {
+    return None;
+  }
+  let (sign, positive) = match &exponent {
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      operand,
+    } => (-1, operand.as_ref().clone()),
+    _ => (1, exponent),
+  };
+  let factors = super::collect_multiplicative_factors(&positive);
+  let (count, rest) = match factors.split_first() {
+    Some((Expr::Integer(n), rest)) if *n != 0 && !rest.is_empty() => {
+      (*n, crate::helpers::times(rest.to_vec()))
+    }
+    _ => (1, positive),
+  };
+  let rest = crate::evaluator::evaluate_expr_to_expr(&rest).ok()?;
+  Some((pow2(base, rest), sign * count))
+}
+
+/// `e` with the powers of the `generators` as powers of their `names`.
+fn name_transcendental_powers(
+  e: &Expr,
+  generators: &[Expr],
+  names: &[String],
+) -> Expr {
+  if let Some((generator, count)) = transcendental_power(e)
+    && let Some(i) = generators
+      .iter()
+      .position(|g| crate::evaluator::expr_equal(g, &generator))
+  {
+    return pow2(Expr::Identifier(names[i].clone()), Expr::Integer(count));
+  }
+  crate::syntax::map_children(e, &|c| {
+    name_transcendental_powers(c, generators, names)
+  })
+}
+
 /// The gcd of `polys` with every radical of a rational number, `Pi` and `E`
 /// replaced by a fresh variable and put back afterwards; None when there is
 /// none of them.
@@ -1377,6 +1426,15 @@ fn gcd_with_radicals_as_variables(
   polys: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   fn collect(e: &Expr, out: &mut Vec<Expr>) {
+    if let Some((generator, _)) = transcendental_power(e) {
+      if !out
+        .iter()
+        .any(|r| crate::evaluator::expr_equal(r, &generator))
+      {
+        out.push(generator);
+      }
+      return;
+    }
     let is_radical = match e {
       Expr::FunctionCall { name, args }
         if name == "Power" && args.len() == 2 =>
@@ -1436,7 +1494,7 @@ fn gcd_with_radicals_as_variables(
   let replaced: Vec<Expr> = evaluated
     .iter()
     .map(|p| {
-      let mut e = p.clone();
+      let mut e = name_transcendental_powers(p, &radicals, &names);
       for (r, n) in radicals.iter().zip(&names) {
         e = super::solve::substitute_expr(&e, r, &Expr::Identifier(n.clone()));
       }

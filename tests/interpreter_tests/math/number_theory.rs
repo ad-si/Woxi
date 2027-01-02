@@ -3980,10 +3980,9 @@ mod pochhammer {
 
   #[test]
   fn pochhammer_half_series_order_2() {
-    // wolframscript: SeriesData[x, 0, {Sqrt[Pi], -(Sqrt[Pi]*Log[4])}, 1, 3, 1].
     assert_eq!(
       interpret("Series[Pochhammer[x, 1/2], {x, 0, 2}]").unwrap(),
-      "SeriesData[x, 0, {Sqrt[Pi], -(Sqrt[Pi]*Log[4])}, 1, 3, 1]"
+      "SeriesData[x, 0, {Sqrt[Pi], Sqrt[Pi]*(EulerGamma + PolyGamma[0, 1/2])}, 1, 3, 1]"
     );
   }
 

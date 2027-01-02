@@ -1181,16 +1181,18 @@ mod country_data_tests {
         .unwrap(),
       "{Entity[Country, Russia]}"
     );
-    // The euro area is a proper subset of the EU.
+    // Every EU member is in the monetary union, but not in the euro area.
     assert_eq!(
       interpret(
-        "{Complement[CountryData[\"EconomicAndMonetaryUnion\"], \
-         CountryData[\"EU\"]], \
-         MemberQ[CountryData[\"EconomicAndMonetaryUnion\"], \
+        "{Complement[CountryData[\"EU\"], \
+         CountryData[\"EconomicAndMonetaryUnion\"]], \
+         Length[CountryData[\"Eurozone\"]], \
+         Complement[CountryData[\"Eurozone\"], CountryData[\"EU\"]], \
+         MemberQ[CountryData[\"Eurozone\"], \
          Entity[\"Country\", \"Poland\"]]}"
       )
       .unwrap(),
-      "{{}, False}"
+      "{{}, 20, {}, False}"
     );
     assert_eq!(
       interpret(

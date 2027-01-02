@@ -2465,7 +2465,11 @@ fn association_with_head(head: Expr, pairs: Vec<(Expr, Expr)>) -> Expr {
 
 /// `Function[parameters, body]` after a replacement, which can leave
 /// something else than symbols for the parameters.
-fn with_parameters(parameters: Vec<Expr>, body: Expr, bracketed: bool) -> Expr {
+pub(crate) fn with_parameters(
+  parameters: Vec<Expr>,
+  body: Expr,
+  bracketed: bool,
+) -> Expr {
   let names: Option<Vec<String>> = parameters
     .iter()
     .map(|p| match p {
@@ -6142,9 +6146,67 @@ fn try_skip_optional_subsets(
   None
 }
 
+/// The terms of a sum written with operators, `{a, Times[-1, b], c}` for
+/// `a - b + c`.
+fn written_terms(expr: &Expr, out: &mut Vec<Expr>) {
+  match expr {
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus,
+      left,
+      right,
+    } => {
+      written_terms(left, out);
+      written_terms(right, out);
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Minus,
+      left,
+      right,
+    } => {
+      written_terms(left, out);
+      out.push(join_minus(&crate::helpers::call(
+        "Times",
+        vec![Expr::Integer(-1), right.as_ref().clone()],
+      )));
+    }
+    Expr::FunctionCall { name, args } if name == "Plus" => {
+      for a in args {
+        written_terms(a, out);
+      }
+    }
+    other => out.push(other.clone()),
+  }
+}
+
 /// The `Plus` / `Times` form of a subtraction or division node, or `None`
 /// when the expression is already in canonical form.
 fn canonical_arithmetic_form(expr: &Expr) -> Option<Expr> {
+  // `a - b - c` is one sum of three terms.
+  let holds_difference = |e: &Expr| {
+    matches!(
+      e,
+      Expr::BinaryOp {
+        op: BinaryOperator::Minus,
+        ..
+      }
+    )
+  };
+  let is_written_sum = match expr {
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus | BinaryOperator::Minus,
+      left,
+      ..
+    } => holds_difference(left),
+    Expr::FunctionCall { name, args } if name == "Plus" => {
+      args.first().is_some_and(holds_difference)
+    }
+    _ => false,
+  };
+  if is_written_sum {
+    let mut terms = Vec::new();
+    written_terms(expr, &mut terms);
+    return Some(crate::helpers::call("Plus", terms));
+  }
   if !matches!(
     expr,
     Expr::BinaryOp {

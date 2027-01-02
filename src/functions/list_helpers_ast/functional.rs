@@ -1416,7 +1416,7 @@ pub fn apply_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
         .zip(items.iter())
         .map(|(p, a)| (p.as_str(), a))
         .collect();
-      let substituted = crate::syntax::substitute_variables(body, &bindings);
+      let substituted = crate::syntax::substitute_parameters(body, &bindings);
       crate::evaluator::evaluate_expr_to_expr(&substituted)
     }
     // Apply replaces the head of `list` with `func`, whatever `func` is:
@@ -1730,7 +1730,7 @@ fn apply_func_as_head(
         .zip(items.iter())
         .map(|(p, a)| (p.as_str(), a))
         .collect();
-      let substituted = crate::syntax::substitute_variables(body, &bindings);
+      let substituted = crate::syntax::substitute_parameters(body, &bindings);
       crate::evaluator::evaluate_expr_to_expr(&substituted)
     }
     // Apply replaces the head with `func` regardless of what `func` is.

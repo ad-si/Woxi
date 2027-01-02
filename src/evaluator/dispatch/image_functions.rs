@@ -1353,34 +1353,44 @@ pub fn dispatch_image_functions(
     "ImageDifference" => {
       return Some(crate::functions::image_ast::image_difference_ast(args));
     }
-    // The geometric mean over each neighborhood is the exponential of the
-    // arithmetic mean of the logarithms, so it is MeanFilter's job.
     "Inpaint" if args.len() >= 2 => {
       return Some(crate::functions::image_ast::inpaint_ast(args));
     }
-    "GeometricMeanFilter" if args.len() == 2 => {
+    // The geometric mean over each neighborhood is the exponential of the
+    // arithmetic mean of the logarithms, and the harmonic mean the
+    // reciprocal of that of the reciprocals, so they are MeanFilter's job.
+    "GeometricMeanFilter" | "HarmonicMeanFilter" if args.len() == 2 => {
+      let geometric = name == "GeometricMeanFilter";
+      let mean = if geometric {
+        "GeometricMean"
+      } else {
+        "HarmonicMean"
+      };
       let src = match &args[0] {
+        Expr::Image { .. } if geometric => {
+          "Image[Exp[MeanFilter[Log[ImageData[#1]], #2]]] &".to_string()
+        }
         Expr::Image { .. } => {
-          "Image[Exp[MeanFilter[Log[ImageData[#1]], #2]]] &"
+          "Image[1/MeanFilter[1/ImageData[#1], #2]] &".to_string()
         }
         // Windows of a vector go through GeometricMean so that exact
         // data stays in radical form instead of E^(Log[..]/n).
         Expr::List(items)
           if items.iter().all(|e| !matches!(e, Expr::List(_))) =>
         {
-          "Table[GeometricMean[#1[[Max[i - #2, 1] ;; Min[i + #2, Length[#1]]]]], {i, Length[#1]}] &"
+          format!(
+            "Table[{mean}[#1[[Max[i - #2, 1] ;; Min[i + #2, Length[#1]]]]], \
+             {{i, Length[#1]}}] &"
+          )
         }
-        Expr::List(_) => {
-          "Table[GeometricMean[Flatten[#1[[Max[i - #2, 1] ;; Min[i + #2, Length[#1]], Max[j - #2, 1] ;; Min[j + #2, Length[#1[[1]]]]]]]], {i, Length[#1]}, {j, Length[#1[[1]]]}] &"
-        }
-        _ => {
-          return Some(Ok(crate::helpers::unevaluated(
-            "GeometricMeanFilter",
-            args,
-          )));
-        }
+        Expr::List(_) => format!(
+          "Table[{mean}[Flatten[#1[[Max[i - #2, 1] ;; Min[i + #2, \
+           Length[#1]], Max[j - #2, 1] ;; Min[j + #2, Length[#1[[1]]]]]]]], \
+           {{i, Length[#1]}}, {{j, Length[#1[[1]]]}}] &"
+        ),
+        _ => return Some(Ok(crate::helpers::unevaluated(name, args))),
       };
-      return Some(crate::interpret_to_expr(src).and_then(|f| {
+      return Some(crate::interpret_to_expr(&src).and_then(|f| {
         crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
           func: Box::new(f),
           args: args.to_vec(),
@@ -2607,7 +2617,7 @@ pub fn dispatch_image_functions(
         return Some(Ok(unevaluated("ImportString", args)));
       };
 
-      // ImportString[str] — default to CSV
+      // ImportString[str] — the format is what the string looks like
       // ImportString[str, "CSV"] — explicit CSV
       // The format argument is either a name or a `{name, element}` list
       // naming the part of the document to read.
@@ -2678,8 +2688,9 @@ pub fn dispatch_image_functions(
       };
 
       // `"Numeric" -> False` keeps every field as the string it was written
-      // as, which is exactly the RawData element. An explicit element wins.
+      // as, which is exactly the RawData element. Another explicit element wins.
       let table_element = match (&requested_element, numeric) {
+        (Some(element), false) if element == "Data" => Some("RawData"),
         (Some(element), _) => Some(element.as_str()),
         (None, false) => Some("RawData"),
         (None, true) => None,
@@ -2707,8 +2718,31 @@ pub fn dispatch_image_functions(
         };
         return Some(Ok(Expr::List(items.into())));
       }
-      // `String` / `Plaintext` / `Text` return the input verbatim.
-      if format == "String" || format == "Plaintext" || format == "Text" {
+      if format == "Text" {
+        // (A line break at the end is lost.)
+        let text = content.strip_suffix('\n').unwrap_or(&content);
+        return match requested_element.as_deref() {
+          None | Some("Plaintext") => Some(Ok(str_expr(text))),
+          Some("String") => Some(Ok(Expr::String(content))),
+          Some(element @ ("Data" | "Lines" | "Words" | "Elements")) => {
+            let part = if element == "Data" { "Lines" } else { element };
+            Some(evaluate_function_call_ast(
+              "ImportString",
+              &[Expr::String(content), str_expr(part)],
+            ))
+          }
+          Some("Summary") => Some(Ok(unevaluated("ImportString", args))),
+          Some(element) => unknown_element(element, "Text"),
+        };
+      }
+      // `Plaintext` is the text without a line break at its end, `String` the
+      // input verbatim.
+      if format == "Plaintext" {
+        return Some(Ok(str_expr(
+          content.strip_suffix('\n').unwrap_or(&content),
+        )));
+      }
+      if format == "String" {
         return Some(Ok(Expr::String(content)));
       }
       // `List` reads one field per line, typed like a CSV field: a number
@@ -2863,10 +2897,12 @@ pub fn dispatch_image_functions(
                   .map(std::string::ToString::to_string)
                   .collect()
               } else {
-                line
-                  .split_whitespace()
-                  .map(std::string::ToString::to_string)
-                  .collect()
+                let fields = table_fields(line).into_iter();
+                if numeric {
+                  fields.map(plain_table_number).collect()
+                } else {
+                  fields.collect()
+                }
               }
             })
             .collect()
@@ -3003,14 +3039,63 @@ pub fn dispatch_image_functions(
   None
 }
 
-/// The tabular format an `ImportString` without a format reads its string
-/// as: tab-separated when the fields are split by tabs and never by commas,
-/// comma-separated otherwise.
+/// The format an `ImportString` without one reads its string as: a `Table` if
+/// it has several lines with the same number of fields, and `Text` otherwise.
 fn guess_text_format(content: &str) -> &'static str {
-  if content.contains('\t') && !content.contains(',') {
-    "TSV"
+  let lines = content.strip_suffix('\n').unwrap_or(content);
+  let counts: Vec<usize> = lines
+    .split('\n')
+    .map(|line| table_fields(line).len())
+    .collect();
+  if counts.len() > 1 && counts[0] > 0 && counts.iter().all(|n| *n == counts[0])
+  {
+    "Table"
   } else {
-    "CSV"
+    "Text"
+  }
+}
+
+/// The fields of a line of a `Table`: what whitespace separates. A field in
+/// quotes reaches to the quote before the next space.
+fn table_fields(line: &str) -> Vec<String> {
+  let mut fields = Vec::new();
+  let mut rest = line.trim_start();
+  while !rest.is_empty() {
+    let quoted = rest.strip_prefix('"').and_then(|inner| {
+      inner
+        .match_indices('"')
+        .map(|(at, _)| (&inner[..at], &inner[at + 1..]))
+        .find(|(_, after)| after.chars().next().is_none_or(char::is_whitespace))
+    });
+    let (field, after) = quoted.unwrap_or_else(|| {
+      rest.split_at(rest.find(char::is_whitespace).unwrap_or(rest.len()))
+    });
+    fields.push(field.to_string());
+    rest = after.trim_start();
+  }
+  fields
+}
+
+/// A number of a `Table` without its currency sign and the commas between
+/// groups of three digits (`$1,234.5` is `1234.5`); any other field stays.
+fn plain_table_number(field: String) -> String {
+  let (sign, digits) = match field.strip_prefix(['+', '-']) {
+    Some(rest) => (&field[..1], rest),
+    None => ("", &field[..]),
+  };
+  let digits = digits.strip_prefix('$').unwrap_or(digits);
+  let end = digits
+    .find(|c: char| !c.is_ascii_digit() && c != ',')
+    .unwrap_or(digits.len());
+  let (whole, tail) = digits.split_at(end);
+  let mut groups = whole.split(',');
+  let grouped = groups.next().is_some_and(|group| !group.is_empty())
+    && groups.all(|group| group.len() == 3);
+  let plain = format!("{sign}{}{tail}", whole.replace(',', ""));
+  if grouped && plain.parse::<f64>().is_ok() {
+    plain
+  } else {
+    field
   }
 }
 

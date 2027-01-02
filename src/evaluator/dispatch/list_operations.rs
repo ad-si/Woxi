@@ -796,11 +796,10 @@ fn flatten_at_unified(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(original());
       }
       Some("flatp") => {
-        crate::emit_message(&format!(
-          "FlattenAt::flatp: Expression {} at position {} of {} has no parts and cannot be flattened.",
-          show(&current),
-          show(&path_expr),
-          show(subject)
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "FlattenAt::flatp: Expression {} at position {} of {} has no parts \
+           and cannot be flattened.",
+          &[&current, &path_expr, subject],
         ));
         return Ok(original());
       }
@@ -2474,6 +2473,36 @@ pub fn dispatch_list_operations(
     return Some(result);
   }
 
+  // (Levels that are not there are reported of the arrays as they are.)
+  if name == "Flatten"
+    && let [subject, levels @ Expr::List(groups)] = args
+    && contains_array_object(subject)
+    && let Some(levels_wanted) = groups
+      .iter()
+      .map(|group| match group {
+        Expr::List(group) if !group.is_empty() => Some(group.to_vec()),
+        _ => None,
+      })
+      .collect::<Option<Vec<_>>>()
+    && let Ok(dense) = densify_nested_arrays(subject)
+    && let depth = list_helpers_ast::flatten_together_depth(&dense, "List")
+    && let Some(level) = levels_wanted
+      .iter()
+      .flatten()
+      .find(|l| matches!(l, Expr::Integer(l) if *l > depth as i128))
+    && levels_wanted
+      .iter()
+      .flatten()
+      .all(|l| matches!(l, Expr::Integer(1..)))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Flatten::fldep: Level {} specified in {} exceeds the levels, {}, \
+       which can be flattened together in {}.",
+      &[level, levels, &Expr::Integer(depth as i128), subject],
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
+
   // A list of SparseArray blocks (`ArrayFlatten[{{s, s}, {s, s}}]`,
   // `Flatten[{{s, s}}, {{1, 3}, {2, 4}}]`) is an array like any other: its
   // blocks are densified first, and a glued block array is sparse again.
@@ -3262,6 +3291,7 @@ pub fn dispatch_list_operations(
         let machine = matches!(f, Expr::Identifier(f) if matches!(
           f.as_str(),
           "Mean" | "Variance" | "StandardDeviation" | "GeometricMean"
+            | "Kurtosis" | "Skewness"
         )) && args.len() == 3
           && items.iter().all(|i| matches!(i, Expr::Integer(_)));
         for window in windows {
@@ -3271,6 +3301,11 @@ pub fn dispatch_list_operations(
           match crate::evaluator::function_application::apply_function_to_arg(
             f, &sublist,
           ) {
+            Ok(Expr::Identifier(ref undefined))
+              if machine && undefined == "Indeterminate" =>
+            {
+              results.push(call1("Missing", str_expr("ArithmeticException")));
+            }
             Ok(val) if machine => results
               .push(crate::functions::math_ast::n_eval(&val).unwrap_or(val)),
             Ok(val) => results.push(val),
@@ -3662,12 +3697,13 @@ pub fn dispatch_list_operations(
         Ok(Expr::FunctionCall { name: ref n, .. }) if n == name => {
           Ok(unevaluated(name, args))
         }
-        Ok(r) => Ok(
+        // (A call put together anew that looks the same is reported, too.)
+        Ok(r) => list_helpers_ast::report_again(r).map(|r| {
           normal
             .iter()
             .position(|a| crate::evaluator::pattern_matching::expr_equal(a, &r))
-            .map_or(r, |i| args[i].clone()),
-        ),
+            .map_or(r, |i| args[i].clone())
+        }),
         other => other,
       });
     }
@@ -3884,8 +3920,10 @@ pub fn dispatch_list_operations(
     }
     "Table" | "ParallelTable" if args.len() >= 2 => {
       // Bounds are evaluated once and shared by the check and the iteration.
+      let shown = crate::shown_message_count();
       let mut evaluated =
         list_helpers_ast::table_evaluate_iterators(&args[1..]);
+      let _settled = crate::SettledMessages::since(shown, &evaluated);
       // A count too large to run fails the call, which comes back with
       // every iterator evaluated and each bare count `n` as `{n}`.
       let count_too_large = evaluated.iter().any(|it| {
@@ -3912,11 +3950,18 @@ pub fn dispatch_list_operations(
       let iters = list_helpers_ast::table_counted_iterators(evaluated.clone());
       // An iterator with non-numeric bounds leaves the whole call unevaluated
       // (matching wolframscript's ::iterb / ::nliter) rather than erroring.
-      let failure = list_helpers_ast::table_iterator_failure(name, &iters)
-        .and_then(|(msg, idx)| {
-          list_helpers_ast::iterator_failure_reports(&iters, idx, &msg)
-            .map(|reports| (msg, idx, reports))
-        });
+      // (The bounds have reported what they had to, but for the number of
+      // infinite steps.)
+      let fails = || list_helpers_ast::table_iterator_failure(name, &iters);
+      let failure = if iters.iter().any(list_helpers_ast::is_endless_range) {
+        fails()
+      } else {
+        crate::quietly(fails)
+      }
+      .and_then(|(msg, idx)| {
+        list_helpers_ast::iterator_failure_reports(&iters, idx, &msg)
+          .map(|reports| (msg, idx, reports))
+      });
       if let Some((msg, idx, reports)) = failure {
         // An inner iterator fails inside the loop: ParallelTable, having
         // handed the loop to Table, reports it as Table's and fails.
@@ -3925,6 +3970,15 @@ pub fn dispatch_list_operations(
             msg.replacen("ParallelTable::", "Table::", 1)
           } else {
             msg
+          };
+          // (It shows the iterator as it is written.)
+          let msg = match msg.split_once("::iterb: ") {
+            Some((head, _)) => crate::syntax::format_message_with_expr(
+              &format!("{head}::iterb: Iterator "),
+              &args[idx + 1],
+              " does not have appropriate bounds.",
+            ),
+            None => msg,
           };
           for _ in 0..reports {
             crate::emit_message(&msg);
@@ -3946,7 +4000,12 @@ pub fn dispatch_list_operations(
         // Like Wolfram, the message quotes the iterator with its bounds
         // evaluated (`a = "x"` shows `{i, x, 3}`). A complex or infinite
         // bound is reported twice.
-        let twice = list_helpers_ast::iterator_reported_twice(&iters[idx]);
+        // So is one that looks different once evaluated, as the call is
+        // then a new one: `Table[x, {i, 1, a + 1}]`.
+        let twice = list_helpers_ast::iterator_reported_twice(&iters[idx])
+          || (name == "Table"
+            && msg.contains("::iterb:")
+            && !crate::evaluator::expr_equal(&evaluated[0], &args[1]));
         // ParallelTable falls back to Table, which reports the iterator:
         // a symbolic bound once for each, a non-real number by Table alone
         // (and only once).
@@ -4155,9 +4214,13 @@ pub fn dispatch_list_operations(
       let Expr::Identifier(head) = &args[5] else {
         return Some(Ok(unevaluated("Partition", args)));
       };
+      let _messages = crate::OperatorFormMessages::new(
+        unevaluated("Partition", &args[..5]),
+        unevaluated("Partition", args),
+      );
       let partitioned = dispatch_list_operations("Partition", &args[..5])?;
       let Ok(Expr::List(blocks)) = &partitioned else {
-        return Some(partitioned);
+        return Some(partitioned.map(|_| unevaluated("Partition", args)));
       };
       let rewrapped: Vec<Expr> = blocks
         .iter()
@@ -4992,7 +5055,10 @@ pub fn dispatch_list_operations(
           match pattern.as_ref() {
             Expr::Integer(p) => depth != 1 || *p == 0,
             Expr::List(p) => {
-              p.iter().any(|i| matches!(i, Expr::Integer(0))) ||
+              p.iter().any(|i| {
+                matches!(i, Expr::Integer(0))
+                  || crate::functions::predicate_ast::is_complex_number(i)
+              }) ||
               // (A sequence pattern may stand for any number of indices.)
               p.iter().all(|i| {
                 matches!(i, Expr::Integer(_) | Expr::Real(_))
@@ -5073,13 +5139,18 @@ pub fn dispatch_list_operations(
         crate::emit_message(&message);
         return Some(Ok(unevaluated("SparseArray", args)));
       }
-      // After a rule only rules can follow.
+      // After a rule only rules can follow. (An earlier rule outside the
+      // dimensions is reported first, below.)
       if let Expr::List(rules) = &args[0]
         && let Some(
           Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. },
         ) = rules.first()
         && let Some(at) =
           rules.iter().position(|r| !crate::syntax::is_rule_expr(r))
+        && args.get(1).is_none_or(|dims| {
+          let before = Expr::List(rules[..at].to_vec().into());
+          sparse_array_misplaced_rule(&before, dims).is_none()
+        })
         && let Some(place) = match args.get(1) {
           None => Some(format!(
             "depth {}",
@@ -5175,7 +5246,13 @@ pub fn dispatch_list_operations(
       // A series that could not be expanded is its function.
       if let Expr::FunctionCall { name, args: series } = &args[0]
         && name == "Series"
-        && series.len() >= 2
+        && match series.as_slice() {
+          // (An atom alone is no function.)
+          [only] => {
+            !crate::functions::list_helpers_ast::sorting::is_atomic_arg(only)
+          }
+          all => !all.is_empty(),
+        }
       {
         return Some(Ok(series[0].clone()));
       }
@@ -5298,14 +5375,10 @@ pub fn dispatch_list_operations(
         return Some(list_helpers_ast::sparse_array_ast(sa_args));
       }
       // Normal[Dataset[data, ...]] extracts the data
-      if let Expr::FunctionCall {
-        name,
-        args: ds_args,
-      } = &args[0]
-        && name == "Dataset"
-        && !ds_args.is_empty()
+      if let Some(data) =
+        crate::functions::dataset_ast::dataset_contents(&args[0])
       {
-        return Some(Ok(ds_args[0].clone()));
+        return Some(Ok(data));
       }
       // Normal[Tabular[data, ...]] extracts the data
       if let Expr::FunctionCall {
@@ -5349,6 +5422,20 @@ pub fn dispatch_list_operations(
           return Some(Ok(Expr::List(rows.into())));
         }
         return Some(Ok(tab_args[0].clone()));
+      }
+      // A list of structured matrices has each made dense.
+      if let Expr::List(items) = &args[0]
+        && items
+          .iter()
+          .any(crate::functions::linear_algebra_ast::is_structured_matrix)
+      {
+        return Some(
+          items
+            .iter()
+            .map(|e| evaluate_expr_to_expr(&call1("Normal", e.clone())))
+            .collect::<Result<Vec<_>, _>>()
+            .map(|items| Expr::List(items.into())),
+        );
       }
       // Every series inside an expression becomes its polynomial:
       // `E^SeriesData[…] * SeriesData[…]` (Stirling's series for Gamma).
@@ -5572,9 +5659,19 @@ pub fn dispatch_list_operations(
       let heads = normal_head_spec_names(&args[1]);
       // No head to convert leaves the expression as it is.
       if heads.is_empty() {
-        // (A sparse array is made dense whatever the second argument.)
-        if matches!(&args[0], Expr::FunctionCall { name, .. }
-          if name == "SparseArray")
+        // (Arrays are made dense and series their values whatever the second
+        // argument, but for an array.)
+        fn holds_array(e: &Expr) -> bool {
+          match e {
+            Expr::FunctionCall { name, .. } => name == "SparseArray",
+            Expr::List(items) => items.iter().any(holds_array),
+            _ => false,
+          }
+        }
+        if !holds_array(&args[1])
+          && (holds_array(&args[0])
+            || crate::functions::timeseries_ast::series_pairs_of(&args[0])
+              .is_some())
         {
           return Some(crate::evaluator::evaluate_function_call_ast(
             "Normal",
@@ -8160,7 +8257,9 @@ pub fn dispatch_list_operations(
     "Do" | "ParallelDo" if args.len() >= 2 => {
       // An iterator that counts past the machine integers is reported (twice,
       // as by Table) with its bounds evaluated, a bare count as `{n}`.
+      let before = crate::shown_message_count();
       let mut shown = list_helpers_ast::table_preevaluate_iterators(&args[1..]);
+      let _settled = crate::SettledMessages::since(before, &shown);
       let too_large = |it: &Expr| {
         list_helpers_ast::numeric_iterator_count(it)
           .is_some_and(|c| c >= i64::MAX as f64)
@@ -10731,6 +10830,19 @@ pub fn dispatch_list_operations(
           }
         }
         let paths = subsetmap_positions(subject, &args[2])?;
+        // (A path that leads nowhere.)
+        if !part_spec
+          && paths
+            .iter()
+            .any(|p| p[..] != [0] && get_at_path(subject, p).is_none())
+        {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "SubsetMap::psl1: Position specification {} in {} is not \
+             applicable.",
+            &[&args[2], &unevaluated("SubsetMap", args)],
+          ));
+          return Some(Ok(unevaluated("SubsetMap", args)));
+        }
         // Extract the elements at those positions, in spec order.
         // (Position 0 is the head.)
         let subset: Vec<Expr> = paths
@@ -14371,6 +14483,8 @@ pub(crate) fn sparse_array_misplaced_rule<'a>(
     | Expr::String(_)
     | Expr::Real(_)
     | Expr::Constant(_) => true,
+    Expr::FunctionCall { name, .. } if name != "Times" => no_position(p),
+    e if crate::functions::predicate_ast::is_numeric_q(e) => true,
     Expr::FunctionCall { .. } => no_position(p),
     _ => false,
   };

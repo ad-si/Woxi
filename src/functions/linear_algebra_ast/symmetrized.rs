@@ -863,7 +863,11 @@ pub fn tensor_symmetry_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
       if matches!(dense, Expr::String(_))
         || crate::functions::predicate_ast::is_numeric_q(&dense)
       {
-        nothing()
+        if is_zero_array(&dense) {
+          call1("ZeroSymmetric", nothing())
+        } else {
+          nothing()
+        }
       } else {
         call1("TensorSymmetry", expr.clone())
       },
@@ -873,7 +877,11 @@ pub fn tensor_symmetry_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
     crate::emit_message(
       "TensorSymmetry::rect: Nonrectangular array encountered.",
     );
-    return Ok(nothing());
+    return Ok(if is_zero_array(&dense) {
+      call1("ZeroSymmetric", nothing())
+    } else {
+      nothing()
+    });
   };
   let symmetry = detect_symmetry(&flatten_tensor(&dense), &dims);
   Ok(if symmetry.zero {
@@ -2084,4 +2092,14 @@ pub fn tensor_wedge_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     .to_expr(),
   )
+}
+
+/// Whether a (possibly ragged) array holds nothing but zeros.
+fn is_zero_array(e: &Expr) -> bool {
+  match e {
+    Expr::List(items) => items.iter().all(is_zero_array),
+    Expr::Integer(0) => true,
+    Expr::Real(r) => *r == 0.0,
+    _ => false,
+  }
 }

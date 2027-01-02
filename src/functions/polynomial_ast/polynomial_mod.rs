@@ -219,13 +219,22 @@ pub(super) fn polynomial_mod_by_terms(
     match without_fractions(&result, numeric_gcd) {
       Ok(whole) => result = whole,
       Err(fraction) => {
-        if crate::functions::math_ast::is_prime_i128(numeric_gcd) {
+        let is_number =
+          crate::functions::math_ast::expr_to_rational(&result).is_some();
+        if is_number || crate::functions::math_ast::is_prime_i128(numeric_gcd) {
+          // (The number without an inverse is the common denominator.)
+          let inverse = common_denominator(&result).map_or(fraction, |d| {
+            crate::functions::math_ast::make_rational(1, d)
+          });
           crate::emit_message(&crate::syntax::format_message_slots(
             "PolynomialMod::nmod: {} is not valid modulo {}.",
-            &[&fraction, &Expr::Integer(numeric_gcd)],
+            &[&inverse, &Expr::Integer(numeric_gcd)],
           ));
         }
         let shown = unevaluated("PolynomialMod", args);
+        if is_number {
+          return Ok(shown);
+        }
         crate::emit_message(&crate::syntax::format_message_slots(
           "PolynomialMod::polyi: {} is not valid input for PolynomialMod.",
           &[&shown],
@@ -281,6 +290,136 @@ fn name_odd_powers(e: &Expr, powers: &mut Vec<Expr>) -> Expr {
     },
     other => other.clone(),
   }
+}
+
+/// The least common denominator of the coefficients of a polynomial.
+fn common_denominator(polynomial: &Expr) -> Option<i128> {
+  let mut common: i128 = 1;
+  for term in super::collect_additive_terms(polynomial) {
+    for factor in super::collect_multiplicative_factors(&term) {
+      if let Some((_, q)) =
+        crate::functions::math_ast::expr_to_rational(&factor)
+      {
+        common = common.checked_mul(q / gcd_i128(common, q))?;
+      }
+    }
+  }
+  Some(common)
+}
+
+/// The equations of a system over the integers modulo `m` with their fractions
+/// replaced by residues, as `polynomial == 0`. A fraction without a residue is
+/// returned as the error.
+fn equations_without_fractions(
+  system: &Expr,
+  m: i128,
+  cleared: bool,
+) -> Result<Option<Expr>, Expr> {
+  use crate::syntax::ComparisonOp;
+  match system {
+    Expr::List(equations) => equations
+      .iter()
+      .map(|e| equations_without_fractions(e, m, cleared))
+      .collect::<Result<Option<Vec<Expr>>, Expr>>()
+      .map(|all| all.map(|all| Expr::List(all.into()))),
+    Expr::FunctionCall { name, args } if name == "And" || name == "Or" => args
+      .iter()
+      .map(|e| equations_without_fractions(e, m, cleared))
+      .collect::<Result<Option<Vec<Expr>>, Expr>>()
+      .map(|all| all.map(|all| call(name, all))),
+    Expr::Comparison {
+      operands,
+      operators,
+    } if matches!(&operators[..], [ComparisonOp::Equal]) => {
+      let Ok(difference) = super::expand_ast(&[crate::helpers::minus2(
+        operands[0].clone(),
+        operands[1].clone(),
+      )]) else {
+        return Ok(None);
+      };
+      if cleared {
+        let whole = common_denominator(&difference).and_then(|d| {
+          super::expand_ast(&[crate::helpers::times2(
+            Expr::Integer(d),
+            difference.clone(),
+          )])
+          .ok()
+        });
+        return Ok(whole.map(|whole| Expr::Comparison {
+          operands: vec![whole, Expr::Integer(0)],
+          operators: operators.clone(),
+        }));
+      }
+      let without = without_fractions(&difference, m).map_err(|fraction| {
+        // (With its sign.)
+        let negative = super::collect_additive_terms(&difference)
+          .iter()
+          .flat_map(super::collect_multiplicative_factors)
+          .filter_map(|f| crate::functions::math_ast::expr_to_rational(&f))
+          .find(|(_, q)| gcd_i128(*q, m) != 1)
+          .is_some_and(|(p, _)| p < 0);
+        if negative {
+          crate::helpers::neg1(fraction)
+        } else {
+          fraction
+        }
+      })?;
+      Ok(Some(Expr::Comparison {
+        operands: vec![without, Expr::Integer(0)],
+        operators: operators.clone(),
+      }))
+    }
+    _ => Ok(None),
+  }
+}
+
+/// `Solve`, `Reduce` and `FindInstance` with `Modulus -> m` for equations with
+/// fractions, which stand for residues. `Solve` clears the denominators; for
+/// the others a fraction that has no residue is reported.
+pub fn modular_system_with_fractions(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let system = args.first()?;
+  if !crate::functions::dsolve_tools::mentions_head(system, "Rational") {
+    return None;
+  }
+  let m = args.iter().skip(1).find_map(|a| {
+    match crate::functions::expr_form::rule_parts(a) {
+      Some((Expr::Identifier(option), Expr::Integer(m @ 2..), false))
+        if option == "Modulus" =>
+      {
+        Some(*m)
+      }
+      _ => None,
+    }
+  })?;
+  let residues = match equations_without_fractions(system, m, name == "Solve") {
+    Ok(residues) => residues?,
+    Err(fraction) => {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!("{name}::nmod: {{}} is not valid modulo {{}}."),
+        &[&fraction, &Expr::Integer(m)],
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
+  };
+  // (Other constants, `Sqrt[2]`, have fractions in them still.)
+  if crate::functions::dsolve_tools::mentions_head(&residues, "Rational") {
+    return None;
+  }
+  let mut whole = args.to_vec();
+  whole[0] = residues;
+  Some(
+    crate::evaluator::evaluate_function_call_ast(name, &whole).map(|value| {
+      match &value {
+        Expr::FunctionCall { name: head, .. } if head == name => {
+          unevaluated(name, args)
+        }
+        _ => value,
+      }
+    }),
+  )
 }
 
 /// Whether a polynomial of `PolynomialGCD[…, Modulus -> m]` and the like has

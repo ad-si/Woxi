@@ -482,7 +482,7 @@ fn head_children<'a>(expr: &'a Expr, head: &str) -> Option<&'a [Expr]> {
 
 /// Number of levels that can be flattened together: levels at which every
 /// node has the target head. Empty nodes allow any depth below them.
-fn flatten_together_depth(expr: &Expr, head: &str) -> usize {
+pub(crate) fn flatten_together_depth(expr: &Expr, head: &str) -> usize {
   match head_children(expr, head) {
     None => 0,
     Some(items) => {
@@ -2601,7 +2601,7 @@ pub fn append_ast(list: &Expr, elem: &Expr) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, args } => {
       let mut new_args = args.clone();
       new_args.push(elem.clone());
-      Ok(Expr::FunctionCall {
+      crate::functions::expr_form::report_arg_count(Expr::FunctionCall {
         name: name.clone(),
         args: new_args,
       })
@@ -2659,7 +2659,7 @@ pub fn prepend_ast(list: &Expr, elem: &Expr) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, args } => {
       let mut new_args = args.clone();
       new_args.push_front(elem.clone());
-      Ok(Expr::FunctionCall {
+      crate::functions::expr_form::report_arg_count(Expr::FunctionCall {
         name: name.clone(),
         args: new_args,
       })

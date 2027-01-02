@@ -821,6 +821,9 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "NormalDistribution" => pdf_normal(dargs, x),
     "MultinormalDistribution" => pdf_multinormal(dargs, &x),
     "ProductDistribution" => {
+      if let Some(density) = product_density_at_reals(dargs, &x)? {
+        return Ok(density);
+      }
       let density = pdf_product_distribution(dargs, &x);
       // At a point with numbers in it the pieces fold.
       let at_numbers = matches!(&x, Expr::List(vs)
@@ -941,6 +944,10 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "DirichletDistribution" => pdf_dirichlet(dargs, x),
     "NegativeBinomialDistribution" => pdf_negative_binomial(dargs, x),
     "MultivariatePoissonDistribution" => pdf_multivariate_poisson(dargs, x),
+    "MultivariateTDistribution" => pdf_multivariate_t(dargs, &x),
+    "MultivariateHypergeometricDistribution" => {
+      pdf_multivariate_hypergeometric(dargs, &x)
+    }
     "HalfNormalDistribution" => pdf_half_normal(dargs, x),
     "ChiDistribution" => pdf_chi(dargs, x),
     "LogisticDistribution" => pdf_logistic(dargs, x),
@@ -1588,6 +1595,29 @@ fn at_compound_point(
   {
     return Ok(unevaluated(head, args));
   }
+  // A point of several dimensions is a list of that length, and a list of
+  // such points has a value for each.
+  if let [dist, x] = args
+    && let Some(dimension) = dimension_of_lists(dist)
+  {
+    let is_point = |e: &Expr| {
+      matches!(e, Expr::List(items) if items.len() == dimension
+        && !items.iter().any(|i| matches!(i, Expr::List(_))))
+    };
+    match x {
+      x if is_point(x) => {}
+      Expr::List(points)
+        if !points.is_empty() && points.iter().all(is_point) =>
+      {
+        return points
+          .iter()
+          .map(|p| at_compound_point(head, compute, &[dist.clone(), p.clone()]))
+          .collect::<Result<Vec<_>, _>>()
+          .map(|values| Expr::List(values.into()));
+      }
+      _ => return Ok(unevaluated(head, args)),
+    }
+  }
   let value = compute(args)?;
   let [dist @ Expr::FunctionCall { name, .. }, x] = args else {
     return Ok(value);
@@ -1607,6 +1637,29 @@ fn at_compound_point(
     return Ok(value);
   }
   eval(&crate::syntax::substitute_variable(&at_symbol, point, x))
+}
+
+/// The dimension of a distribution given by lists of parameters.
+fn dimension_of_lists(dist: &Expr) -> Option<usize> {
+  let Expr::FunctionCall { name, args } = dist else {
+    return None;
+  };
+  let ((
+    "MultinomialDistribution"
+    | "NegativeMultinomialDistribution"
+    | "MultivariatePoissonDistribution"
+    | "MultivariateHypergeometricDistribution",
+    [_, list],
+  )
+  | ("MultivariateTDistribution", [list, _] | [_, list, _])) =
+    (name.as_str(), &args[..])
+  else {
+    return None;
+  };
+  match list {
+    Expr::List(items) => Some(items.len()),
+    _ => None,
+  }
 }
 
 /// `HazardFunction[dist, x] = PDF[dist, x] / SurvivalFunction[dist, x]`.
@@ -3063,6 +3116,9 @@ pub fn probability_distribution_raw_moment(
   dargs: &[Expr],
   k: i128,
 ) -> Result<Option<Expr>, InterpreterError> {
+  if let Some(named) = with_named_variable(dargs) {
+    return probability_distribution_raw_moment(&named, k);
+  }
   let [pdf, Expr::List(range)] = dargs else {
     return Ok(None);
   };
@@ -3093,11 +3149,33 @@ pub fn probability_distribution_mean_variance(
   ) else {
     return Ok(None);
   };
-  let variance = eval(&plus(vec![
-    m2,
-    times(vec![int(-1), pow(m1.clone(), int(2))]),
-  ]))?;
+  // (The density need not be normalized.)
+  let Some(mass) = probability_distribution_raw_moment(dargs, 0)? else {
+    return Ok(None);
+  };
+  let squares = if matches!(mass, Expr::Integer(_)) {
+    times(vec![minus2(mass, int(2)), pow(m1.clone(), int(2))])
+  } else {
+    times(vec![int(-1), pow(m1.clone(), int(2))])
+  };
+  let variance = eval(&plus(vec![m2, squares]))?;
   Ok(Some((m1, variance)))
+}
+
+/// The arguments of a `ProbabilityDistribution` whose range does not name a
+/// symbol (`{2/3, 0, 1}`), with one in its place: the density is a constant.
+fn with_named_variable(dargs: &[Expr]) -> Option<Vec<Expr>> {
+  let [pdf, Expr::List(range)] = dargs else {
+    return None;
+  };
+  if !matches!(range.len(), 3 | 4)
+    || matches!(range[0], Expr::Identifier(_) | Expr::List(_))
+  {
+    return None;
+  }
+  let mut named = range.to_vec();
+  named[0] = Expr::Identifier("ProbabilityDistribution`x".to_string());
+  Some(vec![pdf.clone(), Expr::List(named.into())])
 }
 
 fn pdf_probability_distribution(
@@ -3109,6 +3187,9 @@ fn pdf_probability_distribution(
     return Err(InterpreterError::EvaluationError(
       "ProbabilityDistribution: missing pdf".into(),
     ));
+  }
+  if let Some(named) = with_named_variable(dargs) {
+    return pdf_probability_distribution(&named, x);
   }
   let pdf = &dargs[0];
   // Univariate: single iterator. Multivariate PDF[…, {a, b}] isn't supported here.
@@ -3152,6 +3233,9 @@ fn cdf_probability_distribution(
   };
   if dargs.len() != 2 {
     return unevaluated(x);
+  }
+  if let Some(named) = with_named_variable(dargs) {
+    return cdf_probability_distribution(&named, x);
   }
   let pdf = &dargs[0];
   let Expr::List(items) = &dargs[1] else {
@@ -3207,13 +3291,15 @@ fn pdf_uniform(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
         if bounds.len() == 2 {
           (bounds[0].clone(), bounds[1].clone())
         } else {
-          return Err(InterpreterError::EvaluationError(
-            "UniformDistribution: expected {min, max}".into(),
+          return Ok(call(
+            "PDF",
+            vec![unevaluated("UniformDistribution", dargs), x],
           ));
         }
       } else {
-        return Err(InterpreterError::EvaluationError(
-          "UniformDistribution: expected a list {min, max}".into(),
+        return Ok(call(
+          "PDF",
+          vec![unevaluated("UniformDistribution", dargs), x],
         ));
       }
     }
@@ -4053,6 +4139,8 @@ fn is_multivariate_distribution(name: &str) -> bool {
       | "DirichletDistribution"
       | "ProductDistribution"
       | "CopulaDistribution"
+      | "MultivariateTDistribution"
+      | "MultivariateHypergeometricDistribution"
   )
 }
 
@@ -4065,6 +4153,16 @@ fn cdf_ast_at_point(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let [Expr::FunctionCall { name, .. }, x] = args
     && name == "NoncentralFRatioDistribution"
     && try_eval_to_f64(x).is_some_and(|x| x <= 0.0)
+  {
+    return Ok(int(0));
+  }
+  if let [Expr::FunctionCall { name, args: params }, x] = args
+    && name == "ArcSinDistribution"
+    && let [Expr::List(bounds)] = &params[..]
+    && bounds.len() == 2
+    && try_eval_to_f64(x)
+      .zip(try_eval_to_f64(&bounds[0]))
+      .is_some_and(|(x, start)| x < start)
   {
     return Ok(int(0));
   }
@@ -4726,13 +4824,15 @@ fn cdf_uniform(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
         if bounds.len() == 2 {
           (bounds[0].clone(), bounds[1].clone())
         } else {
-          return Err(InterpreterError::EvaluationError(
-            "UniformDistribution: expected {min, max}".into(),
+          return Ok(call(
+            "CDF",
+            vec![unevaluated("UniformDistribution", dargs), x],
           ));
         }
       } else {
-        return Err(InterpreterError::EvaluationError(
-          "UniformDistribution: expected a list {min, max}".into(),
+        return Ok(call(
+          "CDF",
+          vec![unevaluated("UniformDistribution", dargs), x],
         ));
       }
     }
@@ -4846,6 +4946,21 @@ fn cdf_binomial(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
       plus2(int(1), floor_k),
     ],
   );
+  // At a number only the number of trials can decide.
+  if !crate::functions::predicate_ast::is_numeric_q(&n)
+    && let Some(at) = try_eval_to_f64(&x)
+  {
+    if at < 0.0 {
+      return Ok(int(0));
+    }
+    if at < 1.0 {
+      return eval(&pow(minus2(int(1), dargs[1].clone()), n));
+    }
+    return eval(&piecewise(
+      vec![(value, comparison(x, ComparisonOp::Less, n))],
+      int(1),
+    ));
+  }
   let cond_mid = comparison3(
     int(0),
     ComparisonOp::LessEqual,
@@ -5875,7 +5990,11 @@ fn distribution_operator_form(
   if matches!(&body, Expr::FunctionCall { name, .. } if name == head) {
     return unevaluated_call();
   }
-  if is("NormalDistribution") {
+  // (So has an exponential power distribution that is a normal one.)
+  let is_centered_normal = matches!(dist, Expr::FunctionCall { name, args }
+    if name == "ExponentialPowerDistribution"
+      && matches!(&args[..], [Expr::Integer(2), Expr::Integer(0), _]));
+  if is("NormalDistribution") || head == "PDF" && is_centered_normal {
     return Ok(call("Function", vec![formal_x, body]));
   }
   Ok(call("Function", vec![formal_x, body, id_expr("Listable")]))
@@ -6967,7 +7086,8 @@ pub fn probability_family_arguments(head: &str, args: &[Expr]) -> Option<Expr> {
   {
     // (`Distributed` has reported a missing argument itself.)
     if !matches!(&args[1], Expr::FunctionCall { name, args }
-      if name == "Distributed" && args.len() == 1)
+      if name == "Distributed"
+        && (args.len() == 1 || (args.len() > 2 && head == "Probability")))
     {
       input();
     }
@@ -13708,6 +13828,139 @@ fn pdf_multivariate_poisson(
   eval(&piecewise(vec![(pdf_val, cond)], int(0)))
 }
 
+/// Location, scale matrix and degrees of freedom of a multivariate Student
+/// distribution.
+pub fn multivariate_t_parameters(
+  dargs: &[Expr],
+) -> Option<(Vec<Expr>, Expr, Expr)> {
+  let (location, scale, freedom) = match dargs {
+    [scale @ Expr::List(rows), freedom] => {
+      (vec![int(0); rows.len()], scale, freedom)
+    }
+    [Expr::List(location), scale @ Expr::List(rows), freedom]
+      if rows.len() == location.len() =>
+    {
+      (location.to_vec(), scale, freedom)
+    }
+    _ => return None,
+  };
+  let Expr::List(rows) = scale else {
+    return None;
+  };
+  (!rows.is_empty()
+    && rows
+      .iter()
+      .all(|r| matches!(r, Expr::List(row) if row.len() == rows.len())))
+  .then(|| (location, scale.clone(), freedom.clone()))
+}
+
+/// `Gamma[(p + n)/2] (1 + y.S^-1.y/n)^(-(p + n)/2)/(Gamma[n/2] (n Pi)^(p/2)
+/// Sqrt[Det[S]])` with `y` the distance from the location.
+fn pdf_multivariate_t(
+  dargs: &[Expr],
+  x: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let unevaluated = || {
+    Ok(call(
+      "PDF",
+      vec![unevaluated("MultivariateTDistribution", dargs), x.clone()],
+    ))
+  };
+  let (Some((location, scale, n)), Expr::List(point)) =
+    (multivariate_t_parameters(dargs), x)
+  else {
+    return unevaluated();
+  };
+  let p = int(location.len() as i128);
+  let half = |e: Expr| div2(e, int(2));
+  let y = Expr::List(
+    point
+      .iter()
+      .zip(location)
+      .map(|(x, m)| eval(&minus2(x.clone(), m)))
+      .collect::<Result<Vec<_>, _>>()?
+      .into(),
+  );
+  let inverse = eval(&call1("Inverse", scale.clone()))?;
+  let weighted = eval(&call("Dot", vec![inverse, y.clone()]))?;
+  let square = eval(&call("Dot", vec![y, weighted]))?;
+  let order = plus2(p.clone(), n.clone());
+  eval(&times(vec![
+    eval(&div2(
+      call1("Gamma", half(order.clone())),
+      times(vec![
+        pow2(n.clone(), half(p.clone())),
+        pow2(const_expr("Pi"), half(p)),
+        call1("Gamma", half(n.clone())),
+        call1("Sqrt", call1("Det", scale)),
+      ]),
+    ))?,
+    pow2(plus2(int(1), div2(square, n)), half(neg1(order))),
+  ]))
+}
+
+/// The product of `Binomial[mi, xi]` over `Binomial[M, n]` where the counts
+/// add up to `n` and none is above its `mi`.
+fn pdf_multivariate_hypergeometric(
+  dargs: &[Expr],
+  x: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let ([n, Expr::List(sizes)], Expr::List(counts)) = (dargs, x) else {
+    return Ok(call(
+      "PDF",
+      vec![
+        unevaluated("MultivariateHypergeometricDistribution", dargs),
+        x.clone(),
+      ],
+    ));
+  };
+  if counts.iter().any(|c| {
+    crate::functions::predicate_ast::is_numeric_q(c)
+      && !matches!(c, Expr::Integer(0..))
+  }) {
+    return Ok(int(0));
+  }
+  let choose = |m: Expr, k: Expr| call("Binomial", vec![m, k]);
+  let chain = |operands: Vec<Expr>, op: ComparisonOp| Expr::Comparison {
+    operators: vec![op; operands.len() - 1],
+    operands,
+  };
+  let mut conditions = vec![chain(
+    vec![plus(counts.to_vec()), n.clone()],
+    ComparisonOp::Equal,
+  )];
+  // (The least of two numbers is the one bound.)
+  let known = |e: &Expr| match e {
+    Expr::Integer(k) => Some(*k),
+    _ => None,
+  };
+  let bounds: Option<Vec<i128>> = known(n)
+    .and_then(|n| sizes.iter().map(|m| known(m).map(|m| m.min(n))).collect());
+  for (i, count) in counts.iter().enumerate() {
+    let upper = bounds.as_ref().map_or_else(|| n.clone(), |b| int(b[i]));
+    conditions.push(chain(
+      vec![int(0), count.clone(), upper],
+      ComparisonOp::LessEqual,
+    ));
+  }
+  if bounds.is_none() {
+    for (count, size) in counts.iter().zip(sizes) {
+      conditions.push(chain(
+        vec![count.clone(), size.clone()],
+        ComparisonOp::LessEqual,
+      ));
+    }
+  }
+  let ways = counts
+    .iter()
+    .zip(sizes)
+    .map(|(x, m)| choose(m.clone(), x.clone()))
+    .collect();
+  let value =
+    eval(&div2(times(ways), choose(plus(sizes.to_vec()), n.clone())))?;
+  eval(&piecewise(vec![(value, call("And", conditions))], int(0)))
+}
+
 /// `(Mean, Variance)` of `MultivariateHypergeometricDistribution[n, {m1, …}]`
 /// with M = Σ mi: the means n mi / M and the variances
 /// n mi (M - mi) (M - n) / ((M - 1) M^2). `None` for a malformed spec.
@@ -17048,6 +17301,66 @@ fn pdf_product_general(dargs: &[Expr], x: &Expr) -> Expr {
   .unwrap_or_else(|_| unevaluated_call())
 }
 
+/// The density of a product of two distributions where one coordinate is a
+/// machine number: its factor is a number `c` times the density of the other
+/// one, whose support `y >= 0` then becomes the exception,
+/// `Piecewise[{{0., y < 0}}, c*2/E^(2*y)]`.
+fn product_density_at_reals(
+  dargs: &[Expr],
+  x: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let (Expr::List(point), [_, _]) = (x, dargs) else {
+    return Ok(None);
+  };
+  let [a, b] = &point[..] else {
+    return Ok(None);
+  };
+  let (number, other) = match (a, b) {
+    (Expr::Real(_), b) if try_eval_to_f64(b).is_none() => (0, 1),
+    (a, Expr::Real(_)) if try_eval_to_f64(a).is_none() => (1, 0),
+    _ => return Ok(None),
+  };
+  let density = |i: usize| pdf_ast(&[dargs[i].clone(), point[i].clone()]);
+  let factor = density(number)?;
+  if !matches!(factor, Expr::Real(_)) {
+    return Ok(None);
+  }
+  let rest = density(other)?;
+  let Expr::FunctionCall { name, args } = &rest else {
+    return eval(&times2(factor, rest)).map(Some);
+  };
+  if name != "Piecewise" {
+    return eval(&times2(factor, rest.clone())).map(Some);
+  }
+  let [Expr::List(cases), Expr::Integer(0)] = args.as_slice() else {
+    return Ok(None);
+  };
+  let [Expr::List(case)] = &cases[..] else {
+    return Ok(None);
+  };
+  let [
+    value,
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+  ] = &case[..]
+  else {
+    return Ok(None);
+  };
+  let outside = match operators[..] {
+    [ComparisonOp::GreaterEqual] => ComparisonOp::Less,
+    [ComparisonOp::Greater] => ComparisonOp::LessEqual,
+    _ => return Ok(None),
+  };
+  let outside = Expr::Comparison {
+    operands: operands.clone(),
+    operators: vec![outside],
+  };
+  let inside = eval(&times2(factor, value.clone()))?;
+  Ok(Some(piecewise(vec![(Expr::Real(0.0), outside)], inside)))
+}
+
 /// PDF[ProductDistribution[d1, d2], {x, y}] for pairs of standard
 /// normals and integer-rate exponentials, in wolframscript's merged
 /// form: one E-power with position-styled exponent terms, And-ed
@@ -17958,12 +18271,23 @@ fn pdf_noncentral_chi_square(
     if !positive {
       return Ok(int(0));
     }
-    // Points keep the even-v / l = 0 forms; odd v uses BesselI prints
-    // in Wolfram that are not reproduced here
+    // Points keep the even-v / l = 0 forms; for odd v the density is
+    // E^(-(x + l)/2) (x/l)^(v/4 - 1/2) BesselI[v/2 - 1, Sqrt[l x]]/2.
     let odd_v = matches!(int_of(&nu), Some(v) if v % 2 == 1)
       && !matches!(&lam, Expr::Integer(0));
     if odd_v {
-      return Ok(unevaluated(dargs, x));
+      let quarter = |k: i128, n: i128| {
+        plus2(div2(nu.clone(), int(k)), div2(int(-1), int(n)))
+      };
+      return eval(&times(vec![
+        div2(int(1), int(2)),
+        e_part(&x)?,
+        pow2(div2(x.clone(), lam.clone()), quarter(4, 2)),
+        call(
+          "BesselI",
+          vec![quarter(2, 1), sqrt(times2(lam.clone(), x.clone()))],
+        ),
+      ]));
     }
     return match body_at(&x)? {
       Some(body) => eval(&body),
@@ -19988,7 +20312,8 @@ fn cdf_wigner_semicircle(
     if matches!(&a, Expr::Integer(0)) {
       at.clone()
     } else {
-      plus(vec![neg(a.clone()), at.clone()])
+      let shifted = plus(vec![neg(a.clone()), at.clone()]);
+      eval(&shifted).unwrap_or(shifted)
     }
   };
   let body = |at: &Expr| -> Result<Expr, InterpreterError> {
@@ -20011,7 +20336,7 @@ fn cdf_wigner_semicircle(
         // Wolfram puts the Sqrt factor first when the shifted
         // variable leads with a number ((-3 + x)), and last when it
         // is bare x or leads with a symbol ((-a + x))
-        if ms_numeric(&a).is_some_and(|v| v != 0.0) {
+        if ms_numeric(&a).is_some_and(|v| v > 0.0) {
           times(vec![sqrt_part, d])
         } else {
           times(vec![d, sqrt_part])
@@ -20377,11 +20702,16 @@ fn pdf_borel_tanner(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
     Some(nv) => int(-nv),
     None => neg(n.clone()),
   };
+  let numerator = times(factors);
   let body = div2(
-    times(factors),
+    if n_int.is_none() {
+      eval(&numerator)?
+    } else {
+      numerator
+    },
     times(vec![
       pow2(e(), eval(&times2(a.clone(), x.clone()))?),
-      factorial(plus(vec![neg_n_expr, x.clone()])),
+      factorial(eval(&plus(vec![neg_n_expr, x.clone()]))?),
     ]),
   );
   let cond = comparison(x, ComparisonOp::GreaterEqual, n);

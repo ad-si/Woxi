@@ -1273,7 +1273,9 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
   if let Some(value) = refine_at_integer_poles(expr, info) {
     return value;
   }
-  if let Some(value) = refine_inverse_trig_on_interval(expr, assumption) {
+  if let Some(value) = refine_inverse_trig_on_interval(expr, assumption)
+    .or_else(|| refine_inverse_hyperbolic(expr, info, assumption))
+  {
     return value;
   }
   if let Some(value) = refine_multi_arg_step(expr, info) {
@@ -1815,26 +1817,6 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
       }
       let refined_arg = refine_expr(&args[0], info, assumption);
       call1("Tan", refined_arg)
-    }
-
-    // ArcTan[Tan[x]] → x when -Pi/2 < Re[x] < Pi/2
-    Expr::FunctionCall { name, args }
-      if name == "ArcTan" && args.len() == 1 =>
-    {
-      if let Expr::FunctionCall {
-        name: inner_name,
-        args: inner_args,
-      } = &args[0]
-        && inner_name == "Tan"
-        && inner_args.len() == 1
-      {
-        // Check if -Pi/2 < Re[x] < Pi/2 is in assumptions
-        if is_in_arctan_range(&inner_args[0], assumption) {
-          return inner_args[0].clone();
-        }
-      }
-      let refined_arg = refine_expr(&args[0], info, assumption);
-      call1("ArcTan", refined_arg)
     }
 
     // Log[x] with x < 0 → I*Pi + Log[-x]
@@ -3827,6 +3809,139 @@ fn confined_to(
   lower_ok && upper_ok
 }
 
+/// As `confined_to`, for a linear function of one symbol and with conditions
+/// on the real part or the absolute value of the symbol.
+fn linear_confined_to(
+  e: &Expr,
+  assumption: &Expr,
+  a: f64,
+  a_closed: bool,
+  b: f64,
+  b_closed: bool,
+) -> bool {
+  let Some(var) = first_symbol(e) else {
+    return false;
+  };
+  let number = crate::functions::math_ast::try_eval_to_f64;
+  let Some((slope, offset)) = crate::functions::symbolic_sums::linear(e, &var)
+  else {
+    return false;
+  };
+  let (Some(slope), Some(offset)) = (number(&slope), number(&offset)) else {
+    return false;
+  };
+  if slope == 0.0 {
+    return false;
+  }
+  let assumption = about_real_part(assumption, &var);
+  let (mut from, mut to) = (
+    ((a - offset) / slope, a_closed),
+    ((b - offset) / slope, b_closed),
+  );
+  if slope < 0.0 {
+    std::mem::swap(&mut from, &mut to);
+  }
+  confined_to(
+    &Expr::Identifier(var),
+    &assumption,
+    from.0,
+    from.1,
+    to.0,
+    to.1,
+  )
+}
+
+/// The assumption with the symbol `var` for `Re[var]`, and the bounds
+/// `-c < var < c` for `Abs[var] < c`.
+fn about_real_part(assumption: &Expr, var: &str) -> Expr {
+  let is_part = |e: &Expr, part: &str| {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == part
+        && matches!(args.as_slice(), [Expr::Identifier(v)] if v == var))
+  };
+  crate::functions::string_ast::map_expr_tree(assumption, &|e| match e {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if let ([size, bound], [op]) =
+      (operands.as_slice(), operators.as_slice())
+      && is_part(size, "Abs")
+      && matches!(op, ComparisonOp::Less | ComparisonOp::LessEqual) =>
+    {
+      Some(Expr::Comparison {
+        operands: vec![
+          neg1(bound.clone()),
+          Expr::Identifier(var.to_string()),
+          bound.clone(),
+        ],
+        operators: vec![*op, *op],
+      })
+    }
+    _ if is_part(e, "Re") => Some(Expr::Identifier(var.to_string())),
+    _ => None,
+  })
+}
+
+/// Inverse hyperbolic functions of their own function: the argument itself if
+/// it is real (and not negative for `ArcCosh` and `ArcSech`), or if its
+/// imaginary part is less than `Pi/2` in size.
+fn refine_inverse_hyperbolic(
+  expr: &Expr,
+  info: &AssumptionInfo,
+  assumption: &Expr,
+) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  let [
+    Expr::FunctionCall {
+      name: inner,
+      args: inner_args,
+    },
+  ] = args.as_slice()
+  else {
+    return None;
+  };
+  let [z] = inner_args.as_slice() else {
+    return None;
+  };
+  if name.strip_prefix("Arc") != Some(inner.as_str()) {
+    return None;
+  }
+  let inverts = match inner.as_str() {
+    "Sinh" | "Tanh" | "Coth" | "Csch" => {
+      is_real_under_assumptions(z, info)
+        || matches!(z, Expr::Identifier(var) if {
+          let about_imaginary_part =
+            crate::functions::string_ast::map_expr_tree(assumption, &|e| {
+              match e {
+                Expr::FunctionCall { name, args }
+                  if name == "Im"
+                    && matches!(args.as_slice(),
+                      [Expr::Identifier(v)] if v == var) =>
+                {
+                  Some(Expr::Identifier(format!("Im[{var}]")))
+                }
+                _ => None,
+              }
+            });
+          let half_pi = std::f64::consts::FRAC_PI_2;
+          confined_to(
+            &Expr::Identifier(format!("Im[{var}]")),
+            &about_imaginary_part,
+            -half_pi,
+            false,
+            half_pi,
+            false,
+          )
+        })
+    }
+    "Cosh" | "Sech" => is_known_nonnegative(z, info),
+    _ => false,
+  };
+  inverts.then(|| z.clone())
+}
+
 /// Inverse trigonometric functions of their own trigonometric function, or
 /// of the complementary root, on an interval where they invert:
 ///   ArcSin[Sin[z]] → z for -Pi/2 <= z <= Pi/2 (ArcCsc likewise, z != 0),
@@ -3857,6 +3972,9 @@ fn refine_inverse_trig_on_interval(
     return None;
   }
   let half_pi = std::f64::consts::FRAC_PI_2;
+  let confined_to = |z: &Expr, a, a_closed, b, b_closed| {
+    linear_confined_to(z, assumption, a, a_closed, b, b_closed)
+  };
   // ArcF[F[z]] → z (radian forms only).
   if !degrees
     && let Expr::FunctionCall {
@@ -3868,17 +3986,17 @@ fn refine_inverse_trig_on_interval(
   {
     let z = &inner_args[0];
     let inside = match base {
-      "ArcSin" => confined_to(z, assumption, -half_pi, true, half_pi, true),
+      "ArcSin" => confined_to(z, -half_pi, true, half_pi, true),
       "ArcCsc" => {
-        confined_to(z, assumption, -half_pi, true, 0.0, false)
-          || confined_to(z, assumption, 0.0, false, half_pi, true)
+        confined_to(z, -half_pi, true, 0.0, false)
+          || confined_to(z, 0.0, false, half_pi, true)
       }
-      "ArcCos" => confined_to(z, assumption, 0.0, true, 2.0 * half_pi, true),
-      "ArcTan" => confined_to(z, assumption, -half_pi, false, half_pi, false),
-      "ArcCot" => confined_to(z, assumption, -half_pi, false, half_pi, true),
+      "ArcCos" => confined_to(z, 0.0, true, 2.0 * half_pi, true),
+      "ArcTan" => confined_to(z, -half_pi, false, half_pi, false),
+      "ArcCot" => confined_to(z, -half_pi, false, half_pi, true),
       _ => {
-        confined_to(z, assumption, 0.0, true, half_pi, false)
-          || confined_to(z, assumption, half_pi, false, 2.0 * half_pi, true)
+        confined_to(z, 0.0, true, half_pi, false)
+          || confined_to(z, half_pi, false, 2.0 * half_pi, true)
       }
     };
     return inside.then(|| z.clone());
@@ -3934,7 +4052,7 @@ fn refine_inverse_trig_on_interval(
     } if matches!(right.as_ref(), Expr::Integer(2)) => left.as_ref().clone(),
     _ => return None,
   };
-  if !confined_to(&x, assumption, 0.0, true, 1.0, true) {
+  if !self::confined_to(&x, assumption, 0.0, true, 1.0, true) {
     return None;
   }
   let target = match base {
@@ -4144,117 +4262,6 @@ fn extract_pi_integer_coefficient(
     return None;
   }
   Some(build_times_product(coeff_factors))
-}
-
-/// Check if -Pi/2 < Re[x] < Pi/2 is stated in assumptions.
-fn is_in_arctan_range(x: &Expr, assumption: &Expr) -> bool {
-  match assumption {
-    // -Pi/2 < x < Pi/2 or -Pi/2 < Re[x] < Pi/2
-    Expr::Comparison {
-      operands,
-      operators,
-    } if operands.len() == 3 && operators.len() == 2 => {
-      let is_x = |e: &Expr| {
-        crate::syntax::expr_to_string(e) == crate::syntax::expr_to_string(x)
-      };
-      let about_x = match &operands[1] {
-        Expr::FunctionCall { name, args }
-          if name == "Re" && args.len() == 1 =>
-        {
-          is_x(&args[0])
-        }
-        other => is_x(other),
-      };
-      about_x
-        && matches!(
-          (&operators[0], &operators[1]),
-          (ComparisonOp::Less, ComparisonOp::Less)
-        )
-        && is_negative_pi_over_2(&operands[0])
-        && is_pi_over_2(&operands[2])
-    }
-    Expr::FunctionCall { name, args } if name == "And" => {
-      args.iter().any(|a| is_in_arctan_range(x, a))
-    }
-    Expr::List(items) => items.iter().any(|a| is_in_arctan_range(x, a)),
-    _ => false,
-  }
-}
-
-fn is_pi_over_2(expr: &Expr) -> bool {
-  match expr {
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => {
-      (is_pi(left) && is_rational_half(right))
-        || (is_rational_half(left) && is_pi(right))
-    }
-    Expr::FunctionCall { name, args } if name == "Times" && args.len() == 2 => {
-      (is_pi(&args[0]) && is_rational_half(&args[1]))
-        || (is_rational_half(&args[0]) && is_pi(&args[1]))
-    }
-    _ => false,
-  }
-}
-
-fn is_negative_pi_over_2(expr: &Expr) -> bool {
-  match expr {
-    Expr::UnaryOp {
-      op: UnaryOperator::Minus,
-      operand,
-    } => is_pi_over_2(operand),
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => {
-      // Check for patterns like Rational[-1,2]*Pi or -1*Pi/2
-      if is_pi(right) && is_neg_rational_half(left) {
-        return true;
-      }
-      if is_pi(left) && is_neg_rational_half(right) {
-        return true;
-      }
-      false
-    }
-    Expr::FunctionCall { name, args } if name == "Times" && args.len() == 2 => {
-      if is_pi(&args[1]) && is_neg_rational_half(&args[0]) {
-        return true;
-      }
-      if is_pi(&args[0]) && is_neg_rational_half(&args[1]) {
-        return true;
-      }
-      false
-    }
-    _ => false,
-  }
-}
-
-fn is_rational_half(expr: &Expr) -> bool {
-  matches!(
-    expr,
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2
-        && matches!(&args[0], Expr::Integer(1))
-        && matches!(&args[1], Expr::Integer(2))
-  )
-}
-
-fn is_neg_rational_half(expr: &Expr) -> bool {
-  match expr {
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
-    {
-      matches!((&args[0], &args[1]), (Expr::Integer(-1), Expr::Integer(2)))
-    }
-    Expr::UnaryOp {
-      op: UnaryOperator::Minus,
-      operand,
-    } => is_rational_half(operand),
-    _ => false,
-  }
 }
 
 /// Refine Log[x] under assumptions.
@@ -5886,7 +5893,58 @@ fn combine_assumption_args(rest: &[Expr]) -> (Expr, bool) {
   (combined, leaf_count_complexity)
 }
 
+/// A square root of a sum of numbers (`Sqrt[5/8 - Sqrt[5]/8]`), alone or as
+/// a factor, keeps its fractions where a common denominator under it gains
+/// nothing.
+fn keep_numeric_root(original: &Expr, simplified: Expr) -> Expr {
+  let root_of_sum = |f: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(f)
+      && crate::functions::symbolic_sums::as_power(f).is_some_and(
+        |(base, exponent)| {
+          matches!(
+            crate::functions::math_ast::expr_to_rational(&exponent),
+            Some((1 | -1, 2))
+          ) && collect_additive_terms(&base).len() > 1
+        },
+      )
+  };
+  let factors = collect_multiplicative_factors(original);
+  let roots = factors.iter().filter(|f| root_of_sum(f)).count();
+  let plain = factors.iter().all(|f| {
+    root_of_sum(f) || matches!(f, Expr::Identifier(_) | Expr::Integer(_))
+  });
+  if roots != 1 || !plain {
+    return simplified;
+  }
+  let shown = crate::evaluator::evaluate_expr_to_expr(&simplified)
+    .unwrap_or_else(|_| simplified.clone());
+  // (A square taken out whole leaves a plain sum: `Sqrt[2 - Sqrt[3]]/2`.)
+  let fraction_under_root =
+    collect_multiplicative_factors(&shown).iter().any(|f| {
+      crate::functions::symbolic_sums::as_power(f).is_some_and(|(base, _)| {
+        collect_multiplicative_factors(&base).len() > 1
+      })
+    });
+  // (`1/(6 Sqrt[3])` among the terms is worth a tie.)
+  let inverse_root = crate::syntax::expr_to_string(original).contains("*Sqrt[");
+  let (before, after) =
+    (wl_simplify_count(original), wl_simplify_count(&shown));
+  if before < after || before == after && fraction_under_root && !inverse_root {
+    original.clone()
+  } else {
+    simplified
+  }
+}
+
 pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let simplified = simplify_ast_any(args)?;
+  Ok(match args.first() {
+    Some(original) => keep_numeric_root(original, simplified),
+    None => simplified,
+  })
+}
+
+fn simplify_ast_any(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_own_assumption(args) {
     return Ok(bool_expr(true));
   }
@@ -6376,6 +6434,9 @@ fn with_expanded_sides(expr: &Expr) -> Option<Expr> {
 }
 
 fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
+  if let Some(quotient) = as_shorter_quotient(input) {
+    return quotient;
+  }
   // wolframscript merges integer-base logs (whether standalone like
   // `2 Log[2]` -> `Log[4]` or summed like `Log[2]+Log[3]` -> `Log[6]`) into
   // a single Log when that reduces its digit-aware complexity measure.
@@ -6397,6 +6458,7 @@ fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
       .filter(|powers| wl_simplify_count(powers) <= wl_simplify_count(&expr))
       .unwrap_or(expr);
   let expr = factored_constant(&expr).unwrap_or(expr);
+  let expr = with_simpler_fractions(&expr).unwrap_or(expr);
   let expr = half_angle_power(&expr)
     .filter(|power| half_angle_is_simpler(power, &expr))
     .unwrap_or(expr);
@@ -6410,6 +6472,216 @@ fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
     }
     None => expr,
   }
+}
+
+thread_local! {
+  /// Set while `with_simpler_fractions` simplifies a quotient, which would
+  /// come apart into the same sum again.
+  static JOINING_FRACTIONS: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+  /// Set in `FullSimplify`.
+  static FULL_SIMPLIFYING: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// The value of `e`, if there is one.
+fn evaluated(e: &Expr) -> Option<Expr> {
+  crate::evaluator::evaluate_expr_to_expr(e).ok()
+}
+
+fn polynomial_in_all(e: &Expr) -> bool {
+  let mut vars = std::collections::HashSet::new();
+  collect_variables(e, &mut vars);
+  vars
+    .iter()
+    .all(|v| super::polynomial_q::is_polynomial(e, v))
+}
+
+/// Whether `term` is a quotient of polynomials that is none itself.
+fn is_polynomial_fraction(term: &Expr) -> bool {
+  let (num, den) = super::together::extract_num_den(term);
+  contains_symbols(&den) && polynomial_in_all(&num) && polynomial_in_all(&den)
+}
+
+/// Whether a sum is in the denominator of `term`, and not only a product of
+/// powers.
+fn has_sum_below(term: &Expr) -> bool {
+  let (_, den) = super::together::extract_num_den(term);
+  crate::syntax::expr_children(&den)
+    .into_iter()
+    .chain([&den])
+    .any(|part| super::coefficient::collect_additive_terms(part).len() > 1)
+}
+
+/// The terms of a sum with one to four fractions, and where those are.
+fn fraction_terms(expr: &Expr) -> Option<(Vec<Expr>, Vec<usize>)> {
+  if JOINING_FRACTIONS.get() || crate::syntax::contains_inexact(expr) {
+    return None;
+  }
+  let terms = super::coefficient::collect_additive_terms(expr);
+  if !(2..=12).contains(&terms.len()) {
+    return None;
+  }
+  let fractions: Vec<usize> = (0..terms.len())
+    .filter(|i| is_polynomial_fraction(&terms[*i]))
+    .collect();
+  (1..=4)
+    .contains(&fractions.len())
+    .then_some((terms, fractions))
+}
+
+/// A sum as one quotient.
+fn one_quotient(terms: Vec<Expr>) -> Option<Expr> {
+  evaluated(&call1("Together", plus(terms))).filter(|quotient| {
+    !matches!(quotient, Expr::FunctionCall { name, .. } if name == "Plus")
+  })
+}
+
+/// The simpler one of `quotient` simplified as it is and with the sums in
+/// its denominator multiplied out: `x (x - 2) (x + 2)` is `x (x^2 - 4)`.
+fn simplified_quotient(quotient: Expr) -> Option<Expr> {
+  let before = JOINING_FRACTIONS.replace(true);
+  let (num, den) = super::together::extract_num_den(&quotient);
+  let (sums, single): (Vec<_>, Vec<_>) =
+    super::collect_multiplicative_factors(&den)
+      .into_iter()
+      .partition(|f| super::coefficient::collect_additive_terms(f).len() > 1);
+  let expanded = evaluated(&call1("Expand", times(sums))).and_then(|sum| {
+    let den = single.into_iter().chain([sum]).collect();
+    evaluated(&div2(num, times(den)))
+  });
+  let simplified = [Some(quotient), expanded]
+    .into_iter()
+    .flatten()
+    .filter_map(|form| simplify_ast(&[form]).ok())
+    .min_by_key(wl_simplify_count);
+  JOINING_FRACTIONS.set(before);
+  simplified
+}
+
+/// A sum with fractions over one denominator, where that is shorter right
+/// away. `FullSimplify` looks for more.
+fn as_shorter_quotient(expr: &Expr) -> Option<Expr> {
+  if FULL_SIMPLIFYING.get() {
+    return None;
+  }
+  let (terms, _) = fraction_terms(expr)?;
+  if !terms
+    .iter()
+    .all(|t| is_polynomial_fraction(t) || polynomial_in_all(t))
+  {
+    return None;
+  }
+  // (Fractions over nothing but powers stay apart.)
+  let all_fractions = terms.iter().all(is_polynomial_fraction);
+  if all_fractions && !terms.iter().any(has_sum_below) {
+    return None;
+  }
+  let cost = wl_simplify_count(expr);
+  let simplified = simplified_quotient(one_quotient(terms.clone())?)?;
+  // (Of two forms as long, a sum of nothing but fractions stays one, and so
+  // does one with powers of the variables alone below.)
+  let count = wl_simplify_count(&simplified);
+  let over_sums = || {
+    terms
+      .iter()
+      .filter(|t| is_polynomial_fraction(t))
+      .all(has_sum_below)
+  };
+  if count > cost || count == cost && (all_fractions || !over_sums()) {
+    return None;
+  }
+  // A sum with symbols of its own can be shorter with its fractions turned
+  // around, and one of fractions with only some of them together.
+  let symbols = |fractions: bool| {
+    let mut found = std::collections::HashSet::new();
+    for term in &terms {
+      if fractions && is_polynomial_fraction(term) {
+        let (_, den) = super::together::extract_num_den(term);
+        collect_variables(&den, &mut found);
+      } else if !fractions && !is_polynomial_fraction(term) {
+        collect_variables(term, &mut found);
+      }
+    }
+    found
+  };
+  let symbolic = !symbols(false).is_subset(&symbols(true));
+  if (symbolic || all_fractions)
+    && with_simpler_fractions(expr)
+      .is_some_and(|other| wl_simplify_count(&other) < count)
+  {
+    return None;
+  }
+  Some(simplified)
+}
+
+/// A sum with fractions in simpler form: some of the fractions together,
+/// else a fraction over `2 - x` as the negative one over `-2 + x`.
+fn with_simpler_fractions(expr: &Expr) -> Option<Expr> {
+  use super::coefficient::collect_additive_terms;
+  let (terms, fractions) = fraction_terms(expr)?;
+  let cost = wl_simplify_count(expr);
+  let shorter = |candidate: &Expr| wl_simplify_count(candidate) < cost;
+  // The chosen terms as one quotient, with the rest.
+  let joined = |chosen: &[usize]| -> Option<Expr> {
+    let (together, rest): (Vec<_>, Vec<_>) = terms
+      .iter()
+      .cloned()
+      .enumerate()
+      .partition(|(i, _)| chosen.contains(i));
+    let quotient = one_quotient(together.into_iter().map(|(_, t)| t).collect());
+    let mut parts = vec![simplified_quotient(quotient?)?];
+    parts.extend(rest.into_iter().map(|(_, t)| t));
+    evaluated(&plus(parts))
+  };
+  let some_joined = (1_u32..1 << fractions.len())
+    .filter(|set| set.count_ones() > 1)
+    .filter_map(|set| {
+      let chosen: Vec<usize> = (0..fractions.len())
+        .filter(|i| set >> i & 1 == 1)
+        .map(|i| fractions[i])
+        .collect();
+      if !chosen.iter().any(|i| has_sum_below(&terms[*i])) {
+        return None;
+      }
+      joined(&chosen)
+    })
+    .filter(shorter)
+    .min_by_key(wl_simplify_count);
+  if some_joined.is_some() {
+    return some_joined;
+  }
+  // The denominators turned around where that is shorter.
+  let turned = |term: &Expr| -> Option<Expr> {
+    let (num, den) = super::together::extract_num_den(term);
+    let (base, power) = match crate::functions::symbolic_sums::as_power(&den) {
+      Some((base, Expr::Integer(n))) => (base, n),
+      _ => (den.clone(), 1),
+    };
+    if collect_additive_terms(&base).len() < 2 {
+      return None;
+    }
+    let sign = if power % 2 == 0 { 1 } else { -1 };
+    let turned_base = evaluated(&call1("Expand", neg(base)))?;
+    evaluated(&times(vec![
+      Expr::Integer(sign),
+      num,
+      pow2(turned_base, Expr::Integer(-power)),
+    ]))
+  };
+  let parts: Vec<Expr> = terms
+    .iter()
+    .enumerate()
+    .map(|(i, term)| {
+      fractions
+        .contains(&i)
+        .then(|| turned(term))
+        .flatten()
+        .filter(|t| wl_simplify_count(t) < wl_simplify_count(term))
+        .unwrap_or_else(|| term.clone())
+    })
+    .collect();
+  evaluated(&plus(parts)).filter(shorter)
 }
 
 /// Whether the form with a half angle is no more complex; half a sum counts
@@ -9732,6 +10004,24 @@ fn is_own_assumption(args: &[Expr]) -> bool {
 }
 
 pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let before = FULL_SIMPLIFYING.replace(true);
+  let simplified = full_simplify_ast_any(args);
+  FULL_SIMPLIFYING.set(before);
+  let simplified = simplified?;
+  let simplified = if args.len() == 1
+    && crate::functions::dsolve_tools::mentions_head(&simplified, "Abs")
+  {
+    absolute_squares(&simplified)
+  } else {
+    simplified
+  };
+  Ok(match args.first() {
+    Some(original) => keep_numeric_root(original, simplified),
+    None => simplified,
+  })
+}
+
+fn full_simplify_ast_any(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_own_assumption(args) {
     return Ok(bool_expr(true));
   }
@@ -12425,7 +12715,7 @@ fn prune_max_min(is_max: bool, args: &[Expr]) -> Option<Expr> {
 }
 
 /// Whether `e` mentions a symbol (other than the numeric constants).
-fn contains_symbols(e: &Expr) -> bool {
+pub(super) fn contains_symbols(e: &Expr) -> bool {
   match e {
     Expr::Identifier(n) => !matches!(n.as_str(), "Pi" | "E" | "I"),
     Expr::FunctionCall { args, .. } | Expr::List(args) => {
@@ -15758,6 +16048,96 @@ fn extract_and_factor_inner_sum(expr: &Expr) -> Expr {
   expr.clone()
 }
 
+/// `|z|^2` as `z Conjugate[z]` and a product of absolute values as that of
+/// the product, where that is simpler: `2*x*Conjugate[x]`, `Abs[x*y]^2`.
+fn absolute_squares(e: &Expr) -> Expr {
+  let e = crate::syntax::map_children(e, &absolute_squares);
+  let factors = collect_multiplicative_factors(&e);
+  if factors.len() < 2 {
+    return e;
+  }
+  let absolute = |f: &Expr| -> Option<(Expr, i128)> {
+    let of = |f: &Expr| match f {
+      Expr::FunctionCall { name, args } if name == "Abs" && args.len() == 1 => {
+        Some(args[0].clone())
+      }
+      _ => None,
+    };
+    match of(f) {
+      Some(z) => Some((z, 1)),
+      None => match crate::functions::symbolic_sums::as_power(f)? {
+        (base, Expr::Integer(n)) if n > 0 => Some((of(&base)?, n)),
+        _ => None,
+      },
+    }
+  };
+  let parts: Vec<(Expr, i128)> = factors.iter().filter_map(absolute).collect();
+  if parts.is_empty() {
+    return e;
+  }
+  let rest: Vec<Expr> = factors
+    .iter()
+    .filter(|f| absolute(f).is_none())
+    .cloned()
+    .collect();
+  let count = wl_simplify_count(&e);
+  let evaluated = |factors: Vec<Expr>| {
+    crate::evaluator::evaluate_expr_to_expr(&times(factors)).ok()
+  };
+  let power = |z: &Expr, n: i128| {
+    if n == 1 {
+      z.clone()
+    } else {
+      pow2(z.clone(), Expr::Integer(n))
+    }
+  };
+  // The absolute values together.
+  let joined = (parts.len() > 1)
+    .then(|| {
+      let same = parts.iter().all(|(_, n)| *n == parts[0].1);
+      let (inner, outer): (Vec<Expr>, i128) = if same {
+        (parts.iter().map(|(z, _)| z.clone()).collect(), parts[0].1)
+      } else {
+        (parts.iter().map(|(z, n)| power(z, *n)).collect(), 1)
+      };
+      let mut all = rest.clone();
+      all.push(power(&call1("Abs", times(inner)), outer));
+      evaluated(all)
+    })
+    .flatten();
+  // The squares as products, those of a product factor by factor.
+  let mut written = rest;
+  let mut squares = false;
+  for (z, n) in &parts {
+    if *n == 2 {
+      squares = true;
+      for f in collect_multiplicative_factors(z) {
+        written.push(f.clone());
+        written.push(call1("Conjugate", f));
+      }
+    } else {
+      written.push(power(&call1("Abs", z.clone()), *n));
+    }
+  }
+  let written = squares.then(|| evaluated(written)).flatten();
+  let odd = parts.iter().any(|(_, n)| n % 2 == 1);
+  let several = parts
+    .iter()
+    .any(|(z, _)| collect_multiplicative_factors(z).len() > 1);
+  let mut best = (count, e.clone());
+  let mut offer = |candidate: Option<Expr>, at_tie: bool| {
+    if let Some(candidate) = candidate {
+      let size = wl_simplify_count(&candidate);
+      if size < best.0 || at_tie && size == best.0 {
+        best = (size, candidate);
+      }
+    }
+  };
+  offer(joined, false);
+  offer(written, !odd && (parts.len() > 1 || several));
+  best.1
+}
+
 /// Combine Abs quotients: Abs[a]/Abs[b] → Abs[a/b], Abs[a]*Abs[b] → Abs[a*b]
 /// Then expand the inner expression so e.g. Abs[1+x^3]/Abs[x] → Abs[x^(-1)+x^2]
 fn simplify_abs_products(expr: &Expr) -> Expr {
@@ -15854,7 +16234,13 @@ fn simplify_abs_products(expr: &Expr) -> Expr {
     combined_abs
   } else {
     other_factors.push(combined_abs);
-    build_product(other_factors)
+    let combined = build_product(other_factors);
+    // (Beside another factor nothing is gained by it alone.)
+    if wl_simplify_count(&combined) < wl_simplify_count(expr) {
+      combined
+    } else {
+      expr.clone()
+    }
   }
 }
 

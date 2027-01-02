@@ -3520,23 +3520,25 @@ for `c = 0, …, 7`. No rule that covers other systems was found:
 The unit tests compare the cosines and sines of the angles found, which
 both systems agree on.
 
-### `NSolve` of one periodic equation: 16 instances instead of a parametrization
+### `NSolve` of periodic equations: cases beyond one function of `a x + b`
 
-```sh
-wolframscript -code 'NSolve[Sin[x] == 0.3, x]'
-# {{x -> 0.304693}, {x -> 2.8369}, {x -> -3.44629}, {x -> 6.58788}, {x -> -5.97849}, … 16 in all}
-woxi eval 'NSolve[Sin[x] == 0.3, x]'
-# {{x -> ConditionalExpression[0.304… + 6.283… C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[2.836… + 6.283… C[1], …]}}
-```
+`NSolve` of one equation in a single sine, cosine, `Sinh`, `Cosh` or power of
+a constant lists the sixteen solutions wolframscript lists. Woxi differs in:
 
-wolframscript 15.0 no longer answers with `N[Solve[…]]` here. For a real
-sine it lists `(-1)^n t + n Pi` (`t` the principal solution) for
-`n = 0, 1, -1, 2, -2, …, 8`; a cosine equation lists `Pi/2` minus those of
-the matching sine; `Sin[x] == 2` lists `Pi/2 - 2 Pi k + 1.317 I` for
-`k = 0, …, 15` (one of the two branches only); `Exp[x] == 2` lists
-`Log[2] + 2 Pi I k` for `k = 0, …, 15`; a double root (`Sin[x] == 1`) is
-listed once; and `Tan[x] == 2` still gives the `ConditionalExpression`.
-Woxi keeps the parametrized form for all of them.
+- `NSolve[Sin[3 x] == 1/3, x]`, `NSolve[Sin[2 x + 1] == 1/3, x]` and
+  `NSolve[Sin[Pi x] == 0, x]`: of two solutions equally far from the point of
+  symmetry wolframscript gives the upper one first here, and the lower one for
+  `Sin[x]`, `Sin[2 x]` and `Sin[x + 1]`.
+- `NSolve[Cos[x/2] == -1/3, x]` lists the solutions about `4 Pi`.
+- `NSolve[Cos[x]^2 == 4, x]`, `NSolve[E^(2 x) - 3 E^x + 2 == 0, x]`,
+  `NSolve[E^(x^2) == 2, x]`, `NSolve[Cos[x^2] == 1/2, x]` and
+  `NSolve[x Cos[x] == 0, x]` are lists as well; Woxi keeps the general
+  solution or finds fewer.
+- Systems (`NSolve[{Cos[x] == 1/2, Sin[y] == 1/2}, {x, y}]`) list 16 by 16
+  solutions; Woxi gives the principal ones.
+- The last digit of some solutions, and `NSolve[Cos[x] == 1, x]`, where
+  wolframscript gives rounding noise (`4.02*^-17`) for zero.
+- `NSolve[Sin[x] == a, x]` with a symbol is written `1.*(ArcSin[1.*a] + …)`.
 
 ### `NSolve` of a polynomial system: multiplicities and order of points
 
@@ -5800,9 +5802,39 @@ A real symmetric matrix with arbitrary-precision entries has an eigensystem
 of arbitrary-precision numbers in Woxi, tagged with the lowest precision of its
 entries (the precision Wolfram derives for them was not measured). Any other
 arbitrary-precision matrix still has its eigenvalues computed in machine
-arithmetic, and its eigenvectors stay unevaluated. `Fourier` of
-arbitrary-precision data likewise tags every element with the lowest input
-precision; Wolfram's per-element precision was not measured.
+arithmetic, and its eigenvectors stay unevaluated.
+
+### Solutions that differ in form or choice
+
+- `Solve[{(u - 0.318…)^2 + (v - 0.409…)^2 == 0.431…^2, u == -0.5 k,
+  v == 1.5 k}, {u, v, k}]`, a line that touches a circle up to rounding, has one
+  solution in wolframscript; Woxi keeps both of the close pair.
+- `N[Root[{(3/20 + #1 - Sin[#1])^2 &, 0.468… + 0.835… I}]]` stays as it is in
+  wolframscript (the zero is a double one); Woxi gives its value.
+- `FindInstance[x^2 + y^2 == 25, {x, y}, Integers, 3]` picks other points of the
+  circle in wolframscript. The first instance agrees.
+- `DeleteDuplicates[{1.0000000000000002, 1., 2.}]` is `{1., 2.}` in
+  wolframscript, and `Counts` merges such neighbors too; Woxi keeps them apart.
+
+### Precision of `Fourier` for lengths of 10 and more
+
+`Fourier` of arbitrary-precision data tracks the error of every element
+(`src/functions/math_ast/fourier_errors.rs`). For lengths up to 9 the errors
+agree with wolframscript's. An even length beyond that depends on
+how it forms its factors `E^(2 Pi I k/n)`, and powers of two on a
+split that is not decoded. The precision differs there by a few hundredths of
+a digit for 10, 12 and 16 elements. Odd composite lengths above 9 were not
+measured. Frequency steps other than 1 and -1
+(`FourierParameters -> {0, 3}`) lose two digits more in wolframscript.
+
+### Eigenvectors of arbitrary-precision symmetric matrices
+
+Woxi gives them the signs of the machine eigenvectors, and the machine basis of
+an eigenspace with a repeated eigenvalue. wolframscript's have signs of their
+own (`Eigenvectors[N[{{2, 1}, {1, 3}}, 20]]` starts with `{-0.525…, -0.850…}`,
+the machine one with `{0.525…, 0.850…}`), and for
+`{{-1, -3, -3}, {-3, -1, -3}, {-3, -3, -1}}` another basis at 20 digits than at
+40. No rule is known, and any sign and basis is an eigenvector.
 
 ### `SchurDecomposition` and `SmithDecomposition` factors are non-unique
 
@@ -11696,8 +11728,9 @@ fallback. Woxi does not record whether a symbol's value came from `=` or
 - `Reduce[f[z] == 0 && Abs[z] < r, z]` for a transcendental entire `f`
   lists the zeros in the disk (found by the argument principle) as
   `Root[{f, z0}]` with a complex machine `z0`, ordered by real, then
-  imaginary part. The function `f` is `lhs - rhs` as evaluated, and the
-  order of the disjuncts has not been checked against wolframscript.
+  imaginary part. wolframscript clears denominators in `f`
+  (`-2*Sin[#1] + #1 &` for `Sin[z] == z/2`) and writes `z0` with its
+  precision (``1.895…`11.4``).
 - A lower bound (`Exp[z] == 1 && 7 < Abs[z]`) leaves infinitely many zeros;
   Woxi answers `False` instead of the periodic family outside the disk.
 - `Root::invrt` is reported when the refined root is more than 10^-6
@@ -12645,6 +12678,7 @@ West Bank, Western Sahara, the Aland Islands) give `Missing["NotAvailable",
 `"InternationalOrganizations"` lists the memberships of the current CIA World
 Factbook "International organization participation" entry (see
 `scripts/gen_country_organizations.py`), named with WL's organization names.
+WL gives `EntityClass["Country", name]` objects rather than these strings.
 Only organizations WL has a name for are listed, observers, partners and
 candidates are left out, and memberships that changed since WL's curated data
 differ; territories the Factbook has no entry for give
@@ -15301,11 +15335,7 @@ gets arguments from the front end (its `ButtonSource`, which seems to be
 the label's boxes). Which arguments those are is not yet verified, so
 Woxi does not emulate the call.
 
-The box forms Woxi now gives `Button` (`ButtonBox[…, ButtonFunction :> …]`)
-and `Mouseover` (`PaneSelectorBox[{False -> …, True -> …},
-Dynamic[CurrentValue["MouseOver"]], ImageSize -> All]`) follow the front
-end's documented structure. Their exact option lists have not been checked
-against `wolframscript`. In a kernel without a front end, `MouseAnnotation[]`
+In a kernel without a front end, `MouseAnnotation[]`
 answers like `MousePosition` (`FrontEndObject::notavail`, `$Failed`), which
 is not yet verified either.
 
@@ -16973,7 +17003,9 @@ Found with seed 1109:
 - `FindRoot::streg` for a starting point outside of the region.
 - `Insphere` of triangles with irrational sides writes other radicals.
 - `EmpiricalDistribution[{1, a} -> {1, 3}]` with symbolic or negative weights.
-- `PadeApproximant[f, {x, a, n}]` around a symbolic point.
+- `PadeApproximant` of circular functions around a symbolic point, such as
+  `PadeApproximant[Sin[x], {x, a, {1, 2}}]`: equal, but the coefficients keep
+  `Cos[a]` and `Sin[a]` where wolframscript divides through to `Tan[a]`.
 - `FunctionContinuous[{Floor[x], 0 < x < 1}, x]` is `True`.
 - `Dimensions[PermutationCycles[{1}, h]]`, `Nearest[{a, 1}]`,
   `DSolveValue[eq, y[x, 4], x]`.
@@ -17531,8 +17563,7 @@ Found with seed 1129:
   `BesselJ[-1, x]` away from 0, are written with other orders.
 - `GeneratingFunction[n f[n], n, x]` and `ZTransform[n f[n], n, z]` stay
   instead of becoming derivatives.
-- `PadeApproximant` of unknown functions and
-  `RotationMatrix[t, {1, 0, x}]` stay.
+- `RotationMatrix[t, {1, 0, x}]` stays.
 - `Product[1 + 1/n^2, {n, 1, Infinity, 2}]` stays.
 - `Factor[2. x y + x]` and `FactorSquareFree` of several variables with
   machine numbers do not take the content out.
@@ -17721,6 +17752,31 @@ Found with seed 1134:
 - `Factor[Expand[(x - I) (y + 2 I)]]` does not find the factors.
 - `Mean` of a `StandbyDistribution` with a symbolic uniform bound lacks its
   case distinction, and `MeijerG[{{0}, {}}, {{I, 1}, {}}, 1.5]` stays.
+
+Found with seed 1135:
+
+- `FindPeaks` with a smoothing scale (`FindPeaks[{0, 5, 4, 5, 0}, 1.5]`) stays.
+- `Quiet[FindRoot[…]]` with a symbolic starting value: WL prints
+  `FindRoot::srect` in spite of the `Quiet`.
+- `Infinity x^7 3` is `Infinity Sign[x]^7` in WL only with a number next to
+  the infinity; Woxi keeps `x^7 Infinity`.
+- Nielsen's `PolyLog[1, 2, z]` has no closed form at `-1`, `1/2`, `3/2` or `3`
+  and no machine value.
+- `DSolve[x^2 y''[x] + x y'[x] - y[x] == x, y[x], x]` (a resonant power) and
+  equations with `1/y[x]` stay; `DSolve[Integrate[u[x, y], x] == x y, …]` has
+  no solution.
+- `Limit[x^(1/x), x -> 0]` and `Limit[x^Csc[x], x -> 0]` are not
+  `Indeterminate`.
+- `Factor[x^a - 2. x]` lacks WL's `1.*(…)`.
+- `Rational[a, 3] t` puts the unevaluated `Rational` first.
+- `NIntegrate` of an integrand that is infinite everywhere reports
+  `NIntegrate::inumr` rather than `::inumri`, or gives `0.`.
+- `NDSolve` lacks `::ndnl` for symbolic endpoints.
+- `Simplify` of a hidden division by zero reports `Power::infy` rather than
+  `Simplify::infd`.
+- `D` of a matrix call with bad options, `Dt[f'[x, x]]` and
+  `DiscreteAsymptotic[Log[Gamma[n + 2]], n -> Infinity]` differ.
+- `MaxValue[{x + y, x^5 + y^12 <= 1}, {x, y}]` stays.
 
 Found with seed 1136:
 
@@ -18493,6 +18549,325 @@ Found with seed 1168:
 - `Integrate[1/(Sqrt[-1 + x^2]*Sqrt[8 - 4*x^2]), x]` is over the root of the product.
 - `MusicDuration[1/8, {14, 17}]` is refused with `MusicDuration::pvinv2`.
 - Quotients of polynomials in `FullSimplify` keep the expanded form where the nested one is as long.
+
+Found with seed 2001:
+
+- `Limit` of a call with too many arguments (`Limit[Sin[x, 2], x -> 0]`) stays unevaluated and reports the count at every step.
+- `Not[a, b]` is a tautology test's `Not` of its first argument: `BooleanTable[Not[a, b]]` is `{True, False}`, and `Not::argx` comes once.
+- `Integrate` of `Gamma` with a half-integer order is written with `Erf`, and from 0 on it has the condition `Re[a] > -1`.
+- `Integrate[x Gamma[a, 1, x], x]` is `Gamma[2 + a, x]/2 + (x^2*Gamma[a, 1, x])/2`.
+- `Reduce` over the integers parametrizes half-planes: `x + y > 2` and `x > 2 && y > x` are given with nonnegative `C[i]`.
+- `Reduce[k^2 == 4, x, Integers]` names the free `x` and has `k == 2` first; alternatives are made disjoint: `(x <= 2 && y >= 5) || x >= 3`.
+- `Reduce` over `PositiveIntegers` and `NonNegativeIntegers` gives long ranges as inequalities.
+- `Refine[ArcTan[Tan[x]], x == 1]` is 1.
+
+Found with seed 2002:
+
+- `FrobeniusSolve` with a number of solutions picks others: the first of `FrobeniusSolve[{2, 3, 4}, 10, 1]` is `{5, 0, 0}`.
+- `FindInstance` with a number of instances spreads them over a range of integers.
+- `HypergeometricU` at numbers and sums is written with `BesselK`.
+- `InverseLaplaceTransform` with a list as variable takes all but one factor out.
+- `MaxValue::ivar` names the first part of a list; `NMaximize::lvar` is missing.
+- `Solve[Exp[z] == 2 && Abs[z] < 7, z]` has the complex solutions too.
+- `Together[1/x + 1/y, Modulus -> 3]` stays unevaluated in Woxi.
+- `a x Series[1/x, {x, Infinity, 2}]` takes `a` into the coefficients, and `x Series[1/(x - 1), {x, 1, 2}]` is known one order further.
+
+Found with seed 2003:
+
+- A part of a `CauchyMatrix` that does not exist is reported for the structured array, which also stays in the result.
+- `Hypergeometric1F1[4, 5, z]` has an unsimplified form.
+- `Integrate[(x + b) E^(a x), x]` keeps `b + x` together, and `x^2 E^((a + b) x)` keeps `a + b`; `x^2 2^x` has `Log[4]` for `2 Log[2]`.
+- `LaplaceTransform[x E^(x/a), x, s]` is `a^2/(-1 + a*s)^2`.
+- `Less::nord` comes once for `Solve[Cos[x] == 0 && 0 < x < 2 Pi I, x]`, and not at all for `x > I Pi`.
+- `NMinimize[{x^2, x > I}, x]` reports `NMinimize::bcons`.
+- `Solve[x == 1 && I > 2, x]` reports `Solve::nric` for `And[I > 2]`.
+- `Sum[x, -1/2]` and `Table[x, {-1/2, 3}]` show the variable as `-(1/2)`.
+- `TautologyQ[a || Not[a, b]]` and `SatisfiableQ[a && Not[a, b]]` report `boolv`.
+- `TrigReduce[Cos[x] Cosh[y]]` is `(Cos[x - I*y] + Cos[x + I*y])/2`.
+
+Found with seed 2004:
+
+- A subexpression that evaluates to itself is evaluated again on each pass of
+  a loop in Woxi, so its message comes more than once:
+  `Table[{k, Sin[1, 2]}, {k, 3}]`, `Map[Sin[1, 2] &, {1, 2}]`,
+  `Sum[Sin[1, 2], {k, 3}]`, `Nest[Sin[1, 2] &, x, 3]`. (A whole body of
+  `Table` or `Do` is evaluated once, as in wolframscript.)
+- `Hold[Rational[9, 4] x]` shows the call as written in wolframscript and
+  `Hold[(9*x)/4]` in Woxi, which reads such calls as numbers.
+- `HarmonicNumber[2., -2.]` is `5. + 0.*I` in wolframscript.
+- `Table[j, {x^2, 1, 0}]` is `{}` in wolframscript; Woxi reports the variable.
+- `Series[Log[Sin[x]], {x, 10, 3}]` is a `Piecewise` of two branches in
+  wolframscript.
+- `Together[1/(x + 0.)]` is `1/x` in wolframscript and `1./x` in Woxi: a
+  machine zero is only dropped at the top level.
+- `(3 + E^Sin[2]) E^Sin[3]` has the power first in wolframscript.
+- `EdgeList` of a graph from a sparse adjacency matrix is `{}` in
+  wolframscript.
+
+Found with seed 2005:
+
+- `NSolve[GammaRegularized[2, 0, 3 x] == 0.5, x]` also lists complex roots.
+- `HazardFunction[WignerSemicircleDistribution[a, r], x]` has a closed form.
+- `Simplify[Pi - ArcTan[(-1 + Pi)/(1 + Pi)]]` is
+  `Pi + ArcTan[(1 - Pi)/(1 + Pi)]`.
+- `GradientFilter` takes a radius below `-1`, as if it were a positive one of
+  another size (`GradientFilter[{1, 5, 2, 9}, -2]` is `{2., 0.5, 2., 3.5}`).
+- `FindMinValue[x^2, {{0}}]` reports `nrlnum1`.
+- `Grid[{{1, 2}}, 3]` is set as a grid by `ToString`.
+- `ToString[Hold[-1/2]]` stacks the fraction.
+- `Series[EllipticE[x], {x, 2, 2}]` and `EllipticK` on the branch cut are
+  written with `Floor` and `Arg` terms; Woxi expands one side, and its
+  coefficients grow so fast that order 12 does not finish.
+- `Solve[Sqrt[x + a] + Sqrt[x - a] == 4, x]` reports `nongen`, and
+  `Solve[Sqrt[x] + Sqrt[x + a] == 4, x]` gives `(-16 + a)^2/64` with it.
+- `Solve[Piecewise[{{x - I, x > 0}}, x + 1] == 3, x]` says nothing about the
+  complex comparison.
+- `Molecule[{"C", "O"}, {Bond[{1, 2}]}]` is a molecule with a single bond.
+- `GroebnerBasis[{1/a - x}, {x}]` takes `1/a` as a coefficient, and the
+  elements with reciprocals of two variables come in another order.
+- `AssessmentFunction` and `QuestionObject` are written out with their
+  defaults (`AssessmentFunction[{3 -> True}][]`).
+- `Quantile[EmpiricalDistribution[{1, 2}]]` is a pure function, and
+  `HistogramDistribution` keeps exact numbers.
+- `PadeApproximant[Abs[x], {x, 0, {1, 1}}]` reports `nser`.
+
+Found with seed 2006:
+
+- `:` after anything but a symbol or a pattern is a syntax error
+  (`Hold[1:z]`, `Hold[f[x]:z]`, `Hold[(a):z]`); Woxi reads an `Optional`.
+- A missing part specification is `Null` with a warning (`f[[1, ]]`).
+- `TorusGraph[{3, a}]` has `3*a` vertices and `6*a` edges.
+- The tag of an edge is kept by `GraphUnion`, `UndirectedGraph` and
+  `NeighborhoodGraph`, and set over the arrow by `TeXForm` and `StandardForm`.
+- `RomanNumeral` writes numbers from 5000 on with overscripts.
+- `HypergeometricU[2, a, x]` and the integrals of `InverseGudermannian` have
+  closed forms; `HarmonicNumber[n, n, -4]` is an `AlternatingHarmonicNumber`.
+- `TrigExpand[Cos[3]^3 + x]` expands the cosine of a number beside a symbol.
+- `Roots[(x - 2)^5 == 1, x]` solves the shifted power by radicals and lists
+  the roots in the order of the arguments; `Solve[(x - Pi)^6 == 2, x]` nests
+  the `Root` of the cubic in a square root.
+- The conjugate roots of `Solve[y^3 == 0.3 a b, y]` come the other way round
+  than with one parameter.
+- `ToString[Hold[a <> b^c]]` needs no parentheses.
+- `(2*I) = 3` names `I 2` in `Set::write`.
+- `RandomVariate[UniformDistribution[{4}]]` is a number.
+- `PDF` of a product at a machine number outside the support is `0.`.
+- `AsymptoticIntegrate[Tan[x], x, {2 y, 0, 7}]` leaves an `Apart`.
+- `ParallelTable` shows a later iterator as it is written.
+- `Resolve[ForAll[{x, y}, x^2 + y^(5/2) + 1 > 0], Reals]` is `False`.
+- `Rest[LinearGradientFilling[{Red, Green}]]` shows its defaults.
+- `NIntegrate` of an integrand that stays symbolic reports `inumr` for
+  several variables, too; `LinearProgramming` with a cost vector of another
+  length reports `lpdim`.
+- `DiscreteAsymptotic[Inactive[Product][Binomial[n, k]^2, {k, 0, n}],
+  n -> Infinity]` has a closed form with `Glaisher`; Woxi does not finish.
+
+Found with seed 2007:
+
+- `NIntegrate[Sin[x]^2, {x, 0, Infinity}]` diverges with other numbers in
+  `ncvb`.
+- `TimeSeries`, `EventSeriesAccumulate`, `InterpolatingFunction`,
+  `DiscreteWaveletData` and the `InputForm` of `CompleteGraph` show other
+  internals; the matrices of an `LUDecomposition` are structured ones.
+- A call of `D` that fails shows its argument sifted at a `DiracDelta`
+  (`D[4*DiracDelta[-2 + x], {x, -1, 1}]`).
+- `FindMinimum` and `FindMaximum` with a start value outside its range
+  report `nsol`, and the last digits differ with a range.
+- `Maximize[{a x^4 + b x, a < -3}, x]` is a `Root` of a parameter.
+- `NSolve[x^4 - 1 == 0, Reals, x, Reals]` solves for `Reals`.
+- `Sum[x^n/(-1.5)!, {n, 1, Infinity, 2}]` has machine numbers in its
+  denominator.
+- `MusicInterval["M3"]` becomes `MusicInterval[<|"Name" -> "MajorThird"|>]`.
+- `PDF` of a `MultivariatePoissonDistribution` of more than two dimensions.
+- `MinimalPolynomial[2^(1/40) + 2^(1/20), x]` and
+  `MinimalPolynomial[I 2^(1/40), x]`; `RootReduce[2^(1/50)]` is a `Root`.
+- `Solve[Arg[x] == a, x]` is `{}` with `fdimc`; `Solve[x^a Exp[x] == 0, x]`
+  is `{}`; the cube roots in `Solve[x^-3 Exp[x] == 2, x]` are ordered and
+  written otherwise; `Solve[x^Pi == 0, x]` needs no inverse function.
+- `BooleanFunction[7, 3] // OutputForm` is `BooleanFunction[<3>]`.
+- `ToString[2 E^(-3/x^2)]` is a fraction with `E^(3/x^2)` below.
+- `Factor[Sqrt[7*(-1 + 1/f)]]` with a call for `f` has one denominator.
+- The stored positions of a `SparseArray` from a condition come in another
+  order within a row.
+
+Found with seed 2008:
+
+- Options a function does not have: `LaplaceTransform`,
+  `InverseLaplaceTransform`, `DSolveValue`, `RSolveValue`, `NDEigenvalues`,
+  `Sunrise` and `URLParse` mention them through an inner function or stay
+  unevaluated; `ZTransform`, `InverseZTransform`, `RegionMeasure`,
+  `RegionCentroid`, `RandomFunction` and `NumberLinePlot` repeat the
+  message. Graph constructors drop them silently. The calls in the messages
+  of `ArrayPlot`, `MatrixPlot` and `FindMaximumFlow` are written otherwise.
+- `FindRoot[x^2 - 2, {-1/2, 1}]` shows its held `-1/2` as `-2^(-1)`.
+- `InterpolatingFunction`, `Graph`, `CayleyGraph` and `RandomFunction`
+  show other internals; `IncidenceGraph` of an invalid matrix reports
+  `Part::partw`.
+- `Derivative[1]` of a pure function keeps `-1*1` and `Pi/2` unmultiplied,
+  and has `BesselJ[-1, x]`.
+- `LyapunovSolve` and `DiscreteLyapunovSolve` with symbols have other forms
+  and are slow; a singular one reports `nosol`.
+- `Sum[1/n^s, {n, -1/2, Infinity}]` is a `HurwitzZeta`, and sums over
+  `1/(n - 1/2)^2` and `2^-n/n` from a fraction have other closed forms.
+- `Sum[x, {-Infinity}]` reports `vloc`.
+- `Solve` with a `Modulus` orders the rules of a solution otherwise;
+  `Solve[1/x == 1, Integers, x]` is `{{Integers -> Integers}}`, and
+  `Solve[x == 1, x, {1 -> 2}]` reports `ivar`.
+- `Solve[x^3 + 3 x^2 + 3 x + 2 I == 0, x]` is written with a `Root` of a
+  pair of polynomials.
+- `FromDigits` of lists with a base 0 or a list of bases reports the
+  infinite powers and gives `ComplexInfinity`.
+- `Integrate[Sqrt[3 - x^2], {x, 0, 1}]` is an `ArcTan`, and its values
+  beyond the root are grouped otherwise.
+- `QBinomial[-2, 2, -1]` reports other messages and is `Indeterminate`.
+- `MusicChord[True]`, `MusicChord[{x}]` and the `invprp` message of music
+  objects with unknown properties.
+- `NumberForm` with too many arguments reports `argct` only once shown;
+  `ToString[BaseForm[5/3, 2], StandardForm]` is a fraction of boxes.
+- Centralities: `inv` for a list of rules as the parameter, and rules for
+  strings are taken as options.
+- `PlotRange[x]` reports `gtype`; `Floor[Im[ZetaZero[1.]]]` `meprec`.
+- `ArcTan[0``5]` and other odd functions of an inexact zero keep a
+  precision where Wolfram gives an accuracy.
+- `StringPosition` and `StringContainsQ` of an invalid `BioSequence`.
+
+Found with seed 2009:
+
+- `Exp[2.*^9]`, `2.^(3.*^9)` and `10.^(10^10)` are arbitrary-precision
+  numbers in wolframscript, whose exponents go on to about `10^18`; Woxi
+  overflows past `10^(6*10^8)`.
+- A product or sum from a complex index on: `Product[x^k/k!, {k, I,
+  Infinity}]` reports `div`, `Product[1 + 1/k^2, {k, I, Infinity}]` is `0`,
+  and `Sum[1/k^2, {k, I, Infinity}]` reports `nord` and stays.
+- `Sum[1/(2 k - 3)^3, {k, 1, Infinity}]` is `(-8 + 7*Zeta[3])/8`, a
+  `PolyGamma` in Woxi.
+- `DiscreteWaveletData` shows other internals, and the lifting transform
+  pads lengths that are no multiple of `2^r` otherwise.
+- A held `Rational[3, 4]/x` is shown as written by wolframscript.
+- `Solve` over the integers with more unknowns than variables
+  (`Solve[{x + y == 10, x <= 5, y <= 5}, x, Integers]`) gives a
+  `ConditionalExpression`.
+- `ByteArray[Graph[...]]` in a product shows the whole graph.
+- `PDF` and `CDF` of a `ProbabilityDistribution` whose range names no
+  symbol exclude the ends of the range.
+- `Simplify[Sqrt[3/8 + Sqrt[2]/8]]` stays.
+- `StringInsert` of a `BioSequence` with an invalid position reports only
+  `strse`.
+- `LogLogisticDistribution` with a `SparseArray` as a parameter reports
+  `posprm`.
+- `Volume` of a flat `Parallelepiped` stays.
+- `Snippet` of several lines counts them otherwise; `Insphere` of a
+  `Triangle` is written over `Sqrt[10]`; `CellularAutomaton` shows a
+  `SparseArray` in its background message as a list.
+- `NMinimize[Cos[x], x]` finds another of the minima, and `NMaximize[-(x -
+  5)^4, x]` stops earlier.
+- `Integrate` of a list takes the common factor out of a sum that came with
+  one (`(8*(-6/x + 5*x + x^2/2 - 12*Log[x]))/3`).
+- Invalid calls inside `Limit`, `Outer`, `Series`, `AsymptoticIntegrate` and
+  `Tally` report their messages once more when the result is put together.
+
+Found with seed 2010:
+
+- Any held `Rational[a, b]` or `Complex[a, b]` is shown as written
+  (`Hold[Rational[3, 6] x]`, `Hold[(Complex[1, 2])/y]`).
+- `ExpressionGraph` also keeps every subexpression under `AnnotationRules`.
+- Arithmetic with the diagonal matrix of `LDLDecomposition` gives a
+  structured matrix (`2 d`, `x d`) or a `SparseArray` (`x + d`).
+- `DifferenceDelta[i^2, {i, h}, i^2]` is `0`.
+- `ZTransform[0^n, n, z]` reports the infinite terms too, and
+  `ZTransform[0^(n - 1), n, z]` stays.
+- `TimeSeries` with a machine number among its times has all of them so.
+- `EventSeries[{2, 1, 6}, {{5, 1, 5}}]` pairs values and times.
+- `TrigFactor[Tan[x] + y]` is `Sec[x]*(y*Cos[x] + Sin[x])`.
+- `Reduce[y/(x - 1) == 3, {m, y}]` keeps the product and the condition
+  (`y == 3*(-1 + x) && -1 + x != 0`); `Reduce[a x == b, {a, x}]` names `b`
+  first; `Reduce[a y == 3 && y > 1, {m, y}]` has a complex `a`.
+- `Sum[(-1)^k Binomial[n, k]^2, {k, 0, n}]` has a form in `Gamma`, and
+  `Sum[Binomial[n + 1, k]^3, {k, 0, n + 1}]` a hypergeometric one.
+- `Together` of strings, patterns and held terms orders them otherwise.
+- Invalid distributions in `CDF` report their parameters two or three
+  times, and so do some invalid calls in `TrigToExp`, `PadRight` and
+  `Integrate`.
+- `NIntegrate[x, {x, 0, a, 1}]` reports `nlim` seven times, even in `Quiet`.
+- `Dendrogram[data, {rules}]` reports `clusorient`.
+- `Factor[x^100 + 2. x + 1.]` keeps the cofactor of degree 99.
+- `Solve[{x + y + z == 6, x^2 + y^2 + z^(-2) == 14, x - y == 1}, {x, y, z}]`
+  writes `x` and `y` in terms of the root for `z`.
+- `FindMinimum` with a symbolic residual reports `nrlnum`.
+- `LaplacianGaussianFilter`, `DerivativeFilter`, `BilateralFilter`,
+  `MeanShiftFilter`, `CurvatureFlowFilter`, `PeronaMalikFilter` and
+  `LocalAdaptiveBinarize` are not implemented.
+
+Found with seed 2011:
+
+- `FindIndependentEdgeSet` picks another maximum matching
+  (`{1 <-> 3}` of `{1 <-> 2, 1 <-> 3}`).
+- `Simplify[1/(x - 1) - 1/x + 1/(x + 1)]` is `-((1 + x^2)/(x - x^3))`,
+  `Simplify[1/(x - 1)^2 - 1/(x + 1)^2]` is `(4*x)/(-1 + x^2)^2`, and
+  `FullSimplify[1/(2 - x) + 1/(x + 1)]` is `3/(2 + x - x^2)`. Sums under a
+  root are not brought together (`Sqrt[1 - 1/(2 - x)]`).
+- `Series[(2 + a/n)^n, n -> Infinity]` is a power of `E` with the series
+  in the exponent; `Series[ArcCsc[x], x -> 0]` has a logarithmic term.
+- `MatrixPower` with a symbolic exponent writes its eigenvectors otherwise.
+- `MittagLefflerE[-3, x]` has a form with the three cube roots.
+- `InverseZTransform` of machine numbers with complex or several poles has
+  the powers split up (`2.^(1. - 2.*n)*5.^(1. - 1.*n)*...`).
+- `VoigtDistribution` is not implemented. Left of their supports the
+  functions of `ParetoDistribution` (survival 0), `CoxianDistribution`
+  (`CDF` 1), `HypoexponentialDistribution` (hazard) and mixtures have other
+  values, and `PDF` of an `OrderDistribution` is 0.
+- A parameter that is filled with a number is a pattern on the left of an
+  inner rule: `f[s_] := Hold[g[s_] :> t^s]; f[3]` reports
+  `RuleDelayed::rhs` and has `Pattern[3, _]`.
+- `Function::flpar` is issued for each application in `Map`, and shows
+  `1 b` for the product `1*b`.
+- Nonreal bounds in `Maximize` are reported two or three times, and so are
+  invalid calls of `Abs` and `Sqrt` in `ComplexExpand`, `MinimalPolynomial`
+  and `InverseLaplaceTransform`; `Maximize[{x, x <= 1 && y == I}, {x, y}]`
+  is infeasible.
+- `FindMinimum` reports `lstol` where it cannot get any lower.
+- `Solve[{x^2 + y^2 == 1, (y - 1)^2 == -3}, {x, y}]` keeps the value of `y`
+  in the root for `x`, and orders the solutions by it.
+- `DSolve` with a complex power in the integrating factor integrates it.
+- `NSolve[x^2 == 2, x, Reals, 2/3]` takes the precision by position.
+- `AdjacencyList[CycleGraph[6], 9]` shows the edges as a `SparseArray`.
+- `SparseArray[{{1, x_} -> 1}, {2, 2}]` lists its columns from the last one.
+- `NRoots` over something other than a symbol reports `nnumeq`, and `Solve`
+  reports `bdomv` for a third argument that is no domain.
+
+Found with seed 2012:
+
+- `RotationMatrix[t, {1, a, 0}]` with symbols in the axis is written out with
+  `Conjugate` and `Abs`.
+- `NMaximize` and `NMinimize` stop just short of strict bounds
+  (`NMinimize[{x^2, 1 < x < 3}, x]` is `1.0000000189109457`), and report a
+  complex objective with `nrnum`, once for each of their searches.
+- `PolynomialExtendedGCD` with complex coefficients keeps the numeric factor
+  of a cofactor in front (`(I/2)*((2 - I) - x)`).
+- `Series[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1]` goes up to order 7, and has
+  the pole in the exponent with a `Direction`.
+- `Series[Pochhammer[x, a], {x, 0, 3}]` and expansions about 1 are missing.
+- `SeriesCoefficient` of a series about another point reports
+  `SeriesData::sdatv` with an internal symbol.
+- `Reduce[x^2 + y^3 == 5, x, Integers]` is solved for `x`, and
+  `Reduce[x^2 == y, x, Integers]` has `x == C[1]`.
+- `Reduce[z^2 == 1 && f[z] < 7, z]` lists a condition on `f` for each root.
+  `Solve[z == 1 && z < f[z], z]` is `{}`, and `Solve[z == 1 && f[z] == 7, z]`
+  reports `incnst` and `ifun`.
+- `Rationalize[Sqrt[2, 2], 1/100]` reports the argument count three times;
+  `Apply::level` is issued again for a changed level specification.
+- `Integrate` of `Sqrt[1 + x^n]/x` and `(1 + x^(5/2))^(3/2)/x` is missing.
+  `Sqrt[x]/(1 + x^(3/2))` has its logarithm split into those of the factors,
+  and `1/(x*Sqrt[3 + x^2/2])` the radicand over one denominator.
+- `N` inside `IntegerPart[..., 10^-12]` has `0.` for the imaginary part of a
+  real root.
+- `Nearest[{{0, 1}, {1, 2}}, {}]` is `{}`, and a `NearestFunction` is shown as
+  `NearestFunction[{2, <>}]` in messages.
+- `NDSolve` has the sums of its equations in order when it is returned, and
+  shows `y'[]` with its brackets.
+- `a["x"]["y"][[1]] = 4` names `a[x][y]` in `Set::setps`.
+- `PDF[ExponentialPowerDistribution[2.5, 0, 1]]` has a product without its
+  variable. `NullSpace` with a `Modulus` takes polynomial entries.
 
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for

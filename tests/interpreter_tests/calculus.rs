@@ -6332,10 +6332,18 @@ mod pade_approximant {
   }
 
   #[test]
-  fn undefined_function_stays_unevaluated_but_not_a_pole() {
+  fn undefined_function_by_its_derivatives_and_a_pole() {
     assert_eq!(
-      interpret("PadeApproximant[f[x], {x, 0, {1, 1}}]").unwrap(),
-      "PadeApproximant[f[x], {x, 0, {1, 1}}]"
+      interpret("ToString[PadeApproximant[f[x], {x, 0, {1, 1}}], InputForm]")
+        .unwrap(),
+      "(f[0] + (x*(2*Derivative[1][f][0]^2 - f[0]*Derivative[2][f][0]))/\
+       (2*Derivative[1][f][0]))/\
+       (1 - (x*Derivative[2][f][0])/(2*Derivative[1][f][0]))"
+    );
+    assert_eq!(
+      interpret("ToString[PadeApproximant[f[x], {x, 0, {0, 1}}], InputForm]")
+        .unwrap(),
+      "f[0]/(1 - (x*Derivative[1][f][0])/f[0])"
     );
     assert_eq!(
       interpret("PadeApproximant[1/x + Sin[x], {x, 0, {2, 2}}]").unwrap(),
@@ -6372,7 +6380,7 @@ mod bessel_second_kind_series {
   fn order_zero() {
     assert_eq!(
       interpret("Series[BesselY[0, x], {x, 0, 2}]").unwrap(),
-      "SeriesData[x, 0, {(2*EulerGamma - 2*Log[2] + 2*Log[x])/Pi, 0, \
+      "SeriesData[x, 0, {(2*(EulerGamma - Log[2] + Log[x]))/Pi, 0, \
        (1 - EulerGamma + Log[2] - Log[x])/(2*Pi)}, 0, 3, 1]"
     );
     assert_eq!(
@@ -6415,7 +6423,7 @@ mod bessel_second_kind_series {
     );
     assert_eq!(
       interpret("Series[BesselY[0, x - 1], {x, 1, 0}]").unwrap(),
-      "SeriesData[x, 1, {(2*EulerGamma - 2*Log[2] + 2*Log[-1 + x])/Pi}, \
+      "SeriesData[x, 1, {(2*(EulerGamma - Log[2] + Log[-1 + x]))/Pi}, \
        0, 1, 1]"
     );
   }
@@ -6681,7 +6689,8 @@ mod nintegrate {
   fn non_numeric_integrand() {
     let result =
       interpret_with_stdout("NIntegrate[Abs[g[x] - 1], {x, -10, 10}]").unwrap();
-    assert_eq!(result.result, "NIntegrate[Abs[-1 + g[x]], {x, -10, 10}]");
+    // (The integrand is held.)
+    assert_eq!(result.result, "NIntegrate[Abs[g[x] - 1], {x, -10, 10}]");
     assert_eq!(
       result.warnings,
       vec![
@@ -7386,9 +7395,9 @@ mod nintegrate {
 
   #[test]
   fn nintegrate_with_options() {
-    // NIntegrate should accept and use options like Tolerance and Method
+    // NIntegrate should accept and use options like AccuracyGoal and Method
     assert_approx(
-      "NIntegrate[Exp[-x],{x,0,Infinity},Tolerance->1*^-6, Method->\"GaussLegendre\"]",
+      "NIntegrate[Exp[-x],{x,0,Infinity},AccuracyGoal->6, Method->\"GaussLegendre\"]",
       1.0,
       1e-5,
     );
@@ -7397,7 +7406,7 @@ mod nintegrate {
   #[test]
   fn nintegrate_neg_infinity_with_options() {
     assert_approx(
-      "NIntegrate[Exp[x],{x,-Infinity, 0},Tolerance->1*^-6, Method->\"GaussLegendre\"]",
+      "NIntegrate[Exp[x],{x,-Infinity, 0},AccuracyGoal->6, Method->\"GaussLegendre\"]",
       1.0,
       1e-5,
     );
@@ -7407,7 +7416,7 @@ mod nintegrate {
   fn nintegrate_gaussian_with_options() {
     // ∫_{-∞}^∞ e^(-x²/2) dx = √(2π) ≈ 2.5066
     assert_approx(
-      "NIntegrate[Exp[-x^2/2.],{x,-Infinity, Infinity},Tolerance->1*^-6, Method->\"GaussLegendre\"]",
+      "NIntegrate[Exp[-x^2/2.],{x,-Infinity, Infinity},AccuracyGoal->6, Method->\"GaussLegendre\"]",
       2.5066282746310002,
       1e-3,
     );
@@ -8228,7 +8237,7 @@ mod erf {
     );
     assert_eq!(
       interpret("Derivative[1][EllipticK]").unwrap(),
-      "(EllipticE[#1] - (1 - #1)*EllipticK[#1])/(2*(1 - #1)*#1) & "
+      "(EllipticE[#1] - EllipticK[#1]*(1 - #1))/(2*(1 - #1)*#1) & "
     );
   }
 
@@ -10724,12 +10733,21 @@ mod dsolve {
     );
   }
 
-  /// An exponential integrating factor still cancels term by term.
+  /// The antiderivative of a sum of exponentials is divided by the
+  /// integrating factor as a whole.
   #[test]
   fn first_order_linear_exponential_integrating_factor() {
     assert_eq!(
       interpret("DSolve[y'[x] + 2 y[x] == E^x + E^(3 x), y[x], x]").unwrap(),
-      "{{y[x] -> E^x/3 + E^(3*x)/5 + C[1]/E^(2*x)}}"
+      "{{y[x] -> (E^(3*x)/3 + E^(5*x)/5)/E^(2*x) + C[1]/E^(2*x)}}"
+    );
+    assert_eq!(
+      interpret("DSolve[y'[x] + 2 y[x] == 2 E^x - E^(3 x), y[x], x]").unwrap(),
+      "{{y[x] -> ((2*E^(3*x))/3 - E^(5*x)/5)/E^(2*x) + C[1]/E^(2*x)}}"
+    );
+    assert_eq!(
+      interpret("DSolve[y'[x] + 2 y[x] == E^x, y[x], x]").unwrap(),
+      "{{y[x] -> E^x/3 + C[1]/E^(2*x)}}"
     );
   }
 
@@ -15633,7 +15651,9 @@ mod ndsolve {
     assert_eq!(
       interpret(
         "h = NDSolveValue[{D[u[t, a], t] == -a u[t, a], u[0, a] == 1}, \
-         u, {t, 0, 1}, {a, 0, 2}, \"MinPoints\" -> 101]; \
+         u, {t, 0, 1}, {a, 0, 2}, Method -> {\"MethodOfLines\", \
+         \"SpatialDiscretization\" -> {\"TensorProductGrid\", \
+         \"MinPoints\" -> 101}}]; \
          Last[Dimensions[h[\"ValuesOnGrid\"]]]"
       )
       .unwrap(),
@@ -21550,14 +21570,14 @@ mod asymptotic_integrate {
   }
 
   #[test]
-  fn definite_rule_form_expands_until_nonzero() {
+  fn definite_rule_form_is_of_first_order() {
     assert_eq!(
       interpret("AsymptoticIntegrate[(t*x)^2, {t, 0, 1}, x -> 0]").unwrap(),
-      "x^2/3"
+      "0"
     );
     assert_eq!(
       interpret("AsymptoticIntegrate[(t*x)^5, {t, 0, 1}, x -> 0]").unwrap(),
-      "x^5/6"
+      "0"
     );
   }
 }
@@ -23868,7 +23888,7 @@ mod inverse_z_transform {
   }
 
   #[test]
-  fn machine_coefficients_unsupported_stay_unevaluated() {
+  fn machine_coefficients_beside_simple_poles() {
     // Not causal (more zeros than poles), a repeated nonzero pole, and a
     // symbolic coefficient.
     for (input, expected) in [
@@ -23878,12 +23898,9 @@ mod inverse_z_transform {
       ),
       (
         "InverseZTransform[1./(z - 0.5)^2, z, m]",
-        "InverseZTransform[1./(-0.5 + z)^2, z, m]",
+        "2.^(2. - 1.*m)*(-1. + m)*UnitStep[-1. + m]",
       ),
-      (
-        "InverseZTransform[(a*z)/(z - 1.5), z, m]",
-        "InverseZTransform[(a*z)/(-1.5 + z), z, m]",
-      ),
+      ("InverseZTransform[(a*z)/(z - 1.5), z, m]", "1.5^m*a"),
     ] {
       assert_eq!(interpret(input).unwrap(), expected);
     }

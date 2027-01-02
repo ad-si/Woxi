@@ -565,9 +565,10 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   if matches!(a, Expr::Association(_)) || matches!(b, Expr::Association(_)) {
     return association_order(a, b);
   }
-  // Byte arrays order by their bytes, not by the base64 string they hold.
+  // Byte arrays order by their length and their bytes, not by the base64
+  // string they hold.
   if let (Some(ba), Some(bb)) = (decode_byte_array(a), decode_byte_array(b)) {
-    return ba.cmp(&bb);
+    return ba.len().cmp(&bb.len()).then_with(|| ba.cmp(&bb));
   }
   let (sa, sb) = (slot_as_call(a), slot_as_call(b));
   if sa.is_some() || sb.is_some() {
@@ -2848,7 +2849,13 @@ fn term_exponent(t: &Expr) -> Option<f64> {
       }
     });
   }
-  if let Some((_, exp)) = power_parts(rest) {
+  if let Some((base, exp)) = power_parts(rest) {
+    // (`E^Sin[2]` is no root of `E`, though the exponent is below 1.)
+    if matches!(base, Expr::Constant(_))
+      && !crate::functions::math_ast::is_concrete_number(&exp)
+    {
+      return None;
+    }
     crate::functions::math_ast::try_eval_to_f64(&exp)
   } else {
     Some(1.0)

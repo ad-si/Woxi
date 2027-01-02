@@ -24,6 +24,46 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(combined)
 }
 
+/// `e` without the terms `0.`: a machine zero is none to `Together` and
+/// `Cancel` (`0. + x` is `x`).
+pub(crate) fn without_machine_zeros(e: &Expr) -> Option<Expr> {
+  if let Expr::List(items) = e {
+    return items
+      .iter()
+      .any(|e| without_machine_zeros(e).is_some())
+      .then(|| {
+        Expr::List(
+          items
+            .iter()
+            .map(|e| without_machine_zeros(e).unwrap_or_else(|| e.clone()))
+            .collect(),
+        )
+      });
+  }
+  let zero = |t: &Expr| matches!(t, Expr::Real(f) if *f == 0.0);
+  if zero(e) {
+    return Some(Expr::Integer(0));
+  }
+  let is_sum = matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+    || matches!(
+      e,
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus,
+        ..
+      }
+    );
+  if !is_sum {
+    return None;
+  }
+  let terms = super::collect_additive_terms(e);
+  let kept: Vec<Expr> = terms.iter().filter(|t| !zero(t)).cloned().collect();
+  (kept.len() < terms.len()).then(|| match &kept[..] {
+    [] => Expr::Integer(0),
+    [term] => term.clone(),
+    _ => crate::helpers::plus(kept),
+  })
+}
+
 fn together_over_rationals(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _allow_split =
     AllowSplitGuard(ALLOW_SPLIT_OFFSET_EXPONENTS.with(|f| f.replace(true)));

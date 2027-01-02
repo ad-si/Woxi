@@ -164,6 +164,8 @@ PrecisionReal = @{
 // A constant's name ends where a symbol name would: `Eδ`, `Pi$`, `E\[Phi]d`
 // are symbols of their own, not `E δ`.
 ConstantEnd = _{ !(ASCII_ALPHANUMERIC | LETTER | PrivateUseLetter | "_" | "$" | NamedCharBase) }
+// (`Pi'` is the derivative of a constant, not the constant and a prime.)
+PlainConstant = _{ Constant ~ !"'" }
 UnsignedConstant = { ("Pi" | "Degree" | "E") ~ ConstantEnd }
 // Base-prefix literal: base^^digits (e.g. 16^^FF, 2^^1010, 2^^1.01, 16^^FF.A)
 BasePrefix = @{ ASCII_DIGIT+ ~ "^^" ~ ASCII_ALPHANUMERIC+ ~ ("." ~ !"." ~ ASCII_ALPHANUMERIC*)? }
@@ -460,7 +462,7 @@ Operator = @{
   | "/*" ~ !(")")  // RightComposition operator (must be before / ; avoid matching /* in comments)
   | "/;" ~ !("/")  // Condition operator (must be before / and ;)
   | "/:" ~ !("/")  // TagSet/TagSetDelayed operator (must be before / and :)
-  | "::" ~ !":"   // MessageName (a::b → MessageName[a, "b"]). Must precede :> and :=.
+  | "::" ~ !(":" | " "* ~ ("(" | "{"))   // MessageName (a::b → MessageName[a, "b"]). Must precede :> and :=.
   | "\\[RuleDelayed]" | "\u{F51F}" | ":>"     // RuleDelayed (must be before := and >)
   | ":="
   | "\\[Rule]" | "\u{F522}" | "->"     // Rule (must be before - and >), →
@@ -871,7 +873,7 @@ Term = _{
   | Increment
   | Decrement
   | PartExtract
-  | Constant
+  | PlainConstant
   | StringCall
   | String
   | ListExtended
@@ -960,6 +962,7 @@ SimpleTerm = _{
   | AngleBrackets
   | BracketingBars
   | DoubleBracketingBars
+  | !"-" ~ DerivativeNumeric
   | UnsignedNumericValue
   | PrefixApplySimple
   | FunctionCall
@@ -997,7 +1000,7 @@ TermNoImplicit = _{
   | Increment
   | Decrement
   | PartExtract
-  | Constant
+  | PlainConstant
   | StringCall
   | String
   | ListExtended
@@ -1072,7 +1075,7 @@ ConditionExpr = {
 ConditionOp = @{
     GenericInfixOperator
   | NamedInfixOperator
-  | "::" ~ !":"                   // MessageName: `a :> f::tag` is a rule
+  | "::" ~ !(":" | " "* ~ ("(" | "{"))                   // MessageName: `a :> f::tag` is a rule
                                   // whose replacement is `MessageName[f, "tag"]`,
                                   // since `::` binds tighter than everything here
   | "===" | "=!=" | "==" | "\u{2A75}" | "\\[Equal]" | "\u{F431}" | "\\[LongEqual]" | "\u{F7D9}" | "!=" | "\u{2260}" | "\\[NotEqual]"  // Comparison, ⩵, ≠

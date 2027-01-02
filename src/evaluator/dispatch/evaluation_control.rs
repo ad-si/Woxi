@@ -669,6 +669,12 @@ pub fn dispatch_evaluation_control(
         && !rest.is_empty()
         && let Some(mut rates) =
           rest.iter().map(&rate).collect::<Option<Vec<Expr>>>()
+        && rates.iter().chain([&r1]).all(|r| {
+          !crate::functions::predicate_ast::is_numeric_q(r)
+            && !crate::functions::calculus_ast::is_nonfinite_result(r)
+            || crate::functions::math_ast::try_eval_to_f64(r)
+              .is_some_and(|r| r > 0.0 && r.is_finite())
+        })
       {
         rates.insert(0, r1);
         return Some(Ok(call1(
@@ -1079,18 +1085,27 @@ pub fn dispatch_evaluation_control(
       }
       let mut payload = args[0].clone();
       let dtype: Option<String> = if args.len() == 2 {
-        if let Expr::String(s) = &args[1] {
-          if !NUMERIC_ARRAY_TYPES.contains(&s.as_str()) {
-            crate::emit_message(&format!(
-              "NumericArray::natype: Type {s} is not one of the supported \
-               array types {{{}, Automatic}}.",
-              NUMERIC_ARRAY_TYPES.join(", ")
+        match &args[1] {
+          Expr::String(s) if NUMERIC_ARRAY_TYPES.contains(&s.as_str()) => {
+            Some(s.clone())
+          }
+          Expr::Identifier(s) if s == "Automatic" => {
+            detect_numeric_array_dtype(&payload).map(|(kind, data)| {
+              payload = data;
+              kind
+            })
+          }
+          other => {
+            crate::emit_message(&crate::syntax::format_message_slots(
+              &format!(
+                "NumericArray::natype: Type {{}} is not one of the supported \
+                 array types {{{}, Automatic}}.",
+                NUMERIC_ARRAY_TYPES.join(", ")
+              ),
+              &[other],
             ));
             return Some(Ok(unevaluated("NumericArray", args)));
           }
-          Some(s.clone())
-        } else {
-          None
         }
       } else {
         detect_numeric_array_dtype(&payload).map(|(kind, data)| {

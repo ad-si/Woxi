@@ -74,6 +74,12 @@ pub fn clipped_distribution(
   };
   let value = |e: Expr| evaluate_expr_to_expr(&e);
   if truncated && name.ends_with("UniformDistribution") {
+    // A distribution that is none has no values to keep.
+    if let (Some(a), Some(b)) = (bound_value(&first), bound_value(&last))
+      && a > b
+    {
+      return None;
+    }
     // The values of a discrete distribution lie above the lower bound.
     let (low, high) = if discrete {
       (

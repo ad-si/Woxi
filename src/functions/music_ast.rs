@@ -248,6 +248,9 @@ fn midi_number_pitch(midi: i128) -> Expr {
 /// the canonical object and is left untouched (`None`), which keeps the result
 /// idempotent under re-evaluation.
 pub fn music_pitch(args: &[Expr]) -> Option<Expr> {
+  if let Some(pitch) = with_new_value("MusicPitch", args) {
+    return Some(pitch);
+  }
   let spec = match args {
     [spec] => spec,
     [spec, Expr::List(properties)] if properties.is_empty() => spec,
@@ -645,6 +648,98 @@ fn axes_to_music_interval(dia: i128, semi: i128) -> Expr {
       ("CompoundOctaves", Expr::Integer(compound)),
     ],
   )
+}
+
+/// The properties of the pitch or interval that `head[object, value]` gives a
+/// new value.
+fn own_properties(head: &str, object: &Expr) -> Option<Vec<(Expr, Expr)>> {
+  let object = match object {
+    Expr::FunctionCall { name, args }
+      if name == "MusicNote" && head == "MusicPitch" =>
+    {
+      match args.first()? {
+        Expr::Association(note) => assoc_get(note, "Pitch")?,
+        _ => return None,
+      }
+    }
+    object => object,
+  };
+  match object {
+    Expr::FunctionCall { name, args } if name == head => match &args[..] {
+      [Expr::Association(properties)] => Some(properties.clone()),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// `MusicPitch[pitch, value]`: the pitch of the value where that says all
+/// there is (`"A4"`), or where `pitch` is a number like it.
+pub fn with_new_value(head: &str, args: &[Expr]) -> Option<Expr> {
+  let [object, value] = args else {
+    return None;
+  };
+  let properties = own_properties(head, object)?;
+  let spelled = match value {
+    Expr::String(name) => {
+      head == "MusicPitch"
+        && parse_pitch_spelled(name)
+          .is_some_and(|(.., octave)| octave.is_some())
+    }
+    Expr::Integer(_) => assoc_get(&properties, "Name").is_none(),
+    _ => false,
+  };
+  if !spelled {
+    return None;
+  }
+  match head {
+    "MusicPitch" => music_pitch(std::slice::from_ref(value)),
+    _ => music_interval(value),
+  }
+}
+
+/// The message for a `value` in `MusicPitch[pitch, value]` that contradicts
+/// what the pitch already has, or that is the value of no property.
+pub fn conflicting_property(head: &str, args: &[Expr]) -> Option<String> {
+  let [object, value] = args else {
+    return None;
+  };
+  let properties = own_properties(head, object)?;
+  let has = |key: &str| assoc_get(&properties, key).is_some();
+  if with_new_value(head, args).is_some() {
+    return None;
+  }
+  let conflict = |new: &str, own: &str| {
+    Some(format!(
+      "{head}::pvcnf: {head} called with conflicting values for the \
+       \"{new}\" and \"{own}\" properties."
+    ))
+  };
+  let (number, symbol) = match head {
+    "MusicPitch" => ("MIDINumber", "Accidental"),
+    _ => ("Semitones", "Semitones"),
+  };
+  match value {
+    Expr::List(_) | Expr::Association(_) => None,
+    Expr::String(name)
+      if head == "MusicPitch" && parse_pitch_spelled(name).is_some() =>
+    {
+      conflict("Key", if has("Name") { "Name" } else { "MIDINumber" })
+    }
+    Expr::String(_) => Some(format!(
+      "{head}::args: {head} called with invalid parameters."
+    )),
+    value if crate::functions::predicate_ast::is_numeric_q(value) => {
+      if has("Name") {
+        conflict(number, "Name")
+      } else {
+        None
+      }
+    }
+    _ => Some(format!(
+      "{head}::pvinv2: {{}} is not a valid value for the \"{symbol}\" property."
+    )),
+  }
 }
 
 /// `MusicInterval[size]` for a number of semitones, whose fraction is given
@@ -1283,9 +1378,9 @@ fn resolve_duration_value(spec: &Expr) -> Option<Expr> {
 
 /// [`resolve_duration_object`] for a rest, which cannot be negative.
 pub(crate) fn resolve_rest_duration(spec: &Expr) -> Option<Expr> {
-  let negative =
-    crate::functions::math_ast::try_eval_to_f64(spec).is_some_and(|d| d < 0.0);
-  resolve_duration_object(spec).filter(|_| !negative)
+  let positive =
+    crate::functions::math_ast::try_eval_to_f64(spec).is_none_or(|d| d > 0.0);
+  resolve_duration_object(spec).filter(|_| positive)
 }
 
 /// The canonical `MusicDuration[<|…|>]` object for any duration specification:
@@ -1317,6 +1412,15 @@ fn resolve_duration_object(spec: &Expr) -> Option<Expr> {
         other => resolve_duration_object(other),
       }
     }
+    other
+      if crate::functions::predicate_ast::is_numeric_q(other)
+        && try_eval_to_f64(other).is_some_and(|d| d > 0.0) =>
+    {
+      Some(music_assoc(
+        "MusicDuration",
+        vec![("Duration", spec.clone())],
+      ))
+    }
     _ => None,
   }
 }
@@ -1325,8 +1429,35 @@ fn resolve_duration_object(spec: &Expr) -> Option<Expr> {
 /// association form `MusicDuration[<|"Duration" -> value, …|>]`. The
 /// already-canonical association form is left untouched (`None`).
 pub fn music_duration(args: &[Expr]) -> Option<Expr> {
-  // A named duration may be multiplied.
-  if let [name @ Expr::String(_), multiplier] = args
+  // Of several specifications with an association the last one counts.
+  if let [first, last] = args
+    && (matches!(first, Expr::Association(_))
+      || matches!(last, Expr::Association(_)))
+  {
+    // (A number comes before the entries of an association.)
+    return match (first, last) {
+      (Expr::Association(first), Expr::Association(last)) => {
+        let mut merged = first.clone();
+        for (key, value) in last {
+          match merged
+            .iter_mut()
+            .find(|(k, _)| crate::evaluator::expr_equal(k, key))
+          {
+            Some(entry) => entry.1 = value.clone(),
+            None => merged.push((key.clone(), value.clone())),
+          }
+        }
+        Some(call1("MusicDuration", Expr::Association(merged)))
+      }
+      (Expr::Association(_), value) | (value, _) => {
+        resolve_duration_object(value)
+      }
+    };
+  }
+  // A duration may be multiplied.
+  if let [name, multiplier] = args
+    && (matches!(name, Expr::String(_))
+      || try_eval_to_f64(name).is_some_and(|d| d > 0.0))
     && try_eval_to_f64(multiplier).is_some_and(|m| m > 0.0)
   {
     let Expr::FunctionCall { name: head, args } =
@@ -1514,6 +1645,31 @@ fn spaced_quality_name(quality: &str) -> String {
 /// (octaveless pitches default to register 4).
 pub fn music_chord(args: &[Expr]) -> Option<Expr> {
   match args {
+    // Two numbers are the duration and the root; zero is a root.
+    [duration, root]
+      if try_eval_to_f64(duration).is_some_and(|d| d > 0.0)
+        && matches!(root, Expr::Integer(0..=127)) =>
+    {
+      let root = music_assoc("MusicPitch", vec![("MIDINumber", root.clone())]);
+      Some(music_assoc(
+        "MusicChord",
+        vec![
+          ("Duration", resolve_duration_object(duration)?),
+          ("Root", root),
+        ],
+      ))
+    }
+    [root @ Expr::Integer(0)] => {
+      let root = music_assoc("MusicPitch", vec![("MIDINumber", root.clone())]);
+      Some(music_assoc("MusicChord", vec![("Root", root)]))
+    }
+    // A number alone is a duration.
+    [duration] if try_eval_to_f64(duration).is_some_and(|d| d > 0.0) => {
+      Some(music_assoc(
+        "MusicChord",
+        vec![("Duration", resolve_duration_object(duration)?)],
+      ))
+    }
     [Expr::String(spec)] => {
       // Any spec that fails to parse — an invalid root letter, an unknown
       // quality suffix, an out-of-range octave — emits `MusicChord::args` and
@@ -1769,6 +1925,15 @@ pub fn music_property_access(
     return None;
   };
   let [Expr::String(key)] = prop_args else {
+    // (Chords alone look at properties that are no names.)
+    if let ("MusicChord", [bad @ Expr::List(_)]) = (head, prop_args) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "MusicChord::invprp: The argument ",
+        bad,
+        " is not a valid property. Specify \"Properties\" to obtain a list \
+         of valid properties.",
+      ));
+    }
     return None;
   };
   // Stored keys (Pitch, Duration, Name, Root, …) take precedence.
@@ -1860,6 +2025,25 @@ fn music_duration_summand(term: &Expr) -> Option<(Expr, Expr)> {
     }
     _ => None,
   }
+}
+
+/// A number times a `MusicDuration`: the product that is its new value, and
+/// the other factors.
+pub fn scaled_music_duration(factors: &[Expr]) -> Option<(Expr, Vec<Expr>)> {
+  let position = factors.iter().position(is_music_duration)?;
+  let mut factors = factors.to_vec();
+  let duration = factors.remove(position);
+  let (mut numbers, others): (Vec<Expr>, Vec<Expr>) = factors
+    .into_iter()
+    .partition(|f| try_eval_to_f64(f).is_some());
+  if numbers.is_empty() {
+    return None;
+  }
+  numbers.push(duration_value_of(&duration)?);
+  let value = times(numbers);
+  try_eval_to_f64(&value)
+    .is_some_and(|v| v > 0.0)
+    .then_some((value, others))
 }
 
 /// Whether an expression is a `MusicDuration[…]` object.

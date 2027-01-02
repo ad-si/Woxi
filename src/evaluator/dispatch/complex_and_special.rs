@@ -2077,7 +2077,10 @@ pub fn dispatch_complex_and_special(
         {
           return Some(Ok(unevaluated("QBinomial", args)));
         }
-        if k < 0 || k > n || n < 0 {
+        if n < 0 && k > 0 {
+          return Some(q_binomial_below_zero(args, n, k));
+        }
+        if k < 0 || (k > n && n >= 0) {
           return Some(Ok(Expr::Integer(0)));
         }
         if k == 0 || k == n {
@@ -2351,7 +2354,14 @@ pub fn dispatch_complex_and_special(
           if dname.ends_with("Distribution") =>
         {
           use crate::functions::math_ast::is_discrete_distribution;
-          if is_discrete_distribution(&args[0]) {
+          let invalid = crate::quietly(|| {
+            crate::evaluator::evaluate_expr_to_expr(&call1(
+              "DistributionParameterQ",
+              args[0].clone(),
+            ))
+          })
+          .is_ok_and(|q| matches!(&q, Expr::Identifier(f) if f == "False"));
+          if invalid || is_discrete_distribution(&args[0]) {
             return unevaluated();
           }
           // A symmetric distribution has its mean and standard deviation.
@@ -5577,7 +5587,7 @@ fn tooltip_box(content: Expr, label: &Expr) -> Expr {
 }
 
 /// The `ButtonBox` that `Button[label, action, opts…]` boxes as.
-fn button_box(label: Expr, action: &Expr, opts: &[Expr]) -> Expr {
+fn button_box(label: Expr, action: Option<&Expr>, opts: &[Expr]) -> Expr {
   let option_name = |o: &Expr| match o {
     Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
       match pattern.as_ref() {
@@ -5587,23 +5597,31 @@ fn button_box(label: Expr, action: &Expr, opts: &[Expr]) -> Expr {
     }
     _ => String::new(),
   };
-  let mut options: Vec<Expr> = opts.to_vec();
-  let defaults = [
+  // The action comes first, then the options as given, then the defaults of
+  // those that are missing.
+  let (action, evaluator) = match action {
+    Some(action) => (action.clone(), None),
+    None => (
+      Expr::List(vec![].into()),
+      Some(rule_expr(id_expr("Evaluator"), id_expr("None"))),
+    ),
+  };
+  let mut options = vec![Expr::RuleDelayed {
+    pattern: Box::new(id_expr("ButtonFunction")),
+    replacement: Box::new(action),
+  }];
+  options.extend(evaluator);
+  options.extend(opts.iter().cloned());
+  for default in [
     rule_expr(id_expr("Appearance"), id_expr("Automatic")),
-    Expr::RuleDelayed {
-      pattern: Box::new(id_expr("ButtonFunction")),
-      replacement: Box::new(action.clone()),
-    },
     rule_expr(id_expr("Evaluator"), id_expr("Automatic")),
     rule_expr(id_expr("Method"), str_expr("Preemptive")),
-  ];
-  for default in defaults {
+  ] {
     let key = option_name(&default);
     if !options.iter().any(|o| option_name(o) == key) {
       options.push(default);
     }
   }
-  options.sort_by_key(|o| option_name(o));
   let mut box_args = vec![label];
   box_args.extend(options);
   call("ButtonBox", box_args)
@@ -6633,38 +6651,44 @@ fn default_box_form(expr: &Expr) -> Expr {
     }
     // `Mouseover[expr, over]` shows `expr`, and `over` while the pointer is
     // over it: a `PaneSelectorBox` keyed by the front end's mouse-over state.
+    // Its options come before the defaults, which are always written.
     Expr::FunctionCall { name, args }
-      if name == "Mouseover" && args.len() == 2 =>
-    {
-      call(
-        "PaneSelectorBox",
-        vec![
-          Expr::List(
-            vec![
-              rule_expr(id_expr("False"), expr_to_box_form(&args[0])),
-              rule_expr(id_expr("True"), expr_to_box_form(&args[1])),
-            ]
-            .into(),
-          ),
-          call(
-            "Dynamic",
-            vec![call("CurrentValue", vec![str_expr("MouseOver")])],
-          ),
-          rule_expr(id_expr("ImageSize"), id_expr("All")),
-        ],
-      )
-    }
-    // `Button[label, action, opts…]` → `ButtonBox[label-box, opts…]`, the
-    // action held in `ButtonFunction :> action`, with the options sorted
-    // by name as wolframscript writes them: `ToBoxes[Button[x, r = 1]]` is
-    // `ButtonBox["x", Appearance -> Automatic, ButtonFunction :> (r = 1),
-    // Evaluator -> Automatic, Method -> "Preemptive"]`.
-    Expr::FunctionCall { name, args }
-      if name == "Button"
+      if name == "Mouseover"
         && args.len() >= 2
         && args[2..].iter().all(crate::syntax::is_rule_expr) =>
     {
-      button_box(expr_to_box_form(&args[0]), &args[1], &args[2..])
+      let mut parts = vec![
+        Expr::List(
+          vec![
+            rule_expr(id_expr("False"), expr_to_box_form(&args[0])),
+            rule_expr(id_expr("True"), expr_to_box_form(&args[1])),
+          ]
+          .into(),
+        ),
+        call(
+          "Dynamic",
+          vec![call("CurrentValue", vec![str_expr("MouseOver")])],
+        ),
+      ];
+      parts.extend(args[2..].iter().cloned());
+      parts.push(rule_expr(id_expr("ImageSize"), id_expr("Automatic")));
+      parts.push(rule_expr(id_expr("FrameMargins"), Expr::Integer(0)));
+      call("PaneSelectorBox", parts)
+    }
+    // `Button[label, action, opts…]` → `ButtonBox[label-box, opts…]`, the
+    // action held in `ButtonFunction :> action`: `ToBoxes[Button[x, r = 1]]`
+    // is `ButtonBox["x", ButtonFunction :> (r = 1), Appearance -> Automatic,
+    // Evaluator -> Automatic, Method -> "Preemptive"]`.
+    Expr::FunctionCall { name, args }
+      if name == "Button"
+        && !args.is_empty()
+        && args.iter().skip(2).all(crate::syntax::is_rule_expr) =>
+    {
+      button_box(
+        expr_to_box_form(&args[0]),
+        args.get(1),
+        args.as_slice().get(2..).unwrap_or(&[]),
+      )
     }
     // `Invisible[expr]` keeps the room `expr` takes but draws nothing: its
     // box is the content's, with `ShowContents -> False`.
@@ -15569,22 +15593,48 @@ fn is_translational_prism(c: &[Vec<Expr>]) -> bool {
   })
 }
 
+/// The tetrahedra a prism that is no translate of its base is measured by.
+const PRISM_TETRAHEDRA: [[usize; 4]; 3] =
+  [[2, 1, 0, 5], [1, 0, 5, 4], [0, 5, 4, 3]];
+
+/// The tetrahedra a hexahedron is measured by: four of its corners cut off
+/// and the one that is left.
+const HEXAHEDRON_TETRAHEDRA: [[usize; 4]; 5] = [
+  [1, 0, 2, 5],
+  [3, 0, 2, 7],
+  [4, 0, 5, 7],
+  [6, 2, 5, 7],
+  [0, 2, 5, 7],
+];
+
+/// The volumes of the tetrahedra with these corners, added up.
+fn volume_of_tetrahedra(
+  c: &[Vec<Expr>],
+  tetrahedra: &[[usize; 4]],
+) -> Result<Expr, InterpreterError> {
+  let volumes = tetrahedra
+    .iter()
+    .map(|&[p, i, j, k]| {
+      let rows = [i, j, k].map(|v| coord_vec_sub(&c[v], &c[p]));
+      call1("Abs", call1("Det", Expr::List(rows.to_vec().into())))
+    })
+    .collect();
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    plus(volumes),
+    Expr::Integer(6),
+  ))
+}
+
 /// Volume of a triangular Prism[{p1, …, p6}]: (1/2)|Det[p2-p1, p3-p1, p4-p1]|
-/// when its caps are translates, otherwise that of the solid its triangulated
-/// surface bounds. Defined only for six 3-D points.
+/// when its caps are translates, otherwise that of the tetrahedra it is cut
+/// into. Defined only for six 3-D points.
 fn prism_volume(pts: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
   if pts.len() != 6 {
     return None;
   }
   let c: Vec<Vec<Expr>> = pts.iter().map(as_pt3).collect::<Option<_>>()?;
   if !is_translational_prism(&c) && pts.iter().all(is_numeric_point) {
-    return Some(prism_tetrahedra(&c).and_then(|parts| {
-      let sum = plus(parts.into_iter().map(|(_, det)| det).collect());
-      crate::evaluator::evaluate_expr_to_expr(&div2(
-        call1("Abs", sum),
-        Expr::Integer(6),
-      ))
-    }));
+    return Some(volume_of_tetrahedra(&c, &PRISM_TETRAHEDRA));
   }
   let rows = vec![
     coord_vec_sub(&c[1], &c[0]),
@@ -17356,6 +17406,21 @@ fn compute_volume(expr: &Expr) -> Result<Expr, InterpreterError> {
           }
         }
       }
+      "Hexahedron"
+        if let [Expr::List(points)] = &args[..]
+          && points.len() == 8
+          && points.iter().all(is_numeric_point)
+          // (Corners that coincide make it no hexahedron.)
+          && (1..points.len()).all(|i| {
+            !points[..i].iter().any(|p| {
+              crate::evaluator::pattern_matching::expr_equal(p, &points[i])
+            })
+          })
+          && let Some(c) =
+            points.iter().map(as_pt3).collect::<Option<Vec<_>>>() =>
+      {
+        return volume_of_tetrahedra(&c, &HEXAHEDRON_TETRAHEDRA);
+      }
       // Prism[{p1, …, p6}] — translational triangular prism.
       "Prism" => {
         if let Some(pts) = prism_pts(args)
@@ -18386,14 +18451,30 @@ fn compute_region_centroid(expr: &Expr) -> Result<Expr, InterpreterError> {
       },
       // RegularPolygon[n] / [r, n] / [{r, θ}, n] / [{x, y}, rspec, n] — a
       // regular polygon is symmetric about its center, so that is its
-      // centroid whatever the radius or rotation.
+      // centroid whatever the radius or rotation. Only a number that counts
+      // no sides or is no length makes it no polygon.
       "RegularPolygon" => {
-        let valid_n = |n: &Expr| matches!(n, Expr::Integer(k) if *k >= 3);
+        let valid_n = |n: &Expr| match n {
+          Expr::Integer(k) => *k >= 2,
+          _ => crate::functions::math_ast::try_eval_to_f64(n).is_none(),
+        };
+        let valid_radius = |spec: &Expr| {
+          let radius = match spec {
+            Expr::List(polar) if polar.len() == 2 => &polar[0],
+            _ => spec,
+          };
+          crate::functions::math_ast::try_eval_to_f64(radius)
+            .is_none_or(|r| r > 0.0)
+        };
         match args.len() {
-          1 | 2 if valid_n(&args[args.len() - 1]) => {
+          1 | 2
+            if valid_n(&args[args.len() - 1])
+              && (args.len() == 1 || valid_radius(&args[0])) =>
+          {
             Ok(Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()))
           }
           3 if valid_n(&args[2])
+            && valid_radius(&args[1])
             && matches!(&args[0], Expr::List(c) if c.len() == 2) =>
           {
             Ok(args[0].clone())
@@ -19499,6 +19580,14 @@ fn compute_arc_length_curve(
       if !dims_ok {
         return unevaluated();
       }
+      if crate::functions::linear_algebra_ast::is_outside_chart(chart, comps) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "ArcLength::bdpt: Evaluation point {} is incompatible with the \
+           coordinate assumptions of the specified coordinate chart.",
+          &[curve],
+        ));
+        return unevaluated();
+      }
       let r = comps[0].clone();
       let mut terms = Vec::with_capacity(comps.len());
       for (i, c) in comps.iter().enumerate() {
@@ -19669,6 +19758,62 @@ fn compute_parametric_measure(
   unevaluated()
 }
 
+/// `QBinomial[n, k, q]` with a negative `n` and a positive `k`, for a number
+/// `q`. (Not the product over `(1 - q^(n - i))/(1 - q^(i + 1))`: wolframscript
+/// gives other numbers here.)
+fn q_binomial_below_zero(
+  args: &[Expr],
+  n: i128,
+  k: i128,
+) -> Result<Expr, InterpreterError> {
+  const LARGEST: i128 = 200;
+  let q = &args[2];
+  let given = || Ok(unevaluated("QBinomial", args));
+  match q {
+    Expr::Integer(0) => return Ok(Expr::Integer(1)),
+    Expr::Integer(1) => {
+      let value =
+        crate::evaluator::evaluate_function_call_ast("Binomial", &args[..2])?;
+      return crate::evaluator::evaluate_expr_to_expr(&call1("Abs", value));
+    }
+    Expr::Real(x) if *x == 1.0 => {
+      let value = q_binomial_below_zero(
+        &[args[0].clone(), args[1].clone(), Expr::Integer(1)],
+        n,
+        k,
+      )?;
+      return crate::evaluator::evaluate_expr_to_expr(&call1("N", value));
+    }
+    _ => {}
+  }
+  let is_number = crate::functions::math_ast::expr_to_rational(q).is_some()
+    || matches!(q, Expr::Real(_))
+    || matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "NumberQ",
+        std::slice::from_ref(q),
+      ),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    );
+  if !is_number || n < -LARGEST || k > LARGEST {
+    return given();
+  }
+  let from_one = |power: i128| {
+    plus2(pow2(q.clone(), Expr::Integer(power)), Expr::Integer(-1))
+  };
+  let above = times((1..=k).map(|i| from_one(i - n - 1)).collect());
+  let below = times(
+    (1..=k)
+      .map(from_one)
+      .chain([pow2(q.clone(), Expr::Integer(k * (k - 1) / 2))])
+      .collect(),
+  );
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    pow2(above, Expr::Integer(k + 1)),
+    below,
+  ))
+}
+
 fn compute_arc_length(expr: &Expr) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(call1("ArcLength", expr.clone()));
   if is_misplaced_circle(expr) {
@@ -19701,6 +19846,34 @@ fn compute_arc_length(expr: &Expr) -> Result<Expr, InterpreterError> {
         } else {
           unevaluated()
         }
+      }
+      // A sphere is a curve in the plane only.
+      "Sphere"
+        if args.is_empty()
+          || matches!(&args[0], Expr::List(center)
+            if !center.is_empty()
+              && !center.iter().any(|c| matches!(c, Expr::List(_))))
+            && !matches!(args.get(1), Some(Expr::List(_)))
+            && args.len() <= 2 =>
+      {
+        if matches!(args.first(), Some(Expr::List(center)) if center.len() == 2)
+        {
+          let radius = args.get(1).cloned().unwrap_or(Expr::Integer(1));
+          return crate::evaluator::evaluate_expr_to_expr(&times(vec![
+            Expr::Integer(2),
+            const_expr("Pi"),
+            radius,
+          ]));
+        }
+        Ok(id_expr("Undefined"))
+      }
+      // An ellipsoid has one axis for each coordinate.
+      "Ellipsoid"
+        if let [Expr::List(center), Expr::List(axes)] = &args[..]
+          && !axes.iter().any(|a| matches!(a, Expr::List(_)))
+          && center.len() != axes.len() =>
+      {
+        unevaluated()
       }
       // Unbounded 1-D regions have infinite arc length.
       "HalfLine" | "InfiniteLine" if !args.is_empty() => {

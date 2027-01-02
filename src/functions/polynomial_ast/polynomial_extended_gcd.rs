@@ -130,7 +130,10 @@ pub fn polynomial_extended_gcd_ast(
       poly_to_coeffs_mod(&p, &var, m),
       poly_to_coeffs_mod(&q, &var, m),
     ) else {
-      return Ok(unevaluated("PolynomialExtendedGCD", args));
+      return Ok(
+        parametric_extended_gcd_mod(&p, &q, &pos[2], m)?
+          .unwrap_or_else(|| unevaluated("PolynomialExtendedGCD", args)),
+      );
     };
     let (g, s, t) = poly_extended_gcd_mod(&pc, &qc, m);
     return Ok(Expr::List(
@@ -348,6 +351,70 @@ fn over_resultant(
     eval(times2(make_rational(d, n.checked_mul(below)?), whole))
   };
   Some((g.clone(), cofactor(s, &of_p)?, cofactor(t, &of_q)?))
+}
+
+/// The extended divisor modulo the prime `m` of polynomials with other symbols
+/// in their coefficients: that over the rational functions with the numbers
+/// of numerators and denominators taken modulo `m`, and the lowest term of a
+/// denominator with the coefficient 1.
+fn parametric_extended_gcd_mod(
+  p: &Expr,
+  q: &Expr,
+  var: &Expr,
+  m: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+  let reduced = |e: Expr| {
+    eval(call(
+      "PolynomialMod",
+      vec![call1("Expand", e), Expr::Integer(m)],
+    ))
+  };
+  let whole = polynomial_extended_gcd_ast(&[
+    reduced(p.clone())?,
+    reduced(q.clone())?,
+    var.clone(),
+  ])?;
+  let Expr::List(ref parts) = whole else {
+    return Ok(None);
+  };
+  let [divisor, Expr::List(cofactors)] = parts.as_slice() else {
+    return Ok(None);
+  };
+  let modulo = |e: &Expr| -> Result<Option<Expr>, InterpreterError> {
+    let fraction = eval(call1("Together", e.clone()))?;
+    let below = reduced(call1("Denominator", fraction.clone()))?;
+    let above = call1("Numerator", fraction);
+    if is_zero_poly(&below)? {
+      return Ok(None);
+    }
+    let rules = eval(call1("CoefficientRules", below.clone()))?;
+    let lowest = match &rules {
+      Expr::List(rules) => match rules.last() {
+        Some(Expr::Rule { replacement, .. }) => replacement.as_ref().clone(),
+        _ => return Ok(None),
+      },
+      _ => return Ok(None),
+    };
+    let inverse = eval(call(
+      "PowerMod",
+      vec![lowest, Expr::Integer(-1), Expr::Integer(m)],
+    ))?;
+    if !matches!(inverse, Expr::Integer(_)) {
+      return Ok(None);
+    }
+    let scaled = |e: Expr| reduced(build_mul(&inverse, &eval(e)?));
+    eval(div2(scaled(above)?, scaled(below)?)).map(Some)
+  };
+  let (Some(divisor), [s, t]) = (modulo(divisor)?, cofactors.as_slice()) else {
+    return Ok(None);
+  };
+  let (Some(s), Some(t)) = (modulo(s)?, modulo(t)?) else {
+    return Ok(None);
+  };
+  Ok(Some(Expr::List(
+    vec![divisor, Expr::List(vec![s, t].into())].into(),
+  )))
 }
 
 /// Apply `Together` to collapse common rational denominators.

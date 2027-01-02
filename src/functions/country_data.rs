@@ -288,7 +288,9 @@ static LANGUAGE_COUNTRIES: &[(&str, &[&str])] = &[
 #[rustfmt::skip]
 static COUNTRY_CLASSES: &[(&str, &[&str])] = &[
   ("EU", &["Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Czech Republic", "Denmark", "Estonia", "Finland", "France", "Germany", "Greece", "Hungary", "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg", "Malta", "Netherlands", "Poland", "Portugal", "Romania", "Slovakia", "Slovenia", "Spain", "Sweden"]),
-  ("EconomicAndMonetaryUnion", &["Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Estonia", "Finland", "France", "Germany", "Greece", "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg", "Malta", "Netherlands", "Portugal", "Slovakia", "Slovenia", "Spain"]),
+  // Every EU member takes part in the union, if not in its currency.
+  ("EconomicAndMonetaryUnion", &["Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Czech Republic", "Denmark", "Estonia", "Finland", "France", "Germany", "Greece", "Hungary", "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg", "Malta", "Netherlands", "Poland", "Portugal", "Romania", "Slovakia", "Slovenia", "Spain", "Sweden"]),
+  ("Eurozone", &["Austria", "Belgium", "Croatia", "Cyprus", "Estonia", "Finland", "France", "Germany", "Greece", "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg", "Malta", "Netherlands", "Portugal", "Slovakia", "Slovenia", "Spain"]),
   ("G7", &["Canada", "France", "Germany", "Italy", "Japan", "United Kingdom", "United States"]),
   ("G8", &["Canada", "France", "Germany", "Italy", "Japan", "Russia", "United Kingdom", "United States"]),
   ("OrganizationOfPetroleumExportingCountries", &["Algeria", "Congo", "Equatorial Guinea", "Gabon", "Iran", "Iraq", "Kuwait", "Libya", "Nigeria", "Saudi Arabia", "United Arab Emirates", "Venezuela"]),
@@ -822,7 +824,7 @@ fn continents() -> Vec<&'static str> {
 }
 
 /// Members of a class name: a continent, `"Countries"`, or one of the
-/// static classes (`"EU"`, `"Europe"`, `"EconomicAndMonetaryUnion"`, `"G7"`,
+/// static classes (`"EU"`, `"EconomicAndMonetaryUnion"`, `"Eurozone"`, `"G7"`,
 /// `"G8"`, `"OrganizationOfPetroleumExportingCountries"`).
 fn class_members(class: &str) -> Option<Vec<Expr>> {
   if class == "Countries" {

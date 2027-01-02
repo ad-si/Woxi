@@ -964,12 +964,29 @@ impl Point<'_> {
       sum = sum.plus(&pole.scaled(&coefficient)?)?;
     }
     // `BesselY[-n, u] = (-1)^n BesselY[n, u]`, `BesselK[-n, u] = BesselK[n, u]`.
-    if first_solution_alternates {
+    let mut value = if first_solution_alternates {
       let odd = order < 0 && n % 2 == 1;
-      sum.scaled(&div2(sign(odd), const_expr("Pi")))
+      sum.scaled(&div2(sign(odd), const_expr("Pi")))?
     } else {
-      sum.scaled(&ratio(1, 2))
+      sum.scaled(&ratio(1, 2))?
+    };
+    for coefficient in &mut value.coefficients {
+      // A factor common to the terms of a coefficient stands in front.
+      let content = eval(&call(
+        "FactorTermsList",
+        vec![call1("Numerator", coefficient.clone())],
+      ));
+      if let Some(Expr::List(parts)) = &content
+        && matches!(parts.first(), Some(Expr::Integer(k)) if k.abs() > 1)
+        && parts.len() > 1
+      {
+        let over = pow2(call1("Denominator", coefficient.clone()), int(-1));
+        let mut factors = parts.to_vec();
+        factors.push(over);
+        *coefficient = eval(&times(factors))?;
+      }
     }
+    Some(value)
   }
 
   fn series_data(&self, s: &Puiseux, order: i128) -> Expr {

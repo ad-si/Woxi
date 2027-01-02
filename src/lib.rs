@@ -1448,8 +1448,10 @@ fn emit_message_core(msg: &str) -> (bool, Option<String>) {
   // notice: every repetition prints and joins `$MessageList`
   // (wolframscript-verified).
   let suppression_off = message_is_off("General::stop: ");
+  // (Neither do the messages of reading the input count, however many.)
   if let Some(name) = message_name(msg)
     && name != "General::stop"
+    && !name.starts_with("Syntax::")
     && !suppression_off
   {
     let count = MESSAGE_STOP_COUNTS.with(|m| {
@@ -3074,50 +3076,79 @@ pub fn packages_list() -> Vec<String> {
   out
 }
 
-/// The `MEMO_VALUES` key under which `args` are stored in `cache`: their
-/// joined spelling, or — for arguments holding machine reals — the key of an
-/// entry whose arguments are `SameQ` to them, since `SameQ` lets machine
-/// reals differ in their last bits (`f[0.30000000000000004] = 1; f[0.3]`).
+/// The `MEMO_VALUES` key of a definition for `args`: their joined spelling,
+/// with every machine real rounded to an even last bit. wolframscript tells
+/// the reals of definitions apart only up to that bit, so `f[0.3]` and
+/// `f[0.30000000000000004]` are one definition, `f[1.]` and
+/// `f[1.0000000000000002]` are two.
+pub fn definition_memo_key(args: &[syntax::Expr]) -> String {
+  let spelling = |arg: &syntax::Expr| {
+    if !syntax::contains_inexact(arg) {
+      return syntax::expr_to_string(arg);
+    }
+    syntax::expr_to_string(&functions::string_ast::map_expr_tree(
+      arg,
+      &|e: &syntax::Expr| match e {
+        syntax::Expr::Real(x) if x.is_finite() && x.to_bits() & 1 == 1 => {
+          Some(syntax::Expr::Real(f64::from_bits(x.to_bits() + 1)))
+        }
+        _ => None,
+      },
+    ))
+  };
+  args.iter().map(spelling).collect::<Vec<_>>().join("\u{1}")
+}
+
+/// The `MEMO_VALUES` key whose value a call with `args` reads from `cache`:
+/// the key of a definition for them, or — for arguments holding
+/// arbitrary-precision numbers — the key of an entry whose arguments are
+/// `SameQ` to them.
 pub fn memo_key<S: std::hash::BuildHasher>(
   cache: &HashMap<String, (Vec<syntax::Expr>, syntax::Expr), S>,
   args: &[syntax::Expr],
 ) -> String {
-  let parts: Vec<String> = args.iter().map(syntax::expr_to_string).collect();
-  let key = parts.join("\u{1}");
-  // Only an argument holding a machine (or tagged) real can be SameQ to one
-  // spelled differently; any other argument is SameQ exactly when its
-  // spelling is the same. So only entries spelled alike in the other
-  // positions are candidates, and their spellings are compared, not the
-  // whole stored arguments.
-  let real_at: Vec<bool> = args.iter().map(syntax::contains_inexact).collect();
-  if cache.contains_key(&key) || !real_at.iter().any(|&r| r) {
+  let key = definition_memo_key(args);
+  // Any argument without such a number is SameQ exactly when its spelling is
+  // the same. So only entries spelled alike in the other positions are
+  // candidates, and their spellings are compared, not the whole stored
+  // arguments.
+  let big_at: Vec<bool> = args.iter().map(holds_big_float).collect();
+  if cache.contains_key(&key) || !big_at.contains(&true) {
     return key;
   }
-  // Check the positions holding reals first, shortest spelling first, on
-  // the stored expressions themselves: most entries differ there, and
-  // rejecting them that way touches a few numbers instead of splitting
-  // and comparing every stored key (thousands of saved memoized values
-  // made each new definition quadratic). The other positions are compared
-  // by spelling only for the entries that survive.
-  let mut real_positions: Vec<usize> =
-    (0..args.len()).filter(|&i| real_at[i]).collect();
-  real_positions.sort_by_key(|&i| parts[i].len());
+  let parts: Vec<&str> = key.split('\u{1}').collect();
+  // Check the positions holding such numbers first, shortest spelling first,
+  // on the stored expressions themselves: most entries differ there, and
+  // rejecting them that way touches a few numbers instead of splitting and
+  // comparing every stored key (thousands of saved memoized values made each
+  // new definition quadratic). The other positions are compared by spelling
+  // only for the entries that survive.
+  let mut big_positions: Vec<usize> =
+    (0..args.len()).filter(|&i| big_at[i]).collect();
+  big_positions.sort_by_key(|&i| parts.get(i).map_or(0, |p| p.len()));
   cache
     .iter()
-    .find(|(k, (stored, _))| {
+    .filter(|(k, (stored, _))| {
       stored.len() == args.len()
-        && real_positions.iter().all(|&i| {
+        && big_positions.iter().all(|&i| {
           functions::boolean_ast::same_with_tolerant_reals(&stored[i], &args[i])
         })
         && k.split('\u{1}').count() == parts.len()
         && k
           .split('\u{1}')
           .zip(&parts)
-          .zip(&real_at)
-          .all(|((kp, p), &real)| real || kp == p)
+          .zip(&big_at)
+          .all(|((kp, p), &big)| big || kp == *p)
     })
-    .map(|(k, _)| k.clone())
-    .unwrap_or(key)
+    .map(|(k, _)| k)
+    .min()
+    .cloned()
+    .unwrap_or_else(|| key.clone())
+}
+
+fn holds_big_float(e: &syntax::Expr) -> bool {
+  matches!(e, syntax::Expr::BigFloat(..))
+    || syntax::expr_children(e).into_iter().any(holds_big_float)
 }
 
 /// DownValues for `sym` as stored 6-tuples, merging the literal-argument

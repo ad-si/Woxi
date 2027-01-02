@@ -206,7 +206,7 @@ fn list_of_specs(
   }
   let results: Result<Vec<Expr>, InterpreterError> = elems
     .iter()
-    .map(|e| string_take_drop(fname, &[subject.clone(), e.clone()]))
+    .map(|e| take_drop_once(fname, &[subject.clone(), e.clone()]))
     .collect();
   Ok(Expr::List(results?.into()))
 }
@@ -638,9 +638,10 @@ pub fn guard_string_pattern(
       };
       // (Whatever has no `~~` in it is laid out as in any other message.)
       let plain = |e: &Expr| {
-        matches!(e, Expr::BinaryOp { .. } | Expr::UnaryOp { .. })
-          || matches!(e, Expr::FunctionCall { name, .. }
-            if matches!(name.as_str(), "Plus" | "Times" | "Power"))
+        !crate::functions::dsolve_tools::mentions_head(e, "StringExpression")
+          && !crate::functions::dsolve_tools::mentions_head(e, "Alternatives")
+          && !crate::evaluator::pattern_matching::contains_pattern(e)
+          && !matches!(e, Expr::List(_))
       };
       crate::emit_message(
         &if plain(bad) && plain(top) && name != "StringDelete" {
@@ -838,13 +839,37 @@ pub fn guard_sequence_pair(
   }
 }
 
+/// `StringTake`/`StringDrop`. What of several extractions could not be done
+/// is evaluated once more in the resulting list, and reports so again.
+fn string_take_drop(
+  fname: &str,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  fn report_again(fname: &str, parts: &Expr) -> Result<(), InterpreterError> {
+    match parts {
+      Expr::List(parts) => {
+        parts.iter().try_for_each(|part| report_again(fname, part))
+      }
+      Expr::FunctionCall { name, args } if name == fname => {
+        take_drop_once(fname, args).map(|_| ())
+      }
+      _ => Ok(()),
+    }
+  }
+  let result = take_drop_once(fname, args)?;
+  if matches!(result, Expr::List(_)) {
+    report_again(fname, &result)?;
+  }
+  Ok(result)
+}
+
 /// Shared StringTake/StringDrop engine, mirroring the Take/Drop position
 /// conventions: scalar n / -n, {i}, {i, j}, {i, j, step}, All, None,
 /// UpTo[n]. The adjacent reversed range {i, i-1} is an empty take /
 /// no-op drop; anything further reversed or out of range emits the
 /// take/drop message and stays unevaluated, as do non-string arguments
 /// (::strse).
-fn string_take_drop(
+fn take_drop_once(
   fname: &str,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -871,7 +896,7 @@ fn string_take_drop(
           };
           list_of_specs(fname, &inner[0], elems, false)
         } else {
-          string_take_drop(fname, &inner)
+          take_drop_once(fname, &inner)
         }
       })
       .collect();
@@ -948,7 +973,7 @@ fn string_take_drop(
     Expr::List(elems) if elems.iter().any(|e| matches!(e, Expr::List(_))) => {
       let results: Result<Vec<Expr>, InterpreterError> = elems
         .iter()
-        .map(|e| string_take_drop(fname, &[args[0].clone(), e.clone()]))
+        .map(|e| take_drop_once(fname, &[args[0].clone(), e.clone()]))
         .collect();
       Ok(Expr::List(results?.into()))
     }
@@ -2780,6 +2805,60 @@ pub fn string_position_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       max_results = Some(n as usize);
     }
+  }
+  // Every pattern of a list matches for itself; at one start the matches come
+  // in the order of the patterns, and equal ones are all listed.
+  if let Expr::List(patterns) = &args[1]
+    && patterns.len() > 1
+  {
+    let mut found: Vec<(i128, Expr)> = Vec::new();
+    for pattern in patterns {
+      let mut call = vec![args[0].clone(), pattern.clone()];
+      call.extend(
+        args[2..]
+          .iter()
+          .filter(|a| {
+            crate::syntax::is_rule_expr(a)
+              && (overlaps != Overlaps::No
+                || !matches!(crate::functions::expr_form::rule_parts(a),
+                  Some((Expr::Identifier(o), ..)) if o == "Overlaps"))
+          })
+          .cloned(),
+      );
+      let Expr::List(ref spans) = string_position_ast(&call)? else {
+        return Ok(unevaluated("StringPosition", args));
+      };
+      for span in spans {
+        if let Expr::List(ends) = span
+          && let Some(Expr::Integer(start)) = ends.first()
+        {
+          found.push((*start, span.clone()));
+        }
+      }
+    }
+    found.sort_by_key(|(start, _)| *start);
+    if overlaps == Overlaps::No {
+      // The first match at each start that is past the one before.
+      let mut next = 1;
+      found.retain(|(start, span)| {
+        let keep = *start >= next;
+        if keep
+          && let Expr::List(ends) = span
+          && let Some(Expr::Integer(end)) = ends.get(1)
+        {
+          next = end + 1;
+        }
+        keep
+      });
+    }
+    found.truncate(max_results.unwrap_or(usize::MAX));
+    return Ok(Expr::List(
+      found
+        .into_iter()
+        .map(|(_, span)| span)
+        .collect::<Vec<_>>()
+        .into(),
+    ));
   }
   // IgnoreCase -> True makes the pattern match regardless of case: the regex
   // path gets the `(?i)` flag and the literal path compares case-folded.
@@ -6059,12 +6138,31 @@ fn strip_hold_form(e: &Expr) -> Expr {
   }
 }
 
+/// The text of a number form with too many arguments of which the first is no
+/// digit specification either: the call itself.
+fn unusable_number_form(name: &str, args: &[Expr]) -> Option<String> {
+  let positional = args
+    .iter()
+    .filter(|a| !crate::syntax::is_rule_expr(a))
+    .count();
+  if positional < 3
+    || crate::quietly(|| with_valid_digit_spec(name, args)).is_none()
+  {
+    return None;
+  }
+  let shown: Vec<String> = args.iter().map(expr_to_output).collect();
+  Some(format!("{name}[{}]", shown.join(", ")))
+}
+
 /// Reports the forms in `e` that have more or fewer arguments than one:
 /// `CForm[1, 2]`.
-fn report_form_arguments(e: &Expr) {
+fn report_form_arguments(e: &Expr, as_input: bool) {
   if let Expr::FunctionCall { name, args } = e {
     match name.as_str() {
-      "InputForm" | "FullForm" => {
+      // (Input form shows these two as they are.)
+      "InputForm" | "FullForm" | "TableForm" | "MatrixForm" if as_input => {}
+      "TableForm" | "MatrixForm" if args.is_empty() => {}
+      "InputForm" | "FullForm" | "TableForm" | "MatrixForm" => {
         let is_options = |a: &Expr| match a {
           Expr::List(items) => items.iter().all(crate::syntax::is_rule_expr),
           one => crate::syntax::is_rule_expr(one),
@@ -6121,10 +6219,12 @@ fn report_form_arguments(e: &Expr) {
           args.len()
         ));
       }
-      _ => args.iter().for_each(report_form_arguments),
+      _ => args.iter().for_each(|a| report_form_arguments(a, as_input)),
     }
   } else if let Expr::List(items) = e {
-    items.iter().for_each(report_form_arguments);
+    items
+      .iter()
+      .for_each(|a| report_form_arguments(a, as_input));
   }
 }
 
@@ -6166,7 +6266,10 @@ pub fn to_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The forms take one argument, which only shows once they are written out.
   let marked;
   let args = if let Some((first, rest)) = args.split_first() {
-    report_form_arguments(first);
+    report_form_arguments(
+      first,
+      matches!(rest.first(), Some(Expr::Identifier(f)) if f == "InputForm"),
+    );
     // `NumberMarks` says how machine numbers are written.
     if let Some(plain) = with_number_marks(first) {
       marked = std::iter::once(plain)
@@ -6682,7 +6785,8 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !is_input_form
     && !typesets
     && !inner_args.is_empty()
-    && let Some(rendered) = number_form_family_to_string(name, inner_args)
+    && let Some(rendered) = unusable_number_form(name, inner_args)
+      .or_else(|| number_form_family_to_string(name, inner_args))
   {
     return Ok(Expr::String(rendered));
   }
@@ -7411,10 +7515,39 @@ fn round_reals_for_display(expr: &Expr, bigfloats: bool) -> Expr {
 /// Recursively replace TeXForm/CForm/FortranForm wrappers with their converted
 /// string representation. This matches wolframscript behavior where ToString
 /// extracts the converted form from nested wrappers.
-fn resolve_form_wrappers(expr: &Expr) -> Expr {
+pub(crate) fn resolve_form_wrappers(expr: &Expr) -> Expr {
   match expr {
     Expr::FunctionCall { name, args } if args.len() == 1 => match name.as_str()
     {
+      "FullForm" | "InputForm" | "StandardForm" | "TraditionalForm" => {
+        let text = if name == "FullForm" {
+          to_string_ast(std::slice::from_ref(expr))
+        } else {
+          to_string_ast(&[args[0].clone(), id_expr(name)])
+        };
+        match text {
+          // (A symbol alone is a row of boxes.)
+          Ok(Expr::String(ref text))
+            if name == "StandardForm"
+              && matches!(args[0], Expr::Identifier(_) | Expr::String(_)) =>
+          {
+            let Some(inner) = text
+              .strip_prefix(&format!("{BOX_START}{BOX_OPEN}{BOX_SEP}"))
+              .and_then(|t| t.strip_suffix(BOX_CLOSE))
+            else {
+              return Expr::Identifier(text.clone());
+            };
+            Expr::Identifier(format!(
+              "{BOX_START}{BOX_OPEN}{BOX_SEP}RowBox[{{{inner}}}]{BOX_CLOSE}"
+            ))
+          }
+          Ok(Expr::String(ref text)) if !text.contains('\n') => {
+            Expr::Identifier(text.clone())
+          }
+          _ => resolve_nested_string_forms(expr),
+        }
+      }
+      "OutputForm" => resolve_form_wrappers(&args[0]),
       "TeXForm" => Expr::Identifier(expr_to_tex(&args[0])),
       "CForm" => Expr::Identifier(expr_to_c(&args[0])),
       "FortranForm" => Expr::Identifier(expr_to_fortran(&args[0])),
@@ -7450,8 +7583,138 @@ fn resolve_nested_string_forms(expr: &Expr) -> Expr {
       name: name.clone(),
       args: args.iter().map(resolve_form_wrappers).collect(),
     },
+    Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => {
+      crate::syntax::map_children(expr, &resolve_form_wrappers)
+    }
     _ => expr.clone(),
   }
+}
+
+/// `expr` with every number in it as `BaseForm[number, base]`, in the shape its
+/// text has: with fractions as quotients and signs in front.
+pub(crate) fn numbers_in_base(expr: &Expr, base: i128) -> Expr {
+  use crate::functions::math_ast::{expr_to_rational, make_rational};
+  let shown = |n: &Expr| call("BaseForm", vec![n.clone(), Expr::Integer(base)]);
+  let negated = |e: Expr| Expr::UnaryOp {
+    op: UnaryOperator::Minus,
+    operand: Box::new(e),
+  };
+  let quotient = |a: Expr, b: Expr| Expr::BinaryOp {
+    op: BinaryOperator::Divide,
+    left: Box::new(a),
+    right: Box::new(b),
+  };
+  match expr {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..) => return shown(expr),
+    // (The order of a derivative is no number to show.)
+    Expr::CurriedCall { func, args } => {
+      return Expr::CurriedCall {
+        func: func.clone(),
+        args: args.iter().map(|a| numbers_in_base(a, base)).collect(),
+      };
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Derivative" && args.len() > 2 =>
+    {
+      let count = args
+        .iter()
+        .take_while(|a| matches!(a, Expr::Integer(_)))
+        .count();
+      return call(
+        name,
+        args
+          .iter()
+          .enumerate()
+          .map(|(i, a)| {
+            if i <= count {
+              a.clone()
+            } else {
+              numbers_in_base(a, base)
+            }
+          })
+          .collect(),
+      );
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Complex"
+        && let [re, im] = &args[..] =>
+    {
+      let imaginary = times2(numbers_in_base(im, base), id_expr("I"));
+      return if matches!(re, Expr::Integer(0)) {
+        imaginary
+      } else {
+        plus2(numbers_in_base(re, base), imaginary)
+      };
+    }
+    _ => {}
+  }
+  if let Some((p, q)) = expr_to_rational(expr)
+    && p != i128::MIN
+  {
+    let fraction =
+      quotient(shown(&Expr::Integer(p.abs())), shown(&Expr::Integer(q)));
+    return if p < 0 { negated(fraction) } else { fraction };
+  }
+  if let Some((inner, exponent)) =
+    crate::functions::symbolic_sums::as_power(expr)
+    && !matches!(exponent, Expr::Integer(1))
+  {
+    let inner_shown = numbers_in_base(&inner, base);
+    return match expr_to_rational(&exponent) {
+      Some((-1, 1)) => quotient(shown(&Expr::Integer(1)), inner_shown),
+      Some((1, 2)) => pow2(inner_shown, exponent),
+      Some((-1, 2)) => quotient(
+        shown(&Expr::Integer(1)),
+        pow2(inner_shown, make_rational(1, 2)),
+      ),
+      _ => pow2(inner_shown, numbers_in_base(&exponent, base)),
+    };
+  }
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr);
+  if factors.len() > 1 {
+    let (mut above, mut below) = (Vec::new(), Vec::new());
+    let mut negative = false;
+    for factor in &factors {
+      if let Some((p, q)) = expr_to_rational(factor)
+        && p != i128::MIN
+      {
+        negative ^= p < 0;
+        if p.abs() != 1 {
+          above.push(shown(&Expr::Integer(p.abs())));
+        }
+        if q != 1 {
+          below.push(shown(&Expr::Integer(q)));
+        }
+        continue;
+      }
+      if let Some((inner, exponent)) =
+        crate::functions::symbolic_sums::as_power(factor)
+        && let Some((p, q)) = expr_to_rational(&exponent)
+        && p < 0
+        && p != i128::MIN
+      {
+        below.push(numbers_in_base(&pow2(inner, make_rational(-p, q)), base));
+        continue;
+      }
+      above.push(numbers_in_base(factor, base));
+    }
+    let product = |mut parts: Vec<Expr>| match parts.len() {
+      0 => shown(&Expr::Integer(1)),
+      1 => parts.remove(0),
+      _ => times(parts),
+    };
+    let whole = if below.is_empty() {
+      product(above)
+    } else {
+      quotient(product(above), product(below))
+    };
+    return if negative { negated(whole) } else { whole };
+  }
+  crate::syntax::map_children(expr, &|e| numbers_in_base(e, base))
 }
 
 /// Convert a Wolfram expression to LaTeX (TeX) notation.
@@ -12392,7 +12655,13 @@ fn to_expression_syntax_error(
       &escape,
     ));
   }
+  for text in codes_in_strings(&normalized) {
+    crate::emit_message(text);
+  }
   let misplaced = scan_for_syntax_error(&normalized);
+  if let Some(ScannedError::Code(text)) = misplaced {
+    return Some(text.to_string());
+  }
   // (The reader reports the digits themselves.)
   if let Some(ScannedError::Number(end)) = misplaced {
     return Some(invalid_syntax_message(symbol, &normalized, end));
@@ -12421,6 +12690,10 @@ fn to_expression_syntax_error(
       ));
     }
     _ => {}
+  }
+  // A bracket is no message tag: `a::(x)`.
+  if let Some(end) = bracket_as_tag(&normalized) {
+    return Some(invalid_syntax_message(symbol, &normalized, end));
   }
   // Both paths failed: classify the parse error by where it occurred.
   let offset = match crate::parse(&preprocessed) {
@@ -12459,14 +12732,87 @@ fn to_expression_syntax_error(
   }
 }
 
+/// The position after the first `(` or `{` that stands where the tag of a
+/// message should, outside of strings.
+fn bracket_as_tag(src: &str) -> Option<usize> {
+  let bytes = src.as_bytes();
+  let (mut inside, mut i) = (false, 0);
+  while i < bytes.len() {
+    match bytes[i] {
+      b'"' => inside = !inside,
+      b'\\' => i += 1,
+      b':' if !inside && bytes.get(i + 1) == Some(&b':') => {
+        i += 2;
+        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+          i += 1;
+        }
+        if matches!(bytes.get(i), Some(b'(' | b'{')) {
+          return Some(i + 1);
+        }
+        continue;
+      }
+      _ => {}
+    }
+    i += 1;
+  }
+  None
+}
+
 /// What a look at the brackets, strings and numbers of a source finds wrong.
 enum ScannedError {
   /// A token out of place, by the position after it.
   Token(usize),
   /// A number whose digits do not fit its base, by the position after it.
   Number(usize),
+  /// A character given by too few digits, with its message.
+  Code(&'static str),
   OpenString,
   OpenBracket,
+}
+
+/// The message for a character code at the start of `src` (after the
+/// backslash) with too few digits: `\:6`.
+fn short_character_code(src: &[u8]) -> Option<&'static str> {
+  let (digits, text) = match src.first()? {
+    b':' => (
+      4,
+      "Syntax::snthex: 4 hexadecimal digits are required after \\: to \
+       construct a 16-bit character.",
+    ),
+    b'.' => (
+      2,
+      "Syntax::sntoct2: 2 hexadecimal digits are required after \\. to \
+       construct an 8-bit character.",
+    ),
+    _ => return None,
+  };
+  let given = src[1..]
+    .iter()
+    .take(digits)
+    .take_while(|b| b.is_ascii_hexdigit())
+    .count();
+  (given < digits).then_some(text)
+}
+
+/// The messages for the character codes with too few digits in the strings
+/// of `src`, where they stay as they are written.
+fn codes_in_strings(src: &str) -> Vec<&'static str> {
+  let bytes = src.as_bytes();
+  let (mut inside, mut i, mut found) = (false, 0, Vec::new());
+  while i < bytes.len() {
+    match bytes[i] {
+      b'"' => inside = !inside,
+      b'\\' => {
+        i += 1;
+        if inside {
+          found.extend(short_character_code(&bytes[i.min(bytes.len())..]));
+        }
+      }
+      _ => {}
+    }
+    i += 1;
+  }
+  found
 }
 
 /// Whether `src` has a number with digits its base does not have.
@@ -12511,6 +12857,9 @@ fn scan_for_syntax_error(src: &str) -> Option<ScannedError> {
       // (Linear syntax and named characters have brackets of their own.)
       b'\\' => {
         i += 1;
+        if let Some(text) = short_character_code(&bytes[i.min(bytes.len())..]) {
+          return Some(ScannedError::Code(text));
+        }
         if bytes.get(i) == Some(&b'[') {
           while i < bytes.len() && bytes[i] != b']' {
             i += 1;
@@ -14222,14 +14571,13 @@ pub fn string_insert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     p if !machine(p) => Some((p.clone(), unevaluated("StringInsert", args))),
     _ => None,
   };
-  if let Some((what, place)) = bad {
-    let show =
-      |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
-    crate::emit_message(&format!(
+  let sequence = matches!(&args[0], Expr::FunctionCall { name, .. }
+    if name == "BioSequence");
+  if let Some((what, place)) = bad.filter(|_| !sequence) {
+    crate::emit_message(&crate::syntax::format_message_slots(
       "StringInsert::psl: Position specification {} in {} is not a \
        machine-sized integer or a list of machine-sized integers.",
-      show(&what),
-      show(&place)
+      &[&what, &place],
     ));
     return Ok(unevaluated("StringInsert", args));
   }
@@ -14362,11 +14710,12 @@ pub fn string_replace_part_ast(
 
   // Determine ranges and replacements
   match &args[2] {
-    // A bare index `n` stands for the span `{1, n}`, so
-    // StringReplacePart["abc", "x", 2] is "xc".
+    // A bare index `n` stands for the span `{1, n}`, or `{n, -1}` counted from
+    // the end: StringReplacePart["abc", "x", 2] is "xc".
     other if !matches!(other, Expr::List(_)) && expr_to_int(other).is_ok() => {
       let n = expr_to_int(other)?;
-      let span = Expr::List(vec![Expr::Integer(1), Expr::Integer(n)].into());
+      let span = if n < 0 { [n, -1] } else { [1, n] };
+      let span = Expr::List(span.map(Expr::Integer).to_vec().into());
       let mut rewritten = args.to_vec();
       rewritten[2] = span;
       let value = string_replace_part_ast(&rewritten)?;
@@ -14385,7 +14734,10 @@ pub fn string_replace_part_ast(
       let Some((start, end)) = parse_range(elems) else {
         return Ok(unevaluated("StringReplacePart", args));
       };
-      let replacement = expr_to_str(&args[1]);
+      let replacement = match &args[1] {
+        Expr::List(strings) if strings.len() == 1 => expr_to_str(&strings[0]),
+        one => expr_to_str(one),
+      };
       let mut result = String::new();
       result.extend(&chars[..start]);
       result.push_str(&replacement);
@@ -14402,18 +14754,14 @@ pub fn string_replace_part_ast(
           };
           range_vec.push(span);
         } else {
-          return Err(InterpreterError::EvaluationError(
-            "StringReplacePart: expected list of ranges".into(),
-          ));
+          return Ok(unevaluated("StringReplacePart", args));
         }
       }
 
       // Get replacements (single string or list of strings)
       let replacements: Vec<String> = if let Expr::List(repls) = &args[1] {
         if repls.len() != range_vec.len() {
-          return Err(InterpreterError::EvaluationError(
-            "StringReplacePart: number of replacements must match number of ranges".into(),
-          ));
+          return Ok(unevaluated("StringReplacePart", args));
         }
         repls.iter().map(expr_to_str).collect::<Vec<_>>()
       } else {
@@ -15592,10 +15940,24 @@ pub fn string_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let chars =
       crate::evaluator::evaluate_function_call_ast("Characters", &args[..1])?;
-    return crate::evaluator::evaluate_function_call_ast(
-      "Part",
-      &[chars, args[1].clone()],
-    );
+    let picked = crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast(
+        "Part",
+        &[chars, args[1].clone()],
+      )
+    })?;
+    if matches!(picked, Expr::List(_)) {
+      return Ok(picked);
+    }
+    if let Expr::FunctionCall { args: bounds, .. } = &args[1]
+      && let [from, to, ..] = &bounds[..]
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "StringPart::take: Cannot take positions {} through {} in {}.",
+        &[from, to, &args[0]],
+      ));
+    }
+    return Ok(unevaluated("StringPart", args));
   }
   let s = expr_to_str(&args[0]);
   let chars: Vec<char> = s.chars().collect();
@@ -16865,6 +17227,16 @@ pub fn hash_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     "Integer".to_string()
   };
+
+  if let Some(format) = args.get(2)
+    && !matches!(format, Expr::String(_) | Expr::Identifier(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Hash::nas: The argument {} is not a string.",
+      &[format],
+    ));
+    return Ok(unevaluated("Hash", args));
+  }
 
   let Some(hex_string) = hash_bytes(&data, &hash_type) else {
     crate::emit_message(&format!(
@@ -21815,6 +22187,16 @@ pub(crate) fn number_form_family_to_string(
     && head != "AccountingForm"
     && let [Expr::Integer(n), Expr::Integer(_)] = parts.as_slice()
     && number_form_reqsigz(value, *n as i64)
+  {
+    crate::emit_message(&format!(
+      "{head}::reqsigz: Requested number precision is lower than number of \
+       digits shown; padding with zeros.",
+    ));
+  }
+  if let Some(Expr::List(parts)) = spec
+    && head == "AccountingForm"
+    && let [Expr::Integer(n), ..] = parts.as_slice()
+    && integer_digit_count(value).is_some_and(|d| (*n as i64) < d)
   {
     crate::emit_message(&format!(
       "{head}::reqsigz: Requested number precision is lower than number of \

@@ -43,6 +43,15 @@ pub fn minimal_polynomial_core(
     other => (PLACEHOLDER.to_string(), Some(other)),
   };
 
+  if let Some(poly) = radical_minimal_polynomial(alpha, &var)? {
+    return match substitute {
+      Some(value) => crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(&poly, &var, value),
+      ),
+      None => Ok(poly),
+    };
+  }
+
   // Try to compute the minimal polynomial coefficients
   match compute_minpoly_coeffs(alpha)? {
     Some(coeffs) => {
@@ -64,6 +73,123 @@ pub fn minimal_polynomial_core(
     }
     None => Ok(unevaluated("MinimalPolynomial", args)),
   }
+}
+
+/// The minimal polynomial of `r + c y` for rationals `r` and `c` and a
+/// product `y` of rational powers of positive rationals: `y^n` is rational
+/// for the common denominator `n` of the exponents of the primes in `y`, and
+/// for no smaller power, so `x^n - y^n` has no factors. A single root of a
+/// negative number is treated the same way where that holds. Only a large
+/// `n` is left to this; the others have the general way.
+fn radical_minimal_polynomial(
+  alpha: &Expr,
+  var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::math_ast::{expr_to_rational, make_rational};
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+  let (rationals, others): (Vec<Expr>, Vec<Expr>) =
+    super::collect_additive_terms(alpha)
+      .into_iter()
+      .partition(|t| expr_to_rational(t).is_some());
+  let [radical] = others.as_slice() else {
+    return Ok(None);
+  };
+  let mut scale: Vec<Expr> = Vec::new();
+  // The exponents of the primes, as fractions.
+  let mut primes: std::collections::BTreeMap<u128, (i128, i128)> =
+    std::collections::BTreeMap::new();
+  let mut of_negative = None;
+  let mut roots = 0;
+  for factor in super::collect_multiplicative_factors(radical) {
+    if expr_to_rational(&factor).is_some() {
+      scale.push(factor);
+      continue;
+    }
+    let Some((base, exponent)) =
+      crate::functions::symbolic_sums::as_power(&factor)
+    else {
+      return Ok(None);
+    };
+    let (Some((n, d)), Some((p, q))) =
+      (expr_to_rational(&base), expr_to_rational(&exponent))
+    else {
+      return Ok(None);
+    };
+    roots += 1;
+    if n < 0 {
+      of_negative = Some((p, q));
+    }
+    for (number, sign) in [(n.unsigned_abs(), 1), (d.unsigned_abs(), -1)] {
+      let Some(factors) =
+        crate::functions::math_ast::prime_factorization_u128(number)
+      else {
+        return Ok(None);
+      };
+      for (prime, count) in factors {
+        let (a, b) = primes.get(&prime).copied().unwrap_or((0, 1));
+        let Some(top) = p.checked_mul(sign * i128::from(count)) else {
+          return Ok(None);
+        };
+        let sum = (|| {
+          rat_reduce_checked(
+            a.checked_mul(q)?.checked_add(top.checked_mul(b)?)?,
+            b.checked_mul(q)?,
+          )
+        })();
+        let Some(sum) = sum else {
+          return Ok(None);
+        };
+        primes.insert(prime, sum);
+      }
+    }
+  }
+  let mut degree: i128 = 1;
+  for (_, b) in primes.values() {
+    let Some(next) = (degree / gcd_i128(degree, *b)).checked_mul(*b) else {
+      return Ok(None);
+    };
+    degree = next;
+  }
+  if degree <= RAD_MAX_DEGREE as i128 || degree > 2000 {
+    return Ok(None);
+  }
+  if let Some((_, q)) = of_negative
+    && (roots > 1 || q != degree || degree % 4 == 0)
+  {
+    return Ok(None);
+  }
+  let power = if of_negative.is_some_and(|(p, _)| p % 2 != 0) {
+    Expr::Integer(-1)
+  } else {
+    Expr::Integer(1)
+  };
+  let mut value = vec![power];
+  for (prime, (a, b)) in &primes {
+    let Ok(prime) = i128::try_from(*prime) else {
+      return Ok(None);
+    };
+    value.push(pow(
+      Expr::Integer(prime),
+      make_rational(a * (degree / b), 1),
+    ));
+  }
+  // (x - r)^n - c^n y^n, without denominators.
+  let n = Expr::Integer(degree);
+  let shifted = plus2(id_expr(var), neg1(plus(rationals)));
+  let polynomial = eval(call1(
+    "Expand",
+    minus2(
+      pow(shifted, n.clone()),
+      times2(pow(times(scale), n), times(value)),
+    ),
+  ))?;
+  let whole = eval(call1("Numerator", call1("Together", polynomial)))?;
+  eval(call1("Expand", whole)).map(Some)
+}
+
+fn rat_reduce_checked(n: i128, d: i128) -> Option<(i128, i128)> {
+  let g = gcd_i128(n, d);
+  (g != 0).then(|| (n / g, d / g))
 }
 
 /// Whether `e` is built from rationals, `I`, rational powers, `Root` /

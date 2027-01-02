@@ -872,10 +872,31 @@ fn steps_message(spec: &Expr, dimension: usize) -> Option<String> {
         "CellularAutomaton::offts: The number of steps {} requested by \
          temporal offset specification {{}} must be a positive machine \
          integer.",
-        t + 1
+        (t + 1).max(0)
       ),
       time,
     );
+  }
+  // No step comes before the first one.
+  {
+    fn earliest(e: &Expr) -> Option<i128> {
+      match e {
+        Expr::Integer(n) => Some(*n),
+        Expr::List(items) => items.first().and_then(earliest),
+        _ => None,
+      }
+    }
+    if matches!(time, Expr::List(_))
+      && let Some(step @ ..=-1) = earliest(time)
+    {
+      return say(
+        &format!(
+          "CellularAutomaton::offtm: Temporal offset specification {{}} \
+           requests step {step} but the lowest step is 0."
+        ),
+        time,
+      );
+    }
   }
   if parse_tspec(time).is_none()
     && matches!(time, Expr::List(items) if matches!(&items[..], [Expr::List(inner)] if inner.len() != 1)
@@ -1095,6 +1116,57 @@ fn parse_neighborhood(
   }
 }
 
+/// Whether `function` is a pure Boolean function: one that gives True or
+/// False for each choice of them as arguments.
+struct BooleanRule<'a>(&'a Expr);
+
+impl BooleanRule<'_> {
+  /// The number of its parameters. `None` for other functions.
+  fn arity(&self) -> Option<usize> {
+    fn slots(e: &Expr) -> Option<usize> {
+      match e {
+        Expr::Slot(n) => Some(*n),
+        Expr::SlotSequence(_) => None,
+        Expr::Function { .. } => Some(0),
+        other => crate::syntax::expr_children(other)
+          .into_iter()
+          .try_fold(0, |most, child| Some(most.max(slots(child)?))),
+      }
+    }
+    let arity = match self.0 {
+      Expr::Function { body } => slots(body)?,
+      Expr::NamedFunction { params, .. } => params.len(),
+      _ => return None,
+    };
+    (arity <= 10 && self.number(arity).is_some()).then_some(arity)
+  }
+
+  /// The number of the rule for neighborhoods of `cells` cells.
+  fn number(&self, cells: usize) -> Option<BigInt> {
+    crate::quietly(|| {
+      let mut number = BigInt::from(0);
+      for state in 0..1_u32 << cells {
+        let arguments: Vec<Expr> = (0..cells)
+          .rev()
+          .map(|bit| bool_expr(state >> bit & 1 == 1))
+          .collect();
+        let value = crate::evaluator::function_application::apply_curried_call(
+          self.0, &arguments,
+        )
+        .ok()?;
+        match &value {
+          Expr::Identifier(t) if t == "True" => {
+            number.set_bit(u64::from(state), true);
+          }
+          Expr::Identifier(f) if f == "False" => {}
+          _ => return None,
+        }
+      }
+      Some(number)
+    })
+  }
+}
+
 /// Parse a rule spec. `Err` carries the message to emit.
 fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
   let nspecnl = || {
@@ -1144,8 +1216,61 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
   {
     return Err(kspec());
   }
+  let is_function =
+    |e: &Expr| matches!(e, Expr::Function { .. } | Expr::NamedFunction { .. });
+  let (function, colors) = match expr {
+    Expr::List(items) if (2..=3).contains(&items.len()) => {
+      (&items[0], Some(&items[1]))
+    }
+    other => (other, None),
+  };
+  if is_function(function)
+    && !matches!(colors, Some(Expr::List(c)) if c.is_empty())
+    && let Some(arity) = BooleanRule(function).arity()
+  {
+    if !matches!(colors, None | Some(Expr::Integer(2))) {
+      return Err(crate::syntax::format_message_slots(
+        "CellularAutomaton::boolk: Since position 2 of rule specification {} \
+         is not 2, position 1 cannot be a pure Boolean function.",
+        &[expr],
+      ));
+    }
+    let range = match expr {
+      Expr::List(items) => items.get(2).cloned(),
+      _ => None,
+    }
+    .map_or_else(
+      // (As wide as there are parameters.)
+      || {
+        crate::evaluator::evaluate_expr_to_expr(&div2(
+          Expr::Integer(arity.max(1) as i128 - 1),
+          Expr::Integer(2),
+        ))
+        .map_err(|_| nspecnl())
+      },
+      Ok,
+    )?;
+    let cells = parse_neighborhood(&range, expr)
+      .map_err(|msg| msg.unwrap_or_else(nspecnl))?
+      .offsets
+      .len();
+    let number = (arity <= cells && cells <= 16)
+      .then(|| BooleanRule(function).number(cells))
+      .flatten()
+      .ok_or_else(nspecnl)?;
+    return parse_rule(&Expr::List(
+      vec![
+        crate::functions::math_ast::bigint_to_expr(number),
+        Expr::Integer(2),
+        range,
+      ]
+      .into(),
+    ));
+  }
   if let Expr::List(items) = expr
-    && let [Expr::Identifier(_) | Expr::List(_), colors, ..] = items.as_ref()
+    && let [first, colors, ..] = items.as_ref()
+    && (matches!(first, Expr::Identifier(_) | Expr::List(_))
+      || is_function(first))
     && !matches!(colors, Expr::List(c) if c.is_empty())
     && items.len() <= 3
   {
@@ -1218,7 +1343,8 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
           }
         });
       }
-      return growth_rule(pairs).ok_or_else(nspecnl);
+      return growth_rule(pairs)
+        .ok_or_else(|| growth_rule_message(pairs).unwrap_or_else(nspecnl));
     }
     _ => return Err(nspecnl()),
   };
@@ -1387,6 +1513,55 @@ fn coded_rule(
 /// It becomes an outer-totalistic rule: the center cell weighs 1 and each
 /// neighbor 2, so the weighted sum `s` encodes the center as `s mod 2` and
 /// the neighbor count as `s div 2`.
+/// The message about a value in the association of a growth rule.
+fn growth_rule_message(pairs: &[(Expr, Expr)]) -> Option<String> {
+  let value = |name: &str| {
+    pairs
+      .iter()
+      .find(|(k, _)| matches!(k, Expr::String(k) if k == name))
+      .map(|(_, v)| v)
+  };
+  if let Some(cases) = value("GrowthCases")
+    && !matches!(cases, Expr::List(items)
+      if items.iter().all(|c| as_nonneg_int(c).is_some()))
+  {
+    return Some(crate::syntax::format_message_slots(
+      "CellularAutomaton::invgc: Value {} of key GrowthCases should be an \
+       empty list or a list of distinct non-negative integers.",
+      &[cases],
+    ));
+  }
+  let dimension = match value("Dimension") {
+    None => 1,
+    Some(d) => as_nonneg_int(d).filter(|d| *d > 0)?,
+  };
+  let neighborhood = value("Neighborhood")?;
+  // The cells of a von Neumann and of a Moore neighborhood of range 1.
+  let known = match neighborhood {
+    Expr::String(s) => matches!(s.as_str(), "Moore" | "VonNeumann"),
+    Expr::List(_) => {
+      nonnegative_weights(neighborhood)
+        && crate::functions::calculus_ast::tensor_shape(neighborhood).0
+          == usize::try_from(dimension).ok()?
+    }
+    _ => as_nonneg_int(neighborhood).is_some_and(|n| {
+      n == 2 * dimension + 1
+        || u32::try_from(dimension)
+          .ok()
+          .and_then(|d| 3u128.checked_pow(d))
+          == Some(n)
+    }),
+  };
+  (!known).then(|| {
+    crate::syntax::format_message_slots(
+      "CellularAutomaton::invn: Value {} of key \"Neighborhood\" should be \
+       an array of non-negative machine integers, \"Moore\", \"VonNeumann\" \
+       or a size of a \"Moore\" or \"VonNeumann\" neighborhood.",
+      &[neighborhood],
+    )
+  })
+}
+
 fn growth_rule(pairs: &[(Expr, Expr)]) -> Option<RuleSpec> {
   let int_list = |e: &Expr| -> Option<Vec<u128>> {
     match e {

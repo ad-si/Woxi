@@ -88,6 +88,13 @@ fn to_radicals_inner(
         None => Ok(expr.clone()),
       }
     }
+    // (Of what is no polynomial, `Root[1, f &, k]`, nothing is left out.)
+    Expr::FunctionCall { name, args }
+      if name == "Root"
+        && matches!(args.get(1), Some(Expr::Function { .. })) =>
+    {
+      Ok(expr.clone())
+    }
     // Root[f&, k] or Root[f&, k, type] — evaluate to get the radical form.
     // Wolfram canonicalizes 2-arg Root to a 3-arg form with type 0; treat
     // both shapes the same here.

@@ -6915,20 +6915,90 @@ mod import_string {
     assert!(result.contains("30"));
   }
 
+  // Without a format, lines with the same number of fields between spaces
+  // are a `"Table"` and anything else is a `"Text"`.
   #[test]
-  fn import_string_bare_element_reads_comma_separated_data() {
-    assert_eq!(
-      interpret(r#"ImportString["T,R\n-40,195.6\n25,10.", "Data"]"#).unwrap(),
-      "{{T, R}, {-40, 195.6}, {25, 10.}}"
-    );
-    assert_eq!(
-      interpret(r#"ImportString["x,1\ny,2", "Data"][[All, 2]]"#).unwrap(),
-      "{1, 2}"
-    );
-    assert_eq!(
-      interpret(r#"ToString[ImportString["x,1\ny,2", "RawData"], InputForm]"#)
+  fn import_string_infers_table_or_text() {
+    for (input, expected) in [
+      (
+        r#"ImportString["T,R\n-40,195.6\n25,10.", "Data"]"#,
+        r#"{{"T,R"}, {-40195.6}, {"25,10."}}"#,
+      ),
+      (r#"ImportString["x,1\ny,2"]"#, r#"{{"x,1"}, {"y,2"}}"#),
+      (r#"ImportString["1 2\n3 4\n"]"#, "{{1, 2}, {3, 4}}"),
+      (
+        r#"ImportString["hello\nbig world", "Data"]"#,
+        r#"{"hello", "big world"}"#,
+      ),
+      (
+        r#"ImportString["1 2\n\n3 4", "Data"]"#,
+        r#"{"1 2", "", "3 4"}"#,
+      ),
+      (r#"ImportString["1,234"]"#, r#""1,234""#),
+      (r#"ImportString["abc\n"]"#, r#""abc""#),
+      (r#"ImportString["abc\n", "Text"]"#, r#""abc""#),
+      (r#"ImportString["abc\n", "Plaintext"]"#, r#""abc""#),
+      (r#"ImportString["abc\n", "String"]"#, r#""abc\n""#),
+      (r#"ImportString["abc\n", {"Text", "String"}]"#, r#""abc\n""#),
+      (
+        r#"ImportString["a b\nc", {"Text", "Words"}]"#,
+        r#"{"a", "b", "c"}"#,
+      ),
+      (
+        r#"ImportString["a b\nc", {"Text", "Lines"}]"#,
+        r#"{"a b", "c"}"#,
+      ),
+      (
+        r#"ImportString["1,2\n3,4", {"CSV", "Data"}, "Numeric" -> False]"#,
+        r#"{{"1", "2"}, {"3", "4"}}"#,
+      ),
+      (
+        r#"ImportString["1\t2", {"TSV", "Data"}, "Numeric" -> False]"#,
+        r#"{{"1", "2"}}"#,
+      ),
+      (
+        r#"ImportString["1\n2", {"List", "Data"}, "Numeric" -> False]"#,
+        r#"{"1", "2"}"#,
+      ),
+      (
+        r#"ImportString["a b\nc\n", {"Text", "Data"}]"#,
+        r#"{"a b", "c"}"#,
+      ),
+      (r#"Quiet[ImportString["x\ny z", "RawData"]]"#, "$Failed"),
+      (r#"Quiet[ImportString["x,1\ny,2", "RawData"]]"#, "$Failed"),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{input}, InputForm]")).unwrap(),
+        expected,
+        "{input}"
+      );
+    }
+  }
+
+  #[test]
+  fn import_string_table_fields() {
+    for (input, expected) in [
+      (r#""1,234,567.25\n.5""#, "{{1.23456725*^6}, {0.5}}"),
+      (r#""1,234,5\n1,23""#, r#"{{"1,234,5"}, {"1,23"}}"#),
+      (r#""$5 1\n$1,000 2""#, "{{5, 1}, {1000, 2}}"),
+      (r#""\"a b\" 1\n\"c d\" 2""#, r#"{{"a b", 1}, {"c d", 2}}"#),
+      (r#""1,000%\n-1,234.5""#, r#"{{"1,000%"}, {-1234.5}}"#),
+    ] {
+      assert_eq!(
+        interpret(&format!(
+          "ToString[ImportString[{input}, \"Table\"], InputForm]"
+        ))
         .unwrap(),
-      r#"{{"x", "1"}, {"y", "2"}}"#
+        expected,
+        "{input}"
+      );
+    }
+    assert_eq!(
+      interpret(
+        r#"ToString[ImportString["1,234 5\n1,5 2", {"Table", "Data"}, "Numeric" -> False], InputForm]"#
+      )
+      .unwrap(),
+      r#"{{"1,234", "5"}, {"1,5", "2"}}"#
     );
   }
 
