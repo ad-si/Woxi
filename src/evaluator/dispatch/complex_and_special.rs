@@ -18400,14 +18400,30 @@ fn compute_region_centroid(expr: &Expr) -> Result<Expr, InterpreterError> {
       },
       // RegularPolygon[n] / [r, n] / [{r, θ}, n] / [{x, y}, rspec, n] — a
       // regular polygon is symmetric about its center, so that is its
-      // centroid whatever the radius or rotation.
+      // centroid whatever the radius or rotation. Only a number that counts
+      // no sides or is no length makes it no polygon.
       "RegularPolygon" => {
-        let valid_n = |n: &Expr| matches!(n, Expr::Integer(k) if *k >= 3);
+        let valid_n = |n: &Expr| match n {
+          Expr::Integer(k) => *k >= 2,
+          _ => crate::functions::math_ast::try_eval_to_f64(n).is_none(),
+        };
+        let valid_radius = |spec: &Expr| {
+          let radius = match spec {
+            Expr::List(polar) if polar.len() == 2 => &polar[0],
+            _ => spec,
+          };
+          crate::functions::math_ast::try_eval_to_f64(radius)
+            .is_none_or(|r| r > 0.0)
+        };
         match args.len() {
-          1 | 2 if valid_n(&args[args.len() - 1]) => {
+          1 | 2
+            if valid_n(&args[args.len() - 1])
+              && (args.len() == 1 || valid_radius(&args[0])) =>
+          {
             Ok(Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into()))
           }
           3 if valid_n(&args[2])
+            && valid_radius(&args[1])
             && matches!(&args[0], Expr::List(c) if c.len() == 2) =>
           {
             Ok(args[0].clone())

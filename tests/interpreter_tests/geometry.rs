@@ -780,8 +780,18 @@ mod region_centroid {
       "{{0, 0}, {0, 0}, {0, 0}, {1, 2}, {1, 2}}"
     );
     assert_eq!(
-      interpret("RegionCentroid[RegularPolygon[n]]").unwrap(),
-      "RegionCentroid[RegularPolygon[n]]"
+      interpret(
+        "RegionCentroid /@ {RegularPolygon[n], RegularPolygon[{r, t}, n], RegularPolygon[{a, b}, r, n], RegularPolygon[2]}"
+      )
+      .unwrap(),
+      "{{0, 0}, {0, 0}, {a, b}, {0, 0}}"
+    );
+    assert_eq!(
+      interpret(
+        "RegionCentroid /@ {RegularPolygon[5/2], RegularPolygon[-3], RegularPolygon[{1, 2}, -1, 3]}"
+      )
+      .unwrap(),
+      "{RegionCentroid[RegularPolygon[5/2]], RegionCentroid[RegularPolygon[-3]], RegionCentroid[RegularPolygon[{1, 2}, -1, 3]]}"
     );
   }
 
