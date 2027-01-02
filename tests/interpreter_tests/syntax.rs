@@ -13174,6 +13174,9 @@ mod omitted_arguments {
     assert_eq!(full("{,}"), "List[Null, Null]");
     assert_eq!(full("{a,b,,,}"), "List[a, b, Null, Null, Null]");
     assert_eq!(interpret("Length[{a,b,,,}]").unwrap(), "5");
+    // Every omission is reported, with no `General::stop` after the third.
+    let result = interpret_with_stdout("{a,,,,,}").unwrap();
+    assert_eq!(result.warnings.len(), 5, "{:?}", result.warnings);
   }
 
   #[test]

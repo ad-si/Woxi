@@ -1448,8 +1448,10 @@ fn emit_message_core(msg: &str) -> (bool, Option<String>) {
   // notice: every repetition prints and joins `$MessageList`
   // (wolframscript-verified).
   let suppression_off = message_is_off("General::stop: ");
+  // (Neither do the messages of reading the input count, however many.)
   if let Some(name) = message_name(msg)
     && name != "General::stop"
+    && !name.starts_with("Syntax::")
     && !suppression_off
   {
     let count = MESSAGE_STOP_COUNTS.with(|m| {
