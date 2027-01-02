@@ -5800,9 +5800,39 @@ A real symmetric matrix with arbitrary-precision entries has an eigensystem
 of arbitrary-precision numbers in Woxi, tagged with the lowest precision of its
 entries (the precision Wolfram derives for them was not measured). Any other
 arbitrary-precision matrix still has its eigenvalues computed in machine
-arithmetic, and its eigenvectors stay unevaluated. `Fourier` of
-arbitrary-precision data likewise tags every element with the lowest input
-precision; Wolfram's per-element precision was not measured.
+arithmetic, and its eigenvectors stay unevaluated.
+
+### Solutions that differ in form or choice
+
+- `Solve[{(u - 0.318…)^2 + (v - 0.409…)^2 == 0.431…^2, u == -0.5 k,
+  v == 1.5 k}, {u, v, k}]`, a line that touches a circle up to rounding, has one
+  solution in wolframscript; Woxi keeps both of the close pair.
+- `N[Root[{(3/20 + #1 - Sin[#1])^2 &, 0.468… + 0.835… I}]]` stays as it is in
+  wolframscript (the zero is a double one); Woxi gives its value.
+- `FindInstance[x^2 + y^2 == 25, {x, y}, Integers, 3]` picks other points of the
+  circle in wolframscript. The first instance agrees.
+- `DeleteDuplicates[{1.0000000000000002, 1., 2.}]` is `{1., 2.}` in
+  wolframscript, and `Counts` merges such neighbors too; Woxi keeps them apart.
+
+### Precision of `Fourier` for lengths of 10 and more
+
+`Fourier` of arbitrary-precision data tracks the error of every element
+(`src/functions/math_ast/fourier_errors.rs`). For lengths up to 9 the errors
+agree with wolframscript's. An even length beyond that depends on
+how it forms its factors `E^(2 Pi I k/n)`, and powers of two on a
+split that is not decoded. The precision differs there by a few hundredths of
+a digit for 10, 12 and 16 elements. Odd composite lengths above 9 were not
+measured. Frequency steps other than 1 and -1
+(`FourierParameters -> {0, 3}`) lose two digits more in wolframscript.
+
+### Eigenvectors of arbitrary-precision symmetric matrices
+
+Woxi gives them the signs of the machine eigenvectors, and the machine basis of
+an eigenspace with a repeated eigenvalue. wolframscript's have signs of their
+own (`Eigenvectors[N[{{2, 1}, {1, 3}}, 20]]` starts with `{-0.525…, -0.850…}`,
+the machine one with `{0.525…, 0.850…}`), and for
+`{{-1, -3, -3}, {-3, -1, -3}, {-3, -3, -1}}` another basis at 20 digits than at
+40. No rule is known, and any sign and basis is an eigenvector.
 
 ### `SchurDecomposition` and `SmithDecomposition` factors are non-unique
 

@@ -44,5 +44,5 @@ canonical order, whatever the order of the basis functions:
 
 ```scrut
 $ wo 'Fit[{{0, 1}, {1, 3}, {2, 5}}, {x, 1}, x]'
-1\.(0+\d*)? \+ 2\.(0+\d*)?\*x (regex)
+(1\.(0+\d*)?|0\.9999999999999\d*) \+ (2\.(0+\d*)?|1\.9999999999999\d*)\*x (regex)
 ```

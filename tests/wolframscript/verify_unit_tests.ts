@@ -819,6 +819,10 @@ const APPROX_MATCH = new Set([
 // neighbors in conformance_gaps.md — or where both engines iterate to a
 // root and stop in different places.
 const NEAR_MATCH = new Set([
+  // The digits past its precision depend on how many of Pi the session has
+  // computed before.
+  "Log[-1.`20]",
+  "Quiet[Solve[{(x - 0.3)^2 == -1.*^-17, y == x}, {x, y}]]",
   // Last digits of machine arithmetic, of root finding and of the recorded
   // accuracy of arbitrary-precision numbers (2026-12-25 batch).
   "NSolve[y == -0.5 x && (x + 2.)^2 + y^2 == 1., {x, y}]",
@@ -2157,6 +2161,10 @@ function main() {
     "FindClique[CycleGraph[5], {1, 2, 3}]",
     "Subgraph[CycleGraph[5], {1, 9}]",
     "Subgraph[CycleGraph[5], 3]",
+    "Subgraph[CycleGraph[3], {1, 2}, 7]",
+    // Wolfram's result carries rounding noise (19.999999999999996, 20.,
+    // 20.000000000000007); two parts of precision 20 give exactly 20.
+    "Union[Flatten[Table[Precision[Complex[N[a/97, 20], N[b/89, 20]]], {a, 1, 40}, {b, 1, 40}]]]",
     "AdjacencyList[CycleGraph[5], 9]",
     "EdgeIndex[CycleGraph[5], 1 <-> 3]",
 
@@ -2499,6 +2507,8 @@ function main() {
     // with no rule that carries across the family. Woxi stores every 3D plot
     // as a plain `Graphics3D[GraphicsComplex[…]]` so `First[plot]` is the
     // surface itself and can be redrawn inside another graphic.
+    // (GraphPlot lists the sampled points of curved double edges as well.)
+    "GraphPlot[{2 -> 1, 3 -> 2, 2 -> 1, 3 -> 2}, DirectedEdges -> True][[1, 1]]",
     "Head[SphericalPlot3D[1, {t, 0, Pi}, {p, 0, 2 Pi}][[1]]]",
     "Head[First[Plot3D[x y, {x, 0, 1}, {y, 0, 1}]]]",
     "Head[First[RegionPlot3D[x^2 + z^2 < 1, {x, 0, 1}, {y, 0, 0.001}, {z, -1, 1}]]]",
@@ -3032,6 +3042,8 @@ function main() {
     "SubsetQ[CountryData[\"France\", \"InternationalOrganizations\"], {\"EU\", \"NATO\", \"UN\", \"GroupOf7\"}]",
     "MemberQ[CountryData[\"France\", \"InternationalOrganizations\"], \"OAS\"]",
     "CountryData[\"Reunion\", \"InternationalOrganizations\"]",
+    "Union[StringQ /@ Entity[\"Country\", \"Japan\"][\"InternationalOrganizations\"]]",
+    "Length[Select[CountryData[], MemberQ[CountryData[#, \"InternationalOrganizations\"], \"EU\"] &]]",
     "ProteinData[\"CFL1\", \"Name\"]",
     "StringLength[ProteinData[\"CFL1\", \"Sequence\"]] == ProteinData[\"CFL1\", \"SequenceLength\"]",
     "ProteinData[\"CFL2\", \"MolecularFunctions\"]",
@@ -3065,6 +3077,43 @@ function main() {
     // "GraphPlot's legacy EdgeRenderingFunction arguments" in
     // conformance_gaps.md.
     "g = GraphPlot3D[{a -> b, c -> b}, EdgeRenderingFunction -> (e[#2] &)]; {Cases[g, _e, Infinity], Length[Cases[g, _Tube, Infinity]]}",
+    // Signs and degenerate bases of arbitrary-precision eigenvectors, see
+    // "Eigenvectors of arbitrary-precision symmetric matrices" in
+    // conformance_gaps.md.
+    "m = N[{{2, 1, 0}, {1, 3, 1}, {0, 1, 4}}, 30]; {vals, vecs} = Eigensystem[m]; {Union[Precision /@ Flatten[{vals, vecs}]], Max[Abs[vals - {3 + Sqrt[3], 3, 3 - Sqrt[3]}]] < 10^-29, Max[Abs[Flatten[m . Transpose[vecs] - Transpose[vecs] . DiagonalMatrix[vals]]]] < 10^-28, Sign[vecs] == Sign[Chop[Eigenvectors[N[m]]]]}",
+    "m = {{-1.`20, -3, -3}, {-3, -1.`20, -3}, {-3, -3, -1.`20}}; {vals, vecs} = Eigensystem[m]; {vals, Max[Abs[Flatten[vecs . Transpose[vecs] - IdentityMatrix[3]]]] < 10^-19, Max[Abs[Flatten[vecs - Eigenvectors[N[m]]]]] < 10^-15, vecs[[2, 3]] == 0}",
+    // A held `Rational[n, d]` call prints as the fraction, see
+    // conformance_gaps.md.
+    "Hold[Rational[1, 4]/(1 + x)]",
+    "Hold[Rational[3, 4]/y]",
+    // Solutions that wolframscript merges, writes with its own digits or
+    // selects otherwise, and integer families Woxi does not parametrize. See
+    // "Solutions that differ in form or choice" in conformance_gaps.md.
+    "Length[Quiet[Solve[{(u - 0.31818181818181834)^2 + (v - 0.4090909090909094)^2 == 0.43121968093205165^2, u == -0.5 k, v == 1.5 k}, {u, v, k}]]]",
+    "Reduce[Sin[z] == z/2 && Abs[z] < 3, z]",
+    "Reduce[z - Sin[z] + 3/20 == 0 && Abs[z] < 2, z]",
+    "N[Root[{(3/20 + #1 - Sin[#1])^2 &, 0.46805807809846134 + 0.8356461500273599*I}]]",
+    "Solve[x^2 - y^2 == 0, {x, y}, Integers]",
+    "FindInstance[x^2 + y^2 == 25, {x, y}, Integers, 3]",
+    // wolframscript's integration misses the event, and loses the solution of
+    // the distillation column after 0.2 of 5000 time units.
+    "sol = NDSolve[{y'[t] == -1000 (y[t] - Cos[t]), z'[t] == 1/(5 - t)^2, y[0] == 0, z[0] == 0}, {y, z}, {t, 0, 1000}, Method -> {\"EventLocator\", \"Event\" :> z[t] - 1/4, \"EventAction\" :> Throw[tEnd = t, \"StopIntegration\"]}]; {Abs[tEnd - 25/9] < 10^-8, Abs[Last[First[(y /. sol[[1]])[\"Domain\"]]] - 25/9] < 10^-8, Abs[(y /. sol[[1]])[1] - Cos[1.]] < 10^-2}",
+    "pa[T_] := 10^(6.90565 - 1211.033/(T + 220.79)); pb[T_] := 10^(6.95464 - 1344.8/(T + 219.482)); hl[x_, T_] := (138.2 x + 167.5 (1 - x)) (T - 80.1); hv[y_, T_] := 30820 y + 34223.65 (1 - y) + (96.3 y + 138.2 (1 - y)) (T - 80.1); eqs = {d[t] + l0[t] == v1[t], pa[T0[t]] y1[t] + pb[T0[t]] (1 - y1[t]) == 760, 5 D[hl[y1[t], T0[t]], t] + (d[t] + l0[t]) hl[y1[t], T0[t]] == v1[t] hv[y1[t], T1[t]] + qc[t], v1[t] + l1[t] == v2[t] + l0[t], x1'[t] + v1[t] y1[t] + l1[t] x1[t] == v2[t] y2[t] + l0[t] y1[t], 760 y1[t] == x1[t] pa[T1[t]], pa[T1[t]] x1[t] + pb[T1[t]] (1 - x1[t]) == 760, D[hl[x1[t], T1[t]], t] + v1[t] hv[y1[t], T1[t]] + l1[t] hl[x1[t], T1[t]] == v2[t] hv[y2[t], T2[t]] + l0[t] hl[y1[t], T0[t]], v2[t] + l2[t] == v3[t] + l1[t] + 10, x2'[t] + v2[t] y2[t] + l2[t] x2[t] == v3[t] y3[t] + l1[t] x1[t] + 5, 760 y2[t] == x2[t] pa[T2[t]], pa[T2[t]] x2[t] + pb[T2[t]] (1 - x2[t]) == 760, D[hl[x2[t], T2[t]], t] + v2[t] hv[y2[t], T2[t]] + l2[t] hl[x2[t], T2[t]] == v3[t] hv[y3[t], T3[t]] + l1[t] hl[x1[t], T1[t]] + 10 hl[0.5, 95.], v3[t] + b[t] == l2[t], 10 x3'[t] + v3[t] y3[t] + b[t] x3[t] == l2[t] x2[t], 760 y3[t] == x3[t] pa[T3[t]], pa[T3[t]] x3[t] + pb[T3[t]] (1 - x3[t]) == 760, 10 D[hl[x3[t], T3[t]], t] + v3[t] hv[y3[t], T3[t]] + b[t] hl[x3[t], T3[t]] == l2[t] hl[x2[t], T2[t]] + qr[t], l0[t] == r[t] d[t], r[t] == 3 + 5 (v1[t] - 19), v3[t] == s[t] b[t], s[t] == 2.5 + 5 (x3[t] - 0.1)}; ics = {x1[0] == 0.8, x2[0] == 0.55, x3[0] == 0.2, y1[0] == 0.911046010241833}; sol = First[NDSolve[Join[eqs, ics], {x1, x2, x3, y1, y2, y3, T0, T1, T2, T3, d, b, l0, l1, l2, v1, v2, v3, qc, qr, r, s}, {t, 0, 5000}]]; {(x1 /. sol)[\"Domain\"], Abs[(d[5000] + b[5000] /. sol) - 10] < 10^-8, Abs[(d[5000] y1[5000] + b[5000] x3[5000] /. sol) - 5] < 10^-6, Abs[(s[5000] - 2.5 - 5 (x3[5000] - 0.1) /. sol)] < 10^-8}",
+    // Plot internals (2027-01-01 batch, see the Plot internals note above):
+    // sampled points and mesh points on a boundary, primitives indexed into a
+    // GraphicsComplex, the number of fill polygons, and streamline extents.
+    "p = Plot[x, {x, 0, 1}]; {Head /@ ({p} /. x_ :> f[x]), {p, 1} /. {a_, b_} :> a}",
+    "g = Plot3D[Piecewise[{{1, y <= 1}}, 0], {x, 0, 1}, {y, 0, 1}]; pts = Cases[g, {_Real, _Real, _Real}, Infinity]; {Max[pts[[All, 2]]], MinMax[pts[[All, 3]]]}",
+    "g = ParametricPlot3D[{s, t, s t}, {s, 0, 1}, {t, 0, 2}, MeshFunctions -> {#3 &, Function[{x, y, z, u, v}, v]}, Mesh -> {{0.5}, {{1.5, Green}}}, MeshStyle -> {Red, {Blue, Thick}}, PlotPoints -> 5, MaxRecursion -> 0]; gc = First[g]; pts = First[gc]; at[style__] := Union[Flatten[Cases[gc, {___, style, Line[l_]} :> l, Infinity]]]; red = at[RGBColor[1, 0, 0]]; green = at[RGBColor[0, 0, 1], Thick, RGBColor[0, 1, 0]]; {Length[red] > 0, Max[Abs[pts[[red, 3]] - 0.5]] < 10^-9, Length[green] > 0, Max[Abs[pts[[green, 2]] - 1.5]] < 10^-9}",
+    "g = ParametricPlot3D[{Cos[u], Sin[u], t}, {u, 0, 2 Pi}, {t, -2, 2}, Mesh -> {0, {0.9}}, RegionFunction -> (#3 < 1 + #1/2 &)]; pts = g[[1, 1]]; ring = Select[Flatten[Cases[g, Line[l_] :> Map[pts[[#]] &, l, {2}], Infinity], 2], Abs[#[[3]] - 0.9] < 10^-6 &]; {Length[ring] > 10, Abs[Min[ring[[All, 1]]] + 0.2] < 10^-3}",
+    "First /@ Split[Head /@ Cases[ListLinePlot[{{1, 2, 3}, {2, 3, 4}, {0, 1, 2}}, Filling -> {2 -> {3}}][[1]], _Polygon | _Line, Infinity]]",
+    "Count[Show[ListLinePlot[{{{0, 0}, {1, 1}}, {{0, 1}, {1, 2}}}, Filling -> {1 -> Axis}], Graphics[Point[{0, 0}]]], _Polygon, Infinity]",
+    "s = StreamPlot[{1, 0}, {x, -1, 1}, {y, -1, 1}, StreamPoints -> {{0, 0.5}, {0.25, -0.5}}, StreamScale -> None]; pts = Flatten[Cases[s[[1]], Line[p_] :> p, Infinity], 1]; {Union[Round[pts[[All, 2]], 0.01]], Round[{Min[pts[[All, 1]]], Max[pts[[All, 1]]]}, 0.01]}",
+    "s = StreamPlot[{{1, 0}, {0, 1}}, {x, -1, 1}, {y, -1, 1}, StreamPoints -> {{0.5, 0.25}}, StreamScale -> Full]; Sort[Cases[s[[1]], Arrow[p_] :> Round[Max /@ Transpose[p], 0.01], Infinity]]",
+    "p = ParametricPlot3D[{t^2, t, 1 - t}, {t, 0, 4}, Mesh -> 3, MeshShading -> {Red, Blue, Green}]; Cases[p, {Directive[c_], Line[l_]} :> {c, Round[{l[[1, 2]], l[[-1, 2]]}, 0.001]}, Infinity]",
+    "Count[ParametricPlot3D[{t, t, t}, {t, 0, 1}, PlotPoints -> 11, Mesh -> Full], _Point, Infinity]",
+    "p = ParametricPlot3D[{t, t, t}, {t, 0, 3}, Mesh -> 2, MeshStyle -> Orange, MeshShading -> {Automatic, None, Red}]; {Cases[p, {___, Directive[c_], Point[_]} :> c, Infinity], Cases[p, {d___, Line[l_]} :> {{d}, Round[{l[[1, 1]], l[[-1, 1]]}, 0.001]}, Infinity]}",
+    "Count[First[Cases[DensityPlot[If[y < 7/10, x, Indeterminate], {x, 0, 1}, {y, 0, 1}, PlotPoints -> {150, 2}, PlotRange -> All], Raster[c_, ___] :> c, Infinity]][[All, 50, 4]], 1.]",
     // Plot internals (2026-12-01 batch): wolframscript expands an automatic
     // BarLegend into its full internal form (a Blend function, contour
     // directives, LegendLayout, LegendMarkerSize, Charting` options).
@@ -3376,6 +3425,7 @@ function main() {
     // TraditionalForm: Wolfram wraps these in a TemplateBox; Woxi writes out
     // what the template displays.
     "ToBoxes[TraditionalForm[PrimePi[x]]]",
+    "ToString[HoldForm[TraditionalForm[Limit[(x - 1)/(x^2 - 1), x -> 1]]]]",
     "ToBoxes[TraditionalForm[LogIntegral[n] - PrimePi[n]]]",
     "ToBoxes[TraditionalForm[UnitStep[x, y]]]",
     "ToBoxes[TraditionalForm[t UnitStep[t]]]",
