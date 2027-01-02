@@ -50,7 +50,18 @@ pub fn resultant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         return Ok(unevaluated("Resultant", args));
       }
-      return reduce_coeffs_modulus(&base, p);
+      let reduced = reduce_coeffs_modulus(&base, p)?;
+      // (A number without a residue has been reported.)
+      return Ok(match &reduced {
+        Expr::FunctionCall { name, .. }
+          if name == "PolynomialMod"
+            && crate::functions::math_ast::expr_to_rational(&base)
+              .is_some() =>
+        {
+          Expr::Integer(0)
+        }
+        _ => reduced,
+      });
     }
   }
 

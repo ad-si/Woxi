@@ -4,7 +4,9 @@
 //! before anything else, the option names wolframscript's `Options[f]`
 //! gives, and how its message shows the bad option: by name
 //! (`Unknown option Foo in f[x, Foo -> 1].`) or as the whole rule
-//! (`Unknown option Foo -> 1 in f[x, Foo -> 1].`).
+//! (`Unknown option Foo -> 1 in f[x, Foo -> 1].`), or without the call
+//! (`bare`: `Unknown option Foo in f.`). Those marked `nodef` only mention
+//! it (`OptionValue::nodef`) and go on without the option.
 //!
 //! Left out: functions that accept options their `Options[f]` does not
 //! list (`EdgeDetect[…, StraightEdges -> s]`), and the music functions,
@@ -15,8 +17,18 @@ use crate::syntax::{Expr, MessagePiece};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Report {
+  Name,
+  WholeRule,
+  Bare,
+  /// Without the call, whose first argument is the value.
+  First,
+  GoesOn,
+}
+
 struct KnownOptions {
-  whole_rule: bool,
+  report: Report,
   names: HashSet<&'static str>,
 }
 
@@ -28,14 +40,20 @@ fn table() -> &'static HashMap<&'static str, KnownOptions> {
       .filter_map(|line| {
         let mut fields = line.split('\t');
         let head = fields.next()?;
-        let whole_rule = fields.next()? == "rule";
+        let report = match fields.next()? {
+          "rule" => Report::WholeRule,
+          "bare" => Report::Bare,
+          "first" => Report::First,
+          "nodef" => Report::GoesOn,
+          _ => Report::Name,
+        };
         let names = fields
           .next()
           .unwrap_or("")
           .split(',')
           .filter(|n| !n.is_empty())
           .collect();
-        Some((head, KnownOptions { whole_rule, names }))
+        Some((head, KnownOptions { report, names }))
       })
       .collect()
   })
@@ -115,6 +133,31 @@ const SOLE_RULE_IS_OPTION: &[&str] = &[
   "TimelinePlot",
 ];
 
+/// The functions with an argument before their options that a rule is taken
+/// for, and what they say about it.
+const TAKEN_FOR_ARGUMENT: &[(&str, &str)] = &[
+  (
+    "StringCases",
+    "innf: Non-negative integer or Infinity expected at position 3 in {}.",
+  ),
+  (
+    "StringReplace",
+    "innf: Non-negative integer or Infinity expected at position 3 in {}.",
+  ),
+  (
+    "StringSplit",
+    "slen: Positive integer, All or Automatic expected at position 3 in {}.",
+  ),
+  (
+    "FirstCase",
+    "level: Level specification {} is not of the form n, {n} or {m, n}.",
+  ),
+  (
+    "FirstPosition",
+    "level: Level specification {} is not of the form n, {n} or {m, n}.",
+  ),
+];
+
 /// `f::optx` and the unevaluated call when a trailing option of `f[args]`
 /// (one past the arguments `f` needs) is none of `f`'s options.
 pub(crate) fn check_unknown_options(
@@ -122,6 +165,12 @@ pub(crate) fn check_unknown_options(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   let known = table().get(name)?;
+  // The legacy package adds options of its own to the plots.
+  if known.report == Report::WholeRule
+    && crate::packages_list().iter().any(|p| p == "PlotLegends`")
+  {
+    return None;
+  }
   if let [rule @ (Expr::Rule { .. } | Expr::RuleDelayed { .. })] = args
     && SOLE_RULE_IS_OPTION.contains(&name)
     && let Some(option) = option_name(rule)
@@ -142,9 +191,41 @@ pub(crate) fn check_unknown_options(
   }
   let min = match name {
     // (The rule to apply is no option.)
-    "Replace" => 2,
+    "Replace" | "ReplaceRepeated" | "ReplaceAll" | "Cases" | "Count"
+    | "DeleteCases" | "Position" | "FreeQ" | "MemberQ" | "Scan"
+    | "MapIndexed" | "FixedPoint" | "Level" | "StringReplaceList" => 2,
+    "StringCases" | "StringReplace" | "StringSplit" | "MovingMap" => 3,
+    "FirstCase" | "FirstPosition" => 4,
     _ => super::arg_count::get_arg_count_range(name).map_or(1, |(min, _)| min),
   };
+  // A count or a level comes before the options, and what is no option of
+  // these functions is taken for one.
+  if args.len() == min
+    && (!name.starts_with("String")
+      || match &args[0] {
+        Expr::String(_) => true,
+        Expr::List(items) => items.iter().all(|e| matches!(e, Expr::String(_))),
+        _ => false,
+      })
+    && let Some((_, message)) =
+      TAKEN_FOR_ARGUMENT.iter().find(|(head, _)| *head == name)
+    && option_rules(&args[min - 1]).is_some_and(|rules| {
+      rules
+        .iter()
+        .any(|r| option_name(r).is_some_and(|o| !known.names.contains(o)))
+    })
+  {
+    let call = crate::helpers::unevaluated(name, args);
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!("{name}::{message}"),
+      &[if message.starts_with("level") {
+        &args[min - 1]
+      } else {
+        &call
+      }],
+    ));
+    return Some(Ok(call));
+  }
   let trailing = args
     .iter()
     .rev()
@@ -159,7 +240,45 @@ pub(crate) fn check_unknown_options(
       if known.names.contains(option) {
         continue;
       }
-      let shown = if known.whole_rule {
+      match known.report {
+        Report::Bare => {
+          crate::emit_message(&format!(
+            "{name}::optx: Unknown option {option} in {name}."
+          ));
+          return Some(Ok(crate::helpers::unevaluated(name, args)));
+        }
+        Report::First => {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            &format!("{name}::optx: Unknown option {{}} in {name}."),
+            &[rule],
+          ));
+          return Some(Ok(args[0].clone()));
+        }
+        Report::GoesOn => {
+          crate::emit_message(&format!(
+            "OptionValue::nodef: Unknown option {option} for {name}."
+          ));
+          let rest: Vec<Expr> = args
+            .iter()
+            .filter_map(|a| match a {
+              Expr::List(items) if std::ptr::eq(a, arg) => {
+                let kept: Vec<Expr> = items
+                  .iter()
+                  .filter(|r| option_name(r) != Some(option))
+                  .cloned()
+                  .collect();
+                (!kept.is_empty()).then(|| Expr::List(kept.into()))
+              }
+              a => (!std::ptr::eq(a, arg)).then(|| a.clone()),
+            })
+            .collect();
+          return Some(crate::evaluator::evaluate_function_call_ast(
+            name, &rest,
+          ));
+        }
+        Report::Name | Report::WholeRule => {}
+      }
+      let shown = if known.report == Report::WholeRule {
         rule.clone()
       } else {
         Expr::Identifier(option.to_string())

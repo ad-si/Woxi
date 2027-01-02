@@ -160,7 +160,7 @@ pub(super) fn integer_roots(
 }
 
 /// `lhs - rhs` of a single equation `lhs == rhs`.
-pub(super) fn equation_difference(eq: &Expr) -> Option<Expr> {
+pub(crate) fn equation_difference(eq: &Expr) -> Option<Expr> {
   match eq {
     Expr::Comparison {
       operands,

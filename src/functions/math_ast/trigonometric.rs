@@ -3821,10 +3821,32 @@ fn rational_log(pb: i128, qb: i128, p: i128, q: i128) -> Option<Expr> {
   equal.then(|| make_rational(num, i128::from(den)))
 }
 
+/// `0``5` or `0``5 + 0``5 I`.
+fn only_inexact_zeros(e: &Expr) -> bool {
+  let zero = |e: &Expr| {
+    matches!(e, Expr::BigFloat(digits, _)
+      if crate::functions::math_ast::bigfloat_digits_are_zero(digits))
+  };
+  zero(e)
+    || crate::functions::predicate_ast::is_numeric_q(e)
+      && crate::syntax::contains_inexact(e)
+      && crate::functions::polynomial_ast::collect_additive_terms(e)
+        .iter()
+        .all(|term| {
+          crate::functions::polynomial_ast::collect_multiplicative_factors(term)
+            .iter()
+            .any(zero)
+        })
+}
+
 pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !args.is_empty()
     && matches!(&args[0], Expr::Identifier(s) if s == "Indeterminate")
   {
+    return Ok(id_expr("Indeterminate"));
+  }
+  // Nothing is known about the size of an inexact zero.
+  if args.iter().any(only_inexact_zeros) {
     return Ok(id_expr("Indeterminate"));
   }
   // Nothing inexact has a base 0.
@@ -4527,11 +4549,12 @@ fn try_complex_inverse_trig(
       let (u, v) = arctanh_complex_f64(-y, x);
       (v, -u)
     }
-    "ArcTan" => {
-      let l1 = cln(1.0 + y, -x);
-      let l2 = cln(1.0 - y, x);
-      (-(l1.1 - l2.1) / 2.0, (l1.0 - l2.0) / 2.0)
+    // On the axis the cuts belong to the half planes they border clockwise:
+    // `ArcTan[-2. I]` is `-Pi/2 - …I`, whatever the sign of its real zero.
+    "ArcTan" if y.abs() > 1.0 => {
+      (std::f64::consts::FRAC_PI_2.copysign(y), (1.0 / y).atanh())
     }
+    "ArcTan" => (0.0, y.atanh()),
     // ArcSinh[z] = Log[z + Sqrt[z^2 + 1]]
     "ArcSinh" => {
       let z2 = cmul((x, y), (x, y));

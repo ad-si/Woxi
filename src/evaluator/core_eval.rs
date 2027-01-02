@@ -1383,6 +1383,12 @@ fn evaluate_expr_to_expr_early_dispatch(
         evaluate_expr_to_expr(&call(name, rewritten))
       })?));
     }
+    "Sum" | "ParallelSum"
+      if let Some(value) =
+        crate::functions::list_helpers_ast::endlessly_repeated(args)? =>
+    {
+      return Ok(Some(value));
+    }
     "Sum" | "ParallelSum" | "Product" | "ParallelProduct"
       if let Some((rewritten, fresh)) = name_count_only_iterators(args) =>
     {
@@ -1531,7 +1537,7 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
     ));
     return Some(crate::helpers::unevaluated(name, args));
   }
-  if matches!(name, "Sum" | "Product")
+  if matches!(name, "Sum" | "Product" | "NSum" | "NProduct")
     && args.len() > 2
     && let Some(Ok(result)) =
       crate::evaluator::dispatch::unknown_options::check_unknown_options(
@@ -5765,6 +5771,7 @@ fn evaluate_expr_to_expr_uncached(
       // (or list of such, possibly nested for multi-solution forms).
       // Mirror that here so `eqs /. sol` with `sol` unbound surfaces the
       // same diagnostic instead of silently returning `eqs`.
+      let before = crate::shown_message_count();
       if let Some(results) =
         replace_by_each_list("ReplaceAll", &evaluated_expr, unwrapped)
       {
@@ -5784,8 +5791,10 @@ fn evaluate_expr_to_expr_uncached(
         None => apply_replace_all_ast(&evaluated_expr, unwrapped)?,
       };
       // What the expression has reported is not reported again by the parts
-      // that no rule changed.
+      // that no rule changed, nor what the values of delayed rules have.
       if crate::shown_message_count() > shown {
+        let _replaced =
+          crate::SettledMessages::since(before, std::slice::from_ref(&result));
         let _settled = crate::SettledMessages::since(
           shown,
           &[evaluated_expr, evaluated_rules.clone()],

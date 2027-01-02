@@ -31319,6 +31319,13 @@ fn numeric_polynomial_series(
 }
 
 pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // `BesselY[n, 0]` has no value and no expansion.
+  if let [Expr::FunctionCall { name, args: own }, _, ..] = args
+    && matches!(name.as_str(), "BesselY" | "BesselK")
+    && let [_, Expr::Integer(0)] = &own[..]
+  {
+    return Ok(args[0].clone());
+  }
   if let Some(series) = series_beside_singular_calls(args)? {
     return Ok(series);
   }
@@ -40725,10 +40732,9 @@ pub fn asymptotic_integrate_ast(
     && int_items.len() == 3
     && matches!(&int_items[0], Expr::Identifier(_))
   {
-    // leading_only = true for `x -> x0`, false for `{x, x0, n}`
-    // For the rule form, expand the series order until a non-zero coefficient
-    // is found (capped to avoid runaway expansion).
-    let (x_var_expr, x0_expr, leading_only, mut order) = match spec {
+    // leading_only = true for `x -> x0`, false for `{x, x0, n}`. The rule asks
+    // for the first order, of which the leading term is given at 0.
+    let (x_var_expr, x0_expr, leading_only, order) = match spec {
       Expr::Rule {
         pattern,
         replacement,
@@ -40766,36 +40772,17 @@ pub fn asymptotic_integrate_ast(
     }
     let at_infinity =
       matches!(&x0_expr, Expr::Identifier(s) if s == "Infinity");
-    let max_order = if leading_only { 20 } else { order };
-    let mut series_result;
-    loop {
-      let series_spec = Expr::List(
-        vec![x_var_expr.clone(), x0_expr.clone(), Expr::Integer(order)].into(),
-      );
-      series_result = series_ast(&[f.clone(), series_spec])?;
-      if !leading_only {
-        break;
-      }
-      // Check if the series is identically zero up to this order; if so,
-      // expand further.
-      let all_zero = match &series_result {
-        Expr::Integer(0) => true,
-        Expr::FunctionCall { name, args: sargs }
-          if name == "SeriesData" && sargs.len() >= 6 =>
-        {
-          if let Expr::List(coeffs) = &sargs[2] {
-            coeffs.iter().all(|c| matches!(c, Expr::Integer(0)))
-          } else {
-            false
-          }
-        }
-        _ => false,
-      };
-      if !all_zero || order >= max_order {
-        break;
-      }
-      order += 1;
+    // (Nothing depends on the variable.)
+    if leading_only
+      && matches!(&x_var_expr, Expr::Identifier(x) if is_constant_wrt(f, x))
+    {
+      return Ok(unevaluated("AsymptoticIntegrate", args));
     }
+    let at_zero = matches!(&x0_expr, Expr::Integer(0));
+    let series_spec = Expr::List(
+      vec![x_var_expr.clone(), x0_expr.clone(), Expr::Integer(order)].into(),
+    );
+    let series_result = series_ast(&[f.clone(), series_spec])?;
 
     if let Expr::FunctionCall { name, args: sargs } = &series_result
       && name == "SeriesData"
@@ -40839,7 +40826,7 @@ pub fn asymptotic_integrate_ast(
           times2(integrated_val, power_expr)
         };
         terms.push(crate::evaluator::evaluate_expr_to_expr(&term)?);
-        if leading_only {
+        if leading_only && (at_zero || at_infinity) {
           break;
         }
       }
@@ -40852,6 +40839,9 @@ pub fn asymptotic_integrate_ast(
       } else {
         plus(terms)
       };
+      if leading_only && !at_zero && !at_infinity {
+        return expand_ast(&[result]);
+      }
       return crate::evaluator::evaluate_expr_to_expr(&result);
     }
 
@@ -40871,6 +40861,47 @@ pub fn asymptotic_integrate_ast(
     return crate::evaluator::evaluate_expr_to_expr(&call1(
       "Expand", integrated,
     ));
+  }
+
+  // `x -> x0` asks for the first order, of which the leading term is given
+  // at 0.
+  if let Some((x, x0, false)) = crate::functions::expr_form::rule_parts(spec)
+    && crate::evaluator::pattern_matching::expr_equal(x, var)
+    && crate::functions::math_ast::expr_to_rational(x0).is_some()
+  {
+    let antiderivative = integrate_ast(&[f.clone(), var.clone()])?;
+    if crate::functions::dsolve_tools::mentions_head(
+      &antiderivative,
+      "Integrate",
+    ) {
+      return Ok(unevaluated("AsymptoticIntegrate", args));
+    }
+    let series = series_ast(&[
+      antiderivative,
+      Expr::List(vec![x.clone(), x0.clone(), Expr::Integer(1)].into()),
+    ])?;
+    if crate::functions::dsolve_tools::mentions_head(&series, "Series") {
+      return Ok(unevaluated("AsymptoticIntegrate", args));
+    }
+    let at_zero = matches!(x0, Expr::Integer(0));
+    let leading = match &series {
+      Expr::FunctionCall { name, args: parts }
+        if at_zero
+          && name == "SeriesData"
+          && let Some(Expr::List(coefficients)) = parts.get(2)
+          && let Some(first) = coefficients
+            .iter()
+            .position(|c| !matches!(c, Expr::Integer(0))) =>
+      {
+        let mut kept = parts.to_vec();
+        kept[2] = Expr::List(coefficients[..=first].to_vec().into());
+        call("SeriesData", kept)
+      }
+      _ => series.clone(),
+    };
+    return expand_ast(&[crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Normal", leading,
+    ))?]);
   }
 
   // spec must be {x, x0, n}

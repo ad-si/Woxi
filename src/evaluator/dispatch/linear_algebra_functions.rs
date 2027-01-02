@@ -1979,15 +1979,22 @@ pub fn dispatch_linear_algebra_functions(
     | "IndefiniteMatrixQ"
       if args.len() == 1 =>
     {
-      let holds = hermitian_part_signs(&args[0]).is_some_and(
-        |(positive, zero, negative)| match name {
-          "PositiveDefiniteMatrixQ" => !zero && !negative,
-          "PositiveSemidefiniteMatrixQ" => !negative,
-          "NegativeDefiniteMatrixQ" => !zero && !positive,
-          "NegativeSemidefiniteMatrixQ" => !positive,
-          _ => positive && negative,
-        },
-      );
+      // (Only numbers are worked out as such, with what they report.)
+      let numbers = matches!(&args[0], Expr::List(rows)
+        if rows.iter().all(|row| matches!(row, Expr::List(row)
+          if row.iter().all(crate::functions::predicate_ast::is_numeric_q))));
+      let signs = if numbers {
+        hermitian_part_signs(&args[0])
+      } else {
+        crate::quietly(|| hermitian_part_signs(&args[0]))
+      };
+      let holds = signs.is_some_and(|(positive, zero, negative)| match name {
+        "PositiveDefiniteMatrixQ" => !zero && !negative,
+        "PositiveSemidefiniteMatrixQ" => !negative,
+        "NegativeDefiniteMatrixQ" => !zero && !positive,
+        "NegativeSemidefiniteMatrixQ" => !positive,
+        _ => positive && negative,
+      });
       return Some(Ok(bool_expr(holds)));
     }
     "Eigenvectors" if args.len() == 1 => {

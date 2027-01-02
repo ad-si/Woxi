@@ -7395,9 +7395,9 @@ mod nintegrate {
 
   #[test]
   fn nintegrate_with_options() {
-    // NIntegrate should accept and use options like Tolerance and Method
+    // NIntegrate should accept and use options like AccuracyGoal and Method
     assert_approx(
-      "NIntegrate[Exp[-x],{x,0,Infinity},Tolerance->1*^-6, Method->\"GaussLegendre\"]",
+      "NIntegrate[Exp[-x],{x,0,Infinity},AccuracyGoal->6, Method->\"GaussLegendre\"]",
       1.0,
       1e-5,
     );
@@ -7406,7 +7406,7 @@ mod nintegrate {
   #[test]
   fn nintegrate_neg_infinity_with_options() {
     assert_approx(
-      "NIntegrate[Exp[x],{x,-Infinity, 0},Tolerance->1*^-6, Method->\"GaussLegendre\"]",
+      "NIntegrate[Exp[x],{x,-Infinity, 0},AccuracyGoal->6, Method->\"GaussLegendre\"]",
       1.0,
       1e-5,
     );
@@ -7416,7 +7416,7 @@ mod nintegrate {
   fn nintegrate_gaussian_with_options() {
     // ∫_{-∞}^∞ e^(-x²/2) dx = √(2π) ≈ 2.5066
     assert_approx(
-      "NIntegrate[Exp[-x^2/2.],{x,-Infinity, Infinity},Tolerance->1*^-6, Method->\"GaussLegendre\"]",
+      "NIntegrate[Exp[-x^2/2.],{x,-Infinity, Infinity},AccuracyGoal->6, Method->\"GaussLegendre\"]",
       2.5066282746310002,
       1e-3,
     );
@@ -8237,7 +8237,7 @@ mod erf {
     );
     assert_eq!(
       interpret("Derivative[1][EllipticK]").unwrap(),
-      "(EllipticE[#1] - (1 - #1)*EllipticK[#1])/(2*(1 - #1)*#1) & "
+      "(EllipticE[#1] - EllipticK[#1]*(1 - #1))/(2*(1 - #1)*#1) & "
     );
   }
 
@@ -15651,7 +15651,9 @@ mod ndsolve {
     assert_eq!(
       interpret(
         "h = NDSolveValue[{D[u[t, a], t] == -a u[t, a], u[0, a] == 1}, \
-         u, {t, 0, 1}, {a, 0, 2}, \"MinPoints\" -> 101]; \
+         u, {t, 0, 1}, {a, 0, 2}, Method -> {\"MethodOfLines\", \
+         \"SpatialDiscretization\" -> {\"TensorProductGrid\", \
+         \"MinPoints\" -> 101}}]; \
          Last[Dimensions[h[\"ValuesOnGrid\"]]]"
       )
       .unwrap(),
@@ -21568,14 +21570,14 @@ mod asymptotic_integrate {
   }
 
   #[test]
-  fn definite_rule_form_expands_until_nonzero() {
+  fn definite_rule_form_is_of_first_order() {
     assert_eq!(
       interpret("AsymptoticIntegrate[(t*x)^2, {t, 0, 1}, x -> 0]").unwrap(),
-      "x^2/3"
+      "0"
     );
     assert_eq!(
       interpret("AsymptoticIntegrate[(t*x)^5, {t, 0, 1}, x -> 0]").unwrap(),
-      "x^5/6"
+      "0"
     );
   }
 }

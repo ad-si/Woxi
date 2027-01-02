@@ -1822,6 +1822,41 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[bad],
       ))
     }
+    ("MusicNote" | "MusicChord", [_, _, extra, ..])
+    | ("MusicRest", [_, _, extra] | [_, extra])
+      if !matches!(extra, Expr::Association(_)) =>
+    {
+      Some(match extra {
+        Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+          format_message_slots(
+            &format!("{name}::optx: Unknown option {{}} in {{}}."),
+            &[pattern, &unevaluated(name, args)],
+          )
+        }
+        _ => format_message_slots(
+          &format!("{name}::passc: {{}} is not a valid property association."),
+          &[extra],
+        ),
+      })
+    }
+    ("MusicChord", [duration])
+      if match duration {
+        Expr::String(_)
+        | Expr::List(_)
+        | Expr::Association(_)
+        | Expr::Rule { .. }
+        | Expr::RuleDelayed { .. } => false,
+        Expr::Identifier(s) if s == "True" || s == "False" => false,
+        Expr::FunctionCall { name, .. } if name.starts_with("Music") => false,
+        _ => try_eval_to_f64(duration).is_none_or(|d| d < 0.0),
+      } =>
+    {
+      Some(format_message_slots(
+        "MusicChord::pvinv2: {} is not a valid value for the \"Duration\" \
+         property.",
+        &[duration],
+      ))
+    }
     ("MusicNote" | "MusicChord", [root @ Expr::String(_), beats])
       if if crate::functions::predicate_ast::is_numeric_q(beats) {
         crate::functions::math_ast::try_eval_to_f64(beats)
@@ -1927,6 +1962,15 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           )
         })
     }
+    ("MusicDuration", [named @ Expr::String(_)])
+      if crate::functions::music_ast::music_duration(args).is_none() =>
+    {
+      Some(format_message_slots(
+        "MusicDuration::durinv: Expecting a positive real number, a string or \
+         a Quantity object representing beats instead of {}.",
+        &[named],
+      ))
+    }
     ("MusicDuration", [Expr::String(_), beats] | [beats])
       if !matches!(beats, Expr::String(_) | Expr::Association(_))
         || args.len() == 2 =>
@@ -1937,7 +1981,8 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         && !matches!(beats, Expr::FunctionCall { name, .. }
           if name.starts_with("Music"))
         && (args.len() == 2
-          || crate::functions::predicate_ast::is_numeric_q(beats)))
+          || crate::functions::predicate_ast::is_numeric_q(beats)
+          || matches!(beats, Expr::Identifier(_) | Expr::List(_))))
       .then(|| {
         format_message_slots(
           "MusicDuration::pvinv2: {} is not a valid value for the \
@@ -5173,15 +5218,26 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         polynomial,
         rest @ ..,
       ],
-    ) if matches!(polynomial, Expr::Function { .. })
-      || rest.is_empty()
-        && !matches!(polynomial, Expr::Integer(_) | Expr::List(_)) =>
+    ) if rest.is_empty()
+      && !matches!(polynomial, Expr::Integer(_) | Expr::List(_)) =>
     {
       Some(format_message_slots(
         "Root::nup: {} is not a univariate polynomial.",
         &[number],
       ))
     }
+    // (Here the function stands in the place of a variable.)
+    (
+      "Root",
+      [
+        constant @ (Expr::Integer(_) | Expr::Real(_) | Expr::Identifier(_)),
+        variable @ Expr::Function { .. },
+        index @ Expr::Integer(1..),
+      ],
+    ) => Some(format_message_slots(
+      "Root::deg: {} has fewer than {} root(s) as a polynomial in {}.",
+      &[constant, index, variable],
+    )),
     (
       "Root",
       [f @ Expr::Function { .. }, index @ Expr::Function { .. }, ..],

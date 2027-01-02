@@ -2077,7 +2077,10 @@ pub fn dispatch_complex_and_special(
         {
           return Some(Ok(unevaluated("QBinomial", args)));
         }
-        if k < 0 || k > n || n < 0 {
+        if n < 0 && k > 0 {
+          return Some(q_binomial_below_zero(args, n, k));
+        }
+        if k < 0 || (k > n && n >= 0) {
           return Some(Ok(Expr::Integer(0)));
         }
         if k == 0 || k == n {
@@ -19706,6 +19709,62 @@ fn compute_parametric_measure(
   unevaluated()
 }
 
+/// `QBinomial[n, k, q]` with a negative `n` and a positive `k`, for a number
+/// `q`. (Not the product over `(1 - q^(n - i))/(1 - q^(i + 1))`: wolframscript
+/// gives other numbers here.)
+fn q_binomial_below_zero(
+  args: &[Expr],
+  n: i128,
+  k: i128,
+) -> Result<Expr, InterpreterError> {
+  const LARGEST: i128 = 200;
+  let q = &args[2];
+  let given = || Ok(unevaluated("QBinomial", args));
+  match q {
+    Expr::Integer(0) => return Ok(Expr::Integer(1)),
+    Expr::Integer(1) => {
+      let value =
+        crate::evaluator::evaluate_function_call_ast("Binomial", &args[..2])?;
+      return crate::evaluator::evaluate_expr_to_expr(&call1("Abs", value));
+    }
+    Expr::Real(x) if *x == 1.0 => {
+      let value = q_binomial_below_zero(
+        &[args[0].clone(), args[1].clone(), Expr::Integer(1)],
+        n,
+        k,
+      )?;
+      return crate::evaluator::evaluate_expr_to_expr(&call1("N", value));
+    }
+    _ => {}
+  }
+  let is_number = crate::functions::math_ast::expr_to_rational(q).is_some()
+    || matches!(q, Expr::Real(_))
+    || matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "NumberQ",
+        std::slice::from_ref(q),
+      ),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    );
+  if !is_number || n < -LARGEST || k > LARGEST {
+    return given();
+  }
+  let from_one = |power: i128| {
+    plus2(pow2(q.clone(), Expr::Integer(power)), Expr::Integer(-1))
+  };
+  let above = times((1..=k).map(|i| from_one(i - n - 1)).collect());
+  let below = times(
+    (1..=k)
+      .map(from_one)
+      .chain([pow2(q.clone(), Expr::Integer(k * (k - 1) / 2))])
+      .collect(),
+  );
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    pow2(above, Expr::Integer(k + 1)),
+    below,
+  ))
+}
+
 fn compute_arc_length(expr: &Expr) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(call1("ArcLength", expr.clone()));
   if is_misplaced_circle(expr) {
@@ -19738,6 +19797,34 @@ fn compute_arc_length(expr: &Expr) -> Result<Expr, InterpreterError> {
         } else {
           unevaluated()
         }
+      }
+      // A sphere is a curve in the plane only.
+      "Sphere"
+        if args.is_empty()
+          || matches!(&args[0], Expr::List(center)
+            if !center.is_empty()
+              && !center.iter().any(|c| matches!(c, Expr::List(_))))
+            && !matches!(args.get(1), Some(Expr::List(_)))
+            && args.len() <= 2 =>
+      {
+        if matches!(args.first(), Some(Expr::List(center)) if center.len() == 2)
+        {
+          let radius = args.get(1).cloned().unwrap_or(Expr::Integer(1));
+          return crate::evaluator::evaluate_expr_to_expr(&times(vec![
+            Expr::Integer(2),
+            const_expr("Pi"),
+            radius,
+          ]));
+        }
+        Ok(id_expr("Undefined"))
+      }
+      // An ellipsoid has one axis for each coordinate.
+      "Ellipsoid"
+        if let [Expr::List(center), Expr::List(axes)] = &args[..]
+          && !axes.iter().any(|a| matches!(a, Expr::List(_)))
+          && center.len() != axes.len() =>
+      {
+        unevaluated()
       }
       // Unbounded 1-D regions have infinite arc length.
       "HalfLine" | "InfiniteLine" if !args.is_empty() => {

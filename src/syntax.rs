@@ -21617,6 +21617,23 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
         expr_to_textbox(&call("Plus", terms))
       }
     }
+    // `BaseForm[expr, b]` shows the numbers in `expr` with their base below.
+    Expr::FunctionCall { name, args }
+      if name == "BaseForm"
+        && IN_TO_STRING_OUTPUT.with(std::cell::Cell::get)
+        && let [shown, Expr::Integer(base @ 2..=36)] = &args[..] =>
+    {
+      match crate::functions::string_ast::base_form_digits(shown, *base) {
+        Some(digits) if *base == 10 => TextBox::atom(&digits),
+        Some(digits) => TextBox::subscript(
+          &TextBox::atom(&digits),
+          &TextBox::atom(&base.to_string()),
+        ),
+        None => expr_to_textbox(
+          &crate::functions::string_ast::numbers_in_base(shown, *base),
+        ),
+      }
+    }
     // `HoldForm` is invisible in 2D OutputForm at any depth:
     // `ToString[OutputForm[Hold[HoldForm[1/3]]]]` sets `Hold[1/3]` as a
     // fraction without the wrapper.
@@ -23790,8 +23807,12 @@ fn lay_out_message_pieces(pieces: &[MessagePiece]) -> String {
         // An arbitrary-precision number shows its digits, as in OutputForm
         // (`5.000000000000000`, not `` 5.`16. ``), and a machine real its
         // six significant ones (`1.23457`).
+        let plain = without_root_isolation(e);
+        let plain = crate::functions::string_ast::resolve_form_wrappers(
+          plain.as_ref().unwrap_or(e),
+        );
         let rounded =
-          crate::functions::string_ast::round_machine_reals_for_display(e);
+          crate::functions::string_ast::round_machine_reals_for_display(&plain);
         // A sparse array shows its count of explicit entries and its
         // dimensions (`SparseArray[<1>, {1}]`).
         let rounded =

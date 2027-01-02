@@ -1022,6 +1022,17 @@ pub fn min_max_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       new_args[0] = Expr::List(vec![mn, mx].into());
       return min_max_ast(&new_args);
     }
+    // What is no interval is a list of one on both ends.
+    if let (Expr::FunctionCall { args: pairs, .. }, [whole]) = (&args[0], args)
+      && !pairs.is_empty()
+      && pairs.iter().any(|p| {
+        matches!(p, Expr::List(p)
+          if p.len() != 2 || p.iter().any(|e| matches!(e, Expr::List(_))))
+      })
+    {
+      let alone = Expr::List(vec![whole.clone()].into());
+      return Ok(Expr::List(vec![alone.clone(), alone].into()));
+    }
     return Ok(unevaluated("MinMax", args));
   }
   let list = &args[0];

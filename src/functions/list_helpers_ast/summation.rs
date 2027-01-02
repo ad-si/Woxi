@@ -1412,6 +1412,89 @@ fn outer_iteration_values(specs: &[Expr]) -> Option<(String, Vec<Expr>)> {
   dependent.then_some((var, values))
 }
 
+/// A sum with an iterator `{Infinity}`: the summand that many times.
+pub(crate) fn endlessly_repeated(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let endless = |e: &Expr| {
+    matches!(e, Expr::List(spec) if matches!(&spec[..], [end]
+      if crate::functions::calculus_ast::is_infinity(end)))
+  };
+  let Some(at) = args.iter().skip(1).position(endless) else {
+    return Ok(None);
+  };
+  let mut rest = args.to_vec();
+  rest.remove(at + 1);
+  if !rest[1..]
+    .iter()
+    .all(|e| matches!(e, Expr::List(spec) if spec.len() > 1))
+  {
+    return Ok(None);
+  }
+  // The innermost sum is taken first.
+  if rest.len() > 1 && at + 1 == args.len() - 1 {
+    rest[0] = times2(rest[0].clone(), id_expr("Infinity"));
+    return crate::evaluator::evaluate_expr_to_expr(&call("Sum", rest))
+      .map(Some);
+  }
+  let once = if rest.len() == 1 {
+    crate::evaluator::evaluate_expr_to_expr(&rest[0])?
+  } else {
+    let sum = crate::evaluator::evaluate_expr_to_expr(&call("Sum", rest))?;
+    if crate::functions::dsolve_tools::mentions_head(&sum, "Sum") {
+      return Ok(None);
+    }
+    sum
+  };
+  if matches!(once, Expr::Integer(0)) {
+    return Ok(Some(once));
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times2(once, id_expr("Infinity")))
+    .map(Some)
+}
+
+/// Whether the terms of an infinite sum from a fraction on (`1/n^2` from
+/// `-1/2`) have a multiple pole at a whole number on the way.
+fn passes_through_pole(args: &[Expr]) -> bool {
+  use crate::functions::math_ast::{expr_to_rational, try_eval_to_f64};
+  let [body, Expr::List(spec)] = args else {
+    return false;
+  };
+  let [Expr::Identifier(n), start, end] = &spec[..] else {
+    return false;
+  };
+  if !crate::functions::calculus_ast::is_infinity(end)
+    || matches!(start, Expr::Integer(_))
+  {
+    return false;
+  }
+  let Some(from) = try_eval_to_f64(start).filter(|s| s.fract() != 0.0) else {
+    return false;
+  };
+  let Ok(denominator) = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Factor",
+      call1("Denominator", call1("Together", body.clone())),
+    ))
+  }) else {
+    return false;
+  };
+  crate::functions::polynomial_ast::collect_multiplicative_factors(&denominator)
+    .iter()
+    .filter_map(crate::functions::symbolic_sums::as_power)
+    .filter(|(_, k)| matches!(k, Expr::Integer(2..)))
+    .filter_map(|(base, _)| crate::functions::symbolic_sums::linear(&base, n))
+    .any(|(slope, constant)| {
+      let (Some((a, b)), Some((c, d))) =
+        (expr_to_rational(&slope), expr_to_rational(&constant))
+      else {
+        return false;
+      };
+      // The root `-(c/d)/(a/b)`.
+      a != 0 && (b * c) % (a * d) == 0 && -((b * c) / (a * d)) as f64 > from
+    })
+}
+
 /// A sum or a product of anything but nothing that starts at `Infinity`
 /// stays.
 fn from_infinity(head: &str, args: &[Expr]) -> Option<Expr> {
@@ -4063,6 +4146,12 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(whole) = from_infinity("Sum", args) {
     return Ok(whole);
+  }
+  if passes_through_pole(args) {
+    return crate::evaluator::evaluate_expr_to_expr(&pow2(
+      Expr::Integer(0),
+      Expr::Integer(-1),
+    ));
   }
   // Nothing adds up to nothing, however often.
   if let [body, Expr::List(spec)] = args

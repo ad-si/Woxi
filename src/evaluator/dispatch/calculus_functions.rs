@@ -787,8 +787,13 @@ pub fn dispatch_calculus_functions(
                 dummy,
                 &Expr::Slot(1),
               );
+              // (A slot has another place in products than the variable.)
+              let sorted = crate::quietly(|| {
+                crate::evaluator::evaluate_expr_to_expr(&with_slot)
+              })
+              .unwrap_or(with_slot);
               return Some(Ok(Expr::Function {
-                body: Box::new(with_slot),
+                body: Box::new(sorted),
               }));
             }
             Some(Err(e)) => return Some(Err(e)),

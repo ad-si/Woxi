@@ -18690,6 +18690,47 @@ Found with seed 2007:
 - The stored positions of a `SparseArray` from a condition come in another
   order within a row.
 
+Found with seed 2008:
+
+- Options a function does not have: `LaplaceTransform`,
+  `InverseLaplaceTransform`, `DSolveValue`, `RSolveValue`, `NDEigenvalues`,
+  `Sunrise` and `URLParse` mention them through an inner function or stay
+  unevaluated; `ZTransform`, `InverseZTransform`, `RegionMeasure`,
+  `RegionCentroid`, `RandomFunction` and `NumberLinePlot` repeat the
+  message. Graph constructors drop them silently. The calls in the messages
+  of `ArrayPlot`, `MatrixPlot` and `FindMaximumFlow` are written otherwise.
+- `FindRoot[x^2 - 2, {-1/2, 1}]` shows its held `-1/2` as `-2^(-1)`.
+- `{InterpolatingFunction}`, `Graph`, `CayleyGraph` and `RandomFunction`
+  show other internals; `IncidenceGraph` of an invalid matrix reports
+  `Part::partw`.
+- `Derivative[1]` of a pure function keeps `-1*1` and `Pi/2` unmultiplied,
+  and has `BesselJ[-1, x]`.
+- `LyapunovSolve` and `DiscreteLyapunovSolve` with symbols have other forms
+  and are slow; a singular one reports `nosol`.
+- `Sum[1/n^s, {n, -1/2, Infinity}]` is a `HurwitzZeta`, and sums over
+  `1/(n - 1/2)^2` and `2^-n/n` from a fraction have other closed forms.
+- `Sum[x, {-Infinity}]` reports `vloc`.
+- `Solve` with a `Modulus` orders the rules of a solution otherwise;
+  `Solve[1/x == 1, Integers, x]` is `{{Integers -> Integers}}`, and
+  `Solve[x == 1, x, {1 -> 2}]` reports `ivar`.
+- `Solve[x^3 + 3 x^2 + 3 x + 2 I == 0, x]` is written with a `Root` of a
+  pair of polynomials.
+- `FromDigits` of lists with a base 0 or a list of bases reports the
+  infinite powers and gives `ComplexInfinity`.
+- `Integrate[Sqrt[3 - x^2], {x, 0, 1}]` is an `ArcTan`, and its values
+  beyond the root are grouped otherwise.
+- `QBinomial[-2, 2, -1]` reports other messages and is `Indeterminate`.
+- `MusicChord[True]`, `MusicChord[{x}]` and the `invprp` message of music
+  objects with unknown properties.
+- `NumberForm` with too many arguments reports `argct` only once shown;
+  `ToString[BaseForm[5/3, 2], StandardForm]` is a fraction of boxes.
+- Centralities: `inv` for a list of rules as the parameter, and rules for
+  strings are taken as options.
+- `PlotRange[x]` reports `gtype`; `Floor[Im[ZetaZero[1.]]]` `meprec`.
+- `ArcTan[0``5]` and other odd functions of an inexact zero keep a
+  precision where Wolfram gives an accuracy.
+- `StringPosition` and `StringContainsQ` of an invalid `BioSequence`.
+
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for
 `Sqrt[4/(3 (1 + Sqrt[5]))]` (`2/Sqrt[3*(1 + Sqrt[5])]`). The collection of a

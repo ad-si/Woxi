@@ -384,6 +384,8 @@ fn construct(args: &[Expr]) -> Option<Expr> {
     };
   }
   let (kind, body) = match args {
+    // (The name of a type alone is no sequence.)
+    [Expr::String(s)] if known_type(s) => return None,
     [Expr::String(s)] => {
       let upper = s.to_uppercase();
       let kind = if upper.contains('U') && !upper.contains('T') {

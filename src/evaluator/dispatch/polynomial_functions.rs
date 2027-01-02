@@ -1681,6 +1681,14 @@ pub fn dispatch_polynomial_functions(
     "Distribute" if !args.is_empty() && args.len() <= 5 => {
       return Some(distribute_ast(args));
     }
+    "Solve" | "Reduce" | "FindInstance"
+      if let Some(value) =
+        crate::functions::polynomial_ast::polynomial_mod::modular_system_with_fractions(
+          name, args,
+        ) =>
+    {
+      return Some(value);
+    }
     // Fractions without a value modulo the number leave the call alone.
     "PolynomialRemainder"
     | "PolynomialQuotient"
@@ -2760,6 +2768,29 @@ pub fn dispatch_polynomial_functions(
         Ok(s) => s,
         Err(e) => return Some(Err(e)),
       };
+      // With all variables eliminated nothing is left to solve for.
+      if let (Expr::FunctionCall { name, args: left }, Some(Expr::Identifier(d))) =
+        (&solved, args.get(2))
+        && name == "Solve"
+        && !solve_domain_name(d)
+        && matches!(left.first(), Some(Expr::Identifier(t)) if t == "True")
+      {
+        // (An equation of a higher degree in it leaves several conditions.)
+        if let Some(equation) = crate::functions::polynomial_ast::sparse_roots::equation_difference(&args[0])
+          && crate::functions::polynomial_ast::is_polynomial(&equation, d)
+          && crate::functions::polynomial_ast::exponent::max_power_int(&equation, d)
+            .is_some_and(|degree| degree > 1)
+        {
+          crate::emit_message(
+            "Solve::fulldim: The solution set contains a full-dimensional \
+             component; use Reduce for complete solution information.",
+          );
+        }
+        let no_solution: Vec<Expr> = Vec::new();
+        return Some(Ok(Expr::List(
+          vec![Expr::List(no_solution.into())].into(),
+        )));
+      }
       // A Solve that stays unevaluated is returned as it was called,
       // `WorkingPrecision` option included.
       if (precision.is_some() || left_out)

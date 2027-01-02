@@ -20233,6 +20233,13 @@ fn exact_coordinate(source: &Expr, value: f64) -> Expr {
     {
       evaluated
     }
+    // (`Sqrt[2]` stays what it is, too.)
+    other
+      if !crate::syntax::contains_inexact(other)
+        && crate::functions::predicate_ast::is_numeric_q(other) =>
+    {
+      evaluated
+    }
     _ => Expr::Real(value),
   }
 }
@@ -20949,7 +20956,7 @@ fn nested_symbolic_interpolation(
   }
   let order = (*order as usize).min(n - 1);
   let window = piece_lagrange_window(&places, n, idx, order);
-  newton_piece_value(rows, &x, window, idx, derivative)
+  newton_piece_value(rows, &x, window, idx, usize::from(derivative))
 }
 
 /// A one-dimensional InterpolatingFunction with numeric values at a point.
@@ -21208,7 +21215,14 @@ fn evaluate_interpolating_function_values(
 
   // Binary search for the interval containing x; a point outside the data
   // range picks up the nearest interval and extrapolates along it.
-  let idx = find_interval(data_points, x_val.max(x_first).min(x_last), n)?;
+  let mut idx = find_interval(data_points, x_val.max(x_first).min(x_last), n)?;
+  // The pieces belong to their right ends, which tells for the derivatives.
+  if derivative_order > 0
+    && idx > 0
+    && x_val <= extract_point(&data_points[idx])?.0
+  {
+    idx -= 1;
+  }
 
   // Check for exact grid point match — return the stored y-value directly
   // to preserve original types (e.g. Integer for ListInterpolation with integer data).
@@ -21249,13 +21263,12 @@ fn evaluate_interpolating_function_values(
       |p| matches!(p, Expr::List(pair) if pair.iter().all(is_exact_number)),
     ))
     && !crate::syntax::contains_inexact(&x_val_expr)
-    && derivative_order <= 1
     && let Some(value) = newton_piece_value(
       data_points,
       &x_val_expr,
       (start, end),
       idx,
-      derivative_order == 1,
+      derivative_order,
     )?
   {
     return Ok(value);
@@ -21479,7 +21492,7 @@ fn newton_piece_value(
   x: &Expr,
   (start, end): (usize, usize),
   idx: usize,
-  derivative: bool,
+  derivative: usize,
 ) -> Result<Option<Expr>, InterpreterError> {
   let value_of = crate::evaluator::evaluate_expr_to_expr;
   let mut order: Vec<usize> = Vec::with_capacity(end - start);
@@ -21527,7 +21540,7 @@ fn newton_piece_value(
   let last = coefficients.len() - 1;
   let from_node = |k: usize| minus2(x.clone(), nodes[k].clone());
   // The derivative of a parabola has one term for both nodes.
-  if derivative && last == 2 {
+  if derivative == 1 && last == 2 {
     return value_of(&plus2(
       coefficients[1].clone(),
       times2(
@@ -21537,16 +21550,22 @@ fn newton_piece_value(
     ))
     .map(Some);
   }
-  let mut value = coefficients[last].clone();
-  let mut slope = Expr::Integer(0);
+  // The value and the derivatives up to the one asked for.
+  let mut values = vec![Expr::Integer(0); derivative + 1];
+  values[0] = coefficients[last].clone();
   for k in (0..last).rev() {
-    if derivative {
-      slope = value_of(&plus2(value.clone(), times2(from_node(k), slope)))?;
+    for order in (1..=derivative).rev() {
+      values[order] = value_of(&plus2(
+        times2(Expr::Integer(order as i128), values[order - 1].clone()),
+        times2(from_node(k), values[order].clone()),
+      ))?;
     }
-    value =
-      value_of(&plus2(coefficients[k].clone(), times2(from_node(k), value)))?;
+    values[0] = value_of(&plus2(
+      coefficients[k].clone(),
+      times2(from_node(k), values[0].clone()),
+    ))?;
   }
-  Ok(Some(if derivative { slope } else { value }))
+  Ok(values.pop())
 }
 
 /// Lagrange interpolation over the stencil carried out in exact arithmetic.

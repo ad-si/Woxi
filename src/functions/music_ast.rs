@@ -1378,9 +1378,9 @@ fn resolve_duration_value(spec: &Expr) -> Option<Expr> {
 
 /// [`resolve_duration_object`] for a rest, which cannot be negative.
 pub(crate) fn resolve_rest_duration(spec: &Expr) -> Option<Expr> {
-  let negative =
-    crate::functions::math_ast::try_eval_to_f64(spec).is_some_and(|d| d < 0.0);
-  resolve_duration_object(spec).filter(|_| !negative)
+  let positive =
+    crate::functions::math_ast::try_eval_to_f64(spec).is_none_or(|d| d > 0.0);
+  resolve_duration_object(spec).filter(|_| positive)
 }
 
 /// The canonical `MusicDuration[<|…|>]` object for any duration specification:
@@ -1411,6 +1411,15 @@ fn resolve_duration_object(spec: &Expr) -> Option<Expr> {
         Expr::Association(_) => Some(spec.clone()),
         other => resolve_duration_object(other),
       }
+    }
+    other
+      if crate::functions::predicate_ast::is_numeric_q(other)
+        && try_eval_to_f64(other).is_some_and(|d| d > 0.0) =>
+    {
+      Some(music_assoc(
+        "MusicDuration",
+        vec![("Duration", spec.clone())],
+      ))
     }
     _ => None,
   }
@@ -1636,6 +1645,31 @@ fn spaced_quality_name(quality: &str) -> String {
 /// (octaveless pitches default to register 4).
 pub fn music_chord(args: &[Expr]) -> Option<Expr> {
   match args {
+    // Two numbers are the duration and the root; zero is a root.
+    [duration, root]
+      if try_eval_to_f64(duration).is_some_and(|d| d > 0.0)
+        && matches!(root, Expr::Integer(0..=127)) =>
+    {
+      let root = music_assoc("MusicPitch", vec![("MIDINumber", root.clone())]);
+      Some(music_assoc(
+        "MusicChord",
+        vec![
+          ("Duration", resolve_duration_object(duration)?),
+          ("Root", root),
+        ],
+      ))
+    }
+    [root @ Expr::Integer(0)] => {
+      let root = music_assoc("MusicPitch", vec![("MIDINumber", root.clone())]);
+      Some(music_assoc("MusicChord", vec![("Root", root)]))
+    }
+    // A number alone is a duration.
+    [duration] if try_eval_to_f64(duration).is_some_and(|d| d > 0.0) => {
+      Some(music_assoc(
+        "MusicChord",
+        vec![("Duration", resolve_duration_object(duration)?)],
+      ))
+    }
     [Expr::String(spec)] => {
       // Any spec that fails to parse — an invalid root letter, an unknown
       // quality suffix, an out-of-range octave — emits `MusicChord::args` and

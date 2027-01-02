@@ -6113,6 +6113,22 @@ fn strip_hold_form(e: &Expr) -> Expr {
   }
 }
 
+/// The text of a number form with too many arguments of which the first is no
+/// digit specification either: the call itself.
+fn unusable_number_form(name: &str, args: &[Expr]) -> Option<String> {
+  let positional = args
+    .iter()
+    .filter(|a| !crate::syntax::is_rule_expr(a))
+    .count();
+  if positional < 3
+    || crate::quietly(|| with_valid_digit_spec(name, args)).is_none()
+  {
+    return None;
+  }
+  let shown: Vec<String> = args.iter().map(expr_to_output).collect();
+  Some(format!("{name}[{}]", shown.join(", ")))
+}
+
 /// Reports the forms in `e` that have more or fewer arguments than one:
 /// `CForm[1, 2]`.
 fn report_form_arguments(e: &Expr, as_input: bool) {
@@ -6744,7 +6760,8 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !is_input_form
     && !typesets
     && !inner_args.is_empty()
-    && let Some(rendered) = number_form_family_to_string(name, inner_args)
+    && let Some(rendered) = unusable_number_form(name, inner_args)
+      .or_else(|| number_form_family_to_string(name, inner_args))
   {
     return Ok(Expr::String(rendered));
   }
@@ -7473,10 +7490,39 @@ fn round_reals_for_display(expr: &Expr, bigfloats: bool) -> Expr {
 /// Recursively replace TeXForm/CForm/FortranForm wrappers with their converted
 /// string representation. This matches wolframscript behavior where ToString
 /// extracts the converted form from nested wrappers.
-fn resolve_form_wrappers(expr: &Expr) -> Expr {
+pub(crate) fn resolve_form_wrappers(expr: &Expr) -> Expr {
   match expr {
     Expr::FunctionCall { name, args } if args.len() == 1 => match name.as_str()
     {
+      "FullForm" | "InputForm" | "StandardForm" | "TraditionalForm" => {
+        let text = if name == "FullForm" {
+          to_string_ast(std::slice::from_ref(expr))
+        } else {
+          to_string_ast(&[args[0].clone(), id_expr(name)])
+        };
+        match text {
+          // (A symbol alone is a row of boxes.)
+          Ok(Expr::String(ref text))
+            if name == "StandardForm"
+              && matches!(args[0], Expr::Identifier(_) | Expr::String(_)) =>
+          {
+            let Some(inner) = text
+              .strip_prefix(&format!("{BOX_START}{BOX_OPEN}{BOX_SEP}"))
+              .and_then(|t| t.strip_suffix(BOX_CLOSE))
+            else {
+              return Expr::Identifier(text.clone());
+            };
+            Expr::Identifier(format!(
+              "{BOX_START}{BOX_OPEN}{BOX_SEP}RowBox[{{{inner}}}]{BOX_CLOSE}"
+            ))
+          }
+          Ok(Expr::String(ref text)) if !text.contains('\n') => {
+            Expr::Identifier(text.clone())
+          }
+          _ => resolve_nested_string_forms(expr),
+        }
+      }
+      "OutputForm" => resolve_form_wrappers(&args[0]),
       "TeXForm" => Expr::Identifier(expr_to_tex(&args[0])),
       "CForm" => Expr::Identifier(expr_to_c(&args[0])),
       "FortranForm" => Expr::Identifier(expr_to_fortran(&args[0])),
@@ -7512,8 +7558,138 @@ fn resolve_nested_string_forms(expr: &Expr) -> Expr {
       name: name.clone(),
       args: args.iter().map(resolve_form_wrappers).collect(),
     },
+    Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => {
+      crate::syntax::map_children(expr, &resolve_form_wrappers)
+    }
     _ => expr.clone(),
   }
+}
+
+/// `expr` with every number in it as `BaseForm[number, base]`, in the shape its
+/// text has: with fractions as quotients and signs in front.
+pub(crate) fn numbers_in_base(expr: &Expr, base: i128) -> Expr {
+  use crate::functions::math_ast::{expr_to_rational, make_rational};
+  let shown = |n: &Expr| call("BaseForm", vec![n.clone(), Expr::Integer(base)]);
+  let negated = |e: Expr| Expr::UnaryOp {
+    op: UnaryOperator::Minus,
+    operand: Box::new(e),
+  };
+  let quotient = |a: Expr, b: Expr| Expr::BinaryOp {
+    op: BinaryOperator::Divide,
+    left: Box::new(a),
+    right: Box::new(b),
+  };
+  match expr {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..) => return shown(expr),
+    // (The order of a derivative is no number to show.)
+    Expr::CurriedCall { func, args } => {
+      return Expr::CurriedCall {
+        func: func.clone(),
+        args: args.iter().map(|a| numbers_in_base(a, base)).collect(),
+      };
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Derivative" && args.len() > 2 =>
+    {
+      let count = args
+        .iter()
+        .take_while(|a| matches!(a, Expr::Integer(_)))
+        .count();
+      return call(
+        name,
+        args
+          .iter()
+          .enumerate()
+          .map(|(i, a)| {
+            if i <= count {
+              a.clone()
+            } else {
+              numbers_in_base(a, base)
+            }
+          })
+          .collect(),
+      );
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Complex"
+        && let [re, im] = &args[..] =>
+    {
+      let imaginary = times2(numbers_in_base(im, base), id_expr("I"));
+      return if matches!(re, Expr::Integer(0)) {
+        imaginary
+      } else {
+        plus2(numbers_in_base(re, base), imaginary)
+      };
+    }
+    _ => {}
+  }
+  if let Some((p, q)) = expr_to_rational(expr)
+    && p != i128::MIN
+  {
+    let fraction =
+      quotient(shown(&Expr::Integer(p.abs())), shown(&Expr::Integer(q)));
+    return if p < 0 { negated(fraction) } else { fraction };
+  }
+  if let Some((inner, exponent)) =
+    crate::functions::symbolic_sums::as_power(expr)
+    && !matches!(exponent, Expr::Integer(1))
+  {
+    let inner_shown = numbers_in_base(&inner, base);
+    return match expr_to_rational(&exponent) {
+      Some((-1, 1)) => quotient(shown(&Expr::Integer(1)), inner_shown),
+      Some((1, 2)) => pow2(inner_shown, exponent),
+      Some((-1, 2)) => quotient(
+        shown(&Expr::Integer(1)),
+        pow2(inner_shown, make_rational(1, 2)),
+      ),
+      _ => pow2(inner_shown, numbers_in_base(&exponent, base)),
+    };
+  }
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr);
+  if factors.len() > 1 {
+    let (mut above, mut below) = (Vec::new(), Vec::new());
+    let mut negative = false;
+    for factor in &factors {
+      if let Some((p, q)) = expr_to_rational(factor)
+        && p != i128::MIN
+      {
+        negative ^= p < 0;
+        if p.abs() != 1 {
+          above.push(shown(&Expr::Integer(p.abs())));
+        }
+        if q != 1 {
+          below.push(shown(&Expr::Integer(q)));
+        }
+        continue;
+      }
+      if let Some((inner, exponent)) =
+        crate::functions::symbolic_sums::as_power(factor)
+        && let Some((p, q)) = expr_to_rational(&exponent)
+        && p < 0
+        && p != i128::MIN
+      {
+        below.push(numbers_in_base(&pow2(inner, make_rational(-p, q)), base));
+        continue;
+      }
+      above.push(numbers_in_base(factor, base));
+    }
+    let product = |mut parts: Vec<Expr>| match parts.len() {
+      0 => shown(&Expr::Integer(1)),
+      1 => parts.remove(0),
+      _ => times(parts),
+    };
+    let whole = if below.is_empty() {
+      product(above)
+    } else {
+      quotient(product(above), product(below))
+    };
+    return if negative { negated(whole) } else { whole };
+  }
+  crate::syntax::map_children(expr, &|e| numbers_in_base(e, base))
 }
 
 /// Convert a Wolfram expression to LaTeX (TeX) notation.
@@ -16983,6 +17159,16 @@ pub fn hash_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     "Integer".to_string()
   };
+
+  if let Some(format) = args.get(2)
+    && !matches!(format, Expr::String(_) | Expr::Identifier(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Hash::nas: The argument {} is not a string.",
+      &[format],
+    ));
+    return Ok(unevaluated("Hash", args));
+  }
 
   let Some(hex_string) = hash_bytes(&data, &hash_type) else {
     crate::emit_message(&format!(

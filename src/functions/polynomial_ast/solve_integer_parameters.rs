@@ -32,8 +32,10 @@ pub(crate) fn solve_with_integer_parameters(args: &[Expr]) -> Option<Expr> {
   let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
   let holds =
     |e: Expr| matches!(eval(&e), Some(Expr::Identifier(ref t)) if t == "True");
-  let Expr::List(ref symbols) =
-    eval(&call("Variables", vec![equation_difference(equation)?]))?
+  let Expr::List(ref symbols) = eval(&call(
+    "Variables",
+    vec![super::sparse_roots::equation_difference(equation)?],
+  ))?
   else {
     return None;
   };
@@ -48,7 +50,7 @@ pub(crate) fn solve_with_integer_parameters(args: &[Expr]) -> Option<Expr> {
   {
     return None;
   }
-  let polynomial = equation_difference(equation)?;
+  let polynomial = super::sparse_roots::equation_difference(equation)?;
   let all = Expr::List(symbols.clone());
   if !holds(call("PolynomialQ", vec![polynomial.clone(), all])) {
     return None;
@@ -114,17 +116,6 @@ pub(crate) fn solve_with_integer_parameters(args: &[Expr]) -> Option<Expr> {
     })
     .collect::<Option<Vec<Expr>>>()?;
   Some(Expr::List(rules.into()))
-}
-
-/// `lhs - rhs`.
-fn equation_difference(equation: &Expr) -> Option<Expr> {
-  match equation {
-    Expr::Comparison { operands, .. } => match &operands[..] {
-      [lhs, rhs] => Some(crate::helpers::minus2(lhs.clone(), rhs.clone())),
-      _ => None,
-    },
-    _ => None,
-  }
 }
 
 /// The operands of `head[…]`, or the expression itself.

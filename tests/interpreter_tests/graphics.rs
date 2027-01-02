@@ -102397,15 +102397,18 @@ mod plot_legends_show_legend {
     );
   }
 
-  // Until the package is loaded, `PlotLegend` adds no legend.
+  // Until the package is loaded, `PlotLegend` is no option of a plot.
   #[test]
-  fn plot_legend_ignored_before_loading() {
+  fn plot_legend_unknown_before_loading() {
     clear_state();
-    let svg = export_svg(
-      "Plot[{Sin[t], Cos[t]}, {t, 0, 5}, \
-       PlotLegends`PlotLegend -> {\"first\", \"second\"}]",
+    assert_eq!(
+      interpret(
+        "Head[Plot[{Sin[t], Cos[t]}, {t, 0, 5}, \
+         PlotLegend -> {\"first\", \"second\"}]]"
+      )
+      .unwrap(),
+      "Plot"
     );
-    assert!(!svg.contains("first"), "{svg}");
   }
 
   // With the package loaded, a plot's `PlotLegend` labels set a boxed,

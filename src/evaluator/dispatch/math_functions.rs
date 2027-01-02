@@ -1084,6 +1084,37 @@ pub fn dispatch_math_functions(
     {
       return Some(Ok(call0(name)));
     }
+    // A permutation group is given by its first argument alone.
+    "GroupGenerators"
+    | "GroupOrder"
+    | "GroupElements"
+    | "GroupOrbits"
+    | "GroupElementQ"
+    | "GroupCentralizer"
+    | "GroupStabilizer"
+    | "GroupSetwiseStabilizer"
+    | "GroupElementPosition"
+      if let Some(Expr::FunctionCall {
+        name: head,
+        args: parts,
+      }) = args.first()
+        && head == "PermutationGroup"
+        && parts.len() > 1
+        && matches!(&parts[0], Expr::List(_)) =>
+    {
+      let mut plain = args.to_vec();
+      plain[0] = call1("PermutationGroup", parts[0].clone());
+      return Some(
+        crate::evaluator::evaluate_function_call_ast(name, &plain).map(
+          |value| match &value {
+            Expr::FunctionCall { name: head, .. } if head == name => {
+              unevaluated(name, args)
+            }
+            _ => value,
+          },
+        ),
+      );
+    }
     "GroupGenerators" if args.len() == 1 => {
       return Some(crate::functions::math_ast::group_generators_ast(args));
     }
@@ -4857,6 +4888,21 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           return Some(Ok(acc));
         }
       }
+    }
+    // FindLinearRecurrence[list, d]: one of an order up to d.
+    "FindLinearRecurrence" if let [Expr::List(elems), bound] = args => {
+      let Expr::Integer(order @ 1..) = bound else {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "FindLinearRecurrence::intp: Positive integer expected at position \
+           2 in {}.",
+          &[&unevaluated(name, args)],
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      };
+      let found = find_linear_recurrence_impl(elems);
+      let fits = matches!(&found, Expr::List(kernel)
+        if kernel.len() as i128 <= *order);
+      return Some(Ok(if fits { found } else { unevaluated(name, args) }));
     }
     "FindLinearRecurrence" if args.len() == 1 => {
       if let Expr::List(ref elems) = args[0] {

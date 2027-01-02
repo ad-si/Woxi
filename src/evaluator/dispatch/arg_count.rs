@@ -218,7 +218,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "BitNot" => Some((1, 1)),
     "BitShiftLeft" => Some((1, 2)),
     "BitShiftRight" => Some((1, 2)),
-    "BlankSequence" => Some((1, 1)),
     "BlockMap" => Some((3, 4)),
     "Blur" => Some((1, 2)),
     "Boole" => Some((1, 1)),
@@ -3141,17 +3140,25 @@ pub(crate) fn check_arg_count_with_message(
   if max != usize::MAX
     && args.len() > max
     && reads_options(name)
-    && let Some(bad_rule) = args[max..].iter().find(|a| {
-      matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
-        if !matches!(pattern.as_ref(), Expr::Identifier(_) | Expr::String(_)))
-    })
+    && let Some(bad_rule) = args[max..]
+      .iter()
+      .flat_map(|a| match a {
+        Expr::List(rules) if rules.iter().all(crate::syntax::is_rule_expr) => {
+          rules.to_vec()
+        }
+        _ => vec![a.clone()],
+      })
+      .find(|a| {
+        matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+          if !matches!(pattern.as_ref(), Expr::Identifier(_) | Expr::String(_)))
+      })
     && !crate::evaluator::attributes::get_builtin_attributes(name)
       .contains(crate::evaluator::attributes::Attributes::HoldAll)
   {
     use crate::syntax::MessagePiece;
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       MessagePiece::Text(format!("{name}::optrs: Option specification ")),
-      MessagePiece::Expr(bad_rule),
+      MessagePiece::Expr(&bad_rule),
       MessagePiece::Text(" in ".to_string()),
       MessagePiece::Expr(&unevaluated(name, args)),
       MessagePiece::Text(" is not a rule for a symbol or string.".to_string()),
