@@ -1037,6 +1037,7 @@
     - [`CompleteGraph`](list/CompleteGraph.md)
     - [`FindHamiltonianPath`](list/FindHamiltonianPath.md)
     - [`GraphAnnotations`](list/GraphAnnotations.md)
+    - [`GraphElementData`](list/GraphElementData.md)
     - [`HighlightGraph`](list/HighlightGraph.md)
     - [`UndirectedGraph`](list/UndirectedGraph.md)
     - [`VertexReplace`](list/VertexReplace.md)

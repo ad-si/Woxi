@@ -13986,3 +13986,98 @@ mod graph_plot_multiedges {
     );
   }
 }
+
+mod graph_highlight_option {
+  use super::*;
+  use crate::interpreter_tests::case_helpers::assert_case;
+
+  fn svg(opts: &str) -> String {
+    interpret(&format!(
+      "ExportString[Graph[{{1 -> 2, 2 -> 3, 3 -> 4}}, \
+       GraphHighlight -> {{1, 2, 1 -> 2}}{opts}], \"SVG\"]"
+    ))
+    .unwrap()
+  }
+
+  #[test]
+  fn graph_element_data_lists_the_highlight_styles() {
+    assert_case(
+      "GraphElementData[\"GraphHighlightStyle\"]",
+      "{Automatic, Dashed, Dotted, Thick, VertexConcaveDiamond, \
+       VertexDiamond, VertexTriangle, DehighlightFade, DehighlightGray, \
+       DehighlightHide}",
+    );
+    assert_case(
+      "GraphElementData[\"GraphHighlightStyle\"][[2 ;;]] // Length",
+      "9",
+    );
+    assert_case(
+      "GraphElementData[\"NoSuchKind\"]",
+      "GraphElementData[NoSuchKind]",
+    );
+  }
+
+  #[test]
+  fn highlighted_parts_are_drawn_red() {
+    // Two vertices (fill and outline each) plus one edge (line and
+    // arrowhead).
+    assert_eq!(svg("").matches("rgb(179,0,0)").count(), 6);
+    let plain =
+      interpret("ExportString[Graph[{1 -> 2, 2 -> 3, 3 -> 4}], \"SVG\"]")
+        .unwrap();
+    assert_eq!(plain.matches("rgb(179,0,0)").count(), 0);
+  }
+
+  #[test]
+  fn an_explicit_vertex_style_rule_wins_over_the_highlight() {
+    let s = svg(", VertexStyle -> {1 -> Green}");
+    assert!(s.contains("rgb(0,255,0)"), "{s}");
+    assert_eq!(s.matches("rgb(179,0,0)").count(), 4);
+  }
+
+  #[test]
+  fn dashed_and_dotted_styles_dash_the_highlighted_edges() {
+    for style in ["Dashed", "Dotted"] {
+      let s = svg(&format!(", GraphHighlightStyle -> \"{style}\""));
+      assert_eq!(s.matches("stroke-dasharray").count(), 1, "{style}: {s}");
+    }
+    assert!(!svg("").contains("stroke-dasharray"));
+  }
+
+  #[test]
+  fn thick_style_uses_the_light_red_vertex_fill() {
+    let s = svg(", GraphHighlightStyle -> \"Thick\"");
+    assert_eq!(s.matches("rgb(217,128,128)").count(), 2, "{s}");
+  }
+
+  #[test]
+  fn vertex_styles_reshape_the_highlighted_vertices() {
+    let base = svg("").matches("<polygon").count();
+    for style in ["VertexDiamond", "VertexConcaveDiamond", "VertexTriangle"] {
+      let s = svg(&format!(", GraphHighlightStyle -> \"{style}\""));
+      assert_eq!(s.matches("<polygon").count(), base + 2, "{style}: {s}");
+    }
+  }
+
+  #[test]
+  fn dehighlight_styles_restyle_the_other_parts() {
+    // Two plain vertices and two plain edges (line and arrowhead each).
+    let hide = svg(", GraphHighlightStyle -> \"DehighlightHide\"");
+    assert_eq!(hide.matches("opacity=\"0\"").count(), 6, "{hide}");
+    let fade = svg(", GraphHighlightStyle -> \"DehighlightFade\"");
+    assert_eq!(fade.matches("opacity=\"0.2\"").count(), 6, "{fade}");
+    let gray = svg(", GraphHighlightStyle -> \"DehighlightGray\"");
+    assert!(gray.contains("rgb(204,204,204)"), "{gray}");
+  }
+
+  #[test]
+  fn highlight_graph_keeps_its_own_look() {
+    let s = interpret(
+      "ExportString[HighlightGraph[Graph[{1 -> 2, 2 -> 3}], \
+       {Style[1, Green]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(s.contains("rgb(0,255,0)"), "{s}");
+    assert!(!s.contains("rgb(179,0,0)"), "{s}");
+  }
+}

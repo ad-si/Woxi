@@ -2866,6 +2866,7 @@ GraphDifference	Protected ReadProtected	Protected ReadProtected
 GraphDisjointUnion	Protected ReadProtected	Protected ReadProtected
 GraphDistanceMatrix	Protected	Protected
 GraphDistance	Protected	Protected
+GraphElementData	Protected	Protected
 GraphEmbedding	Protected	Protected
 GraphHighlight	Protected	Protected
 GraphHighlightStyle	Protected	Protected
