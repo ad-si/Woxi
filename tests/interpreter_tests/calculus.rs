@@ -6332,10 +6332,18 @@ mod pade_approximant {
   }
 
   #[test]
-  fn undefined_function_stays_unevaluated_but_not_a_pole() {
+  fn undefined_function_by_its_derivatives_and_a_pole() {
     assert_eq!(
-      interpret("PadeApproximant[f[x], {x, 0, {1, 1}}]").unwrap(),
-      "PadeApproximant[f[x], {x, 0, {1, 1}}]"
+      interpret("ToString[PadeApproximant[f[x], {x, 0, {1, 1}}], InputForm]")
+        .unwrap(),
+      "(f[0] + (x*(2*Derivative[1][f][0]^2 - f[0]*Derivative[2][f][0]))/\
+       (2*Derivative[1][f][0]))/\
+       (1 - (x*Derivative[2][f][0])/(2*Derivative[1][f][0]))"
+    );
+    assert_eq!(
+      interpret("ToString[PadeApproximant[f[x], {x, 0, {0, 1}}], InputForm]")
+        .unwrap(),
+      "f[0]/(1 - (x*Derivative[1][f][0])/f[0])"
     );
     assert_eq!(
       interpret("PadeApproximant[1/x + Sin[x], {x, 0, {2, 2}}]").unwrap(),

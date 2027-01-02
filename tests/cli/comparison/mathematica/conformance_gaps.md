@@ -16971,7 +16971,9 @@ Found with seed 1109:
 - `FindRoot::streg` for a starting point outside of the region.
 - `Insphere` of triangles with irrational sides writes other radicals.
 - `EmpiricalDistribution[{1, a} -> {1, 3}]` with symbolic or negative weights.
-- `PadeApproximant[f, {x, a, n}]` around a symbolic point.
+- `PadeApproximant` of circular functions around a symbolic point, such as
+  `PadeApproximant[Sin[x], {x, a, {1, 2}}]`: equal, but the coefficients keep
+  `Cos[a]` and `Sin[a]` where wolframscript divides through to `Tan[a]`.
 - `FunctionContinuous[{Floor[x], 0 < x < 1}, x]` is `True`.
 - `Dimensions[PermutationCycles[{1}, h]]`, `Nearest[{a, 1}]`,
   `DSolveValue[eq, y[x, 4], x]`.
@@ -17529,8 +17531,7 @@ Found with seed 1129:
   `BesselJ[-1, x]` away from 0, are written with other orders.
 - `GeneratingFunction[n f[n], n, x]` and `ZTransform[n f[n], n, z]` stay
   instead of becoming derivatives.
-- `PadeApproximant` of unknown functions and
-  `RotationMatrix[t, {1, 0, x}]` stay.
+- `RotationMatrix[t, {1, 0, x}]` stays.
 - `Product[1 + 1/n^2, {n, 1, Infinity, 2}]` stays.
 - `Factor[2. x y + x]` and `FactorSquareFree` of several variables with
   machine numbers do not take the content out.

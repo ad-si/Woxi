@@ -29124,7 +29124,6 @@ pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       });
     if !is_constant_wrt(&in_log, &var)
       || crate::functions::series_structural::is_singular(&in_log)
-      || expr_contains_head(&in_log, "Derivative")
     {
       return unevaluated();
     }
