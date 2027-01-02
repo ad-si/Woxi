@@ -7689,7 +7689,7 @@ fn complex_expand_ast(expr: &Expr) -> Expr {
 /// Expand, used by the 2-arg form `ComplexExpand[expr, vars]` so the
 /// polynomial result is a single distributed Plus chain.
 fn complex_expand_with_expand(expr: &Expr) -> Expr {
-  let expanded = complex_expand_recursive(expr);
+  let expanded = ce_simplify(complex_expand_recursive(expr));
   let distributed = crate::evaluator::evaluate_function_call_ast(
     "Expand",
     std::slice::from_ref(&expanded),

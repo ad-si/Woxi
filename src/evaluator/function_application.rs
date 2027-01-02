@@ -3541,6 +3541,23 @@ body,
       let numeric = args
         .iter()
         .all(crate::functions::predicate_ast::is_numeric_q);
+      if let Expr::NamedFunction { params, body, .. } = &func_args[0]
+        && params.len() != args.len()
+      {
+        let head = match body.as_ref() {
+          Expr::FunctionCall { name, .. } if name == "NDSolveValue" => {
+            "ParametricNDSolveValue"
+          }
+          _ => "ParametricNDSolve",
+        };
+        let names = params.iter().map(|p| id_expr(p)).collect();
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "{head}::fpct: Too many parameters in {{}} to be filled from {{}}."
+          ),
+          &[&Expr::List(names), &Expr::List(args.to_vec().into())],
+        ));
+      }
       match &func_args[0] {
         // The functions `ParametricNDSolve` returns for the unknowns of
         // one system (`{x -> ParametricFunction[…], y -> …}`) each pick
@@ -5508,6 +5525,26 @@ fn apply_transformation_function(
     return Ok(mapped);
   }
   let Expr::List(coords) = point else {
+    // A region of another dimension has no image.
+    if let Expr::FunctionCall { .. } = point
+      && let Expr::List(rows) = matrix
+      && let Ok(Expr::Integer(dimension)) = crate::quietly(|| {
+        crate::evaluator::evaluate_function_call_ast(
+          "RegionEmbeddingDimension",
+          std::slice::from_ref(point),
+        )
+      })
+      && dimension + 1 != rows.len() as i128
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "TransformedRegion::vfunc: {} evaluated at a list of length {} should \
+         give a nonempty list.",
+        &[
+          &call1("TransformationFunction", matrix.clone()),
+          &Expr::Integer(dimension),
+        ],
+      ));
+    }
     return Ok(Expr::CurriedCall {
       func: Box::new(call1("TransformationFunction", matrix.clone())),
       args: args.to_vec(),

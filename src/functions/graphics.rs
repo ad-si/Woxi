@@ -91867,6 +91867,43 @@ fn curve_order(name: &str, args: &[Expr], max_n: i128) -> Option<i128> {
   }
 }
 
+/// Reports a `DataRange` that does not hold one interval of numbers for each
+/// dimension.
+fn rejects_data_range(name: &str, args: &[Expr], dimension: usize) -> bool {
+  let Some(
+    option @ Expr::Rule {
+      pattern,
+      replacement,
+    },
+  ) = args[1..].iter().find(|a| matches!(a, Expr::Rule { .. }))
+  else {
+    return false;
+  };
+  let interval = |e: &Expr| {
+    matches!(e, Expr::List(ends) if ends.len() == 2
+      && ends.iter().all(crate::functions::predicate_ast::is_numeric_q))
+  };
+  let valid = match replacement.as_ref() {
+    Expr::Identifier(s) => s == "Automatic",
+    Expr::List(ranges) => {
+      ranges.len() == dimension && ranges.iter().all(interval)
+    }
+    _ => false,
+  };
+  if valid
+    || !matches!(pattern.as_ref(), Expr::Identifier(o) if o == "DataRange")
+  {
+    return false;
+  }
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!(
+      "{name}::inv: The argument {{}} in {{}} is not a valid parameter."
+    ),
+    &[option, &call(name, args.to_vec())],
+  ));
+  true
+}
+
 /// The cells of the order `n` Hilbert curve in `d` dimensions, in order:
 /// the binary reflected Gray code walks the corners of each cube, and an
 /// entry corner and a direction turn the walk of each sub-cube. (Hamilton
@@ -91927,22 +91964,7 @@ pub fn hilbert_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return unevaluated();
     }
   };
-  // The range of the data holds one interval for each dimension.
-  if let Some(
-    option @ Expr::Rule {
-      pattern,
-      replacement,
-    },
-  ) = args[1..].iter().find(|a| matches!(a, Expr::Rule { .. }))
-    && matches!(pattern.as_ref(), Expr::Identifier(o) if o == "DataRange")
-    && !matches!(replacement.as_ref(), Expr::Identifier(_))
-    && !matches!(replacement.as_ref(), Expr::List(ranges)
-      if ranges.len() == dimension as usize)
-  {
-    crate::emit_message(&crate::syntax::format_message_slots(
-      "HilbertCurve::inv: The argument {} in {} is not a valid parameter.",
-      &[option, &call("HilbertCurve", args.to_vec())],
-    ));
+  if rejects_data_range("HilbertCurve", args, dimension as usize) {
     return unevaluated();
   }
   if n.saturating_mul(i128::from(dimension)) >= 64 {
@@ -91978,6 +92000,9 @@ pub fn peano_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some(n) = curve_order("PeanoCurve", args, 7) else {
     return unevaluated();
   };
+  if rejects_data_range("PeanoCurve", args, 2) {
+    return unevaluated();
+  }
   let n = n as u32;
   let digits_len = (2 * n) as usize;
   let side = 3i64.pow(n);
@@ -92025,6 +92050,9 @@ pub fn sierpinski_curve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some(n) = curve_order("SierpinskiCurve", args, 9) else {
     return unevaluated();
   };
+  if rejects_data_range("SierpinskiCurve", args, 2) {
+    return unevaluated();
+  }
   const H: i64 = 32;
   struct Gen {
     pos: (i64, i64),

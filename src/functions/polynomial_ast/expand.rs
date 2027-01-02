@@ -1416,7 +1416,8 @@ fn splitting_fractional_powers<T>(expand: impl FnOnce() -> T) -> T {
 }
 
 /// `(1 + s)^(9/4)` as `(1 + s)^2 (1 + s)^(1/4)`, multiplied out: the whole
-/// part of a fractional exponent beyond 1 of a sum.
+/// part of a fractional exponent beyond 1 of a sum, or that of a product or
+/// power, `(x^2)^(-3/2)` as `x^-4 Sqrt[x^2]`.
 fn expand_fractional_power(base: &Expr, exponent: &Expr) -> Option<Expr> {
   let Expr::FunctionCall { name, args } = exponent else {
     return None;
@@ -1426,19 +1427,48 @@ fn expand_fractional_power(base: &Expr, exponent: &Expr) -> Option<Expr> {
   else {
     return None;
   };
-  if p <= q || !SPLIT_FRACTIONAL_POWERS.with(std::cell::Cell::get) {
-    return None;
-  }
-  let base = expand_expr(base);
-  if !is_sum(&base) {
+  if p.abs() <= *q || !SPLIT_FRACTIONAL_POWERS.with(std::cell::Cell::get) {
     return None;
   }
   let root = crate::evaluator::evaluate_expr_to_expr(&pow2(
     base.clone(),
-    crate::functions::math_ast::make_rational(p % q, *q),
+    crate::functions::math_ast::make_rational(p.rem_euclid(*q), *q),
   ))
   .ok()?;
-  Some(distribute_product(&expand_power(&base, p / q), &root))
+  let expanded = expand_expr(base);
+  if is_sum(&expanded) {
+    return (*p > 0)
+      .then(|| distribute_product(&expand_power(&expanded, p / q), &root))
+      .map(|e| crate::evaluator::evaluate_expr_to_expr(&e).unwrap_or(e));
+  }
+  let whole_powers = collect_multiplicative_factors(base).iter().all(|f| {
+    !matches!(f, Expr::FunctionCall { name, args }
+      if name == "Power"
+        && matches!(args[1], Expr::Integer(..=0)))
+      && !matches!(
+        f,
+        Expr::BinaryOp {
+          op: BinaryOperator::Divide,
+          ..
+        }
+      )
+      && !matches!(f, Expr::BinaryOp { op: BinaryOperator::Power, right, .. }
+        if matches!(right.as_ref(), Expr::Integer(..=0)))
+  });
+  let compound = collect_multiplicative_factors(base).len() > 1
+    || crate::functions::symbolic_sums::as_power(base).is_some();
+  if !compound
+    || !whole_powers
+    || crate::functions::predicate_ast::is_numeric_q(base)
+  {
+    return None;
+  }
+  let whole = crate::evaluator::evaluate_expr_to_expr(&pow2(
+    base.clone(),
+    Expr::Integer(p.div_euclid(*q)),
+  ))
+  .ok()?;
+  crate::evaluator::evaluate_expr_to_expr(&times2(whole, root)).ok()
 }
 
 /// Expand (sum)^n by repeated distribution.

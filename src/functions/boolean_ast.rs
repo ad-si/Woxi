@@ -1982,6 +1982,14 @@ pub fn boolean_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(values.into()));
   }
 
+  // (What was no specification of one has no table.)
+  if args.len() == 1
+    && matches!(body, Expr::FunctionCall { name, .. }
+      if name == "BooleanFunction")
+  {
+    return Ok(unevaluated("BooleanTable", std::slice::from_ref(body)));
+  }
+
   if args.len() == 1 {
     // BooleanTable[bf] varies every variable of bf, in BooleanVariables
     // order. Whatever is no Boolean expression is a variable of its own.

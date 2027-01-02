@@ -2268,6 +2268,44 @@ pub fn square_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .map_or_else(|| unevaluated("SquareFreeQ", args), bool_expr),
         );
       }
+      // Powers of a variable: a fractional one leaves no polynomial, and a
+      // symbolic or irrational one counts as a variable of its own.
+      fn powers(e: &Expr, out: &mut Vec<(Expr, Expr)>) {
+        match crate::functions::symbolic_sums::as_power(e) {
+          Some((base, exponent)) if !matches!(exponent, Expr::Integer(_)) => {
+            if matches!(base, Expr::Identifier(_)) && !is_numeric_q(&base) {
+              out.push((e.clone(), exponent));
+            }
+          }
+          _ => {
+            if matches!(
+              crate::evaluator::pattern_matching::get_expr_head(e).as_str(),
+              "Plus" | "Times" | "Power"
+            ) {
+              for child in crate::syntax::expr_children(e) {
+                powers(child, out);
+              }
+            }
+          }
+        }
+      }
+      let mut found = Vec::new();
+      powers(other, &mut found);
+      if found
+        .iter()
+        .any(|(_, x)| crate::functions::math_ast::expr_to_rational(x).is_some())
+      {
+        return Ok(bool_expr(false));
+      }
+      let mut plain = other.clone();
+      for (i, (power, _)) in found.iter().enumerate() {
+        plain = crate::functions::polynomial_ast::substitute_expr(
+          &plain,
+          power,
+          &Expr::Identifier(format!("Woxi$power{i}")),
+        );
+      }
+      let other = &plain;
       match poly_square_free_q(other) {
         Some(b) => Ok(bool_expr(b)),
         None => Ok(

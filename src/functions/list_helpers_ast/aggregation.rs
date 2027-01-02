@@ -2914,7 +2914,7 @@ pub fn all_same_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     },
   };
   let items = &children;
-  if items.is_empty() {
+  if items.len() < 2 {
     return Ok(bool_expr(true));
   }
   let first_val = apply_func_ast(&args[1], &items[0])?;

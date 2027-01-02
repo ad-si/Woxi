@@ -3228,7 +3228,11 @@ pub fn dispatch_list_operations(
         && !matches!(width, Expr::FunctionCall { name, .. }
           if name == "Quantity")
       {
-        return Some(Ok(invalid_moving_window(width)));
+        return Some(Ok(if no_series {
+          no_time_series(&args[1])
+        } else {
+          invalid_moving_window(width)
+        }));
       }
       if no_series {
         return Some(Ok(no_time_series(&args[1])));
@@ -3741,6 +3745,18 @@ pub fn dispatch_list_operations(
         let mut densified = args.to_vec();
         densified[0] = dense;
         return Some(list_helpers_ast::dimensions_ast(&densified));
+      }
+      // A part that was not taken is a call of `Part`.
+      if matches!(&args[0], Expr::Part { .. }) {
+        let mut count = 1;
+        let mut inner = &args[0];
+        while let Expr::Part { expr, .. } = inner {
+          count += 1;
+          inner = expr;
+        }
+        let mut replaced = args.to_vec();
+        replaced[0] = Expr::List(vec![Expr::Integer(0); count].into());
+        return Some(list_helpers_ast::dimensions_ast(&replaced));
       }
       return Some(list_helpers_ast::dimensions_ast(args));
     }
@@ -5042,6 +5058,20 @@ pub fn dispatch_list_operations(
           args: args.to_vec().into(),
         }));
       }
+      // (Whether `i` is neither an index nor a pattern for one.)
+      fn no_index(i: &Expr) -> bool {
+        match i {
+          Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_) => true,
+          Expr::Real(f) => f.fract() != 0.0,
+          Expr::FunctionCall { name, args } => {
+            matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational")
+              && args
+                .iter()
+                .all(|a| matches!(a, Expr::Integer(_)) || no_index(a))
+          }
+          _ => false,
+        }
+      }
       // Without dimensions, the first position sets the depth of all.
       if args.len() == 1
         && let Expr::List(rules) = &args[0]
@@ -5058,6 +5088,7 @@ pub fn dispatch_list_operations(
               p.iter().any(|i| {
                 matches!(i, Expr::Integer(0))
                   || crate::functions::predicate_ast::is_complex_number(i)
+                  || p.len() == depth && no_index(i)
               }) ||
               // (A sequence pattern may stand for any number of indices.)
               p.iter().all(|i| {

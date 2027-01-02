@@ -237,9 +237,17 @@ pub fn factorial_power_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::functions::predicate_ast::is_numeric_q(e)
         && !crate::syntax::contains_inexact(e)
     };
-    if args.iter().all(exact)
-      && !matches!(h_expr, Expr::Integer(0))
-      && matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Rational")
+    let complex = crate::functions::predicate_ast::is_complex_number;
+    let inexact = args.iter().any(crate::syntax::contains_inexact)
+      && args
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_q);
+    if !matches!(h_expr, Expr::Integer(0))
+      && (inexact
+        || args.iter().all(exact)
+          && (complex(&args[1])
+            || matches!(&args[1], Expr::FunctionCall { name, .. }
+              if name == "Rational")))
     {
       let form = crate::functions::primitive_rules::form(
         "h$^k$ Gamma[x$/h$ + 1]/Gamma[x$/h$ - k$ + 1]",
@@ -321,7 +329,11 @@ pub fn factorial_power_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // General numeric path (Real or Rational n/h): build the product as
   // expression arithmetic so exact rationals stay exact and reals fold
   // to machine precision.
-  if expr_to_num(&args[0]).is_some() && expr_to_num(&h_expr).is_some() {
+  let number = |e: &Expr| {
+    expr_to_num(e).is_some()
+      || crate::functions::predicate_ast::is_complex_number(e)
+  };
+  if number(&args[0]) && number(&h_expr) {
     if k == 0 {
       return Ok(Expr::Integer(1));
     }

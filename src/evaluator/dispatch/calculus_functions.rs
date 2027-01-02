@@ -1757,9 +1757,13 @@ pub fn dispatch_calculus_functions(
       {
         return Some(Ok(crate::helpers::unevaluated(name, args)));
       }
+      // (A list holds one coordinate for each dimension.)
       return Some(evaluate_expr_to_expr(&Expr::CurriedCall {
         func: Box::new(function),
-        args: vec![args[1].clone()],
+        args: match &args[1] {
+          Expr::List(point) => point.to_vec(),
+          point => vec![point.clone()],
+        },
       }));
     }
     "Interpolation" | "ListInterpolation" if !args.is_empty() => {
@@ -1802,6 +1806,9 @@ pub fn dispatch_calculus_functions(
       }
     }
     "NDSolveValue" if args.len() >= 3 => {
+      if let Some(value) = value_of_solution(args) {
+        return Some(Ok(value));
+      }
       let result =
         crate::functions::ode_ast::ndsolve_ast_with_head(args, "NDSolveValue");
       return Some(match result {
@@ -1855,6 +1862,40 @@ pub fn dispatch_calculus_functions(
           value
         }
       }));
+    }
+    // So does a sum or product as the one of the inverse transform, though
+    // not without a word.
+    "InverseLaplaceTransform"
+      if let [f, variable, to @ Expr::Identifier(_)] = args
+        && !crate::functions::predicate_ast::is_numeric_q(variable)
+        && (matches!(variable, Expr::String(_))
+          || matches!(variable, Expr::FunctionCall { name, .. }
+            if matches!(name.as_str(), "Plus" | "Times"))
+          || matches!(
+            variable,
+            Expr::BinaryOp {
+              op: crate::syntax::BinaryOperator::Plus
+                | crate::syntax::BinaryOperator::Minus
+                | crate::syntax::BinaryOperator::Times
+                | crate::syntax::BinaryOperator::Divide,
+              ..
+            }
+          )) =>
+    {
+      if !matches!(variable, Expr::String(_)) {
+        for _ in 0..2 {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            "General::ivar: ",
+            variable,
+            " is not a valid variable.",
+          ));
+        }
+      }
+      let stand_in = Expr::Identifier("Transform$Variable".to_string());
+      let plain = crate::functions::calculus_ast::replace_subexpr_simple(
+        f, variable, &stand_in,
+      );
+      return Some(inverse_laplace_transform(&plain, &stand_in, to));
     }
     // A power or call as the variable stands for itself wherever it occurs.
     "LaplaceTransform" | "InverseLaplaceTransform"
@@ -1916,6 +1957,25 @@ pub fn dispatch_calculus_functions(
     }
     "InverseMellinTransform" if args.len() == 3 => {
       return Some(inverse_mellin_transform(&args[0], &args[1], &args[2]));
+    }
+    // At anything but a variable the transform is simplified.
+    "InverseLaplaceTransform"
+      if let [f, Expr::Identifier(s), t] = args
+        && !matches!(t, Expr::Identifier(_) | Expr::List(_))
+        && !crate::functions::predicate_ast::is_numeric_q(t)
+        && !crate::functions::polynomial_ast::contains_var(t, s) =>
+    {
+      let result = match inverse_laplace_transform(f, &args[1], t) {
+        Ok(result) => result,
+        Err(e) => return Some(Err(e)),
+      };
+      if crate::functions::dsolve_tools::mentions_head(&result, name) {
+        return Some(Ok(result));
+      }
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        "Simplify",
+        &[result],
+      ));
     }
     "InverseLaplaceTransform" if args.len() == 3 => {
       return Some(inverse_laplace_transform(&args[0], &args[1], &args[2]));
@@ -3678,6 +3738,7 @@ fn inverse_laplace_transform(
   t_expr: &Expr,
 ) -> Result<Expr, InterpreterError> {
   if let (Expr::Identifier(s), Expr::Identifier(t)) = (s_expr, t_expr)
+    && s != "I"
     && !depends_on(expr, t)
     && let Some(result) = inverse_laplace_raised_wave(expr, s, t)?
   {
@@ -7902,6 +7963,96 @@ fn inverse_fourier_inner(expr: &Expr, w: &str, minus_t: &Expr) -> Option<Expr> {
 }
 
 /// Extract the value from a DSolve-like result: {{y[x] -> value}} -> value
+/// `NDSolveValue[eqns, expr, {t, a, b}]` for an `expr` of the solution
+/// (`y[2]`, `y[1]^2 + 1`, `y'[1]`): its value with the unknowns put in.
+/// An `expr` without an unknown is its own value; `None` where it is one or
+/// a list of them.
+fn value_of_solution(args: &[Expr]) -> Option<Expr> {
+  // (Symbols may stand for the equations and the value.)
+  let evaluated;
+  let args = if args[..2].iter().any(|a| matches!(a, Expr::Identifier(_))) {
+    evaluated = crate::functions::ode_ast::evaluate_ndsolve_args(args).ok()?;
+    &evaluated[..]
+  } else {
+    args
+  };
+  let Expr::List(domain) = &args[2] else {
+    return None;
+  };
+  let Some(Expr::Identifier(t)) = domain.first() else {
+    return None;
+  };
+  // An unknown, or its value at the variable.
+  let is_plain = |e: &Expr| match e {
+    Expr::Identifier(_) => true,
+    Expr::FunctionCall { args, .. } => {
+      matches!(&args[..], [Expr::Identifier(x)] if x == t)
+    }
+    _ => false,
+  };
+  let mut unknowns: Vec<String> = Vec::new();
+  collect_unknowns(&args[0], &mut unknowns);
+  if unknowns.is_empty() {
+    return None;
+  }
+  unknowns.retain(|u| mentions_function(&args[1], u));
+  if unknowns.is_empty() {
+    crate::emit_message(
+      "NDSolveValue::noout: No functions were specified for output from \
+       NDSolveValue.",
+    );
+    return Some(args[1].clone());
+  }
+  match &args[1] {
+    Expr::List(items) if items.iter().all(is_plain) => return None,
+    e if is_plain(e) => return None,
+    _ => {}
+  }
+  let mut solve = args.to_vec();
+  solve[1] = Expr::List(unknowns.iter().map(|u| id_expr(u)).collect());
+  let solution =
+    crate::functions::ode_ast::ndsolve_ast_with_head(&solve, "NDSolveValue")
+      .ok()?;
+  let Expr::List(solutions) = &solution else {
+    return None;
+  };
+  let first = solutions.first()?;
+  matches!(first, Expr::List(_)).then_some(())?;
+  crate::evaluator::evaluate_function_call_ast(
+    "ReplaceAll",
+    &[args[1].clone(), first.clone()],
+  )
+  .ok()
+}
+
+/// The functions whose derivatives occur in `e`.
+fn collect_unknowns(e: &Expr, out: &mut Vec<String>) {
+  if let Expr::CurriedCall { func, args } = e
+    && let Expr::FunctionCall { name, .. } = func.as_ref()
+    && name == "Derivative"
+    && let [Expr::Identifier(f)] = &args[..]
+    && !out.contains(f)
+  {
+    out.push(f.clone());
+  }
+  if let Expr::CurriedCall { func, .. } = e {
+    collect_unknowns(func, out);
+  }
+  for child in crate::syntax::expr_children(e) {
+    collect_unknowns(child, out);
+  }
+}
+
+/// Whether `f` occurs in `e`, as a symbol or as a head.
+fn mentions_function(e: &Expr, f: &str) -> bool {
+  matches!(e, Expr::Identifier(n) if n == f)
+    || matches!(e, Expr::FunctionCall { name, .. } if name == f)
+    || matches!(e, Expr::CurriedCall { func, .. } if mentions_function(func, f))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(|c| mentions_function(c, f))
+}
+
 fn extract_value_from_solve_result(expr: &Expr) -> Option<Expr> {
   fn replacement_of(rule: &Expr) -> Option<Expr> {
     match rule {

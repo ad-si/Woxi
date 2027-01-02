@@ -2619,7 +2619,9 @@ fn total_derivative_to_derivative(expr: &Expr) -> Expr {
 /// value of the same name the way re-entering it directly does) — so it
 /// evaluates to itself rather than the caller's current value, exactly
 /// like `Table`/`Do`'s own iterator.
-fn evaluate_ndsolve_args(args: &[Expr]) -> Result<Vec<Expr>, InterpreterError> {
+pub(crate) fn evaluate_ndsolve_args(
+  args: &[Expr],
+) -> Result<Vec<Expr>, InterpreterError> {
   let n_pos = args
     .iter()
     .take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))

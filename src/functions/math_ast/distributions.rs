@@ -13733,7 +13733,12 @@ fn cdf_negative_multinomial(
       point[dim] = 0;
     }
     if !advanced {
-      return eval(&total.expect("grid is never empty"));
+      let total = eval(&total.expect("grid is never empty"))?;
+      return if crate::syntax::contains_inexact(&x) {
+        crate::functions::math_ast::n_eval(&total)
+      } else {
+        Ok(total)
+      };
     }
   }
 }

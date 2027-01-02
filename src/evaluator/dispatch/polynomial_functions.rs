@@ -1064,6 +1064,12 @@ fn find_search_spec_message(
           }
         } else if !root && items.len() == 1 && !is_var(&items[0]) {
           return Some(fdssnv(&items[0]));
+        } else if !root
+          && items.iter().all(is_var)
+          && let Some(message) = repeated_variable(name, items, &call_expr)
+        {
+          // (`{x, y}` is a list of variables to an optimizer.)
+          return Some(message);
         }
       }
       other if is_var(other) => {
@@ -1278,8 +1284,17 @@ fn find_search_spec_message(
     // `{x, y}` and `{x, y, z, …}` name variables for the optimizers; a
     // start that is no variable (`{x, -Infinity}`), or any value of a
     // longer spec that is not all variables, is checked.
+    let computed = |e: &Expr| {
+      crate::functions::symbolic_sums::as_power(e).is_some()
+        || matches!(e, Expr::BinaryOp { .. } | Expr::UnaryOp { .. })
+        || matches!(e, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Plus" | "Times"))
+    };
+    let several = !matches!(specs, [Expr::List(only)]
+      if !matches!(only.first(), Some(Expr::List(_))));
     let checked = no_variable
       || root
+      || items.len() == 2 && (several || computed(&items[1]))
       || (items.len() >= 3 && !items[1..].iter().all(is_var))
       || (items.len() == 2
         && !is_var(&items[1])
@@ -1323,7 +1338,13 @@ fn find_search_spec_message(
       *repeats = if no_variable { 1 } else { 4 };
       return Some(crate::syntax::format_message_pieces(&[
         crate::syntax::MessagePiece::Text(format!("{name}::srect: Value ")),
-        crate::syntax::MessagePiece::Expr(bad),
+        // (The optimizers have made a machine number of it.)
+        crate::syntax::MessagePiece::Expr(&if root {
+          bad.clone()
+        } else {
+          crate::functions::math_ast::n_eval(bad)
+            .unwrap_or_else(|_| bad.clone())
+        }),
         crate::syntax::MessagePiece::Text(
           " in search specification ".to_string(),
         ),
