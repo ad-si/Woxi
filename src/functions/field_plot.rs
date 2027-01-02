@@ -12293,6 +12293,9 @@ fn array_plot_ast_inset(
   // which by default leaves them showing the background.
   let mut value_range_spec: Option<(Option<f64>, Option<f64>)> = None;
   let mut clipping = Clipping::Blank;
+  // `Background -> color`: fills the padding around the cells and shows
+  // through the cells a `PlotRange` clips away.
+  let mut background: Option<RGBColor> = None;
 
   for opt in &args[1..] {
     if let Expr::Rule {
@@ -12404,6 +12407,10 @@ fn array_plot_ast_inset(
           let val = evaluate_expr_to_expr(replacement)
             .unwrap_or_else(|_| (**replacement).clone());
           clipping = Clipping::parse(&val);
+        }
+        "Background" => {
+          background =
+            crate::functions::plot::parse_background_option(replacement);
         }
         "PixelConstrained" => {
           let val = evaluate_expr_to_expr(replacement)
@@ -12624,7 +12631,7 @@ fn array_plot_ast_inset(
   let render_width = svg_width * s;
   let render_height = svg_height * s;
 
-  let (bg_color, _, _, _, _) = plot_theme();
+  let bg_color = background.unwrap_or_else(|| plot_theme().0);
   let border_color = frame_style_color.unwrap_or(RGBColor(0x66, 0x66, 0x66));
 
   let mut cell_rgb: Vec<Vec<(u8, u8, u8)>> = Vec::with_capacity(n_rows);
@@ -12746,6 +12753,11 @@ fn array_plot_ast_inset(
               }
             }
             found.or(clipped).unwrap_or_else(|| {
+              // A `None` cell has no color of its own: it shows the
+              // background.
+              if matches!(cell_expr, Expr::Identifier(n) if n == "None") {
+                return (bg_color.0, bg_color.1, bg_color.2);
+              }
               if val.is_nan() {
                 // Wolfram draws a non-real cell in `RGBColor[0.5, 0, 0]`,
                 // whatever the `ColorFunction`.

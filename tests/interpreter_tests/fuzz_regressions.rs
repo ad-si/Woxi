@@ -62,6 +62,14 @@ mod fuzz_regressions {
         -14,
       ),
       ("ChebyshevU[2.5, 0.3]", "-1.0071620448643723", -14),
+      // wolframscript: {{x -> ConditionalExpression[1.*(0.46364760900080615
+      // + 3.141592653589793*C[1]), Element[C[1], Integers]]}}; glibc's
+      // ArcCot[2] is one unit in the last place below it.
+      (
+        "x /. NSolve[Cot[x] == 2, x] /. C[1] -> 1",
+        "{0.46364760900080615 + 3.141592653589793}",
+        -14,
+      ),
     ]);
   }
 
@@ -124810,10 +124818,6 @@ mod fuzz_seed_2005 {
       (
         "NSolve[Cos[x] == 1/2, x, Reals]",
         "{{x -> ConditionalExpression[1.*(-1.0471975511965976 + 6.283185307179586*C[1]), Element[C[1], Integers]]}, {x -> ConditionalExpression[1.*(1.0471975511965976 + 6.283185307179586*C[1]), Element[C[1], Integers]]}}",
-      ),
-      (
-        "NSolve[Cot[x] == 2, x]",
-        "{{x -> ConditionalExpression[1.*(0.46364760900080615 + 3.141592653589793*C[1]), Element[C[1], Integers]]}}",
       ),
       (
         "NSolve[Csc[x] == 2, x]",
