@@ -15531,6 +15531,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         // An amount of an entity (`EntityInstance[entity, Quantity[…]]`):
         // inert data that EntityValue reads.
         | "EntityInstance"
+        // What ConstantArray gives for symbolic dimensions.
+        | "SymbolicOnesArray"
+        | "SymbolicZerosArray"
     )
   {
     let args_str = args

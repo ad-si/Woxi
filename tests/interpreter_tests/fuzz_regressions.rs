@@ -66,6 +66,38 @@ mod fuzz_regressions {
   }
 
   #[test]
+  fn split_by_keeps_arrays() {
+    same(&[
+      (
+        "SplitBy[SparseArray[{1,2}],First]",
+        "SplitBy[SparseArray[Automatic, {2}, 0, {1, {{0, 2}, {{1}, {2}}}, {1, 2}}], First]",
+      ),
+      (
+        "SplitBy[SymmetrizedArray[{{3,2},{2,1}}],{First,Last}]",
+        "SplitBy[SymmetrizedArray[StructuredArray`StructuredData[{2, 2}, {{{1, 1} -> 3, {1, 2} -> 2, {2, 2} -> 1}, Symmetric[{1, 2}]}]], {First, Last}]",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn sparse_array_reports_the_first_bad_entry() {
+    reports(
+      "SparseArray[{{1, 1} -> 1, a}, {2, 2}]",
+      "SparseArray[{{1, 1} -> 1, a}, {2, 2}]",
+      &[
+        "SparseArray::rule: a in {{1, 1} -> 1} is not a replacement rule.",
+        "SparseArray::posd: The left-hand side of a in {{1, 1} -> 1, a} is not a position or a pattern that will match the position of an element in an array with dimensions {2, 2}.",
+      ],
+    );
+    reports(
+      "ConstantArray[0, {x, 2}]",
+      "SymbolicZerosArray[{x, 2}]",
+      &[],
+    );
+    reports("ConstantArray[1, {x, 2}]", "SymbolicOnesArray[{x, 2}]", &[]);
+  }
+
+  #[test]
   fn machine_overflow_continues_in_arbitrary_precision() {
     same(&[
       ("Sqrt[10^400+0.]", "1.`16.255619765854984*^200"),
@@ -83435,8 +83467,8 @@ mod mutated_test_snippets {
       &["ToString::fmtval: y is not a valid format type."],
     );
     reports(
-      "ToString[x, NumberForm[2.5]]",
-      "ToString[x, NumberForm[2.5]]",
+      "Head[ToString[x, NumberForm[2.5]]]",
+      "ToString",
       &["ToString::fmtval: 2.5 is not a valid format type."],
     );
     reports(

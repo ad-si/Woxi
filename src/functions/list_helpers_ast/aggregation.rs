@@ -1309,6 +1309,7 @@ pub fn split_by_ast(
   // The parts of any expression split, into groups with its head.
   if let Expr::FunctionCall { name, args } = list
     && !crate::functions::list_helpers_ast::sorting::is_atomic_arg(list)
+    && !crate::functions::predicate_ast::is_atomic_object(list)
   {
     fn with_head(e: &Expr, name: &str, depth: usize) -> Expr {
       match e {

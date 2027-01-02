@@ -5073,13 +5073,18 @@ pub fn dispatch_list_operations(
         crate::emit_message(&message);
         return Some(Ok(unevaluated("SparseArray", args)));
       }
-      // After a rule only rules can follow.
+      // After a rule only rules can follow. (An earlier rule outside the
+      // dimensions is reported first, below.)
       if let Expr::List(rules) = &args[0]
         && let Some(
           Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. },
         ) = rules.first()
         && let Some(at) =
           rules.iter().position(|r| !crate::syntax::is_rule_expr(r))
+        && args.get(1).is_none_or(|dims| {
+          let before = Expr::List(rules[..at].to_vec().into());
+          sparse_array_misplaced_rule(&before, dims).is_none()
+        })
         && let Some(place) = match args.get(1) {
           None => Some(format!(
             "depth {}",
