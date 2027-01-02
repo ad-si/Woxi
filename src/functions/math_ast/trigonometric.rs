@@ -1234,6 +1234,12 @@ fn build_complex_float_result(
   )
 }
 
+/// Correctly rounded `atanh` of a machine real in (-1, 1), so that
+/// `N[ArcTanh[1/2]]` and `ArcTanh[0.5]` agree on every platform.
+pub(crate) fn atanh_f64(x: f64) -> f64 {
+  cr::atanh(x)
+}
+
 /// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and the inverse `atan`,
 /// `asin`, `atan`, `atanh` and `acosh`) of a machine real. The
 /// platform libm's versions differ by ULPs between macOS, glibc and MSVC, which
