@@ -5990,7 +5990,11 @@ fn distribution_operator_form(
   if matches!(&body, Expr::FunctionCall { name, .. } if name == head) {
     return unevaluated_call();
   }
-  if is("NormalDistribution") {
+  // (So has an exponential power distribution that is a normal one.)
+  let is_centered_normal = matches!(dist, Expr::FunctionCall { name, args }
+    if name == "ExponentialPowerDistribution"
+      && matches!(&args[..], [Expr::Integer(2), Expr::Integer(0), _]));
+  if is("NormalDistribution") || head == "PDF" && is_centered_normal {
     return Ok(call("Function", vec![formal_x, body]));
   }
   Ok(call("Function", vec![formal_x, body, id_expr("Listable")]))

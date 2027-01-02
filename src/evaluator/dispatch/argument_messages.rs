@@ -1455,6 +1455,23 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[bad],
       ))
     }
+    // The unknown is applied to another number of arguments.
+    (
+      "NDSolveValue",
+      [equations, Expr::Identifier(unknown), Expr::List(range)],
+    ) if let [Expr::Identifier(_), _, _] = &range[..]
+      && let Some(misused) = application_with_other_count(
+        equations,
+        std::slice::from_ref(unknown),
+        1,
+      ) =>
+    {
+      Some(format_message_slots(
+        "NDSolveValue::dvlen: The function {} does not have the same number \
+         of arguments as independent variables (1).",
+        &[misused],
+      ))
+    }
     // A built-in function is no unknown.
     ("DSolve", [_, functions, variables, ..])
       if let Some(bad) = builtin_call_as_unknown(functions, variables) =>
@@ -2119,8 +2136,10 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       })
     }
     ("FindFit" | "NonlinearModelFit", [_, _, Expr::List(_), var, ..])
-      if matches!(var, Expr::BinaryOp { .. } | Expr::UnaryOp { .. })
-        || matches!(var, Expr::FunctionCall { name, .. }
+      if matches!(
+        var,
+        Expr::BinaryOp { .. } | Expr::UnaryOp { .. } | Expr::String(_)
+      ) || matches!(var, Expr::FunctionCall { name, .. }
         if matches!(name.as_str(), "Plus" | "Times" | "Power")) =>
     {
       Some(format_message_slots(
@@ -2733,6 +2752,22 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         "General::ivar: {} is not a valid variable.",
         &[bad],
+      ))
+    }
+    ("AlgebraicNumberNorm" | "AlgebraicNumberTrace", [number, option])
+      if crate::syntax::is_rule_expr(option)
+        && !matches!(number, Expr::List(_))
+        && crate::evaluator::evaluate_function_call_ast(
+          "Element",
+          &[number.clone(), Expr::Identifier("Algebraics".to_string())],
+        )
+        .is_ok_and(
+          |b| !matches!(b, Expr::Identifier(ref b) if b == "True"),
+        ) =>
+    {
+      Some(format_message_slots(
+        &format!("{name}::nalg: {{}} is not an explicit algebraic number."),
+        &[number],
       ))
     }
     (
@@ -4857,6 +4892,36 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         "PermutationProduct::perm: {} is not a valid permutation.",
         &[bad],
+      ))
+    }
+    // Points in space are near only to one of the same dimension.
+    ("Nearest" | "NearestFunction", [points, target, ..])
+      if let data @ Expr::List(rows) = (match points {
+        Expr::Rule { pattern, .. } => pattern.as_ref(),
+        other => other,
+      }) && let Some(Expr::List(first)) = rows.first()
+        && rows.iter().all(|row| {
+          matches!(row, Expr::List(cells) if cells.len() == first.len()
+            && !cells.iter().any(|c| matches!(c, Expr::List(_))))
+        })
+        && !crate::syntax::is_rule_expr(target)
+        && !matches!(target, Expr::FunctionCall { name, .. }
+          if name == "Nearest" || name == "NearestFunction")
+        && !{
+          let fits = |p: &Expr| {
+            matches!(p, Expr::List(cells) if cells.len() == first.len()
+              && !cells.iter().any(|c| matches!(c, Expr::List(_))))
+          };
+          fits(target)
+            || matches!(target, Expr::List(targets)
+              if targets.iter().all(fits))
+        } =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::dmtch: The dimensions of {{}} and {{}} do not match."
+        ),
+        &[data, target],
       ))
     }
     ("Nearest" | "NearestFunction", [points, target, rest @ ..])

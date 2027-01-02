@@ -22165,14 +22165,45 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       TextBox::fraction(&num, &denom)
     }
 
-    // UnaryOp Minus. A multi-line operand (a fraction) parenthesizes so
-    // the sign reads on the bar row: `-(x/y)`.
+    // UnaryOp Minus. A fraction parenthesizes so the sign reads on the bar
+    // row, `-(x/y)`, and so does a sum; a power does not.
     Expr::UnaryOp {
       op: UnaryOperator::Minus,
       operand,
     } => {
+      fn is_power_product(e: &Expr) -> bool {
+        match e {
+          Expr::BinaryOp {
+            op: BinaryOperator::Times,
+            left,
+            right,
+          } => is_power_product(left) && is_power_product(right),
+          Expr::Identifier(_) | Expr::Constant(_) | Expr::Integer(_) => true,
+          _ => crate::functions::symbolic_sums::as_power(e).is_some_and(
+            |(base, exponent)| {
+              matches!(base, Expr::Identifier(_) | Expr::Constant(_))
+                && !matches!(exponent, Expr::Integer(..=0))
+                && !matches!(
+                  exponent,
+                  Expr::UnaryOp {
+                    op: UnaryOperator::Minus,
+                    ..
+                  }
+                )
+            },
+          ),
+        }
+      }
+      let is_sum = matches!(
+        operand.as_ref(),
+        Expr::BinaryOp {
+          op: BinaryOperator::Plus | BinaryOperator::Minus,
+          ..
+        }
+      ) || matches!(operand.as_ref(), Expr::FunctionCall { name, .. }
+        if name == "Plus");
       let inner = expr_to_textbox(operand);
-      if inner.height() > 1 {
+      if is_sum || inner.height() > 1 && !is_power_product(operand) {
         TextBox::hconcat(&[TextBox::atom("-"), parenthesize(&inner)])
       } else {
         TextBox::hconcat(&[TextBox::atom("-"), inner])

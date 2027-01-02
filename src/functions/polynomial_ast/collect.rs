@@ -160,6 +160,29 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       return crate::evaluator::evaluate_expr_to_expr(&result);
     }
+    // Roots of a variable are powers of the lowest one of them.
+    if let Some((at, name, root)) =
+      vars.iter().enumerate().find_map(|(i, v)| match v {
+        Expr::Identifier(name) => common_root_of(&args[0], name)
+          .filter(|root| *root > 1)
+          .map(|root| (i, name, root)),
+        _ => None,
+      })
+    {
+      let placeholder = id_expr(&format!("__collect_root_{at}__"));
+      let mut names = vars.to_vec();
+      names[at] = placeholder.clone();
+      let mut inner = args.to_vec();
+      inner[0] = in_powers_of_root(&args[0], name, root, &placeholder);
+      inner[1] = Expr::List(names.into());
+      let collected = collect_ast(&inner)?;
+      return crate::evaluator::evaluate_expr_to_expr(&out_of_powers_of_root(
+        &collected,
+        &format!("__collect_root_{at}__"),
+        root,
+        &vars[at],
+      ));
+    }
     // Collect by first variable, then recursively by remaining
     // For multi-variable collect with head, apply head at the innermost level
     let first_call = vec![args[0].clone(), vars[0].clone()];
@@ -180,7 +203,8 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `b` whose exponent is an integer multiple of `e`, as powers of the
   // target (wolframscript: `Collect[a E^z + c E^-z + d E^-z, E^z]` is
   // `(c + d)/E^z + a E^z`).
-  if let Some((base, exponent)) = power_parts(&args[1])
+  if let Some((ref base, ref exponent)) =
+    crate::functions::symbolic_sums::as_power(&args[1])
     && !matches!(base, Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_))
   {
     let placeholder_id = id_expr("__collect_power_target__");
@@ -544,6 +568,12 @@ fn collect_in_coefficients(
   let mut power_groups: Vec<(i128, Vec<Expr>)> = Vec::new();
   for term in &terms {
     let (power, coeff) = term_var_power_and_coeff(term, var_str);
+    // (A term that is no power of the variable is a coefficient as it is.)
+    let (power, coeff) = if is_non_power(power) {
+      (0, term.clone())
+    } else {
+      (power, coeff)
+    };
     if let Some(entry) = power_groups.iter_mut().find(|(p, _)| *p == power) {
       entry.1.push(coeff);
     } else {
@@ -817,20 +847,10 @@ fn substitute_power_target(
 ) -> Expr {
   let base_key = expr_to_string(base);
   let multiple = |f: &Expr| -> Option<i128> {
-    let ratio = crate::evaluator::evaluate_function_call_ast(
+    let ratio = crate::evaluator::evaluate_expr_to_expr(&call1(
       "Cancel",
-      &[Expr::FunctionCall {
-        name: "Times".into(),
-        args: vec![
-          f.clone(),
-          Expr::FunctionCall {
-            name: "Power".into(),
-            args: vec![exponent.clone(), Expr::Integer(-1)].into(),
-          },
-        ]
-        .into(),
-      }],
-    )
+      times2(f.clone(), pow2(exponent.clone(), Expr::Integer(-1))),
+    ))
     .ok()?;
     match ratio {
       Expr::Integer(k) if k != 0 => Some(k),
@@ -852,7 +872,7 @@ fn substitute_power_target(
   {
     return as_power(k);
   }
-  if let Some((b, f)) = power_parts(expr)
+  if let Some((ref b, ref f)) = crate::functions::symbolic_sums::as_power(expr)
     && expr_to_string(b) == base_key
     && let Some(k) = multiple(f)
   {
@@ -946,6 +966,12 @@ fn collect_in_coefficients_with_head(
   let mut power_groups: Vec<(i128, Vec<Expr>)> = Vec::new();
   for term in &terms {
     let (power, coeff) = term_var_power_and_coeff(term, var_str);
+    // (A term that is no power of the variable is a coefficient as it is.)
+    let (power, coeff) = if is_non_power(power) {
+      (0, term.clone())
+    } else {
+      (power, coeff)
+    };
     if let Some(entry) = power_groups.iter_mut().find(|(p, _)| *p == power) {
       entry.1.push(coeff);
     } else {

@@ -2648,6 +2648,107 @@ fn integrate_products_of_exponentials(
   is_constant_wrt(&result, fresh).then(|| ev(&result))
 }
 
+/// `c Sqrt[a + b x^n]/x` and `c/(x Sqrt[a + b x^n])` for a rational `n`:
+/// with the root `s` they are `(2 c/n) (s - Sqrt[a] ArcTanh[s/Sqrt[a]])` and
+/// `-(2 c)/(n Sqrt[a]) ArcTanh[s/Sqrt[a]]`.
+fn integrate_binomial_root_over_variable(
+  f: &Expr,
+  var: &str,
+) -> Option<Result<Expr, InterpreterError>> {
+  use crate::functions::symbolic_sums::as_power;
+  let ev = crate::evaluator::evaluate_expr_to_expr;
+  let rational = crate::functions::math_ast::expr_to_rational;
+  let (mut constants, mut root, mut reciprocal) = (Vec::new(), None, false);
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(f)
+  {
+    if is_constant_wrt(&factor, var) {
+      constants.push(factor);
+      continue;
+    }
+    let (base, exponent) = as_power(&factor)?;
+    match rational(&exponent)? {
+      (-1, 1) if matches!(&base, Expr::Identifier(v) if v == var) => {
+        if std::mem::replace(&mut reciprocal, true) {
+          return None;
+        }
+      }
+      (sign @ (1 | -1), 2) if root.is_none() => root = Some((base, sign)),
+      _ => return None,
+    }
+  }
+  let (radicand, sign) = root.filter(|_| reciprocal)?;
+  let terms =
+    crate::functions::polynomial_ast::collect_additive_terms(&radicand);
+  let (free, varying): (Vec<Expr>, Vec<Expr>) =
+    terms.into_iter().partition(|t| is_constant_wrt(t, var));
+  let [varying] = &varying[..] else {
+    return None;
+  };
+  if free.is_empty() {
+    return None;
+  }
+  let a = ev(&plus(free)).ok()?;
+  let (coefficient, power): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(varying)
+      .into_iter()
+      .partition(|t| is_constant_wrt(t, var));
+  let [power] = &power[..] else {
+    return None;
+  };
+  let n = match as_power(power) {
+    Some((base, n)) if matches!(&base, Expr::Identifier(v) if v == var) => n,
+    None if matches!(power, Expr::Identifier(v) if v == var) => {
+      Expr::Integer(1)
+    }
+    _ => return None,
+  };
+  let (p, q) = rational(&n)?;
+  let numeric = crate::functions::math_ast::try_eval_to_f64(&a);
+  if numeric.is_some_and(|a| a <= 0.0)
+    || numeric.is_none() && !matches!(a, Expr::Identifier(_))
+    || numeric.is_some() && rational(&a).is_none()
+  {
+    return None;
+  }
+  let sqrt_a = ev(&make_sqrt(a.clone())).ok()?;
+  let plain =
+    numeric.is_none() || rational(&sqrt_a).is_some() || coefficient.is_empty();
+  // Whole powers of numbers are left to the substitution they go through.
+  if q == 1 && plain && numeric.is_some() {
+    return None;
+  }
+  let s = make_sqrt(radicand.clone());
+  let arc = call1(
+    "ArcTanh",
+    if plain {
+      div2(s.clone(), sqrt_a.clone())
+    } else {
+      make_sqrt(plus2(
+        Expr::Integer(1),
+        div2(times2(times(coefficient), power.clone()), a),
+      ))
+    },
+  );
+  let scale = ev(&times2(
+    times(constants),
+    crate::functions::math_ast::make_rational(2 * q, p),
+  ))
+  .ok()?;
+  Some(ev(&if sign == -1 {
+    times(vec![
+      Expr::Integer(-1),
+      scale,
+      arc,
+      div2(Expr::Integer(1), sqrt_a),
+    ])
+  } else if plain {
+    minus2(times2(scale.clone(), s), times(vec![scale, sqrt_a, arc]))
+  } else {
+    times2(scale, minus2(s, times2(sqrt_a, arc)))
+  }))
+}
+
 /// The integral of `c/(b x^2 + d)` whose `d` has an odd power `a^k`: that of
 /// the function of `s = a^k`, with `s^(1/2)` as `a^(k/2)`.
 fn integrate_over_symbolic_power(
@@ -3862,6 +3963,7 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .or_else(|| exponential_with_secant(f, var))
       .map(Ok)
       .or_else(|| integrate_over_symbolic_power(f, var))
+      .or_else(|| integrate_binomial_root_over_variable(f, var))
   {
     return result;
   }
@@ -27114,7 +27216,7 @@ fn limit_value(args: &[Expr]) -> Result<Expr, InterpreterError> {
           name.as_str(),
           "Tr" | "Det" | "Inverse" | "Transpose" | "Total" | "Minors"
             | "StringLength" | "StringJoin" | "IntegerDigits" | "Mean"
-            | "PfaffianDet" | "Permanent" | "Eigenvalues"
+            | "PfaffianDet" | "Permanent" | "Eigenvalues" | "HoldPattern"
         ) && args.iter().any(|a| !is_constant_wrt(a, var)))
         || crate::syntax::expr_children(e)
           .into_iter()
@@ -31440,7 +31542,46 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(f.clone());
   }
-  Ok(with_simple_numbers(series, args))
+  Ok(with_simple_numbers(with_factored_radicands(series), args))
+}
+
+/// A root of a polynomial in the variable among the coefficients of a series
+/// is that of its factors: `Sqrt[(-1 + x)^2]/(-1 + x)`.
+fn with_factored_radicands(series: Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = &series else {
+    return series;
+  };
+  let [Expr::Identifier(var), _, Expr::List(coefficients), ..] = &args[..]
+  else {
+    return series;
+  };
+  if name != "SeriesData"
+    || coefficients.iter().all(|c| is_constant_wrt(c, var))
+  {
+    return series;
+  }
+  let factored = |e: &Expr| {
+    crate::functions::string_ast::map_expr_tree(e, &|node| {
+      let (base, exponent) = crate::functions::symbolic_sums::as_power(node)?;
+      let (_, q) = crate::functions::math_ast::expr_to_rational(&exponent)?;
+      if q == 1
+        || !crate::functions::polynomial_ast::is_polynomial(&base, var)
+        || crate::functions::polynomial_ast::collect_additive_terms(&base).len()
+          < 2
+      {
+        return None;
+      }
+      let base = crate::evaluator::evaluate_function_call_ast(
+        "Factor",
+        std::slice::from_ref(&base),
+      )
+      .ok()?;
+      Some(pow2(base, exponent))
+    })
+  };
+  let mut parts = args.to_vec();
+  parts[2] = Expr::List(coefficients.iter().map(factored).collect());
+  call("SeriesData", parts)
 }
 
 /// Functions without a definition (and wrappers) of something singular at the
@@ -33096,7 +33237,7 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(hyperfactorial_series_at_zero(&var_name, order));
   }
 
-  // Series[Pochhammer[x, 1/2], {x, 0, n}] — closed-form low-order expansion.
+  // Series[Pochhammer[x, a], {x, 0, n}] — closed-form low-order expansion.
   // Pochhammer[x, a] = Gamma[x + a] / Gamma[x] is singular at x = 0, so the
   // direct-Derivative path produces `Pochhammer[0, 1/2]` and partial
   // derivatives that Woxi can't reduce. Inject the known coefficients.
@@ -33107,15 +33248,13 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && pname == "Pochhammer"
     && pargs.len() == 2
     && matches!(&pargs[0], Expr::Identifier(v) if v == &var_name)
-    && matches!(&pargs[1], Expr::FunctionCall { name: rn, args: ra }
-      if rn == "Rational"
-        && ra.len() == 2
-        && matches!(&ra[0], Expr::Integer(1))
-        && matches!(&ra[1], Expr::Integer(2)))
+    && is_constant_wrt(&pargs[1], &var_name)
+    && !matches!(&pargs[1], Expr::Integer(_))
+    && !crate::syntax::contains_inexact(&pargs[1])
     && matches!(&x0, Expr::Integer(0))
     && (0..=2).contains(&order)
   {
-    return Ok(pochhammer_half_series_at_zero(&var_name, order));
+    return Ok(pochhammer_series_at_zero(&var_name, &pargs[1], order));
   }
 
   // Series[FactorialPower[x, n], {x, 0, ord}] — FactorialPower[x, n] with
@@ -42156,6 +42295,12 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
+  let is_product =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+      .iter()
+      .filter(|f| !is_constant_wrt(f, &var_name))
+      .count()
+      > 1;
   // Apply forward difference operator n times
   let mut current = expr.clone();
   for _ in 0..order {
@@ -42191,12 +42336,42 @@ pub fn difference_delta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // combines rational terms over a common denominator, e.g.
     // Δ[1/(2 n + 1)] = -2/((1 + 2 n) (3 + 2 n))); with a symbolic step it leaves
     // the result expanded (e.g. Δ[x^2, {x, 1, h}] = h^2 + 2 h x).
-    let head = if matches!(step, Expr::Integer(_)) {
-      "Factor"
+    // (Of a polynomial that is no product only the common number comes out:
+    // Δ²[x^5] = 10*(3 + 7*x + 6*x^2 + 2*x^3).)
+    let canonicalized = if !matches!(step, Expr::Integer(_)) {
+      call1("Expand", diff)
+    } else if !is_product
+      && matches!(
+        crate::evaluator::evaluate_function_call_ast(
+          "PolynomialQ",
+          &[current.clone(), Expr::Identifier(var_name.clone())],
+        ),
+        Ok(Expr::Identifier(ref yes)) if yes == "True"
+      )
+    {
+      // (One difference of a monomial keeps its constant factor.)
+      let (constants, varying): (Vec<Expr>, Vec<Expr>) =
+        crate::functions::polynomial_ast::collect_multiplicative_factors(
+          &current,
+        )
+        .into_iter()
+        .partition(|f| order == 1 && is_constant_wrt(f, &var_name));
+      let shift = |e: &Expr| {
+        crate::syntax::substitute_variable(
+          e,
+          &var_name,
+          &plus2(Expr::Identifier(var_name.clone()), step.clone()),
+        )
+      };
+      let varying = times(varying);
+      let terms = call1(
+        "FactorTerms",
+        call1("Expand", minus2(shift(&varying), varying.clone())),
+      );
+      times2(times(constants), terms)
     } else {
-      "Expand"
+      call1("Factor", diff)
     };
-    let canonicalized = call1(head, diff);
     current = crate::evaluator::evaluate_expr_to_expr(&canonicalized)?;
   }
 
@@ -42721,21 +42896,24 @@ fn factorial_power_series_at_zero(
   call("SeriesData", data)
 }
 
-/// `Series[Hyperfactorial[x], {x, 0, order}]` — closed-form low-order
-/// Taylor coefficients of `Hyperfactorial[x]` at 0.
-/// `Series[Pochhammer[x, 1/2], {x, 0, order}]` for orders 0..=2.
-///   Pochhammer[x, 1/2] = Sqrt[π] x − Sqrt[π] Log[4] x² + O(x³).
-fn pochhammer_half_series_at_zero(var_name: &str, order: i128) -> Expr {
-  let int = |n: i128| Expr::Integer(n);
-  let sqrt_pi = call1("Sqrt", const_expr("Pi"));
-  let log = |arg: Expr| call1("Log", arg);
+/// `Series[Pochhammer[x, a], {x, 0, order}]` for orders 0..=2, from
+/// `Gamma[x + a]/Gamma[x]`:
+///   Gamma[a] x + Gamma[a] (EulerGamma + PolyGamma[0, a]) x² + O(x³).
+fn pochhammer_series_at_zero(var_name: &str, a: &Expr, order: i128) -> Expr {
+  let gamma = call1("Gamma", a.clone());
 
   // Coefficients starting at x^1 (so SeriesData min = 1).
   let mut coeffs: Vec<Expr> = Vec::with_capacity(order.max(0) as usize);
   for k in 1..=order {
     let raw = match k {
-      1 => sqrt_pi.clone(),
-      2 => times(vec![int(-1), sqrt_pi.clone(), log(int(4))]),
+      1 => gamma.clone(),
+      2 => times2(
+        gamma.clone(),
+        plus2(
+          const_expr("EulerGamma"),
+          call("PolyGamma", vec![Expr::Integer(0), a.clone()]),
+        ),
+      ),
       _ => unreachable!(),
     };
     coeffs.push(crate::evaluator::evaluate_expr_to_expr(&raw).unwrap_or(raw));
@@ -42751,6 +42929,8 @@ fn pochhammer_half_series_at_zero(var_name: &str, order: i128) -> Expr {
   call("SeriesData", data)
 }
 
+/// `Series[Hyperfactorial[x], {x, 0, order}]` — closed-form low-order
+/// Taylor coefficients of `Hyperfactorial[x]` at 0.
 fn hyperfactorial_series_at_zero(var_name: &str, order: i128) -> Expr {
   let int = |n: i128| Expr::Integer(n);
   let rational = |p: i128, q: i128| call("Rational", vec![int(p), int(q)]);

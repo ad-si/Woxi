@@ -13694,6 +13694,27 @@ fn is_positive_definite(a: &[Vec<f64>]) -> bool {
   true
 }
 
+/// Whether a symbol without a value or definition is an argument in `e` of
+/// nothing but arithmetic.
+fn has_own_symbols(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(name) => {
+      !crate::evaluator::functions::is_builtin_symbol(name)
+        && crate::evaluator::evaluate_expr_to_expr(e)
+          .is_ok_and(|v| matches!(v, Expr::Identifier(_)))
+    }
+    Expr::FunctionCall { name, args } => {
+      matches!(name.as_str(), "Plus" | "Times" | "Power")
+        && args.iter().any(has_own_symbols)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      has_own_symbols(left) || has_own_symbols(right)
+    }
+    Expr::UnaryOp { operand, .. } => has_own_symbols(operand),
+    _ => false,
+  }
+}
+
 /// The fitting core: least squares by Gauss-Newton, optionally weighted
 /// (each residual scaled by `sqrt(w)`, as `NonlinearModelFit`'s `Weights`
 /// asks for) and optionally confined to the box the constraints describe.
@@ -13789,6 +13810,7 @@ fn find_fit_weighted(
   let model = &args[1];
   let params_expr = &args[2];
   let var_expr = &args[3];
+  let given_var = var_expr;
 
   // The independent variable, or a list of them (`{x}`, `{x, y}`) for data
   // rows `{x1, …, xn, f}`. Any expression that is not a number can stand
@@ -13945,6 +13967,29 @@ fn find_fit_weighted(
     }
     e
   };
+  // What is left open at a point gives no number to fit.
+  let at_first = crate::quietly(|| {
+    param_names.iter().fold(at_point(&x_vals[0]), |e, p| {
+      crate::syntax::substitute_variable(&e, p, &Expr::Real(0.7))
+    })
+  });
+  if vars.iter().all(|v| matches!(v, Expr::Identifier(_)))
+    && has_own_symbols(&at_first)
+  {
+    crate::emit_message(&format!(
+      "{caller}::fitm: Unable to solve for the fit parameters; the design \
+       matrix is nonrectangular, non-numerical or could not be inverted."
+    ));
+    return Ok(unevaluated(
+      caller,
+      &[
+        data_expr.clone(),
+        args[1].clone(),
+        params_expr.clone(),
+        given_var.clone(),
+      ],
+    ));
+  }
   let n_data = x_vals.len();
   let n_params = param_names.len();
   let at_point_of = |e: &Expr, x: &[f64]| -> Expr {
@@ -21749,6 +21794,77 @@ fn la_residue_matrix(expr: &Expr, m: i128) -> Option<Vec<Vec<i128>>> {
     .collect()
 }
 
+/// Reports why `name` cannot take `exprs` modulo `m`: a fraction whose
+/// denominator has no inverse, or an entry that is no rational number.
+fn la_report_no_residues(name: &str, exprs: &[&Expr], m: i128) {
+  let mut entries = Vec::new();
+  for e in exprs {
+    match e {
+      Expr::List(rows) => {
+        for row in rows {
+          match row {
+            Expr::List(cells) => entries.extend(cells.iter()),
+            cell => entries.push(cell),
+          }
+        }
+      }
+      _ => return,
+    }
+  }
+  let rational = |e: &Expr| crate::functions::math_ast::expr_to_rational(e);
+  if entries.iter().any(|e| rational(e).is_none()) {
+    let names: std::collections::HashSet<String> = entries
+      .iter()
+      .flat_map(|e| {
+        let mut names = std::collections::HashSet::new();
+        crate::syntax::collect_identifier_names(e, &mut names);
+        names
+      })
+      .collect();
+    if names.len() > 1
+      || entries.iter().any(|e| crate::syntax::contains_inexact(e))
+    {
+      crate::emit_message(&format!(
+        "{name}::lanmod: Nonzero modulus may be specified only for integer \
+         or rational matrices, or for matrices of univariate rational \
+         functions with rational number coefficients. In the latter case, \
+         the modulus needs to be a machine-sized prime number."
+      ));
+    }
+    return;
+  }
+  let Some(bad) = entries.iter().find(|e| {
+    rational(e).is_some_and(|(_, den)| gcd_i128(den.rem_euclid(m), m) != 1)
+  }) else {
+    return;
+  };
+  let inverse = div2(
+    Expr::Integer(1),
+    Expr::Integer(rational(bad).map_or(1, |(_, den)| den)),
+  );
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &match name {
+      "Inverse" => format!(
+        "Inverse::nmod: {{}} cannot be inverted in non-prime modulus {m}."
+      ),
+      "RowReduce" => format!(
+        "RowReduce::nmod: {{}} cannot be reduced in non-prime modulus {m}."
+      ),
+      _ => format!("{name}::nmod: {{}} is not valid modulo {m}."),
+    },
+    &[&inverse],
+  ));
+}
+
+/// A vector of rational numbers as residues modulo `m`.
+fn la_residue_vector(expr: &Expr, m: i128) -> Option<Vec<i128>> {
+  if let Some(whole) = la_int_vector(expr) {
+    return Some(whole);
+  }
+  let row = Expr::List(vec![expr.clone()].into());
+  la_residue_matrix(&row, m)?.pop()
+}
+
 /// The rows of a square matrix of polynomials in one variable, and that
 /// variable; only a prime modulus has inverses for all their coefficients.
 fn la_polynomial_matrix(
@@ -21876,6 +21992,7 @@ pub fn det_modulus_ast(
     if let Some((rows, _)) = la_polynomial_matrix(&args[0], m) {
       return la_polynomial_det(&rows, m);
     }
+    la_report_no_residues("Det", &[&args[0]], m);
     return Ok(la_unevaluated("Det", args));
   };
   if mat.len() != mat[0].len() {
@@ -21901,12 +22018,21 @@ pub fn inverse_modulus_ast(
     {
       return Ok(inverse);
     }
-    crate::emit_message(
-      "Inverse::lanmod: Nonzero modulus may be specified only for integer or \
-       rational matrices, or for matrices of univariate rational functions \
-       with rational number coefficients. In the latter case, the modulus \
-       needs to be a machine-sized prime number.",
-    );
+    let all_rational = matches!(&args[0], Expr::List(rows)
+    if rows.iter().all(|row| matches!(row, Expr::List(cells)
+      if cells.iter().all(|c| {
+        crate::functions::math_ast::expr_to_rational(c).is_some()
+      }))));
+    if all_rational {
+      la_report_no_residues("Inverse", &[&args[0]], m);
+    } else {
+      crate::emit_message(
+        "Inverse::lanmod: Nonzero modulus may be specified only for integer \
+         or rational matrices, or for matrices of univariate rational \
+         functions with rational number coefficients. In the latter case, \
+         the modulus needs to be a machine-sized prime number.",
+      );
+    }
     return Ok(la_unevaluated("Inverse", args));
   };
   let n = mat.len();
@@ -21966,7 +22092,8 @@ pub fn row_reduce_modulus_ast(
   args: &[Expr],
   m: i128,
 ) -> Result<Expr, InterpreterError> {
-  let Some(mut mat) = la_int_matrix(&args[0]) else {
+  let Some(mut mat) = la_residue_matrix(&args[0], m) else {
+    la_report_no_residues("RowReduce", &[&args[0]], m);
     return Ok(la_unevaluated("RowReduce", args));
   };
   if !la_is_prime(m) {
@@ -21986,7 +22113,8 @@ pub fn matrix_rank_modulus_ast(
   args: &[Expr],
   m: i128,
 ) -> Result<Expr, InterpreterError> {
-  let Some(mut mat) = la_int_matrix(&args[0]) else {
+  let Some(mut mat) = la_residue_matrix(&args[0], m) else {
+    la_report_no_residues("MatrixRank", &[&args[0]], m);
     return Ok(la_unevaluated("MatrixRank", args));
   };
   if !la_is_prime(m) {
@@ -22006,7 +22134,8 @@ pub fn null_space_modulus_ast(
   args: &[Expr],
   m: i128,
 ) -> Result<Expr, InterpreterError> {
-  let Some(mut mat) = la_int_matrix(&args[0]) else {
+  let Some(mut mat) = la_residue_matrix(&args[0], m) else {
+    la_report_no_residues("NullSpace", &[&args[0]], m);
     return Ok(la_unevaluated("NullSpace", args));
   };
   let cols = mat[0].len();
@@ -22034,13 +22163,14 @@ pub fn linear_solve_modulus_ast(
   args: &[Expr],
   m: i128,
 ) -> Result<Expr, InterpreterError> {
-  let Some(a) = la_int_matrix(&args[0]) else {
+  let Some(a) = la_residue_matrix(&args[0], m) else {
+    la_report_no_residues("LinearSolve", &[&args[0], &args[1]], m);
     return Ok(la_unevaluated("LinearSolve", args));
   };
   let (b_cols, matrix_rhs): (Vec<Vec<i128>>, bool) =
-    if let Some(v) = la_int_vector(&args[1]) {
+    if let Some(v) = la_residue_vector(&args[1], m) {
       (vec![v], false)
-    } else if let Some(bm) = la_int_matrix(&args[1]) {
+    } else if let Some(bm) = la_residue_matrix(&args[1], m) {
       // Columns of the right-hand matrix.
       let cols = bm[0].len();
       (
@@ -22050,6 +22180,7 @@ pub fn linear_solve_modulus_ast(
         true,
       )
     } else {
+      la_report_no_residues("LinearSolve", &[&args[1]], m);
       return Ok(la_unevaluated("LinearSolve", args));
     };
   let rows = a.len();

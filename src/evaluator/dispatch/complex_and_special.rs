@@ -15593,22 +15593,48 @@ fn is_translational_prism(c: &[Vec<Expr>]) -> bool {
   })
 }
 
+/// The tetrahedra a prism that is no translate of its base is measured by.
+const PRISM_TETRAHEDRA: [[usize; 4]; 3] =
+  [[2, 1, 0, 5], [1, 0, 5, 4], [0, 5, 4, 3]];
+
+/// The tetrahedra a hexahedron is measured by: four of its corners cut off
+/// and the one that is left.
+const HEXAHEDRON_TETRAHEDRA: [[usize; 4]; 5] = [
+  [1, 0, 2, 5],
+  [3, 0, 2, 7],
+  [4, 0, 5, 7],
+  [6, 2, 5, 7],
+  [0, 2, 5, 7],
+];
+
+/// The volumes of the tetrahedra with these corners, added up.
+fn volume_of_tetrahedra(
+  c: &[Vec<Expr>],
+  tetrahedra: &[[usize; 4]],
+) -> Result<Expr, InterpreterError> {
+  let volumes = tetrahedra
+    .iter()
+    .map(|&[p, i, j, k]| {
+      let rows = [i, j, k].map(|v| coord_vec_sub(&c[v], &c[p]));
+      call1("Abs", call1("Det", Expr::List(rows.to_vec().into())))
+    })
+    .collect();
+  crate::evaluator::evaluate_expr_to_expr(&div2(
+    plus(volumes),
+    Expr::Integer(6),
+  ))
+}
+
 /// Volume of a triangular Prism[{p1, …, p6}]: (1/2)|Det[p2-p1, p3-p1, p4-p1]|
-/// when its caps are translates, otherwise that of the solid its triangulated
-/// surface bounds. Defined only for six 3-D points.
+/// when its caps are translates, otherwise that of the tetrahedra it is cut
+/// into. Defined only for six 3-D points.
 fn prism_volume(pts: &[Expr]) -> Option<Result<Expr, InterpreterError>> {
   if pts.len() != 6 {
     return None;
   }
   let c: Vec<Vec<Expr>> = pts.iter().map(as_pt3).collect::<Option<_>>()?;
   if !is_translational_prism(&c) && pts.iter().all(is_numeric_point) {
-    return Some(prism_tetrahedra(&c).and_then(|parts| {
-      let sum = plus(parts.into_iter().map(|(_, det)| det).collect());
-      crate::evaluator::evaluate_expr_to_expr(&div2(
-        call1("Abs", sum),
-        Expr::Integer(6),
-      ))
-    }));
+    return Some(volume_of_tetrahedra(&c, &PRISM_TETRAHEDRA));
   }
   let rows = vec![
     coord_vec_sub(&c[1], &c[0]),
@@ -17379,6 +17405,21 @@ fn compute_volume(expr: &Expr) -> Result<Expr, InterpreterError> {
             return undefined();
           }
         }
+      }
+      "Hexahedron"
+        if let [Expr::List(points)] = &args[..]
+          && points.len() == 8
+          && points.iter().all(is_numeric_point)
+          // (Corners that coincide make it no hexahedron.)
+          && (1..points.len()).all(|i| {
+            !points[..i].iter().any(|p| {
+              crate::evaluator::pattern_matching::expr_equal(p, &points[i])
+            })
+          })
+          && let Some(c) =
+            points.iter().map(as_pt3).collect::<Option<Vec<_>>>() =>
+      {
+        return volume_of_tetrahedra(&c, &HEXAHEDRON_TETRAHEDRA);
       }
       // Prism[{p1, …, p6}] — translational triangular prism.
       "Prism" => {

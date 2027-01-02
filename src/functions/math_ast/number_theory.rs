@@ -7566,20 +7566,31 @@ fn scale_by_power_of_two(
   }))
 }
 
+/// A number that is no whole count of bits to shift by.
+fn report_no_shift_count(head: &str, args: &[Expr]) {
+  if matches!(args[1], Expr::Real(_) | Expr::BigFloat(_, _))
+    || crate::functions::math_ast::expr_to_rational(&args[1]).is_some()
+    || crate::functions::predicate_ast::is_complex_number(&args[1])
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      &format!(
+        "{head}::intm: Machine-sized integer expected at position 2 in {{}}."
+      ),
+      &[&unevaluated(head, args)],
+    ));
+  }
+}
+
 pub fn bit_shift_right_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (n_expr, k) = match args.len() {
     1 => (&args[0], 1i64),
     2 => {
-      let k_val = match expr_to_bigint(&args[1]) {
-        Some(b) => match b.try_into() {
-          Ok(v) => v,
-          Err(_) => {
-            return Ok(unevaluated("BitShiftRight", args));
-          }
-        },
-        None => {
-          return Ok(unevaluated("BitShiftRight", args));
-        }
+      let Some(count) = expr_to_bigint(&args[1]) else {
+        report_no_shift_count("BitShiftRight", args);
+        return Ok(unevaluated("BitShiftRight", args));
+      };
+      let Ok(k_val) = count.try_into() else {
+        return Ok(unevaluated("BitShiftRight", args));
       };
       (&args[0], k_val)
     }
@@ -7608,16 +7619,12 @@ pub fn bit_shift_left_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (n_expr, k) = match args.len() {
     1 => (&args[0], 1i64),
     2 => {
-      let k_val = match expr_to_bigint(&args[1]) {
-        Some(b) => match b.try_into() {
-          Ok(v) => v,
-          Err(_) => {
-            return Ok(unevaluated("BitShiftLeft", args));
-          }
-        },
-        None => {
-          return Ok(unevaluated("BitShiftLeft", args));
-        }
+      let Some(count) = expr_to_bigint(&args[1]) else {
+        report_no_shift_count("BitShiftLeft", args);
+        return Ok(unevaluated("BitShiftLeft", args));
+      };
+      let Ok(k_val) = count.try_into() else {
+        return Ok(unevaluated("BitShiftLeft", args));
       };
       (&args[0], k_val)
     }

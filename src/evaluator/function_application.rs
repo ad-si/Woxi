@@ -2600,7 +2600,17 @@ pub fn apply_curried_call(
     }
     if matches!(
       name.as_str(),
-      "Append" | "Prepend" | "Delete" | "KeyTake" | "KeyDrop" | "KeySelect"
+      "Append"
+        | "Prepend"
+        | "Delete"
+        | "KeyTake"
+        | "KeyDrop"
+        | "KeySelect"
+        | "KeyMap"
+        | "KeySortBy"
+        | "Select"
+        | "GroupBy"
+        | "SortBy"
     ) {
       crate::emit_message(&format!(
         "{name}::argx: {name} called with 2 arguments; 1 argument is expected."
@@ -4783,6 +4793,7 @@ body,
           ) || matches!(
             arg0,
             Expr::Identifier(s) if s == "I"
+              || crate::functions::predicate_ast::is_numeric_q(arg0)
           );
           if is_constant_arg {
             // Integer order: 0 -> const&, otherwise 0&. Non-integer order:

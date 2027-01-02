@@ -1287,6 +1287,27 @@ pub fn dispatch_calculus_functions(
         && let Some(den) = crate::functions::math_ast::expr_to_i128(&sd_args[5])
         && den > 0
       {
+        // `{y, y0, n}` with another variable: what does not depend on it has
+        // only the zeroth coefficient. About another point there is none.
+        if let Expr::List(spec) = &args[1]
+          && let [variable, point, order] = &spec[..]
+        {
+          if let Expr::Identifier(y) = variable
+            && !crate::evaluator::expr_equal(variable, &sd_args[0])
+          {
+            if !crate::functions::calculus_ast::is_constant_wrt(&args[0], y) {
+              return Some(Ok(unevaluated("SeriesCoefficient", args)));
+            }
+            return match order {
+              Expr::Integer(0) => Some(Ok(args[0].clone())),
+              Expr::Integer(_) => Some(Ok(Expr::Integer(0))),
+              _ => None,
+            };
+          }
+          if !crate::evaluator::expr_equal(point, &sd_args[1]) {
+            return Some(Ok(unevaluated("SeriesCoefficient", args)));
+          }
+        }
         // Normalize q to (num, denom) with denom > 0. The index may be given
         // as a bare Integer/Rational exponent or as a `{x, x0, n}` spec, in
         // which case the exponent n is used (matching wolframscript, e.g.
@@ -1320,7 +1341,11 @@ pub fn dispatch_calculus_functions(
         if idx_u < coeffs.len() {
           return Some(Ok(coeffs[idx_u].clone()));
         }
-        return Some(Ok(id_expr("Indeterminate")));
+        return Some(Ok(if matches!(args[1], Expr::List(_)) {
+          unevaluated("SeriesCoefficient", args)
+        } else {
+          id_expr("Indeterminate")
+        }));
       }
       // A fractional power of x: looked up in the series up to the next
       // whole power (`SeriesCoefficient[Sqrt[x], {x, 0, 1/2}]` is 1).
@@ -2046,7 +2071,30 @@ pub fn dispatch_calculus_functions(
           crate::evaluator::evaluate_expr_to_expr(&plus(parts))
         }));
       }
-      return Some(fourier_family(name, args));
+      let transform = fourier_family(name, args);
+      // So do they when the transform is not found.
+      if let Ok(Expr::FunctionCall { name: head, .. }) = &transform
+        && head == name
+        && args.len() == 3
+        && let Expr::Identifier(t) = variable
+        && let (constants, others) =
+          crate::functions::polynomial_ast::collect_multiplicative_factors(
+            function,
+          )
+          .into_iter()
+          .partition::<Vec<_>, _>(|f| !depends_on(f, t))
+        && !constants.is_empty()
+        && !others.is_empty()
+      {
+        let inner = crate::evaluator::evaluate_expr_to_expr(&times(others));
+        return Some(inner.and_then(|inner| {
+          crate::evaluator::evaluate_expr_to_expr(&times2(
+            times(constants),
+            call(name, vec![inner, variable.clone(), frequency.clone()]),
+          ))
+        }));
+      }
+      return Some(transform);
     }
     "FunctionDomain" if args.len() >= 2 && args.len() <= 3 => {
       return Some(crate::functions::function_domain_ast::function_domain_ast(
@@ -2080,6 +2128,18 @@ pub fn dispatch_calculus_functions(
         {
           return Some(Ok(unevaluated(name, args)));
         }
+      }
+      if matches!(
+        crate::evaluator::evaluate_function_call_ast(
+          "PolynomialQ",
+          std::slice::from_ref(&result),
+        ),
+        Ok(Expr::Identifier(ref yes)) if yes == "True"
+      ) {
+        return Some(crate::evaluator::evaluate_function_call_ast(
+          "Factor",
+          &[result],
+        ));
       }
       return Some(Ok(result));
     }
@@ -6080,10 +6140,36 @@ fn mellin_transform(
   // to FunctionCall form so the table matchers see one representation.
   let normalized = normalize_to_func_calls(&normalized);
 
-  match mellin_inner(&normalized, x, s_expr) {
-    Some(result) => crate::evaluator::evaluate_expr_to_expr(&result),
-    None => unevaluated(),
+  if let Some(result) = mellin_inner(&normalized, x, s_expr) {
+    return crate::evaluator::evaluate_expr_to_expr(&result);
   }
+  // The terms of a sum and what is beside a constant stay by themselves.
+  let terms =
+    crate::functions::polynomial_ast::collect_additive_terms(&normalized);
+  if terms.len() > 1 {
+    let transforms = terms
+      .iter()
+      .map(|t| mellin_transform(t, x_expr, s_expr))
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_expr_to_expr(&plus(transforms));
+  }
+  let (constants, others): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(
+      &normalized,
+    )
+    .into_iter()
+    .partition(|f| !contains_variable(f, x));
+  if constants.is_empty() || others.is_empty() {
+    return unevaluated();
+  }
+  let inner = crate::evaluator::evaluate_expr_to_expr(&times(others))?;
+  crate::evaluator::evaluate_expr_to_expr(&times2(
+    times(constants),
+    call(
+      "MellinTransform",
+      vec![inner, x_expr.clone(), s_expr.clone()],
+    ),
+  ))
 }
 
 /// InverseMellinTransform[F, s, x] — the reverse of the MellinTransform

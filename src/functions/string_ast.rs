@@ -638,9 +638,10 @@ pub fn guard_string_pattern(
       };
       // (Whatever has no `~~` in it is laid out as in any other message.)
       let plain = |e: &Expr| {
-        matches!(e, Expr::BinaryOp { .. } | Expr::UnaryOp { .. })
-          || matches!(e, Expr::FunctionCall { name, .. }
-            if matches!(name.as_str(), "Plus" | "Times" | "Power"))
+        !crate::functions::dsolve_tools::mentions_head(e, "StringExpression")
+          && !crate::functions::dsolve_tools::mentions_head(e, "Alternatives")
+          && !crate::evaluator::pattern_matching::contains_pattern(e)
+          && !matches!(e, Expr::List(_))
       };
       crate::emit_message(
         &if plain(bad) && plain(top) && name != "StringDelete" {

@@ -19776,6 +19776,24 @@ fn primitive_root_polynomial(poly: &Expr, var: &str) -> Option<Expr> {
 pub fn transcendental_root_value(f: &Expr, x0: &Expr) -> Option<Expr> {
   let t = Expr::Identifier("Internal`RootVariable".to_string());
   let applied = crate::evaluator::apply_function_to_arg(f, &t).ok()?;
+  // Newton steps at a multiple root that is given would divide by zero.
+  if matches!(x0, Expr::Integer(0)) {
+    let vanishes = |e: &Expr| {
+      matches!(
+        crate::evaluator::evaluate_expr_to_expr(&substitute_expr(e, &t, x0)),
+        Ok(Expr::Integer(0))
+      )
+    };
+    if vanishes(&applied)
+      && crate::evaluator::evaluate_function_call_ast(
+        "D",
+        &[applied.clone(), t.clone()],
+      )
+      .is_ok_and(|slope| vanishes(&slope))
+    {
+      return Some(Expr::Real(0.0));
+    }
+  }
   if crate::functions::math_ast::try_eval_to_f64(x0).is_none() {
     return complex_transcendental_root_value(&applied, &t, x0);
   }

@@ -125,6 +125,13 @@ pub(crate) fn is_valid_constraint(e: &Expr) -> bool {
   }
 }
 
+/// Whether a complex number occurs in `e`.
+fn contains_imaginary(e: &Expr) -> bool {
+  crate::functions::predicate_ast::is_complex_number(e)
+    || matches!(e, Expr::Identifier(i) if i == "I")
+    || crate::syntax::any_child(e, contains_imaginary)
+}
+
 /// An optimization call with a constraint that is no equation, inequality
 /// or domain statement is reported and stays unevaluated: the numerical
 /// optimizers list all the constraints (`NMinimize::bcons`), the exact ones
@@ -395,6 +402,20 @@ fn reject_invalid_constraints(
     for side in operands {
       crate::functions::polynomial_ast::collect_variables(side, &mut found);
     }
+    // (Nor is anything more or less than a complex number.)
+    if numerical
+      && matches!(c, Expr::Comparison { operators, .. }
+      if operators.iter().any(|op| !matches!(
+        op,
+        crate::syntax::ComparisonOp::Equal
+          | crate::syntax::ComparisonOp::NotEqual
+      )))
+      && operands
+        .iter()
+        .any(crate::functions::predicate_ast::is_complex_number)
+    {
+      return true;
+    }
     // (A relation between numbers that is neither true nor false.)
     if numerical
       && operands
@@ -434,13 +455,18 @@ fn reject_invalid_constraints(
     } else {
       name.to_string()
     };
-    let sorted = crate::evaluator::evaluate_function_call_ast(
-      "Sort",
-      &[Expr::List(
-        constraints.iter().flat_map(single_relations).collect(),
-      )],
-    )
-    .unwrap_or_else(|_| Expr::List(constraints.clone().into()));
+    let relations =
+      Expr::List(constraints.iter().flat_map(single_relations).collect());
+    // (Relations with a complex number in them keep their order.)
+    let sorted = if contains_imaginary(&relations) {
+      relations
+    } else {
+      crate::evaluator::evaluate_function_call_ast(
+        "Sort",
+        std::slice::from_ref(&relations),
+      )
+      .unwrap_or(relations)
+    };
     crate::emit_message(&crate::syntax::format_message_with_expr(
       &format!("{name}::bcons: The following constraints are not valid: "),
       &sorted,
@@ -2032,6 +2058,14 @@ pub fn dispatch_polynomial_functions(
       if let Some(result) =
         crate::functions::polynomial_ast::solve::solve_without_variables(args)
           .transpose() =>
+    {
+      return Some(result);
+    }
+    "Solve"
+      if let Some(result) =
+        crate::functions::polynomial_ast::reduce::solve_beside_unknown_functions(
+          args,
+        ) =>
     {
       return Some(result);
     }

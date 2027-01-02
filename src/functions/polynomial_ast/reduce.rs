@@ -198,6 +198,284 @@ pub fn reduce_beside_parameters(
   Some(crate::evaluator::evaluate_expr_to_expr(&written))
 }
 
+/// The calls of functions without a definition in `e`.
+fn unknown_calls(e: &Expr, out: &mut Vec<Expr>) {
+  if let Expr::FunctionCall { name, args } = e
+    && !args.is_empty()
+    && (!crate::evaluator::functions::is_builtin_symbol(name)
+      // (`Abs[z, z]` is no value of `Abs` either.)
+      || !name.contains('`')
+        && matches!(
+          crate::evaluator::dispatch::arg_count::get_arg_count_range(name),
+          Some((1, 1))
+        )
+        && args.len() > 1)
+  {
+    if !out.iter().any(|f| crate::evaluator::expr_equal(f, e)) {
+      out.push(e.clone());
+    }
+    return;
+  }
+  for child in crate::syntax::expr_children(e) {
+    unknown_calls(child, out);
+  }
+}
+
+/// `Solve` with inequalities of unknown functions beside equations it can
+/// solve: each value holds where they do,
+/// `{{z -> ConditionalExpression[1, Element[f[1], Reals] && f[1] < 7]}}`.
+pub(crate) fn solve_beside_unknown_functions(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let [condition, Expr::Identifier(var)] = args else {
+    return None;
+  };
+  let (open, known): (Vec<Expr>, Vec<Expr>) =
+    conjuncts_of(condition).into_iter().partition(|c| {
+      let mut calls = Vec::new();
+      unknown_calls(c, &mut calls);
+      !calls.is_empty()
+    });
+  if open.is_empty()
+    || known.is_empty()
+    || !open.iter().all(|c| {
+      contains_var(c, var)
+        && matches!(c, Expr::Comparison { operators, .. }
+        if matches!(
+          operators[..],
+          [ComparisonOp::Less
+            | ComparisonOp::LessEqual
+            | ComparisonOp::Greater
+            | ComparisonOp::GreaterEqual]
+        ))
+    })
+  {
+    return None;
+  }
+  let evaluate = crate::evaluator::evaluate_expr_to_expr;
+  let known = if known.len() == 1 {
+    known[0].clone()
+  } else {
+    call("And", known)
+  };
+  let solved = evaluate(&call("Solve", vec![known, args[1].clone()])).ok()?;
+  let Expr::List(ref solutions) = solved else {
+    return None;
+  };
+  let mut conditioned = Vec::with_capacity(solutions.len());
+  for solution in solutions {
+    let Expr::List(rules) = solution else {
+      return None;
+    };
+    let [
+      Expr::Rule {
+        pattern,
+        replacement,
+      },
+    ] = &rules[..]
+    else {
+      return None;
+    };
+    if !crate::functions::predicate_ast::is_numeric_q(replacement) {
+      return None;
+    }
+    let mut real = Vec::new();
+    let mut parts = Vec::new();
+    for c in &open {
+      let Expr::Comparison {
+        operands,
+        operators,
+      } = c
+      else {
+        return None;
+      };
+      // Only sides that are free of the variable or unknown throughout.
+      if operands.iter().any(|side| {
+        let mut calls = Vec::new();
+        unknown_calls(side, &mut calls);
+        calls.is_empty() && contains_var(side, var)
+      }) {
+        return None;
+      }
+      let at = |e: &Expr| {
+        evaluate(&crate::syntax::substitute_variable(e, var, replacement)).ok()
+      };
+      let (left, right) = (at(&operands[0])?, at(&operands[1])?);
+      unknown_calls(&left, &mut real);
+      unknown_calls(&right, &mut real);
+      let numeric = crate::functions::predicate_ast::is_numeric_q;
+      // The unknown side comes first.
+      if numeric(&left) && !numeric(&right) {
+        let mirrored = match operators[0] {
+          ComparisonOp::Less => ComparisonOp::Greater,
+          ComparisonOp::LessEqual => ComparisonOp::GreaterEqual,
+          ComparisonOp::Greater => ComparisonOp::Less,
+          _ => ComparisonOp::LessEqual,
+        };
+        parts.push(Expr::Comparison {
+          operands: vec![right, left],
+          operators: vec![mirrored],
+        });
+        continue;
+      }
+      // Two unknown sides are compared by their difference.
+      let operands = if numeric(&left) || numeric(&right) {
+        vec![left, right]
+      } else {
+        vec![evaluate(&minus2(left, right)).ok()?, Expr::Integer(0)]
+      };
+      parts.push(Expr::Comparison {
+        operands,
+        operators: operators.clone(),
+      });
+    }
+    let of = match real.len() {
+      0 => return None,
+      1 => real.remove(0),
+      _ => call("Alternatives", real),
+    };
+    parts.insert(0, call("Element", vec![of, id_expr("Reals")]));
+    let value = evaluate(&call(
+      "ConditionalExpression",
+      vec![replacement.as_ref().clone(), call("And", parts)],
+    ))
+    .ok()?;
+    conditioned.push(Expr::List(
+      vec![rule_expr(pattern.as_ref().clone(), value)].into(),
+    ));
+  }
+  Some(Ok(Expr::List(conditioned.into())))
+}
+
+/// A condition on values of unknown functions beside one that fixes the
+/// variable: `z == 1 && f[z] < 7` is
+/// `Element[f[1], Reals] && -7 + f[1] < 0 && z == 1`.
+fn reduce_beside_unknown_functions(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let (condition, variable, domain) = match args {
+    [condition, variable] => (condition, variable, None),
+    [condition, variable, Expr::Identifier(domain)]
+      if domain == "Reals" || domain == "Complexes" =>
+    {
+      (condition, variable, Some(domain.as_str()))
+    }
+    _ => return None,
+  };
+  let variable = match variable {
+    Expr::List(items) if items.len() == 1 => &items[0],
+    other => other,
+  };
+  let Expr::Identifier(var) = variable else {
+    return None;
+  };
+  let calls_of = |e: &Expr| {
+    let mut calls = Vec::new();
+    unknown_calls(e, &mut calls);
+    calls
+  };
+  let (open, known): (Vec<Expr>, Vec<Expr>) = conjuncts_of(condition)
+    .into_iter()
+    .partition(|c| !calls_of(c).is_empty());
+  if open.is_empty()
+    || known.is_empty()
+    || !open.iter().all(
+      |c| matches!(c, Expr::Comparison { operands, .. } if operands.len() == 2),
+    )
+  {
+    return None;
+  }
+  let mut rest = args.to_vec();
+  rest[0] = if known.len() == 1 {
+    known[0].clone()
+  } else {
+    call("And", known)
+  };
+  let reduced = match crate::quietly(|| reduce_ast(&rest)) {
+    Ok(reduced) => reduced,
+    Err(e) => return Some(Err(e)),
+  };
+  let value = match &reduced {
+    Expr::Identifier(b) if b == "False" => return Some(Ok(reduced)),
+    Expr::Comparison {
+      operands,
+      operators,
+    } if matches!(operators[..], [ComparisonOp::Equal])
+      && matches!(&operands[0], Expr::Identifier(v) if v == var)
+      && crate::functions::predicate_ast::is_numeric_q(&operands[1]) =>
+    {
+      operands[1].clone()
+    }
+    _ => {
+      crate::emit_message(
+        "Reduce::nsmet: This system cannot be solved with the methods \
+         available to Reduce.",
+      );
+      return Some(Ok(unevaluated("Reduce", args)));
+    }
+  };
+
+  // (A call with a wrong number of arguments has been reported already.)
+  let evaluate =
+    |e: &Expr| crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(e));
+  let mut real = Vec::new();
+  let mut conditions = Vec::new();
+  for c in &open {
+    let Expr::Comparison {
+      operands,
+      operators,
+    } = c
+    else {
+      return None;
+    };
+    // (What does not mention the variable stays as it is.)
+    if !contains_var(c, var) {
+      conditions.push(c.clone());
+      continue;
+    }
+    let (greater, operator) = match operators[0] {
+      ComparisonOp::Greater => (true, ComparisonOp::Less),
+      ComparisonOp::GreaterEqual => (true, ComparisonOp::LessEqual),
+      operator => (false, operator),
+    };
+    let (low, high) = if greater {
+      (&operands[1], &operands[0])
+    } else {
+      (&operands[0], &operands[1])
+    };
+    let at = crate::syntax::substitute_variable(
+      &minus2(low.clone(), high.clone()),
+      var,
+      &value,
+    );
+    let difference = match evaluate(&at) {
+      Ok(difference) => difference,
+      Err(e) => return Some(Err(e)),
+    };
+    if matches!(operator, ComparisonOp::Less | ComparisonOp::LessEqual)
+      || domain == Some("Reals")
+    {
+      unknown_calls(&difference, &mut real);
+    }
+    conditions.push(Expr::Comparison {
+      operands: vec![difference, Expr::Integer(0)],
+      operators: vec![operator],
+    });
+  }
+  let mut parts = Vec::new();
+  if !real.is_empty() {
+    let of = if real.len() == 1 {
+      real.remove(0)
+    } else {
+      call("Alternatives", real)
+    };
+    parts.push(call("Element", vec![of, id_expr("Reals")]));
+  }
+  parts.extend(conditions);
+  parts.push(reduced);
+  Some(evaluate(&call("And", parts)))
+}
+
 /// `Reduce[expr]` without variables takes the values of transcendental and
 /// undefined functions for its unknowns: `Sin[z] == 3` stays that. With a
 /// variable named inside an undefined function there is no way to solve.
@@ -363,6 +641,9 @@ fn reduce_values_of_functions(
 ///
 /// Reduces equations and inequalities to a canonical disjunctive form.
 pub fn reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(result) = reduce_beside_unknown_functions(args) {
+    return result;
+  }
   if let [equation, _, ..] = args
     && super::solve::equates_argument_out_of_range(equation)
   {

@@ -18835,6 +18835,40 @@ Found with seed 2011:
 - `NRoots` over something other than a symbol reports `nnumeq`, and `Solve`
   reports `bdomv` for a third argument that is no domain.
 
+Found with seed 2012:
+
+- `RotationMatrix[t, {1, a, 0}]` with symbols in the axis is written out with
+  `Conjugate` and `Abs`.
+- `NMaximize` and `NMinimize` stop just short of strict bounds
+  (`NMinimize[{x^2, 1 < x < 3}, x]` is `1.0000000189109457`), and report a
+  complex objective with `nrnum`, once for each of their searches.
+- `PolynomialExtendedGCD` with complex coefficients keeps the numeric factor
+  of a cofactor in front (`(I/2)*((2 - I) - x)`).
+- `Series[Sqrt[x^2 - 2 x + 1]/(x - 1), x -> 1]` goes up to order 7, and has
+  the pole in the exponent with a `Direction`.
+- `Series[Pochhammer[x, a], {x, 0, 3}]` and expansions about 1 are missing.
+- `SeriesCoefficient` of a series about another point reports
+  `SeriesData::sdatv` with an internal symbol.
+- `Reduce[x^2 + y^3 == 5, x, Integers]` is solved for `x`, and
+  `Reduce[x^2 == y, x, Integers]` has `x == C[1]`.
+- `Reduce[z^2 == 1 && f[z] < 7, z]` lists a condition on `f` for each root.
+  `Solve[z == 1 && z < f[z], z]` is `{}`, and `Solve[z == 1 && f[z] == 7, z]`
+  reports `incnst` and `ifun`.
+- `Rationalize[Sqrt[2, 2], 1/100]` reports the argument count three times;
+  `Apply::level` is issued again for a changed level specification.
+- `Integrate` of `Sqrt[1 + x^n]/x` and `(1 + x^(5/2))^(3/2)/x` is missing.
+  `Sqrt[x]/(1 + x^(3/2))` has its logarithm split into those of the factors,
+  and `1/(x*Sqrt[3 + x^2/2])` the radicand over one denominator.
+- `N` inside `IntegerPart[..., 10^-12]` has `0.` for the imaginary part of a
+  real root.
+- `Nearest[{{0, 1}, {1, 2}}, {}]` is `{}`, and a `NearestFunction` is shown as
+  `NearestFunction[{2, <>}]` in messages.
+- `NDSolve` has the sums of its equations in order when it is returned, and
+  shows `y'[]` with its brackets.
+- `a["x"]["y"][[1]] = 4` names `a[x][y]` in `Set::setps`.
+- `PDF[ExponentialPowerDistribution[2.5, 0, 1]]` has a product without its
+  variable. `NullSpace` with a `Modulus` takes polynomial entries.
+
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for
 `Sqrt[4/(3 (1 + Sqrt[5]))]` (`2/Sqrt[3*(1 + Sqrt[5])]`). The collection of a

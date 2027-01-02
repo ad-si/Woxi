@@ -10008,6 +10008,13 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let simplified = full_simplify_ast_any(args);
   FULL_SIMPLIFYING.set(before);
   let simplified = simplified?;
+  let simplified = if args.len() == 1
+    && crate::functions::dsolve_tools::mentions_head(&simplified, "Abs")
+  {
+    absolute_squares(&simplified)
+  } else {
+    simplified
+  };
   Ok(match args.first() {
     Some(original) => keep_numeric_root(original, simplified),
     None => simplified,
@@ -16041,6 +16048,96 @@ fn extract_and_factor_inner_sum(expr: &Expr) -> Expr {
   expr.clone()
 }
 
+/// `|z|^2` as `z Conjugate[z]` and a product of absolute values as that of
+/// the product, where that is simpler: `2*x*Conjugate[x]`, `Abs[x*y]^2`.
+fn absolute_squares(e: &Expr) -> Expr {
+  let e = crate::syntax::map_children(e, &absolute_squares);
+  let factors = collect_multiplicative_factors(&e);
+  if factors.len() < 2 {
+    return e;
+  }
+  let absolute = |f: &Expr| -> Option<(Expr, i128)> {
+    let of = |f: &Expr| match f {
+      Expr::FunctionCall { name, args } if name == "Abs" && args.len() == 1 => {
+        Some(args[0].clone())
+      }
+      _ => None,
+    };
+    match of(f) {
+      Some(z) => Some((z, 1)),
+      None => match crate::functions::symbolic_sums::as_power(f)? {
+        (base, Expr::Integer(n)) if n > 0 => Some((of(&base)?, n)),
+        _ => None,
+      },
+    }
+  };
+  let parts: Vec<(Expr, i128)> = factors.iter().filter_map(absolute).collect();
+  if parts.is_empty() {
+    return e;
+  }
+  let rest: Vec<Expr> = factors
+    .iter()
+    .filter(|f| absolute(f).is_none())
+    .cloned()
+    .collect();
+  let count = wl_simplify_count(&e);
+  let evaluated = |factors: Vec<Expr>| {
+    crate::evaluator::evaluate_expr_to_expr(&times(factors)).ok()
+  };
+  let power = |z: &Expr, n: i128| {
+    if n == 1 {
+      z.clone()
+    } else {
+      pow2(z.clone(), Expr::Integer(n))
+    }
+  };
+  // The absolute values together.
+  let joined = (parts.len() > 1)
+    .then(|| {
+      let same = parts.iter().all(|(_, n)| *n == parts[0].1);
+      let (inner, outer): (Vec<Expr>, i128) = if same {
+        (parts.iter().map(|(z, _)| z.clone()).collect(), parts[0].1)
+      } else {
+        (parts.iter().map(|(z, n)| power(z, *n)).collect(), 1)
+      };
+      let mut all = rest.clone();
+      all.push(power(&call1("Abs", times(inner)), outer));
+      evaluated(all)
+    })
+    .flatten();
+  // The squares as products, those of a product factor by factor.
+  let mut written = rest;
+  let mut squares = false;
+  for (z, n) in &parts {
+    if *n == 2 {
+      squares = true;
+      for f in collect_multiplicative_factors(z) {
+        written.push(f.clone());
+        written.push(call1("Conjugate", f));
+      }
+    } else {
+      written.push(power(&call1("Abs", z.clone()), *n));
+    }
+  }
+  let written = squares.then(|| evaluated(written)).flatten();
+  let odd = parts.iter().any(|(_, n)| n % 2 == 1);
+  let several = parts
+    .iter()
+    .any(|(z, _)| collect_multiplicative_factors(z).len() > 1);
+  let mut best = (count, e.clone());
+  let mut offer = |candidate: Option<Expr>, at_tie: bool| {
+    if let Some(candidate) = candidate {
+      let size = wl_simplify_count(&candidate);
+      if size < best.0 || at_tie && size == best.0 {
+        best = (size, candidate);
+      }
+    }
+  };
+  offer(joined, false);
+  offer(written, !odd && (parts.len() > 1 || several));
+  best.1
+}
+
 /// Combine Abs quotients: Abs[a]/Abs[b] → Abs[a/b], Abs[a]*Abs[b] → Abs[a*b]
 /// Then expand the inner expression so e.g. Abs[1+x^3]/Abs[x] → Abs[x^(-1)+x^2]
 fn simplify_abs_products(expr: &Expr) -> Expr {
@@ -16137,7 +16234,13 @@ fn simplify_abs_products(expr: &Expr) -> Expr {
     combined_abs
   } else {
     other_factors.push(combined_abs);
-    build_product(other_factors)
+    let combined = build_product(other_factors);
+    // (Beside another factor nothing is gained by it alone.)
+    if wl_simplify_count(&combined) < wl_simplify_count(expr) {
+      combined
+    } else {
+      expr.clone()
+    }
   }
 }
 

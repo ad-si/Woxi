@@ -5043,6 +5043,17 @@ fn evaluate_expr_to_expr_uncached(
             let mut evaluated = vec![args[0].clone()];
             for a in &args[1..] {
               evaluated.push(evaluate_expr_to_expr(a)?);
+              if let Some(range) = evaluated.last()
+                && !crate::syntax::is_rule_expr(range)
+                && !is_numeric_range(range)
+              {
+                crate::emit_message(&crate::syntax::format_message_slots(
+                  "FunctionInterpolation::range: Argument {} is not in the \
+                   form of a range specification, {x, xmin, xmax}.",
+                  &[a],
+                ));
+                return Ok(unevaluated(name, args));
+              }
             }
             evaluate_function_call_ast(name, &evaluated)
           })?;
@@ -5091,7 +5102,11 @@ fn evaluate_expr_to_expr_uncached(
             if name != "NIntegrate"
               && refused(&evaluated)
               && let Some(mut rejected) =
-                crate::evaluator::dispatch::reject_search_spec(name, &evaluated)
+                crate::evaluator::dispatch::reject_search_spec(name, &{
+                  let mut written = evaluated.clone();
+                  written[0] = args[0].clone();
+                  written
+                })
             {
               if let Expr::FunctionCall { args: shown, .. } = &mut rejected
                 && let Some(first) = shown.first_mut()
@@ -8378,4 +8393,13 @@ pub fn compare_values(
     }
   }
   Ok(bool_expr(true))
+}
+
+/// `{x, xmin, xmax}` with a symbol and two real numbers.
+fn is_numeric_range(e: &Expr) -> bool {
+  matches!(e, Expr::List(range)
+  if matches!(&range[..], [Expr::Identifier(_), low, high]
+    if [low, high].iter().all(|b| {
+      crate::functions::math_ast::try_eval_to_f64(b).is_some()
+    })))
 }

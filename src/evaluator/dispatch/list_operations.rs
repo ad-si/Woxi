@@ -3291,6 +3291,7 @@ pub fn dispatch_list_operations(
         let machine = matches!(f, Expr::Identifier(f) if matches!(
           f.as_str(),
           "Mean" | "Variance" | "StandardDeviation" | "GeometricMean"
+            | "Kurtosis" | "Skewness"
         )) && args.len() == 3
           && items.iter().all(|i| matches!(i, Expr::Integer(_)));
         for window in windows {
@@ -3300,6 +3301,11 @@ pub fn dispatch_list_operations(
           match crate::evaluator::function_application::apply_function_to_arg(
             f, &sublist,
           ) {
+            Ok(Expr::Identifier(ref undefined))
+              if machine && undefined == "Indeterminate" =>
+            {
+              results.push(call1("Missing", str_expr("ArithmeticException")));
+            }
             Ok(val) if machine => results
               .push(crate::functions::math_ast::n_eval(&val).unwrap_or(val)),
             Ok(val) => results.push(val),
@@ -4208,9 +4214,13 @@ pub fn dispatch_list_operations(
       let Expr::Identifier(head) = &args[5] else {
         return Some(Ok(unevaluated("Partition", args)));
       };
+      let _messages = crate::OperatorFormMessages::new(
+        unevaluated("Partition", &args[..5]),
+        unevaluated("Partition", args),
+      );
       let partitioned = dispatch_list_operations("Partition", &args[..5])?;
       let Ok(Expr::List(blocks)) = &partitioned else {
-        return Some(partitioned);
+        return Some(partitioned.map(|_| unevaluated("Partition", args)));
       };
       let rewrapped: Vec<Expr> = blocks
         .iter()

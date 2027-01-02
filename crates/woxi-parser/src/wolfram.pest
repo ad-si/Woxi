@@ -164,6 +164,8 @@ PrecisionReal = @{
 // A constant's name ends where a symbol name would: `Eδ`, `Pi$`, `E\[Phi]d`
 // are symbols of their own, not `E δ`.
 ConstantEnd = _{ !(ASCII_ALPHANUMERIC | LETTER | PrivateUseLetter | "_" | "$" | NamedCharBase) }
+// (`Pi'` is the derivative of a constant, not the constant and a prime.)
+PlainConstant = _{ Constant ~ !"'" }
 UnsignedConstant = { ("Pi" | "Degree" | "E") ~ ConstantEnd }
 // Base-prefix literal: base^^digits (e.g. 16^^FF, 2^^1010, 2^^1.01, 16^^FF.A)
 BasePrefix = @{ ASCII_DIGIT+ ~ "^^" ~ ASCII_ALPHANUMERIC+ ~ ("." ~ !"." ~ ASCII_ALPHANUMERIC*)? }
@@ -871,7 +873,7 @@ Term = _{
   | Increment
   | Decrement
   | PartExtract
-  | Constant
+  | PlainConstant
   | StringCall
   | String
   | ListExtended
@@ -960,6 +962,7 @@ SimpleTerm = _{
   | AngleBrackets
   | BracketingBars
   | DoubleBracketingBars
+  | !"-" ~ DerivativeNumeric
   | UnsignedNumericValue
   | PrefixApplySimple
   | FunctionCall
@@ -997,7 +1000,7 @@ TermNoImplicit = _{
   | Increment
   | Decrement
   | PartExtract
-  | Constant
+  | PlainConstant
   | StringCall
   | String
   | ListExtended

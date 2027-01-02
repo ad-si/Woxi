@@ -1843,7 +1843,7 @@ CharacteristicFunction,"Characteristic function E[e^(itX)] of a probability dist
 DiscreteVariables,"Option for NDSolve naming variables that change only at WhenEvent actions",✅,none,9.0,1819
 PermutationReplace,"Replaces each point in an expression by its image under a permutation or list of permutations",✅,pure,8.0,1819
 Standardize,"Standardizes data by subtracting the mean and dividing by the standard deviation",✅,pure,7.0,1822
-StripOnInput,"Strip on input option",,unevaluated,6.0,1822
+StripOnInput,"Strip on input option",✅,unevaluated,6.0,1822
 SubMinus,"Subscript minus notation",✅,none,6.0,1822
 ColorQuantize,"Quantize image colors",,unevaluated,7.0,1827
 CornerNeighbors,"Corner neighbors option",,unevaluated,7.0,1827
@@ -1926,7 +1926,7 @@ SingularValueList,"Returns the nonzero singular values of a matrix in decreasing
 Gudermannian,"Returns the Gudermannian function value",✅,pure,7.0,1895
 MorphologicalBinarize,"Hysteresis threshold binarization of an image",✅,pure,8.0,1895
 VertexWeight,"Vertex weight option",,unevaluated,8.0,1895
-SingleLetterItalics,"Single letter italics option",,unevaluated,3.0,1897
+SingleLetterItalics,"Single letter italics option",✅,unevaluated,3.0,1897
 AbsArg,"Returns {Abs[z] and Arg[z]} for a complex number z",✅,pure,10.1,1901
 Haversine,"Haversine function (Listable)",✅,pure,7.0,1901
 PolarGridLines,"Polar grid lines option",,unevaluated,7.0,1901

@@ -138,6 +138,54 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A list of options is one of them each; anything else in it is a pattern.
+  if let [e, spec @ Expr::List(items)] = args {
+    let flat: Vec<&Expr> = items
+      .iter()
+      .flat_map(|item| match item {
+        Expr::List(inner) => inner.iter().collect::<Vec<_>>(),
+        other => vec![other],
+      })
+      .collect();
+    let option_name = |rule: &Expr| match rule {
+      Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+        Some(pattern.as_ref().clone())
+      }
+      _ => None,
+    };
+    let nested = items.iter().all(|item| matches!(item, Expr::List(_)));
+    if !flat.is_empty() && flat.iter().all(|o| option_name(o).is_some()) {
+      let unknown = flat.iter().filter_map(|o| option_name(o)).find(|o| {
+        !matches!(o, Expr::Identifier(o)
+          if o == "Modulus" || o == "Trig")
+      });
+      match unknown {
+        None
+          if flat.len() == 1
+            && matches!(option_name(flat[0]), Some(Expr::Identifier(ref o))
+              if o == "Modulus") =>
+        {
+          return expand_ast(&[e.clone(), flat[0].clone()]);
+        }
+        Some(unknown) if nested => {
+          let shown = match e {
+            Expr::List(parts) if !parts.is_empty() => &parts[0],
+            e => e,
+          };
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "Expand::optx: Unknown option {} in {}.",
+            &[
+              &unknown,
+              &unevaluated("Expand", &[shown.clone(), spec.clone()]),
+            ],
+          ));
+          return Ok(unevaluated("Expand", args));
+        }
+        _ => return Ok(e.clone()),
+      }
+    }
+  }
+
   // Parse options from second argument
   let modulus = if args.len() == 2 {
     super::polynomial_gcd::extract_modulus_option(&args[1])

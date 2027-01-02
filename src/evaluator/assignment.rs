@@ -2578,6 +2578,35 @@ fn refuses_rule_list(head: &str, sym: &str, value: &Expr) -> bool {
   true
 }
 
+/// `a["x"]["y", "z"]` for a symbol `a` that holds an association as the
+/// entry `a["x", "y", "z"]` of it.
+fn association_path(lhs: &Expr) -> Option<Expr> {
+  // (A number or string on the way takes no entry.)
+  if let Expr::CurriedCall { func, .. } = lhs
+    && matches!(
+      evaluate_expr_to_expr(func),
+      Ok(Expr::Integer(_) | Expr::Real(_) | Expr::String(_))
+    )
+  {
+    return None;
+  }
+  let mut keys: Vec<Expr> = Vec::new();
+  let mut inner = lhs;
+  while let Expr::CurriedCall { func, args } = inner {
+    keys.splice(0..0, args.iter().cloned());
+    inner = func.as_ref();
+  }
+  let Expr::FunctionCall { name, args } = inner else {
+    return None;
+  };
+  keys.splice(0..0, args.iter().cloned());
+  matches!(
+    evaluate_expr_to_expr(&Expr::Identifier(name.clone())),
+    Ok(Expr::Association(_))
+  )
+  .then(|| crate::helpers::call(name, keys))
+}
+
 /// A key on the way to the entry to set that the association lacks.
 fn report_missing_key(head: &str, key: &Expr) {
   crate::emit_message(&crate::syntax::format_message_slots(
@@ -5389,6 +5418,9 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     } else {
       None
     };
+    if let Some(path) = association_path(lhs) {
+      return set_ast(&path, rhs);
+    }
     if let Some(tag) = protected_operator_tag(&evaluated_lhs) {
       let rhs_value = evaluate_expr_to_expr(rhs)?;
       emit_part_message(&crate::syntax::format_message_with_expr(

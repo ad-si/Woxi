@@ -1973,6 +1973,7 @@ pub fn rationalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // has its machine numbers rationalized.
     let numeric_with_tolerance = args.len() == 2
       && !tol_is_zero
+      && try_eval_to_f64(&args[0]).is_some()
       && matches!(
         crate::evaluator::evaluate_function_call_ast(
           "NumericQ",
