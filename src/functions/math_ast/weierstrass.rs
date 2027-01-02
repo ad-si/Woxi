@@ -246,24 +246,34 @@ pub fn inverse_weierstrass_p_ast(
     }
   };
 
-  // Two forms:
-  // 1. InverseWeierstrassP[p, {g2, g3}] → u with ℘(u) = p
-  // 2. InverseWeierstrassP[{p, pp}, {g2, g3}] → u with ℘(u) = p, ℘'(u) = pp
+  // Machine numbers give `u` with ℘(u) = p (and ℘'(u) = p').
+  let machine = |p: &Expr, derivative: Option<&Expr>| -> Option<Expr> {
+    let derivative = match derivative {
+      Some(d) => Some(try_extract_complex_float(d)?),
+      None => None,
+    };
+    let ((re, im), real) =
+      super::weierstrass_lattice::inverse_weierstrass_p_complex(
+        try_extract_complex_float(p)?,
+        derivative,
+        try_extract_complex_float(g2)?,
+        try_extract_complex_float(g3)?,
+      )?;
+    Some(if real {
+      Expr::Real(re)
+    } else {
+      build_complex_float_expr_keep_real(re, im)
+    })
+  };
+  let stays = || Ok(unevaluated("InverseWeierstrassP", args));
+
   match &args[0] {
     Expr::List(items) if items.len() == 2 => {
-      // Form 2: {p, pp} given
-      let (Some(g2_f), Some(g3_f)) = (try_eval_to_f64(g2), try_eval_to_f64(g3))
-      else {
-        return Ok(unevaluated("InverseWeierstrassP", args));
-      };
-      let Some(p_f) = try_eval_to_f64(&items[0]) else {
-        return Ok(unevaluated("InverseWeierstrassP", args));
-      };
-      let Some(pp_f) = try_eval_to_f64(&items[1]) else {
-        return Ok(unevaluated("InverseWeierstrassP", args));
-      };
-      let u = inverse_weierstrass_p_with_prime(p_f, pp_f, g2_f, g3_f);
-      Ok(Expr::Real(u))
+      let [p, derivative] = [&items[0], &items[1]];
+      if !any_inexact(&[p, derivative, g2, g3]) {
+        return stays();
+      }
+      machine(p, Some(derivative)).map_or_else(stays, Ok)
     }
     _ => {
       // Form 1: just p given; numeric once an argument is inexact.
@@ -294,54 +304,11 @@ pub fn inverse_weierstrass_p_ast(
             &[Expr::List(vec![p.clone(), slope].into()), args[1].clone()],
           ));
         }
-        return Ok(unevaluated("InverseWeierstrassP", args));
+        return stays();
       }
-      let (Some(p), Some(a), Some(b)) = (
-        try_extract_complex_float(&args[0]),
-        try_extract_complex_float(g2),
-        try_extract_complex_float(g3),
-      ) else {
-        return Ok(unevaluated("InverseWeierstrassP", args));
-      };
-      match super::weierstrass_lattice::inverse_weierstrass_p_complex(p, a, b) {
-        Some((re, im)) => Ok(build_complex_float_expr(re, im)),
-        None => Ok(unevaluated("InverseWeierstrassP", args)),
-      }
+      machine(&args[0], None).map_or_else(stays, Ok)
     }
   }
-}
-
-/// Compute u given p, p', g2, g3 such that ℘(u) = p and ℘'(u) = pp.
-/// Uses Newton's method: u_{n+1} = u_n - (℘(u_n) - p) / ℘'(u_n)
-fn inverse_weierstrass_p_with_prime(p: f64, pp: f64, g2: f64, g3: f64) -> f64 {
-  // Initial guess: for large p, u ≈ 1/√p (from Laurent series ℘ ≈ 1/u²)
-  let mut u = if p.abs() > 1.0 {
-    let sign = if pp < 0.0 { 1.0 } else { -1.0 };
-    sign / p.abs().sqrt()
-  } else {
-    // For smaller p, start with a moderate guess
-    let sign = if pp < 0.0 { 1.0 } else { -1.0 };
-    sign * 0.5
-  };
-
-  // Newton's method
-  for _ in 0..200 {
-    let wp = weierstrass_p_numeric(u, g2, g3);
-    let wpp = weierstrass_p_prime_numeric(u, g2, g3);
-
-    if wpp.abs() < 1e-300 {
-      break;
-    }
-
-    let delta = (wp - p) / wpp;
-    u -= delta;
-
-    if delta.abs() < 1e-14 * u.abs().max(1e-14) {
-      break;
-    }
-  }
-
-  u
 }
 
 /// A Weierstrass function at a machine-number point with machine invariants

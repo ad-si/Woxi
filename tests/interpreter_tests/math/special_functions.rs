@@ -6910,10 +6910,10 @@ mod inverse_weierstrass_p {
 
   #[test]
   fn roundtrip_form2() {
-    // InverseWeierstrassP[{4.050208734712057, -15.797491968339017}, {4.0, 0.0}]
+    // InverseWeierstrassP[{4.050208734712061, -15.797491966513986}, {4.0, 0.0}]
     // should return u ≈ 0.5
     let result = interpret(
-      "InverseWeierstrassP[{4.050208734712057, -15.797491968339017}, {4.0, 0.0}]",
+      "InverseWeierstrassP[{4.050208734712061, -15.797491966513986}, {4.0, 0.0}]",
     )
     .unwrap();
     let u: f64 = result.parse().unwrap();
