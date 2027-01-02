@@ -682,6 +682,26 @@ mod union_sorting {
     );
   }
 
+  #[test]
+  fn definitions_for_neighboring_reals_stand_side_by_side() {
+    assert_eq!(
+      interpret(
+        "g[1.] = 1; g[1.0000000000000002] = 2; \
+         {Length[DownValues[g]], g[1.], g[1.0000000000000002], \
+          g[1.0000000000000004], g[0.9999999999999999]}"
+      )
+      .unwrap(),
+      "{2, 1, 2, 2, 1}"
+    );
+    assert_eq!(
+      interpret(
+        "k[1.] = 1; Quiet[k[1.0000000000000002] =.]; Length[DownValues[k]]"
+      )
+      .unwrap(),
+      "1"
+    );
+  }
+
   /// Sums of nested radicals that the canonical order does not yet rank
   /// transitively used to abort Union and Sort with a "comparison function
   /// does not correctly implement a total order" panic.

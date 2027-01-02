@@ -3486,8 +3486,9 @@ fn evaluate_expr_to_expr_uncached(
               let Some(cache) = map.get_mut(head) else {
                 return false;
               };
-              let key = crate::memo_key(cache, &evaluated_args);
-              cache.remove(&key).is_some()
+              cache
+                .remove(&crate::definition_memo_key(&evaluated_args))
+                .is_some()
             });
             if removed_memo {
               return Ok(null_expr());

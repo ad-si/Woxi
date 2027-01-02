@@ -618,8 +618,7 @@ fn forget_memo_value(func_name: &str, args: &[Expr]) {
   crate::MEMO_VALUES.with(|m| {
     let mut map = m.borrow_mut();
     if let Some(cache) = map.get_mut(func_name) {
-      let key = crate::memo_key(cache, args);
-      cache.remove(&key);
+      cache.remove(&crate::definition_memo_key(args));
     }
   });
 }
@@ -5254,15 +5253,10 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
         crate::MEMO_VALUES.with(|m| {
           let mut map = m.borrow_mut();
           let cache = map.entry(func_name.clone()).or_default();
-          // An earlier definition for SameQ arguments is replaced, its
-          // left-hand side too.
-          cache.remove(&crate::memo_key(cache, &arg_exprs));
-          let key = arg_exprs
-            .iter()
-            .map(expr_to_string)
-            .collect::<Vec<_>>()
-            .join("\u{1}");
-          cache.insert(key, (arg_exprs, rhs_value.clone()));
+          cache.insert(
+            crate::definition_memo_key(&arg_exprs),
+            (arg_exprs, rhs_value.clone()),
+          );
         });
         // Like a symbol's value, the value is stored as already evaluated:
         // reading `f[lit]` before anything changes must not put a long
