@@ -4254,6 +4254,13 @@ body,
           result
         });
       }
+      // (`Merge[f, g]` has reported its data already.)
+      if name == "Merge" && func_args.len() > 1 {
+        crate::emit_message(&format!(
+          "Merge::argx: Merge called with {} arguments; 1 argument is expected.",
+          func_args.len()
+        ));
+      }
       if is_subject_first_operator(name)
         && func_args.len() == 1
         && args.len() == 1

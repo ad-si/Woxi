@@ -214,7 +214,9 @@ pub fn delete_duplicates_ast(
   // (DeleteDuplicates[f[1, 2, 2, 3]] -> f[1, 2, 3]).
   let (items, head_name): (&[Expr], Option<String>) = match list {
     Expr::List(items) => (items.as_slice(), None),
-    Expr::FunctionCall { name, args } => (args.as_slice(), Some(name.clone())),
+    Expr::FunctionCall { name, args } if !is_atomic_arg(list) => {
+      (args.as_slice(), Some(name.clone()))
+    }
     _ => {
       let mut call_args = vec![list.clone()];
       if let Some(t) = test {

@@ -3491,7 +3491,9 @@ fn evaluate_function_call_ast_inner(
     let quiet = matches!(
       name,
       "CentralMomentGeneratingFunction" | "FactorialMomentGeneratingFunction"
-    );
+    ) || matches!(name, "PDF" | "CDF")
+      && matches!(dist, Expr::FunctionCall { name, .. }
+        if name == "ProductDistribution");
     let reject =
       crate::functions::math_ast::distribution_parameters::reject_bad_distribution_params;
     let rejected = if quiet {

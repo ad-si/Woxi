@@ -1417,6 +1417,33 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[function],
       ))
     }
+    ("DSolve", [_, Expr::List(functions), _, ..])
+      if let Some(bad) = functions.iter().find(|f| {
+        matches!(f, Expr::String(_))
+          || crate::functions::predicate_ast::is_numeric_q(f)
+      }) =>
+    {
+      Some(format_message_slots(
+        "DSolve::dsfun: {} cannot be used as a function.",
+        &[bad],
+      ))
+    }
+    (
+      "NDSolveValue" | "ParametricNDSolve" | "ParametricNDSolveValue",
+      [_, _, variable, ..],
+    ) if let bad = match variable {
+      Expr::List(range) => range.first().unwrap_or(variable),
+      one => one,
+    } && crate::functions::predicate_ast::is_numeric_q(bad) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{}::dsvar: {{}} cannot be used as a variable.",
+          name.replace("ParametricNDSolveValue", "ParametricNDSolve")
+        ),
+        &[bad],
+      ))
+    }
     // A built-in function is no unknown.
     ("DSolve", [_, functions, variables, ..])
       if let Some(bad) = builtin_call_as_unknown(functions, variables) =>
@@ -3977,6 +4004,9 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     ("Grad" | "Laplacian" | "Div" | "Curl", [_, Expr::List(vars), metric])
       if !vars.is_empty()
         && no_metric(metric, vars.len())
+        && vars.iter().enumerate().all(|(i, v)| {
+          !vars[..i].iter().any(|u| crate::evaluator::expr_equal(u, v))
+        })
         && !vars.iter().any(
           crate::functions::calculus_ast::is_invalid_calculus_variable,
         ) =>

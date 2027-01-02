@@ -2461,6 +2461,12 @@ fn roots_of_equation(args: &[Expr]) -> Result<Expr, InterpreterError> {
       unevaluated("Roots", args)
     });
   }
+  // What holds always or never is its own answer.
+  if args.len() == 2
+    && matches!(&args[0], Expr::Identifier(s) if s == "True" || s == "False")
+  {
+    return Ok(args[0].clone());
+  }
   // Only an equation (or a disjunction of them) has roots.
   let is_equation = matches!(&args[0], Expr::Comparison { operators, .. }
       if operators.iter().all(|op| matches!(op, crate::syntax::ComparisonOp::Equal)))

@@ -18570,6 +18570,19 @@ Found with seed 2002:
 - `Together[1/x + 1/y, Modulus -> 3]` stays unevaluated in Woxi.
 - `a x Series[1/x, {x, Infinity, 2}]` takes `a` into the coefficients, and `x Series[1/(x - 1), {x, 1, 2}]` is known one order further.
 
+Found with seed 2003:
+
+- A part of a `CauchyMatrix` that does not exist is reported for the structured array, which also stays in the result.
+- `Hypergeometric1F1[4, 5, z]` has an unsimplified form.
+- `Integrate[(x + b) E^(a x), x]` keeps `b + x` together, and `x^2 E^((a + b) x)` keeps `a + b`; `x^2 2^x` has `Log[4]` for `2 Log[2]`.
+- `LaplaceTransform[x E^(x/a), x, s]` is `a^2/(-1 + a*s)^2`.
+- `Less::nord` comes once for `Solve[Cos[x] == 0 && 0 < x < 2 Pi I, x]`, and not at all for `x > I Pi`.
+- `NMinimize[{x^2, x > I}, x]` reports `NMinimize::bcons`.
+- `Solve[x == 1 && I > 2, x]` reports `Solve::nric` for `And[I > 2]`.
+- `Sum[x, -1/2]` and `Table[x, {-1/2, 3}]` show the variable as `-(1/2)`.
+- `TautologyQ[a || Not[a, b]]` and `SatisfiableQ[a && Not[a, b]]` report `boolv`.
+- `TrigReduce[Cos[x] Cosh[y]]` is `(Cos[x - I*y] + Cos[x + I*y])/2`.
+
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for
 `Sqrt[4/(3 (1 + Sqrt[5]))]` (`2/Sqrt[3*(1 + Sqrt[5])]`). The collection of a

@@ -1972,6 +1972,32 @@ pub fn dispatch_polynomial_functions(
       ));
       return Some(Ok(unevaluated(name, args)));
     }
+    // (A polynomial equation is solved first; its roots then fail there.)
+    "Solve" | "NSolve"
+      if (args.len() == 2
+        || matches!(args.get(2), Some(Expr::Identifier(d)) if d == "Reals"))
+        && let Expr::Identifier(var) = &args[1]
+        && let Some(constant) =
+          crate::functions::polynomial_ast::nonreal_coefficient(&args[0])
+        && let Some(polynomial) =
+          crate::functions::polynomial_ast::reduce::has_polynomial_equation(
+            &args[0], var,
+          )
+        && (polynomial || args.len() == 2) =>
+    {
+      if polynomial || name == "NSolve" {
+        return Some(Ok(Expr::List(vec![].into())));
+      }
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!(
+          "{name}::nric: The system {{}} contains a nonreal constant {{}} \
+           inside an inequality. With no domain argument given, all constants \
+           appearing in inequalities should be real."
+        ),
+        &[&args[0], &constant],
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
     // Equations between lists hold part by part, and a false one decides.
     "Reduce"
       if args.len() >= 3
@@ -4812,7 +4838,7 @@ fn minimize_or_numeric_fallback(
   // third argument leaves it a candidate.
   let over_reals = args.len() == 2
     || (args.len() == 3
-      && matches!(&args[2], Expr::Identifier(d) if d == "Reals"));
+      && matches!(args.get(2), Some(Expr::Identifier(d)) if d == "Reals"));
   let candidate = over_reals
     && contains_machine_real(&args[0])
     && !IN_NUMERIC_FALLBACK.with(std::cell::Cell::get);

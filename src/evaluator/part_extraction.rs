@@ -264,6 +264,7 @@ pub(crate) fn is_part_atom(expr: &Expr) -> bool {
   matches!(
     expr,
     Expr::Identifier(_)
+      | Expr::Constant(_)
       | Expr::Integer(_)
       | Expr::BigInteger(_)
       | Expr::Real(_)

@@ -21875,6 +21875,16 @@ pub(crate) fn number_form_family_to_string(
        digits shown; padding with zeros.",
     ));
   }
+  if let Some(Expr::List(parts)) = spec
+    && head == "AccountingForm"
+    && let [Expr::Integer(n), ..] = parts.as_slice()
+    && integer_digit_count(value).is_some_and(|d| (*n as i64) < d)
+  {
+    crate::emit_message(&format!(
+      "{head}::reqsigz: Requested number precision is lower than number of \
+       digits shown; padding with zeros.",
+    ));
+  }
   // Without a precision AccountingForm shows every integer digit of a
   // machine real, which is more than machine precision from 2^53 up.
   if spec.is_none()

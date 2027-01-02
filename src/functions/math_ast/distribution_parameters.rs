@@ -937,9 +937,18 @@ pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
   {
     return true;
   }
+  // The distributions that others are made of.
+  let parts: &[Expr] = match (name.as_str(), args.as_slice()) {
+    ("CompoundPoissonDistribution", [_, jumps]) => std::slice::from_ref(jumps),
+    ("ProductDistribution", factors) => factors,
+    _ => &[],
+  };
+  if parts.iter().any(reject_bad_distribution_params) {
+    return true;
+  }
   if name == "TruncatedDistribution"
     && let [_, inner] = args.as_slice()
-    && has_bad_parameters(inner)
+    && reject_bad_distribution_params(inner)
   {
     crate::emit_message(&crate::syntax::format_message_slots(
       "TruncatedDistribution::invarg1: The first argument of {} is expected \

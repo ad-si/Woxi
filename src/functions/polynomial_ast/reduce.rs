@@ -7237,6 +7237,40 @@ pub(crate) fn comparisons_of(condition: &Expr) -> Vec<(Expr, bool)> {
   out
 }
 
+/// Whether a conjunction has an equation that is a polynomial in `var` with
+/// numbers alone and all inequalities are between such polynomials; `None` when an inequality is free of `var`.
+pub(crate) fn has_polynomial_equation(
+  condition: &Expr,
+  var: &str,
+) -> Option<bool> {
+  let parts = crate::quietly(|| comparisons_of(condition));
+  if parts
+    .iter()
+    .any(|(c, inequality)| *inequality && !super::contains_var(c, var))
+  {
+    return None;
+  }
+  let polynomial = |comparison: &Expr| {
+    let Expr::Comparison { operands, .. } = comparison else {
+      return false;
+    };
+    let mut names = std::collections::HashSet::new();
+    for side in operands {
+      super::simplify::collect_variables(side, &mut names);
+    }
+    names.iter().all(|n| n == var || n == "I")
+      && operands.iter().all(|side| super::is_polynomial(side, var))
+  };
+  Some(
+    parts
+      .iter()
+      .all(|(c, inequality)| !inequality || polynomial(c))
+      && parts
+        .iter()
+        .any(|(c, inequality)| !inequality && polynomial(c)),
+  )
+}
+
 /// The first complex number among the terms of an inequality in `condition`
 /// or their factors.
 pub(crate) fn nonreal_coefficient(condition: &Expr) -> Option<Expr> {
@@ -7244,7 +7278,9 @@ pub(crate) fn nonreal_coefficient(condition: &Expr) -> Option<Expr> {
     return None;
   }
   let is_complex = crate::functions::predicate_ast::is_complex_number;
-  comparisons_of(condition)
+  // (The comparison itself has been reported already.)
+  let parts = crate::quietly(|| comparisons_of(condition));
+  parts
     .iter()
     .filter(|(_, inequality)| *inequality)
     .flat_map(|(comparison, _)| match comparison {
@@ -7257,6 +7293,7 @@ pub(crate) fn nonreal_coefficient(condition: &Expr) -> Option<Expr> {
       let is_number = |e: &Expr| {
         is_complex(e)
           || crate::functions::math_ast::expr_to_rational(e).is_some()
+          || crate::functions::predicate_ast::is_numeric_q(e)
       };
       // The numbers of a side are one constant, `1 + I`.
       let constant: Vec<Expr> =
@@ -7272,9 +7309,19 @@ pub(crate) fn nonreal_coefficient(condition: &Expr) -> Option<Expr> {
               .collect(),
           )
         };
+        // (`2 I Pi` is such a constant too.)
         crate::evaluator::evaluate_expr_to_expr(&number)
           .ok()
-          .filter(is_complex)
+          .filter(|n| {
+            super::coefficient::collect_additive_terms(n)
+              .iter()
+              .any(|t| {
+                is_complex(t)
+                  || super::collect_multiplicative_factors(t)
+                    .iter()
+                    .any(is_complex)
+              })
+          })
       })
     })
 }

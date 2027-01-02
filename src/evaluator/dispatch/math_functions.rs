@@ -7290,8 +7290,7 @@ fn report_undecided_rounding(name: &str, args: &[Expr], result: &Expr) {
   // (Only calls with a wrong number of arguments are such numbers.)
   fn miscounted(e: &Expr) -> bool {
     matches!(e, Expr::FunctionCall { name, args }
-    if args.len() > 1
-      && crate::evaluator::dispatch::arg_count::too_many_arguments(
+    if !crate::evaluator::dispatch::arg_count::takes_arg_count(
         name,
         args.len(),
       ))

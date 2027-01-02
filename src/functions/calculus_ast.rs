@@ -16144,6 +16144,178 @@ pub(crate) fn sum_over_simple_poles(
   ))
 }
 
+/// The integral of `derivs[0]` times `exponential` of a symbolic rate, where
+/// `derivs` are the polynomial and its derivatives. A quotient `p/q` of
+/// products of symbols, numbers and logarithms gives the whole fraction,
+/// `q/p^n (p^(n-1) P - p^(n-2) q P' + …)`; the other rates with a denominator
+/// and sums give the terms one by one. `None` leaves the other products.
+fn poly_exp_over_symbols(
+  derivs: &[Expr],
+  exponential: &Expr,
+  rate: &Expr,
+) -> Option<Expr> {
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let rate = eval(rate)?;
+  let n = derivs.len() as i128;
+  let factors = crate::functions::collect_multiplicative_factors(&rate);
+  let exponent = |f: &Expr| match crate::functions::symbolic_sums::as_power(f) {
+    Some((base, exponent)) => (base, exponent),
+    None => (f.clone(), Expr::Integer(1)),
+  };
+  let constant = |e: &Expr, name: &str| matches!(e, Expr::Constant(s) | Expr::Identifier(s) if s == name);
+  let is_sum = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+      || matches!(
+        e,
+        Expr::BinaryOp {
+          op: BinaryOperator::Plus | BinaryOperator::Minus,
+          ..
+        }
+      )
+  };
+  // (A symbol or a call, but for the numbers.)
+  let symbol = |e: &Expr| {
+    matches!(e, Expr::Identifier(s) if s != "I")
+      || matches!(e, Expr::FunctionCall { name, .. }
+        if !matches!(name.as_str(), "Plus" | "Times" | "Power" | "Complex"))
+  };
+  let mut plain = true;
+  let mut inverted = false;
+  // (By term: whether the rate is a sum, a fixed power or over a number.)
+  let mut by_term = false;
+  let mut imaginary = false;
+  let mut number = (1i128, 1i128);
+  for factor in &factors {
+    if let Some((k, n)) = expr_to_rational(factor) {
+      number = (number.0.checked_mul(k)?, number.1.checked_mul(n)?);
+      continue;
+    }
+    if crate::functions::predicate_ast::is_complex_number(factor)
+      || constant(factor, "I")
+    {
+      let part = eval(&div2(factor.clone(), const_expr("I")))?;
+      let (k, n) = expr_to_rational(&part)?;
+      number = (number.0.checked_mul(k)?, number.1.checked_mul(n)?);
+      imaginary = true;
+      continue;
+    }
+    let (base, power) = exponent(factor);
+    match power {
+      Expr::Integer(1) if symbol(&base) => {}
+      Expr::Integer(-1) if symbol(&base) => inverted = true,
+      _ => {
+        plain = false;
+        let number_power = expr_to_rational(&power);
+        by_term |= match number_power {
+          Some((1, 1)) => is_sum(&base),
+          // (Of the roots only those of numbers, past the first degree.)
+          Some((k, d)) => {
+            k < 0 || d == 1 || n == 2 || expr_to_rational(&base).is_some()
+          }
+          None => false,
+        };
+      }
+    }
+  }
+  let has_pi = factors.iter().any(|f| constant(&exponent(f).0, "Pi"));
+  let sign: i128 = if number.0 < 0 { -1 } else { 1 };
+  if imaginary {
+    let (u, v) = number;
+    if n == 2
+      && !has_pi
+      && factors.iter().filter(|f| symbol(&exponent(f).0)).count() < 2
+    {
+      by_term = true;
+      plain = false;
+    } else if v == 1 && !by_term {
+      // The numbers stay with the terms, the symbols go below.
+      let (symbols, below) =
+        crate::functions::polynomial_ast::together::extract_num_den(&eval(
+          &div2(rate.clone(), times2(Expr::Integer(u), const_expr("I"))),
+        )?);
+      // What all terms have in common.
+      let mut common = u.checked_pow(u32::try_from(n).ok()?)?;
+      for (k, derivative) in derivs.iter().enumerate() {
+        let content: i128 =
+          crate::functions::collect_multiplicative_factors(derivative)
+            .iter()
+            .filter_map(|f| match f {
+              Expr::Integer(c) => Some(*c),
+              _ => None,
+            })
+            .product();
+        common = gcd_i128(
+          common,
+          content.checked_mul(u.checked_pow((n - 1) as u32 - k as u32)?)?,
+        );
+      }
+      let common = common.abs().max(1);
+      let mut terms = Vec::new();
+      for (k, derivative) in derivs.iter().enumerate() {
+        let k = k as i128;
+        terms.push(times(vec![
+          Expr::Integer(if k % 2 == 0 { 1 } else { -1 }),
+          derivative.clone(),
+          pow2(const_expr("I"), Expr::Integer(-k - 1)),
+          pow2(Expr::Integer(u), Expr::Integer(n - 1 - k)),
+          pow2(symbols.clone(), Expr::Integer(n - 1 - k)),
+          pow2(below.clone(), Expr::Integer(k)),
+          make_rational(1, common),
+        ]));
+      }
+      return eval(&times(vec![
+        exponential.clone(),
+        below,
+        eval(&call1("Expand", plus(terms)))?,
+        make_rational(common, u.pow(n as u32)),
+        pow2(symbols, Expr::Integer(-n)),
+      ]));
+    } else {
+      return None;
+    }
+  }
+  if plain && !inverted && sign > 0 {
+    return None;
+  }
+  if !plain {
+    let sum_rate = factors.iter().any(|f| is_sum(&exponent(f).0));
+    if !by_term || sum_rate && n > 2 {
+      return None;
+    }
+    let mut terms = Vec::new();
+    for (k, derivative) in derivs.iter().enumerate() {
+      let k = k as i128;
+      terms.push(times(vec![
+        Expr::Integer(if k % 2 == 0 { 1 } else { -1 }),
+        call1("Expand", derivative.clone()),
+        pow2(rate.clone(), Expr::Integer(-k - 1)),
+      ]));
+    }
+    return eval(&times2(exponential.clone(), plus(terms)));
+  }
+  let (p, q) =
+    crate::functions::polynomial_ast::together::extract_num_den(&rate);
+  let p = eval(&times2(Expr::Integer(sign), p))?;
+  let mut terms = Vec::new();
+  for (k, derivative) in derivs.iter().enumerate() {
+    let k = k as i128;
+    terms.push(times(vec![
+      Expr::Integer(if sign > 0 && k % 2 == 1 { -1 } else { 1 }),
+      derivative.clone(),
+      pow2(p.clone(), Expr::Integer(n - 1 - k)),
+      pow2(q.clone(), Expr::Integer(k)),
+    ]));
+  }
+  let sum = eval(&call1("Expand", plus(terms)))?;
+  eval(&times(vec![
+    Expr::Integer(sign),
+    q,
+    pow2(p, Expr::Integer(-n)),
+    exponential.clone(),
+    sum,
+  ]))
+}
+
 /// Closed-form integration of polynomial × constant-base exponential:
 /// ∫ P(x) * a^(c*x) dx = a^(c*x) * Σ_{k=0}^{deg} (-1)^k * P^(k)(x) / r^(k+1)
 /// where r = c * Log[a] is the effective rate.
@@ -16188,6 +16360,12 @@ fn try_integrate_poly_times_const_exp(
     || matches!(&rate, Expr::FunctionCall { name, .. } if name == "Rational");
 
   let n = derivs.len();
+
+  if !is_numeric_rate
+    && let Some(result) = poly_exp_over_symbols(&derivs, exponential, &rate)
+  {
+    return Some(result);
+  }
 
   if is_numeric_rate {
     // Direct approach: Σ (-1)^k * P^(k)(x) / rate^(k+1)

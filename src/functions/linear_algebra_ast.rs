@@ -4581,6 +4581,17 @@ pub fn diagonal_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(m) => positive(m).map(|m| (m, m)),
   };
   let Some((size, columns)) = size else {
+    // (Symbols may still become sizes.)
+    let numbers = match &args[2] {
+      Expr::List(pair) => pair.to_vec(),
+      one => vec![one.clone()],
+    };
+    if !numbers
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+    {
+      return unevaluated();
+    }
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "DiagonalMatrix::dims: Dimension specification ",
       &args[2],

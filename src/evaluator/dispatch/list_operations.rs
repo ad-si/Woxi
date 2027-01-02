@@ -796,11 +796,10 @@ fn flatten_at_unified(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(original());
       }
       Some("flatp") => {
-        crate::emit_message(&format!(
-          "FlattenAt::flatp: Expression {} at position {} of {} has no parts and cannot be flattened.",
-          show(&current),
-          show(&path_expr),
-          show(subject)
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "FlattenAt::flatp: Expression {} at position {} of {} has no parts \
+           and cannot be flattened.",
+          &[&current, &path_expr, subject],
         ));
         return Ok(original());
       }

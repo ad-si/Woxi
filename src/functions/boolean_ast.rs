@@ -5564,6 +5564,13 @@ fn collect_boolean_variable_exprs(expr: &Expr, out: &mut Vec<Expr>) {
   match expr {
     Expr::Identifier(name) if name == "True" || name == "False" => {}
     Expr::Identifier(_) => push(expr, out),
+    // A call with a wrong number of arguments stands for itself.
+    Expr::FunctionCall { name, args }
+      if name == "Not" && args.len() != 1
+        || name == "Implies" && args.len() != 2 =>
+    {
+      push(expr, out);
+    }
     Expr::FunctionCall { name, args }
       if matches!(
         name.as_str(),
@@ -5722,11 +5729,9 @@ fn boolean_value_under(
   if let Some(node) = compiled {
     return Ok(Some(node.eval(values)));
   }
-  let mut substituted = expr.clone();
-  for (i, var) in vars.iter().enumerate() {
-    substituted =
-      substitute_boolean_var(&substituted, var, &bool_expr(values(i)));
-  }
+  let values: Vec<Expr> =
+    (0..vars.len()).map(|i| bool_expr(values(i))).collect();
+  let substituted = substitute_boolean_vars(expr, vars, &values);
   Ok(match &evaluate_expr_to_expr(&substituted)? {
     Expr::Identifier(s) if s == "True" => Some(true),
     Expr::Identifier(s) if s == "False" => Some(false),
@@ -5746,33 +5751,41 @@ fn boolean_variable_list(expr: &Expr) -> Vec<Expr> {
   vars
 }
 
-/// Replace every occurrence of the subexpression `var` in `expr` by `val`.
-fn substitute_boolean_var(expr: &Expr, var: &Expr, val: &Expr) -> Expr {
-  if crate::evaluator::pattern_matching::expr_equal(expr, var) {
-    return val.clone();
+/// `expr` with all `vars` replaced by their `values` at once. (One may be
+/// part of another, as `a` of `Not[a, b]`.)
+fn substitute_boolean_vars(
+  expr: &Expr,
+  vars: &[Expr],
+  values: &[Expr],
+) -> Expr {
+  if let Some(i) = vars
+    .iter()
+    .position(|v| crate::evaluator::pattern_matching::expr_equal(expr, v))
+  {
+    return values[i].clone();
   }
   match expr {
     Expr::FunctionCall { name, args } => Expr::FunctionCall {
       name: name.clone(),
       args: args
         .iter()
-        .map(|a| substitute_boolean_var(a, var, val))
+        .map(|a| substitute_boolean_vars(a, vars, values))
         .collect::<Vec<_>>()
         .into(),
     },
     Expr::BinaryOp { op, left, right } => binop(
       *op,
-      substitute_boolean_var(left, var, val),
-      substitute_boolean_var(right, var, val),
+      substitute_boolean_vars(left, vars, values),
+      substitute_boolean_vars(right, vars, values),
     ),
     Expr::UnaryOp { op, operand } => Expr::UnaryOp {
       op: *op,
-      operand: Box::new(substitute_boolean_var(operand, var, val)),
+      operand: Box::new(substitute_boolean_vars(operand, vars, values)),
     },
     Expr::List(items) => Expr::List(
       items
         .iter()
-        .map(|i| substitute_boolean_var(i, var, val))
+        .map(|i| substitute_boolean_vars(i, vars, values))
         .collect::<Vec<_>>()
         .into(),
     ),
@@ -5814,11 +5827,8 @@ fn count_satisfying(
   for idx in 0..(1u64 << n) {
     let assignment: Vec<bool> =
       (0..n).map(|j| (idx >> (n - 1 - j)) & 1 == 0).collect();
-    let mut substituted = expr.clone();
-    for (var, &b) in vars.iter().zip(&assignment) {
-      let val = bool_expr(b);
-      substituted = substitute_boolean_var(&substituted, var, &val);
-    }
+    let values: Vec<Expr> = assignment.iter().map(|&b| bool_expr(b)).collect();
+    let substituted = substitute_boolean_vars(expr, vars, &values);
     let result = evaluate_expr_to_expr(&substituted)?;
     match &result {
       Expr::Identifier(s) if s == "True" => count += 1,
@@ -5841,11 +5851,8 @@ pub fn satisfiable_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for idx in 0..(1u64 << n) {
     let assignment: Vec<bool> =
       (0..n).map(|j| (idx >> (n - 1 - j)) & 1 == 0).collect();
-    let mut substituted = args[0].clone();
-    for (var, &b) in vars.iter().zip(&assignment) {
-      let val = bool_expr(b);
-      substituted = substitute_boolean_var(&substituted, var, &val);
-    }
+    let values: Vec<Expr> = assignment.iter().map(|&b| bool_expr(b)).collect();
+    let substituted = substitute_boolean_vars(&args[0], &vars, &values);
     let result = evaluate_expr_to_expr(&substituted)?;
     match &result {
       Expr::Identifier(s) if s == "True" => {

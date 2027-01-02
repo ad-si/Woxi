@@ -123465,3 +123465,674 @@ mod fuzz_seeds_2001_and_2002 {
     );
   }
 }
+
+mod fuzz_seed_2003 {
+  use super::*;
+
+  #[test]
+  fn seed_2003() {
+    same(&[
+      ("Cos[10 Degree + Pi]", "-Cos[10*Degree]"),
+      ("Cos[45 Degree + Pi/4]", "Cos[45*Degree + Pi/4]"),
+      ("Cos[60 Degree + Pi/4]", "Sin[30*Degree - Pi/4]"),
+      ("Cos[x + 45 Degree + Pi/4]", "Cos[45*Degree + Pi/4 + x]"),
+      ("Csc[x + 100 Degree + Pi/8]", "Sec[10*Degree + Pi/8 + x]"),
+      ("Integrate[c x E^(x/a), x]", "a*c*E^(x/a)*(-a + x)"),
+      ("Integrate[x 2^(-x), x]", "-((1 + x*Log[2])/(2^x*Log[2]^2))"),
+      (
+        "Integrate[x 2^(x/a), x]",
+        "(2^(x/a)*a*(-a + x*Log[2]))/Log[2]^2",
+      ),
+      (
+        "Integrate[x E^((a + b) x), x]",
+        "E^((a + b)*x)*(-(a + b)^(-2) + x/(a + b))",
+      ),
+      (
+        "Integrate[x E^(-2 Pi I n x), x]",
+        "(1 + (2*I)*n*Pi*x)/(4*E^((2*I)*n*Pi*x)*n^2*Pi^2)",
+      ),
+      ("Integrate[x E^(-I x), x]", "(1 + I*x)/E^(I*x)"),
+      ("Integrate[x E^(-I x/a), x]", "(a^2 + I*a*x)/E^((I*x)/a)"),
+      ("Integrate[x E^(-a x), x]", "-((1 + a*x)/(a^2*E^(a*x)))"),
+      (
+        "Integrate[x E^(-x/(2 a)), x]",
+        "(-2*a*(2*a + x))/E^(x/(2*a))",
+      ),
+      ("Integrate[x E^(-x/a), x]", "-((a*(a + x))/E^(x/a))"),
+      ("Integrate[x E^(2 I x), x]", "E^((2*I)*x)*(1/4 - (I/2)*x)"),
+      (
+        "Integrate[x E^(2 Pi I x), x]",
+        "(E^((2*I)*Pi*x)*(1 - (2*I)*Pi*x))/(4*Pi^2)",
+      ),
+      (
+        "Integrate[x E^(2 a x/(3 b)), x]",
+        "(3*b*E^((2*a*x)/(3*b))*(-3*b + 2*a*x))/(4*a^2)",
+      ),
+      (
+        "Integrate[x E^(3 I x/2), x]",
+        "E^(((3*I)/2)*x)*(4/9 - ((2*I)/3)*x)",
+      ),
+      ("Integrate[x E^(3 x/a), x]", "(a*E^((3*x)/a)*(-a + 3*x))/9"),
+      (
+        "Integrate[x E^(I Pi x/L), x]",
+        "(E^((I*Pi*x)/L)*L*(L - I*Pi*x))/Pi^2",
+      ),
+      ("Integrate[x E^(I a x), x]", "E^(I*a*x)*(a^(-2) - (I*x)/a)"),
+      ("Integrate[x E^(I x), x]", "E^(I*x)*(1 - I*x)"),
+      ("Integrate[x E^(I x/a), x]", "E^((I*x)/a)*(a^2 - I*a*x)"),
+      (
+        "Integrate[x E^(Sqrt[a] x), x]",
+        "E^(Sqrt[a]*x)*(-a^(-1) + x/Sqrt[a])",
+      ),
+      (
+        "Integrate[x E^(a I b x), x]",
+        "(E^(I*a*b*x)*(1 - I*a*b*x))/(a^2*b^2)",
+      ),
+      (
+        "Integrate[x E^(a b x/c), x]",
+        "(c*E^((a*b*x)/c)*(-c + a*b*x))/(a^2*b^2)",
+      ),
+      (
+        "Integrate[x E^(a x/b), x]",
+        "(b*E^((a*x)/b)*(-b + a*x))/a^2",
+      ),
+      ("Integrate[x E^(a^2 x), x]", "E^(a^2*x)*(-a^(-4) + x/a^2)"),
+      (
+        "Integrate[x E^(x Sqrt[2]), x]",
+        "E^(Sqrt[2]*x)*(-1/2 + x/Sqrt[2])",
+      ),
+      (
+        "Integrate[x E^(x/(2 a b)), x]",
+        "2*a*b*E^(x/(2*a*b))*(-2*a*b + x)",
+      ),
+      ("Integrate[x E^(x/(2 n)), x]", "2*E^(x/(2*n))*n*(-2*n + x)"),
+      (
+        "Integrate[x E^(x/(a + b)), x]",
+        "E^(x/(a + b))*(-(a + b)^2 + (a + b)*x)",
+      ),
+      (
+        "Integrate[x E^(x/(a b)), x]",
+        "a*b*E^(x/(a*b))*(-(a*b) + x)",
+      ),
+      ("Integrate[x E^(x/Pi), x]", "E^(x/Pi)*(-Pi^2 + Pi*x)"),
+      (
+        "Integrate[x E^(x/Sqrt[2]), x]",
+        "E^(x/Sqrt[2])*(-2 + Sqrt[2]*x)",
+      ),
+      (
+        "Integrate[x E^(x/Sqrt[a]), x]",
+        "E^(x/Sqrt[a])*(-a + Sqrt[a]*x)",
+      ),
+      ("Integrate[x E^(x/a), x]", "a*E^(x/a)*(-a + x)"),
+      ("Integrate[x E^(x/a^2), x]", "E^(x/a^2)*(-a^4 + a^2*x)"),
+      ("Integrate[x E^(x/a^3), x]", "E^(x/a^3)*(-a^6 + a^3*x)"),
+      ("Integrate[x E^(x/f[a]), x]", "E^(x/f[a])*(x - f[a])*f[a]"),
+      ("Integrate[x a^(-x), x]", "-((1 + x*Log[a])/(a^x*Log[a]^2))"),
+      (
+        "Integrate[x^2 E^(-x/a), x]",
+        "-((a*(2*a^2 + 2*a*x + x^2))/E^(x/a))",
+      ),
+      (
+        "Integrate[x^2 E^(2 I a x), x]",
+        "(E^((2*I)*a*x)*(I + 2*a*x - (2*I)*a^2*x^2))/(4*a^3)",
+      ),
+      (
+        "Integrate[x^2 E^(2 Pi I x), x]",
+        "(E^((2*I)*Pi*x)*(I + 2*Pi*x - (2*I)*Pi^2*x^2))/(4*Pi^3)",
+      ),
+      (
+        "Integrate[x^2 E^(I a x), x]",
+        "(E^(I*a*x)*(2*I + 2*a*x - I*a^2*x^2))/a^3",
+      ),
+      ("Integrate[x^2 E^(I x), x]", "E^(I*x)*(2*I + 2*x - I*x^2)"),
+      (
+        "Integrate[x^2 E^(Sqrt[2] x), x]",
+        "E^(Sqrt[2]*x)*(1/Sqrt[2] - x + x^2/Sqrt[2])",
+      ),
+      (
+        "Integrate[x^2 E^(a x/b), x]",
+        "(b*E^((a*x)/b)*(2*b^2 - 2*a*b*x + a^2*x^2))/a^3",
+      ),
+      (
+        "Integrate[x^2 E^(a^2 x), x]",
+        "E^(a^2*x)*(2/a^6 - (2*x)/a^4 + x^2/a^2)",
+      ),
+      (
+        "Integrate[x^2 E^(x/a), x]",
+        "a*E^(x/a)*(2*a^2 - 2*a*x + x^2)",
+      ),
+      (
+        "Integrate[x^2 E^(x/a^2), x]",
+        "E^(x/a^2)*(2*a^6 - 2*a^4*x + a^2*x^2)",
+      ),
+      (
+        "Integrate[x^3 E^(-a x), x]",
+        "-((6 + 6*a*x + 3*a^2*x^2 + a^3*x^3)/(a^4*E^(a*x)))",
+      ),
+      (
+        "Integrate[x^3 E^(x/a), x]",
+        "a*E^(x/a)*(-6*a^3 + 6*a^2*x - 3*a*x^2 + x^3)",
+      ),
+      (
+        "PDF[ProductDistribution[NormalDistribution[], ExponentialDistribution[-1]], {1, 1}]",
+        "PDF[ProductDistribution[NormalDistribution[0, 1], ExponentialDistribution[-1]], {1, 1}]",
+      ),
+      ("Roots[1 == 2, x]", "False"),
+      ("Roots[False && x == 1, x]", "False"),
+      ("Roots[False, x]", "False"),
+      ("Roots[True, x]", "True"),
+      ("Roots[x == 1 || True, x]", "True"),
+      ("Roots[x == x, x]", "True"),
+      ("Sec[200 Degree + Pi/4]", "-Sec[20*Degree + Pi/4]"),
+      ("Sec[45 Degree + Pi/4]", "Sec[45*Degree + Pi/4]"),
+      ("Simplify[Sin[45 Degree + Pi/4]]", "Sin[45*Degree + Pi/4]"),
+      ("Sin[-45 Degree - Pi/4]", "-Sin[45*Degree + Pi/4]"),
+      ("Sin[1 + Pi/4 + 45 Degree]", "Sin[1 + 45*Degree + Pi/4]"),
+      ("Sin[10 Degree + Pi/2]", "Cos[10*Degree]"),
+      ("Sin[10 Degree + Pi]", "-Sin[10*Degree]"),
+      ("Sin[100 Degree + Pi/8 - x]", "Cos[10*Degree + Pi/8 - x]"),
+      ("Sin[135 Degree - Pi/4]", "Sin[45*Degree + Pi/4]"),
+      ("Sin[20 Degree + 3 Pi/2]", "-Cos[20*Degree]"),
+      ("Sin[200 Degree + Pi/4]", "-Sin[20*Degree + Pi/4]"),
+      ("Sin[200 Degree + Pi]", "Sin[20*Degree]"),
+      ("Sin[30 Degree - Pi/4]", "Sin[30*Degree - Pi/4]"),
+      ("Sin[45 Degree + Pi/3]", "Cos[45*Degree - Pi/6]"),
+      ("Sin[45 Degree + Pi/4]", "Sin[45*Degree + Pi/4]"),
+      ("Sin[45 Degree - 3 Pi/4]", "-Sin[45*Degree + Pi/4]"),
+      ("Sin[45 Degree - Pi/4]", "Sin[45*Degree - Pi/4]"),
+      ("Sin[60 Degree + Pi/6]", "Cos[30*Degree - Pi/6]"),
+      ("Sin[Pi/4 + x + 45 Degree]", "Sin[45*Degree + Pi/4 + x]"),
+      ("Sinh[ArcCosh[-2 I]]", "(-I)*Sqrt[5]"),
+      ("Sinh[ArcCosh[2 I]]", "I*Sqrt[5]"),
+      ("Sinh[ArcCosh[I/2]]", "(I/2)*Sqrt[5]"),
+      ("Tan[10 Degree + Pi/2]", "-Cot[10*Degree]"),
+      ("Tan[135 Degree + Pi/3]", "Cot[45*Degree + Pi/6]"),
+      ("Tan[45 Degree + Pi/4]", "Tan[45*Degree + Pi/4]"),
+      (
+        "TrigReduce[Cos[x] Cosh[2]]",
+        "(Cos[x] + E^4*Cos[x])/(2*E^2)",
+      ),
+      ("TrigReduce[Cos[x] Sinh[1]]", "(-Cos[x] + E^2*Cos[x])/(2*E)"),
+      (
+        "TrigReduce[Cosh[x] Cosh[1/2]]",
+        "(Cosh[x] + E*Cosh[x])/(2*Sqrt[E])",
+      ),
+      (
+        "TrigReduce[Cosh[x] Cosh[y] Cosh[2]]",
+        "(Cosh[x - y] + E^4*Cosh[x - y] + Cosh[x + y] + E^4*Cosh[x + y])/(4*E^2)",
+      ),
+      (
+        "TrigReduce[Cosh[x] Sinh[6]]",
+        "(-Cosh[x] + E^12*Cosh[x])/(2*E^6)",
+      ),
+      (
+        "TrigReduce[Cosh[x]^2 Sinh[6]]",
+        "(-1 + E^12 - Cosh[2*x] + E^12*Cosh[2*x])/(4*E^6)",
+      ),
+      (
+        "TrigReduce[Sin[x] Cos[x] Sinh[1]]",
+        "(-Sin[2*x] + E^2*Sin[2*x])/(4*E)",
+      ),
+      (
+        "TrigReduce[Sinh[1] Sinh[x] Sinh[y]]",
+        "(Cosh[x - y] - E^2*Cosh[x - y] - Cosh[x + y] + E^2*Cosh[x + y])/(4*E)",
+      ),
+      (
+        "TrigReduce[Sinh[2] + Sinh[x]^2]",
+        "(-1 - E^2 + E^4 + E^2*Cosh[2*x])/(2*E^2)",
+      ),
+      (
+        "TrigReduce[Tanh[2] Cosh[x]]",
+        "(-Cosh[x] + E^4*Cosh[x])/(1 + E^4)",
+      ),
+      (
+        "Curl[{r, r}, {r, r}, \"Bogus\"]",
+        "Curl[{r, r}, {r, r}, \"Bogus\"]",
+      ),
+      (
+        "DiagonalMatrix[{x, y}, 1, \"a\"]",
+        "DiagonalMatrix[{x, y}, 1, \"a\"]",
+      ),
+      (
+        "DiagonalMatrix[{x, y}, 1, n + 1]",
+        "DiagonalMatrix[{x, y}, 1, 1 + n]",
+      ),
+      (
+        "DiagonalMatrix[{x, y}, 1, {2, n}]",
+        "DiagonalMatrix[{x, y}, 1, {2, n}]",
+      ),
+      ("DiagonalMatrix[{x}, 0, n]", "DiagonalMatrix[{x}, 0, n]"),
+      ("DiagonalMatrix[{x}, 2, n]", "DiagonalMatrix[{x}, 2, n]"),
+      (
+        "Div[{r, r}, {r, r}, \"Bogus\"]",
+        "Div[{r, r}, {r, r}, \"Bogus\"]",
+      ),
+      (
+        "Grad[r^2, {r, r}, \"Bogus\"]",
+        "Grad[r^2, {r, r}, \"Bogus\"]",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn seed_2003_messages() {
+    reports(
+      "ToString[(BooleanConvert[a || Implies[a, b, c]]), InputForm]",
+      "a || Implies[a, b, c]",
+      &[
+        "Implies::argrx: Implies called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(BooleanMinimize[Implies[a, b, c]]), InputForm]",
+      "Implies[a, b, c]",
+      &[
+        "Implies::argrx: Implies called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(BooleanMinimize[Not[a, b] && c]), InputForm]",
+      "c && Not[a, b]",
+      &["Not::argx: Not called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(BooleanTable[Implies[a, b, c]]), InputForm]",
+      "{True, False}",
+      &[
+        "Implies::argrx: Implies called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(BooleanTable[Not[a, b] || Implies[a, b, c]]), InputForm]",
+      "{True, True, True, False}",
+      &[
+        "Not::argx: Not called with 2 arguments; 1 argument is expected.",
+        "Implies::argrx: Implies called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(BooleanTable[Not[a, b] || Not[a, b]]), InputForm]",
+      "{True, False}",
+      &[
+        "Not::argx: Not called with 2 arguments; 1 argument is expected.",
+        "Not::argx: Not called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(BooleanTable[a && Not[a, b]]), InputForm]",
+      "{True, False, False, False}",
+      &["Not::argx: Not called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(BooleanVariables[Implies[a, b, c]]), InputForm]",
+      "{Implies[a, b, c]}",
+      &[
+        "Implies::argrx: Implies called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(BooleanVariables[a && Not[a, b]]), InputForm]",
+      "{a, Not[a, b]}",
+      &["Not::argx: Not called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(DeleteDuplicates[1/3]), InputForm]",
+      "DeleteDuplicates[1/3]",
+      &[
+        "                                                                                          1\nDeleteDuplicates::normal: Nonatomic expression expected at position 1 in DeleteDuplicates[-].\n                                                                                          3",
+      ],
+    );
+    reports(
+      "ToString[(DeleteDuplicates[2. I]), InputForm]",
+      "DeleteDuplicates[0. + 2.*I]",
+      &[
+        "DeleteDuplicates::normal: Nonatomic expression expected at position 1 in DeleteDuplicates[0. + 2. I].",
+      ],
+    );
+    reports(
+      "ToString[(FlattenAt[{a, b/2}, 1]), InputForm]",
+      "FlattenAt[{a, b/2}, 1]",
+      &[
+        "                                                      b\nFlattenAt::flatp: Expression a at position {1} of {a, -} has no parts and cannot be flattened.\n                                                      2",
+      ],
+    );
+    reports(
+      "ToString[(Map[DeleteDuplicates, {1/3, x}]), InputForm]",
+      "{DeleteDuplicates[1/3], DeleteDuplicates[x]}",
+      &[
+        "                                                                                          1\nDeleteDuplicates::normal: Nonatomic expression expected at position 1 in DeleteDuplicates[-].\n                                                                                          3",
+        "DeleteDuplicates::normal: Nonatomic expression expected at position 1 in DeleteDuplicates[x].",
+      ],
+    );
+    reports(
+      "ToString[(Mean[CompoundPoissonDistribution[2, ExponentialDistribution[-1]]]), InputForm]",
+      "Mean[CompoundPoissonDistribution[2, ExponentialDistribution[-1]]]",
+      &[
+        "ExponentialDistribution::posprm: Parameter -1 at position 1 in ExponentialDistribution[-1] is expected to be positive.",
+      ],
+    );
+    reports(
+      "ToString[(Mean[CompoundPoissonDistribution[l, NormalDistribution[1, -1]]]), InputForm]",
+      "Mean[CompoundPoissonDistribution[l, NormalDistribution[1, -1]]]",
+      &[
+        "NormalDistribution::posprm: Parameter -1 at position 2 in NormalDistribution[1, -1] is expected to be positive.",
+      ],
+    );
+    reports(
+      "ToString[(Mean[ProductDistribution[NormalDistribution[0, -1], NormalDistribution[]]]), InputForm]",
+      "Mean[ProductDistribution[NormalDistribution[0, -1], NormalDistribution[0, 1]]]",
+      &[
+        "NormalDistribution::posprm: Parameter -1 at position 2 in NormalDistribution[0, -1] is expected to be positive.",
+      ],
+    );
+    reports(
+      "ToString[(Mean[ProductDistribution[NormalDistribution[], ExponentialDistribution[-1]]]), InputForm]",
+      "Mean[ProductDistribution[NormalDistribution[0, 1], ExponentialDistribution[-1]]]",
+      &[
+        "ExponentialDistribution::posprm: Parameter -1 at position 1 in ExponentialDistribution[-1] is expected to be positive.",
+      ],
+    );
+    reports(
+      "ToString[(NSolve[Sin[x] == 0 && x > I, x]), InputForm]",
+      "{}",
+      &["Greater::nord: Invalid comparison with I attempted."],
+    );
+    reports(
+      "ToString[(NSolve[x^2 == 4 && x > I, x]), InputForm]",
+      "{}",
+      &["Greater::nord: Invalid comparison with I attempted."],
+    );
+    reports(
+      "ToString[(ParametricNDSolveValue[{y'[t] == a, y[0] == 1}, y, {2, 0, 1}, {a}]), InputForm]",
+      "ParametricNDSolveValue[{Derivative[1][y][t] == a, y[0] == 1}, y, {2, 0, 1}, {a}]",
+      &["ParametricNDSolve::dsvar: 2 cannot be used as a variable."],
+    );
+    reports(
+      "ToString[(ParametricNDSolve[{y'[t] == 1, y[0] == 1}, y, {2, 0, 1}, {a}]), InputForm]",
+      "ParametricNDSolve[{Derivative[1][y][t] == 1, y[0] == 1}, y, {2, 0, 1}, {a}]",
+      &["ParametricNDSolve::dsvar: 2 cannot be used as a variable."],
+    );
+    reports(
+      "ToString[(SatisfiabilityCount[Not[a, b]]), InputForm]",
+      "1",
+      &["Not::argx: Not called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(SatisfiabilityCount[a && Implies[a]]), InputForm]",
+      "1",
+      &[
+        "Implies::argr: Implies called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(SatisfiableQ[Implies[a, b, c]]), InputForm]",
+      "True",
+      &[
+        "Implies::argrx: Implies called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[Sin[x] == 0 && x > I, x]), InputForm]",
+      "Solve[Sin[x] == 0 && x > I, x]",
+      &[
+        "Greater::nord: Invalid comparison with I attempted.",
+        "Solve::nric: The system Sin[x] == 0 && x > I contains a nonreal constant I inside an inequality. With no domain argument given, all constants appearing in inequalities should be real.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[a x == 1 && x > I, x]), InputForm]",
+      "Solve[a*x == 1 && x > I, x]",
+      &[
+        "Greater::nord: Invalid comparison with I attempted.",
+        "Solve::nric: The system a x == 1 && x > I contains a nonreal constant I inside an inequality. With no domain argument given, all constants appearing in inequalities should be real.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x^2 == -4 && Abs[x] > I, x]), InputForm]",
+      "Solve[x^2 == -4 && Abs[x] > I, x]",
+      &[
+        "Greater::nord: Invalid comparison with I attempted.",
+        "                         2\nSolve::nric: The system x  == -4 && Abs[x] > I contains a nonreal constant I inside an inequality. With no domain argument given, all constants appearing in inequalities should be real.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x^2 == 4 && Sin[x] > I, x]), InputForm]",
+      "Solve[x^2 == 4 && Sin[x] > I, x]",
+      &[
+        "Greater::nord: Invalid comparison with I attempted.",
+        "                         2\nSolve::nric: The system x  == 4 && Sin[x] > I contains a nonreal constant I inside an inequality. With no domain argument given, all constants appearing in inequalities should be real.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x^2 == 4 && x < 2 + 3 I, x]), InputForm]",
+      "{}",
+      &["Less::nord: Invalid comparison with 2 + 3 I attempted."],
+    );
+    reports(
+      "ToString[(Solve[x^2 == 4 && x > I y, x]), InputForm]",
+      "Solve[x^2 == 4 && x > I*y, x]",
+      &[
+        "                         2\nSolve::nric: The system x  == 4 && x > I y contains a nonreal constant I inside an inequality. With no domain argument given, all constants appearing in inequalities should be real.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x^2 == 4 && x > I, x, Reals]), InputForm]",
+      "{}",
+      &["Greater::nord: Invalid comparison with I attempted."],
+    );
+    reports(
+      "ToString[(Solve[x^2 == 4 && x > I, x]), InputForm]",
+      "{}",
+      &["Greater::nord: Invalid comparison with I attempted."],
+    );
+    reports(
+      "ToString[(Variance[CompoundPoissonDistribution[l, PoissonDistribution[-1]]]), InputForm]",
+      "Variance[CompoundPoissonDistribution[l, PoissonDistribution[-1]]]",
+      &[
+        "PoissonDistribution::posprm: Parameter -1 at position 1 in PoissonDistribution[-1] is expected to be positive.",
+      ],
+    );
+    reports(
+      "ToString[(Variance[ProductDistribution[NormalDistribution[], ExponentialDistribution[-1]]]), InputForm]",
+      "Variance[ProductDistribution[NormalDistribution[0, 1], ExponentialDistribution[-1]]]",
+      &[
+        "ExponentialDistribution::posprm: Parameter -1 at position 1 in ExponentialDistribution[-1] is expected to be positive.",
+      ],
+    );
+    reports(
+      "ToString[(DSolve[y'[x] == y[x], {y[x], \"a\"}, x]), InputForm]",
+      "DSolve[Derivative[1][y][x] == y[x], {y[x], \"a\"}, x]",
+      &["DSolve::dsfun: a cannot be used as a function."],
+    );
+    reports(
+      "ToString[(DSolve[y'[x] == y[x], {y[x], 3}, x]), InputForm]",
+      "DSolve[Derivative[1][y][x] == y[x], {y[x], 3}, x]",
+      &["DSolve::dsfun: 3 cannot be used as a function."],
+    );
+    reports(
+      "ToString[(DSolve[{y'[x] == y[x]}, {y[x], -2}, x]), InputForm]",
+      "DSolve[{Derivative[1][y][x] == y[x]}, {y[x], -2}, x]",
+      &["DSolve::dsfun: -2 cannot be used as a function."],
+    );
+    reports(
+      "ToString[(Degree[[1, 1]]), InputForm]",
+      "Degree[[1,1]]",
+      &[
+        "Part::partd: Part specification Degree[[1,1]] is longer than depth of object.",
+      ],
+    );
+    reports(
+      "ToString[(Degree[[1]]), InputForm]",
+      "Degree[[1]]",
+      &[
+        "Part::partd: Part specification Degree[[1]] is longer than depth of object.",
+      ],
+    );
+    reports(
+      "ToString[(E[[1]]), InputForm]",
+      "E[[1]]",
+      &[
+        "Part::partd: Part specification E[[1]] is longer than depth of object.",
+      ],
+    );
+    reports(
+      "ToString[(Map[#[[1]] &, {Pi, {1}}]), InputForm]",
+      "{Pi[[1]], 1}",
+      &[
+        "Part::partd: Part specification Pi[[1]] is longer than depth of object.",
+      ],
+    );
+    reports(
+      "ToString[(Mean[TruncatedDistribution[{0, 1}, NormalDistribution[0, -1]]]), InputForm]",
+      "Mean[TruncatedDistribution[{0, 1}, NormalDistribution[0, -1]]]",
+      &[
+        "NormalDistribution::posprm: Parameter -1 at position 2 in NormalDistribution[0, -1] is expected to be positive.",
+        "TruncatedDistribution::invarg1: The first argument of TruncatedDistribution[{0, 1}, NormalDistribution[0, -1]] is expected to be a valid truncation specification for the distribution NormalDistribution[0, -1].",
+      ],
+    );
+    reports(
+      "ToString[(Merge[f, g, h][1]), InputForm]",
+      "Merge[f, g, h][1]",
+      &[
+        "Merge::argt: Merge called with 3 arguments; 1 or 2 arguments are expected.",
+        "Merge::argx: Merge called with 3 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(Merge[f, g][1]), InputForm]",
+      "Merge[f, g][1]",
+      &[
+        "Merge::list1: The argument f is not a valid list of Associations or rules or lists of rules.",
+        "Merge::argx: Merge called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(NDSolveValue[y'[t] == 1, y, 2]), InputForm]",
+      "NDSolveValue[Derivative[1][y][t] == 1, y, 2]",
+      &["NDSolveValue::dsvar: 2 cannot be used as a variable."],
+    );
+    reports(
+      "ToString[(NDSolveValue[{y'[t] == 1, y[0] == 1}, y, {0, 1}]), InputForm]",
+      "NDSolveValue[{Derivative[1][y][t] == 1, y[0] == 1}, y, {0, 1}]",
+      &["NDSolveValue::dsvar: 0 cannot be used as a variable."],
+    );
+    reports(
+      "ToString[(NDSolveValue[{y'[t] == 1, y[0] == 1}, y, {2, 0, 1}]), InputForm]",
+      "NDSolveValue[{Derivative[1][y][t] == 1, y[0] == 1}, y, {2, 0, 1}]",
+      &["NDSolveValue::dsvar: 2 cannot be used as a variable."],
+    );
+    reports(
+      "ToString[(PDF[CompoundPoissonDistribution[2, ExponentialDistribution[-1]], x]), InputForm]",
+      "PDF[CompoundPoissonDistribution[2, ExponentialDistribution[-1]], x]",
+      &[
+        "ExponentialDistribution::posprm: Parameter -1 at position 1 in ExponentialDistribution[-1] is expected to be positive.",
+      ],
+    );
+    reports(
+      "ToString[(Pi[[1, 2]]), InputForm]",
+      "Pi[[1,2]]",
+      &[
+        "Part::partd: Part specification Pi[[1,2]] is longer than depth of object.",
+      ],
+    );
+    reports(
+      "ToString[(Pi[[1]]), InputForm]",
+      "Pi[[1]]",
+      &[
+        "Part::partd: Part specification Pi[[1]] is longer than depth of object.",
+      ],
+    );
+    reports(
+      "ToString[(Round[Beta[1]]), InputForm]",
+      "Round[Beta[1]]",
+      &[
+        "Beta::argbu: Beta called with 1 argument; between 2 and 4 arguments are expected.",
+        "Round::meprec: Internal precision limit $MaxExtraPrecision = 50. reached while evaluating Round[Beta[1]].",
+      ],
+    );
+    reports(
+      "ToString[(Round[CoulombG[0, 1.]]), InputForm]",
+      "Round[CoulombG[0, 1.]]",
+      &[
+        "CoulombG::argrx: CoulombG called with 2 arguments; 3 arguments are expected.",
+        "Round::meprec: Internal precision limit $MaxExtraPrecision = 50. reached while evaluating Round[CoulombG[0, 1.]].",
+      ],
+    );
+    reports(
+      "ToString[(Round[CoulombG[0, 1]]), InputForm]",
+      "Round[CoulombG[0, 1]]",
+      &[
+        "CoulombG::argrx: CoulombG called with 2 arguments; 3 arguments are expected.",
+        "Round::meprec: Internal precision limit $MaxExtraPrecision = 50. reached while evaluating Round[CoulombG[0, 1]].",
+      ],
+    );
+    reports(
+      "ToString[(Round[Sin[]]), InputForm]",
+      "Round[Sin[]]",
+      &[
+        "Sin::argx: Sin called with 0 arguments; 1 argument is expected.",
+        "Round::meprec: Internal precision limit $MaxExtraPrecision = 50. reached while evaluating Round[Sin[]].",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x > I, x]), InputForm]",
+      "Solve[x > I, x]",
+      &[
+        "Greater::nord: Invalid comparison with I attempted.",
+        "Solve::nric: The system x > I contains a nonreal constant I inside an inequality. With no domain argument given, all constants appearing in inequalities should be real.",
+      ],
+    );
+    reports(
+      "ToString[(ToString[AccountingForm[12.345, {1, 2, 3}]]), InputForm]",
+      "\"10.\"",
+      &[
+        "AccountingForm::reqsigz: Requested number precision is lower than number of digits shown; padding with zeros.",
+      ],
+    );
+    reports(
+      "ToString[(ToString[AccountingForm[12.345, {1, 2}]]), InputForm]",
+      "\"10.\"",
+      &[
+        "AccountingForm::reqsigz: Requested number precision is lower than number of digits shown; padding with zeros.",
+      ],
+    );
+    reports(
+      "ToString[(ToString[AccountingForm[1234.5, {3, 2}]]), InputForm]",
+      "\"1230.\"",
+      &[
+        "AccountingForm::reqsigz: Requested number precision is lower than number of digits shown; padding with zeros.",
+      ],
+    );
+    reports(
+      "ToString[(BooleanConvert[Not[a, b]]), InputForm]",
+      "Not[a, b]",
+      &["Not::argx: Not called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(TautologyQ[Implies[a, b, c]]), InputForm]",
+      "False",
+      &[
+        "Implies::argrx: Implies called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(TautologyQ[Not[a, b] || ! b]), InputForm]",
+      "False",
+      &["Not::argx: Not called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(FlattenAt[{a, {2 I}, x y}, {{1}, {2}}]), InputForm]",
+      "FlattenAt[{a, {2*I}, x*y}, {{1}, {2}}]",
+      &[
+        "FlattenAt::flatp: Expression a at position {1} of {a, {2 I}, x y} has no parts and cannot be flattened.",
+      ],
+    );
+    reports(
+      "ToString[(FlattenAt[{a, {2 I}}, {1}]), InputForm]",
+      "FlattenAt[{a, {2*I}}, {1}]",
+      &[
+        "FlattenAt::flatp: Expression a at position {1} of {a, {2 I}} has no parts and cannot be flattened.",
+      ],
+    );
+  }
+}
