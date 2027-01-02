@@ -1306,6 +1306,37 @@ pub fn split_by_ast(
   func: &Expr,
   list: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // The parts of any expression split, into groups with its head.
+  if let Expr::FunctionCall { name, args } = list
+    && !crate::functions::list_helpers_ast::sorting::is_atomic_arg(list)
+  {
+    fn with_head(e: &Expr, name: &str, depth: usize) -> Expr {
+      match e {
+        Expr::List(items) if depth > 0 => call(
+          name,
+          items
+            .iter()
+            .map(|i| with_head(i, name, depth - 1))
+            .collect::<Vec<_>>(),
+        ),
+        other => other.clone(),
+      }
+    }
+    let levels = match func {
+      Expr::List(functions) => functions.len(),
+      _ => 1,
+    };
+    let split = split_by_ast(func, &Expr::List(args.to_vec().into()))?;
+    return Ok(with_head(&split, name, levels + 1));
+  }
+  // (A list of functions that cannot split anything stays.)
+  if let Expr::List(functions) = func
+    && let Some(first) = functions.first()
+    && !matches!(list, Expr::List(_))
+  {
+    split_by_ast(first, list)?;
+    return Ok(call("SplitBy", vec![list.clone(), func.clone()]));
+  }
   // If `func` is a list of functions, apply them hierarchically.
   if let Expr::List(funcs) = func {
     // The base case `SplitBy[list, {}]` is a no-op wrap — Mathematica

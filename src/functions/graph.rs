@@ -6961,7 +6961,7 @@ pub(crate) fn fc_parse_input(arg: &Expr) -> Option<(Vec<Expr>, Vec<Expr>)> {
 
 /// Parse the (optional) kspec second argument into an inclusive length range.
 /// Returns (kmin, kmax). `Infinity` (the default) maps to usize::MAX.
-fn fc_parse_kspec(arg: Option<&Expr>) -> Option<(usize, usize)> {
+pub(crate) fn fc_parse_kspec(arg: Option<&Expr>) -> Option<(usize, usize)> {
   match arg {
     None => Some((1, usize::MAX)),
     Some(Expr::Identifier(s)) if s == "Infinity" => Some((1, usize::MAX)),
@@ -6991,7 +6991,7 @@ fn fc_parse_kspec(arg: Option<&Expr>) -> Option<(usize, usize)> {
 
 /// Parse the (optional) count third argument: number of cycles to return.
 /// `All` maps to usize::MAX, default (None) is 1.
-fn fc_parse_count(arg: Option<&Expr>) -> Option<usize> {
+pub(crate) fn fc_parse_count(arg: Option<&Expr>) -> Option<usize> {
   match arg {
     None => Some(1),
     Some(Expr::Identifier(s)) if s == "All" || s == "Infinity" => {
@@ -7014,6 +7014,13 @@ pub fn find_cycle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some((vertices, raw_edges)) = fc_parse_input(&args[0]) else {
     return unevaluated();
   };
+  // Nothing is shorter than one step.
+  if let Some(k) = args.get(1)
+    && crate::functions::math_ast::try_eval_to_f64(k)
+      .is_some_and(|k| k < 1.0 || k.fract() != 0.0)
+  {
+    return Ok(Expr::List(vec![].into()));
+  }
   let Some((kmin, kmax)) = fc_parse_kspec(args.get(1)) else {
     return unevaluated();
   };
@@ -14846,6 +14853,16 @@ pub fn graph_annotation_ast(
       )
     {
       return Ok(value);
+    }
+    if name == "PropertyValue"
+      && !matches!(graph, Expr::List(_))
+      && !crate::functions::mesh_region::is_mesh_region(graph)
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "PropertyValue::pvobj: ",
+        graph,
+        " is not an object with properties.",
+      ));
     }
     return Ok(original());
   }

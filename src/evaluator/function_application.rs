@@ -3319,6 +3319,42 @@ body,
         &linear_solve_operator_args(func_args, &args[0]).unwrap(),
       )
     }
+    // The second argument takes the matrix as it is, transposed or
+    // conjugated.
+    Expr::FunctionCall {
+      name,
+      args: func_args,
+    } if name == "LinearSolve"
+      && args.len() == 2
+      && linear_solve_operator_args(func_args, &args[0]).is_some() =>
+    {
+      let form = match &args[1] {
+        Expr::String(form) => form.as_str(),
+        _ => "",
+      };
+      let head = match form {
+        "N" => None,
+        "T" => Some("Transpose"),
+        "C" => Some("ConjugateTranspose"),
+        "J" => Some("Conjugate"),
+        _ => {
+          crate::emit_message(
+            "LinearSolve::notrhsm: Incorrect value of the second argument. \
+             Only the strings \"N\", \"T\", \"C\" or \"J\" are valid.",
+          );
+          return Ok(curried_call(func, args));
+        }
+      };
+      let mut matrix = func_args.to_vec();
+      if let Some(head) = head {
+        matrix[0] =
+          evaluate_function_call_ast(head, std::slice::from_ref(&matrix[0]))?;
+      }
+      evaluate_function_call_ast(
+        name,
+        &linear_solve_operator_args(&matrix, &args[0]).unwrap_or(matrix),
+      )
+    }
     // TreeFold/TreeMap operator form: T[f][tree] -> T[f, tree].
     Expr::FunctionCall {
       name,
@@ -3375,6 +3411,11 @@ body,
         crate::functions::list_helpers_ast::sparse_array_property(sa_args, prop)
       {
         Ok(result)
+      } else if crate::functions::list_helpers_ast::densify_sparse_array(func)
+        .is_none_or(|d| !matches!(d, Expr::List(_)))
+      {
+        // (No array, no properties.)
+        Ok(curried_call(func, args))
       } else {
         crate::emit_message(&format!(
           "SparseArray::nomthd: There is no method {prop} for SparseArray objects."

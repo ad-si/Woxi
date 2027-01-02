@@ -19649,6 +19649,17 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 && args.len() != 3 {
     return Ok(unevaluated("Root", args));
   }
+  if let [poly, var, Expr::Integer(1..)] = args
+    && !matches!(poly, Expr::Function { .. } | Expr::NamedFunction { .. })
+    && crate::functions::calculus_ast::is_invalid_variable(var)
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Root::var: ",
+      var,
+      " is not a valid variable.",
+    ));
+    return Ok(unevaluated("Root", args));
+  }
 
   // `Root[poly, x, k]` names the k-th root of the polynomial `poly` in the
   // variable `x`; it is the same number as `Root[poly /. x -> #1 &, k]`.

@@ -1731,7 +1731,8 @@ pub fn coefficient_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Variables[poly] (whose ordering already matches Wolfram) and delegates to
   // the two-argument form.
   // Each of a list of polynomials; none has no rules.
-  if matches!(&args[0], Expr::List(items) if items.is_empty()) {
+  if matches!(&args[0], Expr::List(items) if items.is_empty()) && args.len() < 3
+  {
     return Ok(args[0].clone());
   }
   // A string second argument names a monomial order, not a variable.

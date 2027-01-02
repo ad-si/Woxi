@@ -19755,6 +19755,14 @@ fn call_with_graphs(
   {
     return None;
   }
+  // (The message shows the edges as they were given.)
+  if name == "FindCycle"
+    && let Some(message) =
+      super::argument_messages::argument_message(name, args)
+  {
+    crate::emit_message(&message);
+    return Some(Ok(unevaluated(name, args)));
+  }
   // Lists of pairs are points or a matrix to these.
   let reads_pairs = !matches!(name, "FindSpanningTree" | "FindMinimumCostFlow");
   let holds_pairs = |e: &Expr| {

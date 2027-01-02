@@ -17722,6 +17722,31 @@ Found with seed 1134:
 - `Mean` of a `StandbyDistribution` with a symbolic uniform bound lacks its
   case distinction, and `MeijerG[{{0}, {}}, {{I, 1}, {}}, 1.5]` stays.
 
+Found with seed 1135:
+
+- `FindPeaks` with a smoothing scale (`FindPeaks[{0, 5, 4, 5, 0}, 1.5]`) stays.
+- `Quiet[FindRoot[…]]` with a symbolic starting value: WL prints
+  `FindRoot::srect` in spite of the `Quiet`.
+- `Infinity x^7 3` is `Infinity Sign[x]^7` in WL only with a number next to
+  the infinity; Woxi keeps `x^7 Infinity`.
+- Nielsen's `PolyLog[1, 2, z]` has no closed form at `-1`, `1/2`, `3/2` or `3`
+  and no machine value.
+- `DSolve[x^2 y''[x] + x y'[x] - y[x] == x, y[x], x]` (a resonant power) and
+  equations with `1/y[x]` stay; `DSolve[Integrate[u[x, y], x] == x y, …]` has
+  no solution.
+- `Limit[x^(1/x), x -> 0]` and `Limit[x^Csc[x], x -> 0]` are not
+  `Indeterminate`.
+- `Factor[x^a - 2. x]` lacks WL's `1.*(…)`.
+- `Rational[a, 3] t` puts the unevaluated `Rational` first.
+- `NIntegrate` of an integrand that is infinite everywhere reports
+  `NIntegrate::inumr` rather than `::inumri`, or gives `0.`.
+- `NDSolve` lacks `::ndnl` for symbolic endpoints.
+- `Simplify` of a hidden division by zero reports `Power::infy` rather than
+  `Simplify::infd`.
+- `D` of a matrix call with bad options, `Dt[f'[x, x]]` and
+  `DiscreteAsymptotic[Log[Gamma[n + 2]], n -> Infinity]` differ.
+- `MaxValue[{x + y, x^5 + y^12 <= 1}, {x, y}]` stays.
+
 Found with seed 1136:
 
 - `Integrate` of negative powers of a quadratic with an irrational constant

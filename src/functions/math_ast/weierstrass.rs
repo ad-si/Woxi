@@ -272,6 +272,28 @@ pub fn inverse_weierstrass_p_ast(
         if is_expr_zero(&args[0]) && is_expr_zero(g2) && is_expr_zero(g3) {
           return Ok(Expr::Identifier("ComplexInfinity".to_string()));
         }
+        // The derivative there belongs to an exact point.
+        let all_numeric = [&args[0], g2, g3]
+          .into_iter()
+          .all(crate::functions::predicate_ast::is_numeric_q);
+        if all_numeric && !(is_expr_zero(g2) && is_expr_zero(g3)) {
+          let p = &args[0];
+          let square = crate::helpers::plus(vec![
+            crate::helpers::times2(
+              Expr::Integer(4),
+              crate::helpers::pow2(p.clone(), Expr::Integer(3)),
+            ),
+            crate::helpers::neg(crate::helpers::times2(g2.clone(), p.clone())),
+            crate::helpers::neg(g3.clone()),
+          ]);
+          let slope = crate::evaluator::evaluate_expr_to_expr(
+            &crate::helpers::call1("Sqrt", square),
+          )?;
+          return Ok(crate::helpers::unevaluated(
+            "InverseWeierstrassP",
+            &[Expr::List(vec![p.clone(), slope].into()), args[1].clone()],
+          ));
+        }
         return Ok(unevaluated("InverseWeierstrassP", args));
       }
       let (Some(p), Some(a), Some(b)) = (

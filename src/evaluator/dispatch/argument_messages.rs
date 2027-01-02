@@ -863,12 +863,17 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[bad],
       ))
     }
-    ("StringCases", [subject, _, ..])
-      if crate::syntax::is_rule_expr(subject) =>
+    ("StringCases" | "StringSplit", [subject, _, ..])
+      if crate::syntax::is_rule_expr(subject)
+        || args.len() >= 3
+          && !super::arg_count::is_option_arg(&args[2])
+          && !matches!(subject, Expr::String(_) | Expr::List(_)) =>
     {
       Some(format_message_slots(
-        "StringCases::strse: A string or list of strings is expected at \
-         position 1 in {}.",
+        &format!(
+          "{name}::strse: A string or list of strings is expected at \
+         position 1 in {{}}."
+        ),
         &[&call()],
       ))
     }
@@ -1295,6 +1300,25 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       &format!("{name}::ivar: {{}} is not a valid variable."),
       &[var],
     )),
+    ("LinearProgramming", [Expr::List(_), matrix, Expr::List(_), ..])
+      if match matrix {
+        Expr::List(rows) => {
+          !rows.is_empty()
+            && !rows.iter().any(|row| matches!(row, Expr::List(_)))
+        }
+        Expr::FunctionCall { name, args } => {
+          name != "SparseArray"
+            || matches!(args.first(), Some(Expr::List(rows))
+              if rows.iter().any(|row| matches!(row, Expr::List(_))))
+        }
+        _ => true,
+      } =>
+    {
+      Some(format_message_slots(
+        "LinearProgramming::lprank2: {} is not a matrix.",
+        &[matrix],
+      ))
+    }
     ("LinearProgramming", [_, matrix @ Expr::List(rows), _, ..])
       if let Some(Expr::List(first)) = rows.first()
         && rows.iter().any(
@@ -3834,6 +3858,18 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
           _ => None,
         };
       }
+      if name == "DSolve"
+        && let [_, _, ranges @ .., last] = args
+        && variables
+          .iter()
+          .any(|v| crate::evaluator::expr_equal(v, last))
+        && ranges.iter().any(|v| crate::evaluator::expr_equal(v, last))
+      {
+        return Some(format_message_slots(
+          "DSolve::dupv: Duplicate variable {} found in {}.",
+          &[last, &call()],
+        ));
+      }
       // `y[x]` is no function of a variable such as `x[1]`.
       if name == "DSolve"
         && matches!(&variables[..], [Expr::FunctionCall { .. }])
@@ -3985,6 +4021,24 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         "Blend::argm: {} should be one of RGBColor, Hue, CMYKColor or \
          GrayLevel.",
         &[space],
+      ))
+    }
+    ("JoinAcross", [first, second, _, ..])
+      if let Some(bad) =
+        [first, second].into_iter().find(|side| match side {
+          Expr::List(rows) => {
+            !rows.iter().all(|row| matches!(row, Expr::Association(_)))
+          }
+          Expr::FunctionCall { name, .. } => {
+            !matches!(name.as_str(), "Dataset" | "Tabular")
+          }
+          _ => true,
+        }) =>
+    {
+      Some(format_message_slots(
+        "JoinAcross::invlc: The argument {} is not a list of associations or \
+         a Tabular object with column keys.",
+        &[bad],
       ))
     }
     ("JoinAcross", [_, _, _, method @ Expr::Rule { pattern, .. }])
@@ -4205,6 +4259,7 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     ("DigitSum", [number, ..])
       if matches!(number, Expr::Real(_))
+        || crate::functions::math_ast::has_nonreal_numeric_value(number)
         || matches!(number, Expr::FunctionCall { name, .. }
           if name == "Rational") =>
     {
@@ -4858,6 +4913,36 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       Some(format_message_slots(
         "CardinalBSplineBasis::intnm: Non-negative machine-sized integer \
          expected at position 1 in {}.",
+        &[&call()],
+      ))
+    }
+    ("FindCycle", [_, rest @ ..])
+      if rest.len() < 3
+        && let Some(bad) = {
+          use crate::functions::graph::{fc_parse_count, fc_parse_kspec};
+          rest
+            .first()
+            .filter(|k| {
+              try_eval_to_f64(k).is_none() && fc_parse_kspec(Some(k)).is_none()
+            })
+            .or_else(|| {
+              rest.get(1).filter(|c| fc_parse_count(Some(c)).is_none())
+            })
+        } =>
+    {
+      Some(format_message_slots(
+        "FindCycle::inv: The argument {} in {} is not a valid parameter.",
+        &[bad, &call()],
+      ))
+    }
+    ("PrimitiveRoot", [Expr::Integer(2..), start])
+      if matches!(start, Expr::Integer(..=0) | Expr::Real(_))
+        || matches!(start, Expr::FunctionCall { name, .. }
+          if name == "Rational" || name == "Complex") =>
+    {
+      Some(format_message_slots(
+        "PrimitiveRoot::intg: Integer greater than 0 expected at position 2 \
+         in {}.",
         &[&call()],
       ))
     }

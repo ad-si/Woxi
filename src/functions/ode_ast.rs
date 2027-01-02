@@ -972,6 +972,11 @@ fn dsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Constant-coefficient with non-constant forcing — solve homogeneous part
     // TODO: add variation of parameters for non-constant forcing
     solve_constant_coefficient_ode(&terms, max_order as usize, &x_name)?
+  } else if max_order == 2
+    && !terms.iter().any(|t| t.order == 0)
+    && let Some(solution) = solve_cauchy_euler(&terms, &x_name)?
+  {
+    solution
   } else if max_order == 2 && !terms.iter().any(|t| t.order == 0) {
     // The unknown itself is absent (`x y'' + k y' == 0`): with v = y' the
     // equation is first order linear in v, and y is the integral of v.
@@ -16469,7 +16474,7 @@ fn solve_cauchy_euler(
     coefficient(0)?,
     coefficient(-1)?,
   );
-  if matches!(a2, Expr::Integer(0)) || matches!(a0, Expr::Integer(0)) {
+  if matches!(a2, Expr::Integer(0)) {
     return Ok(None);
   }
   let x = id_expr(x_name);
@@ -16477,13 +16482,36 @@ fn solve_cauchy_euler(
   // Scaled to `x^2 y'' + b x y' + q y + g == 0`.
   let b = simplify(div2(times2(x.clone(), a1), a2.clone()))?;
   let q = simplify(div2(
-    times2(pow2(x.clone(), Expr::Integer(2)), a0),
+    times2(pow2(x.clone(), Expr::Integer(2)), a0.clone()),
     a2.clone(),
   ))?;
   if !is_constant_wrt(&b, x_name) || !is_constant_wrt(&q, x_name) {
     return Ok(None);
   }
   let p = eval(&plus2(b, Expr::Integer(-1)))?;
+  // `(x y')' == -g/x` integrates twice in `Log[x]`.
+  if matches!((&p, &q), (Expr::Integer(0), Expr::Integer(0))) {
+    let g = simplify(div2(
+      times2(pow2(x.clone(), Expr::Integer(2)), f.clone()),
+      a2.clone(),
+    ))?;
+    if is_constant_wrt(&g, x_name) && !matches!(g, Expr::Integer(0)) {
+      let log = call1("Log", x);
+      return eval(&plus(vec![
+        call1("C", Expr::Integer(2)),
+        times2(call1("C", Expr::Integer(1)), log.clone()),
+        times(vec![
+          crate::functions::math_ast::make_rational(-1, 2),
+          g,
+          pow2(log, Expr::Integer(2)),
+        ]),
+      ]))
+      .map(Some);
+    }
+  }
+  if matches!(a0, Expr::Integer(0)) {
+    return Ok(None);
+  }
   let numeric = |e: &Expr| eval_to_f64(e).ok();
   let c = |i: i128| call1("C", Expr::Integer(i));
   let log_x = call1("Log", x.clone());

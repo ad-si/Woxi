@@ -19988,7 +19988,8 @@ fn cdf_wigner_semicircle(
     if matches!(&a, Expr::Integer(0)) {
       at.clone()
     } else {
-      plus(vec![neg(a.clone()), at.clone()])
+      let shifted = plus(vec![neg(a.clone()), at.clone()]);
+      eval(&shifted).unwrap_or(shifted)
     }
   };
   let body = |at: &Expr| -> Result<Expr, InterpreterError> {
@@ -20011,7 +20012,7 @@ fn cdf_wigner_semicircle(
         // Wolfram puts the Sqrt factor first when the shifted
         // variable leads with a number ((-3 + x)), and last when it
         // is bare x or leads with a symbol ((-a + x))
-        if ms_numeric(&a).is_some_and(|v| v != 0.0) {
+        if ms_numeric(&a).is_some_and(|v| v > 0.0) {
           times(vec![sqrt_part, d])
         } else {
           times(vec![d, sqrt_part])

@@ -6399,9 +6399,8 @@ pub fn boolean_minterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     bspec();
     return Ok(unevaluated());
   };
-  let all_ints = spec_items
-    .iter()
-    .all(|i| matches!(i, Expr::Integer(v) if *v >= 0));
+  // (A negative number counts from the last minterm.)
+  let all_ints = spec_items.iter().all(|i| matches!(i, Expr::Integer(_)));
   let all_rows = spec_items.iter().all(|i| {
     matches!(i, Expr::List(cells) if cells.iter().all(
       |c| matches!(c, Expr::Identifier(s) if s == "True" || s == "False")
@@ -6410,7 +6409,7 @@ pub fn boolean_minterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if all_ints && !spec_items.is_empty() {
     for i in spec_items {
       let Expr::Integer(v) = i else { unreachable!() };
-      let idx = (*v as u64) % (1u64 << nvars);
+      let idx = v.rem_euclid(1i128 << nvars);
       rows.push(
         (0..nvars)
           .map(|b| (idx >> (nvars - 1 - b)) & 1 == 1)
@@ -6618,9 +6617,7 @@ pub fn boolean_maxterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     bspec();
     return Ok(unevaluated());
   };
-  let all_ints = spec_items
-    .iter()
-    .all(|i| matches!(i, Expr::Integer(v) if *v >= 0));
+  let all_ints = spec_items.iter().all(|i| matches!(i, Expr::Integer(_)));
   let all_rows = spec_items.iter().all(|i| {
     matches!(i, Expr::List(cells) if cells.iter().all(
       |c| matches!(c, Expr::Identifier(s) if s == "True" || s == "False")
@@ -6629,7 +6626,7 @@ pub fn boolean_maxterms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if all_ints && !spec_items.is_empty() {
     for i in spec_items {
       let Expr::Integer(v) = i else { unreachable!() };
-      let idx = (*v as u64) % (1u64 << nvars);
+      let idx = v.rem_euclid(1i128 << nvars);
       rows.push(
         (0..nvars)
           .map(|b| (idx >> (nvars - 1 - b)) & 1 == 1)

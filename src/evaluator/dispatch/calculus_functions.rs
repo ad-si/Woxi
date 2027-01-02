@@ -948,6 +948,38 @@ pub fn dispatch_calculus_functions(
     {
       return Some(Ok(unevaluated(name, args)));
     }
+    // A call such as `f'[t]` is a variable like any other.
+    "Integrate"
+      if args.len() == 2
+        && let Some(variable) = match &args[1] {
+          Expr::List(range) => range.first(),
+          one => Some(one),
+        }
+        && matches!(variable, Expr::CurriedCall { .. }) =>
+    {
+      let symbol = id_expr("System`Private`variable");
+      let plain: Vec<Expr> = args
+        .iter()
+        .map(|a| {
+          crate::functions::calculus_ast::replace_subexpr_simple(
+            a, variable, &symbol,
+          )
+        })
+        .collect();
+      let value =
+        match crate::evaluator::evaluate_function_call_ast(name, &plain) {
+          Ok(value) => value,
+          Err(e) => return Some(Err(e)),
+        };
+      if crate::functions::dsolve_tools::mentions_head(&value, "Integrate") {
+        return Some(Ok(unevaluated(name, args)));
+      }
+      return Some(crate::evaluator::evaluate_expr_to_expr(
+        &crate::functions::calculus_ast::replace_subexpr_simple(
+          &value, &symbol, variable,
+        ),
+      ));
+    }
     "Integrate" if args.len() >= 2 => {
       return Some(
         crate::functions::calculus_ast::integrate_ast(args)
@@ -2116,6 +2148,7 @@ pub fn dispatch_calculus_functions(
         let linear = |e: &Expr| {
           let of_t = crate::syntax::substitute_slots(e, &[id_expr("$t")]);
           crate::functions::symbolic_sums::linear(&of_t, "$t").is_some()
+            || crate::functions::calculus_ast::is_constant_wrt(&of_t, "$t")
         };
         let evaluated = crate::evaluator::evaluate_expr_to_expr(
           &crate::syntax::substitute_slots(body, &[id_expr("$t")]),

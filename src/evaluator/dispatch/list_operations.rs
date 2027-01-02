@@ -10731,6 +10731,19 @@ pub fn dispatch_list_operations(
           }
         }
         let paths = subsetmap_positions(subject, &args[2])?;
+        // (A path that leads nowhere.)
+        if !part_spec
+          && paths
+            .iter()
+            .any(|p| p[..] != [0] && get_at_path(subject, p).is_none())
+        {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "SubsetMap::psl1: Position specification {} in {} is not \
+             applicable.",
+            &[&args[2], &unevaluated("SubsetMap", args)],
+          ));
+          return Some(Ok(unevaluated("SubsetMap", args)));
+        }
         // Extract the elements at those positions, in spec order.
         // (Position 0 is the head.)
         let subset: Vec<Expr> = paths

@@ -173,10 +173,13 @@ pub fn permutations_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     result = result
       .into_iter()
       .map(|perm| match &perm {
-        Expr::List(elems) => Expr::FunctionCall {
-          name: h.to_string(),
-          args: elems.clone(),
-        },
+        // (The empty one is a list, unless there is nothing to permute.)
+        Expr::List(elems) if n == 0 || !elems.is_empty() => {
+          Expr::FunctionCall {
+            name: h.to_string(),
+            args: elems.clone(),
+          }
+        }
         _ => perm,
       })
       .collect();

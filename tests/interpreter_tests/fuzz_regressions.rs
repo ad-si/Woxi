@@ -82811,6 +82811,1021 @@ mod mutated_test_snippets {
   }
 
   #[test]
+  fn seed_1135_1() {
+    for (input, expected) in [
+      ("FindPeaks[{0, 5, 5, 5, 0}, 0, 10/3]", "{{3, 5}}"),
+      ("PrimitiveRoot[9, x]", "PrimitiveRoot[9, x]"),
+      ("SurfaceArea[x]", "SurfaceArea[x]"),
+      ("FindCycle[{1->2, 2->3, 3->1}, 1.5]", "{}"),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] == 4, y[x], x]",
+        "{{y[x] -> C[2] + C[1]*Log[x] + 2*Log[x]^2}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] == a, y[x], x]",
+        "{{y[x] -> C[2] + C[1]*Log[x] + (a*Log[x]^2)/2}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] == x, y[x], x]",
+        "{{y[x] -> x + C[2] + C[1]*Log[x]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + x y'[x] == Log[x], y[x], x]",
+        "{{y[x] -> C[2] + C[1]*Log[x] + Log[x]^3/6}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] - y[x] == 4, y[x], x]",
+        "{{y[x] -> -4 + x^((1 - Sqrt[5])/2)*C[1] + x^((1 + Sqrt[5])/2)*C[2]}}",
+      ),
+      (
+        "DSolve[x^2 y''[x] + 3 x y'[x] == 4, y[x], x]",
+        "{{y[x] -> -1/2*C[1]/x^2 + C[2] + 2*Log[x]}}",
+      ),
+      (
+        "DSolve[x y''[x] + y'[x] == 4, y[x], x]",
+        "{{y[x] -> 4*x + C[2] + C[1]*Log[x]}}",
+      ),
+      (
+        "DSolve[x y''[x] + y'[x] == 4/x, y[x], x]",
+        "{{y[x] -> C[2] + C[1]*Log[x] + 2*Log[x]^2}}",
+      ),
+      ("Discriminant[f[x]^2 + 1, f[x]]", "-4"),
+      (
+        "Around[12, 0] - Around[3, {0.1, 0.2}]",
+        "Around[9., {0.2, 0.1}]",
+      ),
+      ("Around[12, 0] + Around[3, 0.1]", "Around[15., 0.1]"),
+      ("Around[12, 0]", "12"),
+      ("12 - Around[3, {0.1, 0.2}]", "Around[9., {0.2, 0.1}]"),
+      ("Around[5, 1, 8]", "Around[5., 1., 8]"),
+      ("Around[5, 1, 8, 9]", "Around[5., 1., 8, 9]"),
+      ("Around[a, 0]", "a"),
+      ("Around[2.5, 0]", "2.5"),
+      ("Around[5, {0, 0}]", "5"),
+      ("Around[1/3, 0]", "1/3"),
+      ("Head[1 ;; 2 -> b, h]", "h[Rule]"),
+      ("Head[1 -> b, h]", "h[Rule]"),
+      ("Head[a + b, f]", "f[Plus]"),
+      (r#"LinearSolve[{{1, 2}, {3, 4}}][{5, 6}, "T"]"#, "{-1, 2}"),
+      (r#"LinearSolve[{{1, 2}, {3, 4}}][{5, 6}, "N"]"#, "{-4, 9/2}"),
+      (
+        r#"LinearSolve[{{1, 2}, {3, 4 I}}][{5, 6}, "C"]"#,
+        "{47/13 + (12*I)/13, 6/13 - (4*I)/13}",
+      ),
+      ("x^2 Infinity", "x^2*Infinity"),
+      ("x^3 Infinity + x", "x + x^3*Infinity"),
+      ("Infinity Sqrt[x]", "Sqrt[x]*Infinity"),
+      ("Infinity x^y", "x^y*Infinity"),
+      ("Infinity (a b)^3", "a^3*b^3*Infinity"),
+      ("Infinity a^3 b^2", "a^3*b^2*Infinity"),
+      ("Infinity x^(-3)", "Infinity/x^3"),
+      ("Infinity/x", "Infinity/x"),
+      ("Infinity a b", "a*b*Infinity"),
+      ("ComplexInfinity x^3", "ComplexInfinity"),
+      ("InverseFunction[2*#1 + 3 &][7, 7]", "2"),
+      ("InverseFunction[2*#1 + 3 &][7]", "2"),
+      ("InverseFunction[2*#1 + 3 &]", "(-3 + #1)/2 & "),
+      ("InverseFunction[a #1 + b &]", "(-b + #1)/a & "),
+      ("InverseFunction[Sin[#] &]", "ArcSin[#1] & "),
+      (
+        "PolyLog[1, 2, x]",
+        "(Log[1 - x]^2*Log[x])/2 + Log[1 - x]*PolyLog[2, 1 - x] - PolyLog[3, 1 - x] + Zeta[3]",
+      ),
+      ("PolyLog[1, 2, 1]", "Zeta[3]"),
+      ("PolyLog[1, 3, 1]", "Pi^4/90"),
+      ("PolyLog[2, 1, x]", "PolyLog[3, x]"),
+      ("PolyLog[0, 2, x]", "Log[1 - x]^2/2"),
+      ("ReplacePart[x^2, 1 -> y, 2]", "x^(1 -> y)"),
+      ("ReplacePart[{a, b}, 1 -> y, 2]", "{a, 1 -> y}"),
+      ("ReplacePart[{a, b}, y, 2]", "{a, y}"),
+      ("PatternTest[{a, b}, IntegerQ]", "{a, b}?IntegerQ"),
+      ("PatternTest[f[x], IntegerQ]", "(f[x])?IntegerQ"),
+      (r#"PatternTest["a", IntegerQ]"#, "a?IntegerQ"),
+      (
+        "CDF[WignerSemicircleDistribution[-1/2, 2], x]",
+        "Piecewise[{{1/2 + ((1/2 + x)*Sqrt[1 - (1/2 + x)^2/4])/(2*Pi) + ArcSin[(1/2 + x)/2]/Pi, -5/2 < x < 3/2}, {1, x >= 3/2}}, 0]",
+      ),
+      (
+        "CDF[WignerSemicircleDistribution[1/2, 2], x]",
+        "Piecewise[{{1/2 + (Sqrt[1 - (-1/2 + x)^2/4]*(-1/2 + x))/(2*Pi) + ArcSin[(-1/2 + x)/2]/Pi, -3/2 < x < 5/2}, {1, x >= 5/2}}, 0]",
+      ),
+      (
+        "CDF[WignerSemicircleDistribution[a, 2], x]",
+        "Piecewise[{{1/2 + ((-a + x)*Sqrt[1 - (-a + x)^2/4])/(2*Pi) + ArcSin[(-a + x)/2]/Pi, -2 + a < x < 2 + a}, {1, x >= 2 + a}}, 0]",
+      ),
+      (
+        "CDF[WignerSemicircleDistribution[-a, 2], x]",
+        "Piecewise[{{1/2 + ((a + x)*Sqrt[1 - (a + x)^2/4])/(2*Pi) + ArcSin[(a + x)/2]/Pi, -2 - a < x < 2 - a}, {1, x >= 2 - a}}, 0]",
+      ),
+      ("Sum[x^n, {n, 0, Infinity, 5/2}]", "(1 - x^(5/2))^(-1)"),
+      ("Sum[2^(-n), {n, 0, Infinity, 1.5}]", "1.5469181606780271"),
+      (
+        "BooleanMinterms[{1, 2, -1}, {a, b, c}]",
+        "(a && b && c) || ( !a && b &&  !c) || ( !a &&  !b && c)",
+      ),
+      ("BooleanMinterms[{-1}, {a, b}]", "a && b"),
+      ("BooleanMinterms[{9}, {a, b}]", " !a && b"),
+      ("BooleanMinterms[-1, {a, b}]", "a && b"),
+      (
+        r#"Exception["tag", 42]"#,
+        "Exception[{tag}, <|ExceptionPayload -> 42, ExceptionValidated -> True, ExceptionSystemVersion -> 1|>]",
+      ),
+      (
+        r#"Exception[Exception["tag", 42]]"#,
+        "Exception[{tag}, <|ExceptionPayload -> 42, ExceptionValidated -> True, ExceptionSystemVersion -> 1|>]",
+      ),
+      (
+        "D[u[x, x, y], x, x]",
+        "Derivative[0, 2, 0][u][x, x, y] + 2*Derivative[1, 1, 0][u][x, x, y] + Derivative[2, 0, 0][u][x, x, y]",
+      ),
+      (
+        "Integrate[a'[t] a[t], D[a[t], t]]",
+        "(a[t]*Derivative[1][a][t]^2)/2",
+      ),
+      ("Integrate[f'[t], f'[t]]", "Derivative[1][f][t]^2/2"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1135_2() {
+    for (input, expected) in [
+      ("Integrate[f'[t]^2, f'[t]]", "Derivative[1][f][t]^3/3"),
+      ("Integrate[f[t]^2, f[t]]", "f[t]^3/3"),
+      ("Integrate[f'[t]^2, {f'[t], 0, 1}]", "1/3"),
+      ("Integrate[x[1]^2, x[1]]", "x[1]^3/3"),
+      (
+        "Integrate[Log[1 - z]^3, z]",
+        "-6*z + 6*(-1 + z)*Log[1 - z] - 3*(-1 + z)*Log[1 - z]^2 + (-1 + z)*Log[1 - z]^3",
+      ),
+      (
+        "Integrate[Log[1 - z]^2, z]",
+        "2*z - 2*(-1 + z)*Log[1 - z] + (-1 + z)*Log[1 - z]^2",
+      ),
+      (
+        "Integrate[Log[z + 2]^3, z]",
+        "-6*z + 6*(2 + z)*Log[2 + z] - 3*(2 + z)*Log[2 + z]^2 + (2 + z)*Log[2 + z]^3",
+      ),
+      (
+        "Integrate[a Log[1 - z]^3, z]",
+        "a*(-6*z + 6*(-1 + z)*Log[1 - z] - 3*(-1 + z)*Log[1 - z]^2 + (-1 + z)*Log[1 - z]^3)",
+      ),
+      ("D[f[a, y -> 2], x]", "0"),
+      ("D[f[a -> 2], x]", "0"),
+      (
+        "DSolve[Integrate[u[x], x] == x^2, u[x], x]",
+        "DSolve[Integrate[u[x], x] == x^2, u[x], x]",
+      ),
+      (
+        "SubsetMap[Reverse, {{a, b}, {c, d}}, {{1, 1}, {2}}]",
+        "{{{c, d}, b}, a}",
+      ),
+      (
+        "Series[Csc[x], {x, 0, -1}]",
+        "SeriesData[x, 0, {1}, -1, 0, 1]",
+      ),
+      ("Series[f[x], {x, 0, -1}]", "SeriesData[x, 0, {}, 0, 0, 1]"),
+      ("Series[f[x], {x, 0, -2}]", "SeriesData[x, 0, {}, 0, 0, 1]"),
+      (
+        "Series[1/x^2, {x, 0, -2}]",
+        "SeriesData[x, 0, {1}, -2, -1, 1]",
+      ),
+      (
+        "Series[1/x^2, {x, 0, -3}]",
+        "SeriesData[x, 0, {}, -2, -2, 1]",
+      ),
+      (
+        "Series[Exp[x], {x, 0, -1}]",
+        "SeriesData[x, 0, {}, 0, 0, 1]",
+      ),
+      ("CoefficientRules[{}, x]", "{}"),
+      ("Dt[f''[x], x]", "Derivative[3][f][x]"),
+      (
+        "Dt[Derivative[1, 2][f][x, y]]",
+        "Dt[y]*Derivative[1, 3][f][x, y] + Dt[x]*Derivative[2, 2][f][x, y]",
+      ),
+      ("Dt[f'[x]]", "Dt[x]*Derivative[2][f][x]"),
+      (
+        r#"LinearSolve[{{1, 2}, {2, 5}}, Method -> "Cholesky"][{1, 2}]"#,
+        "{1, 0}",
+      ),
+      (
+        "DiscreteAsymptotic[Log[Gamma[n]], n -> Infinity]",
+        "Log[(n^(-1/2 + n)*Sqrt[2*Pi])/E^n]",
+      ),
+      (
+        "DiscreteAsymptotic[Log[Gamma[n + 1]], n -> Infinity]",
+        "Log[(n^(-1/2 + n)*Sqrt[Pi/2])/(6*E^n) + (n^(1/2 + n)*Sqrt[2*Pi])/E^n]",
+      ),
+      (
+        "DiscreteAsymptotic[Log[n!], n -> Infinity]",
+        "Log[(n^(-1/2 + n)*Sqrt[Pi/2])/(6*E^n) + (n^(1/2 + n)*Sqrt[2*Pi])/E^n]",
+      ),
+      ("Between[6, {1, 4}][3]", "False[3]"),
+      ("DigitSum[{12, x}]", "{3, DigitSum[x]}"),
+      (
+        "SplitBy[Foo[1, x], {OddQ, EvenQ}]",
+        "Foo[Foo[Foo[1]], Foo[Foo[x]]]",
+      ),
+      (
+        "SplitBy[Foo[1, 3, x], {OddQ, EvenQ}]",
+        "Foo[Foo[Foo[1, 3]], Foo[Foo[x]]]",
+      ),
+      ("SplitBy[Foo[1, 3, x], OddQ]", "Foo[Foo[1, 3], Foo[x]]"),
+      ("SplitBy[{1, 3, x}, {OddQ, EvenQ}]", "{{{1, 3}}, {{x}}}"),
+      ("SplitBy[Foo[1, 2, 3], {}]", "Foo[1, 2, 3]"),
+      (r#"Limit[x^(1/x), x -> 0, Direction -> "FromAbove"]"#, "0"),
+      ("Limit[x^(1/x^2), x -> 0]", "0"),
+      ("Limit[(1 + x)^Csc[x], x -> 0]", "E"),
+      ("DiscreteShift[f[n], n]", "f[1 + n]"),
+      ("DiscreteShift[f[n], {n, 2}, {m, 3}]", "f[2 + n]"),
+      ("DiscreteShift[f[n], g[n]]", "f[n]"),
+      ("DiscreteShift[f[n], n, {n, 2}]", "f[3 + n]"),
+      ("Factor[x^a - x]", "-x + x^a"),
+      (
+        "PropertyValue[{Graph[{1 -> 2}], 6}, VertexCoordinates]",
+        "$Failed",
+      ),
+      (
+        "Permutations[f[a, b, c], 2]",
+        "{{}, f[a], f[b], f[c], f[a, b], f[a, c], f[b, a], f[b, c], f[c, a], f[c, b]}",
+      ),
+      ("Permutations[f[a, b, c], {0, 1}]", "{{}, f[a], f[b], f[c]}"),
+      ("Permutations[f[a, b, c], {0}]", "{{}}"),
+      ("Permutations[f[a, b], {1}]", "{f[a], f[b]}"),
+      ("Permutations[f[], 2]", "{f[]}"),
+      ("Permutations[f[]]", "{f[]}"),
+      ("Permutations[f[a, b]]", "{f[a, b], f[b, a]}"),
+      ("Subsets[f[a, b]]", "{f[], f[a], f[b], f[a, b]}"),
+      ("Subsets[f[a, b], {0}]", "{f[]}"),
+      ("SymbolicOnesArray[{x, 2}]", "SymbolicOnesArray[{x, 2}]"),
+      (
+        "{SymbolicOnesArray[{x, 2}], 5}",
+        "{SymbolicOnesArray[{x, 2}], 5}",
+      ),
+      (
+        "Max[SymbolicOnesArray[{x, 2}]]",
+        "SymbolicOnesArray[{x, 2}]",
+      ),
+      ("MinMax[f[x]]", "{f[x], f[x]}"),
+      (
+        "InverseWeierstrassP[0, {0, 12}]",
+        "InverseWeierstrassP[{0, (2*I)*Sqrt[3]}, {0, 12}]",
+      ),
+      (
+        "InverseWeierstrassP[0, {0, 4}]",
+        "InverseWeierstrassP[{0, 2*I}, {0, 4}]",
+      ),
+      (
+        "InverseWeierstrassP[0, {0, 1}]",
+        "InverseWeierstrassP[{0, I}, {0, 1}]",
+      ),
+      (
+        "InverseWeierstrassP[0, {0, -4}]",
+        "InverseWeierstrassP[{0, 2}, {0, -4}]",
+      ),
+      (
+        "InverseWeierstrassP[0, {0, a}]",
+        "InverseWeierstrassP[0, {0, a}]",
+      ),
+      (
+        "InverseWeierstrassP[0, {4, 0}]",
+        "InverseWeierstrassP[{0, 0}, {4, 0}]",
+      ),
+      (
+        "InverseWeierstrassP[1, {4, 0}]",
+        "InverseWeierstrassP[{1, 0}, {4, 0}]",
+      ),
+      (
+        "InverseWeierstrassP[2, {4, 0}]",
+        "InverseWeierstrassP[{2, 2*Sqrt[6]}, {4, 0}]",
+      ),
+      (
+        "InverseWeierstrassP[x, {0, 0}]",
+        "InverseWeierstrassP[x, {0, 0}]",
+      ),
+      (
+        "InverseWeierstrassP[Infinity, {1, 2}]",
+        "InverseWeierstrassP[Infinity, {1, 2}]",
+      ),
+      (r#"f[x]["Density"]"#, "f[x][Density]"),
+      ("PolynomialGCD[Infinity, x - 1]", "1"),
+      ("Table[f[i], {i, {2/3, 0.5}}]", "{f[2/3], f[0.5]}"),
+      ("BooleanMaxterms[{1, -1}, {a, b}]", "b"),
+      ("BooleanMaxterms[{-2}, {a, b}]", "a ||  !b"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1135_3() {
+    for (input, expected) in [
+      ("BooleanMinterms[{-9}, {a, b}]", "a && b"),
+      ("SplitBy[Foo[1, 3, x], {}]", "Foo[1, 3, x]"),
+      ("SplitBy[Foo[], OddQ]", "Foo[]"),
+      (
+        "SplitBy[Foo[1, 3, x, 2], {OddQ, EvenQ, IntegerQ}]",
+        "Foo[Foo[Foo[Foo[1, 3]]], Foo[Foo[Foo[x]], Foo[Foo[2]]]]",
+      ),
+      (
+        r#"LinearSolve[{{1, 2}, {3, 4 I}}][{5, 6}, "J"]"#,
+        "{38/13 + (18*I)/13, 27/26 - (9*I)/13}",
+      ),
+      (
+        r#"LinearSolve[{{1, 2}, {3, 4 I}}][{5, 6}, "T"]"#,
+        "{47/13 - (12*I)/13, 6/13 + (4*I)/13}",
+      ),
+      ("InverseFunction[1/#1 &]", "#1^(-1) & "),
+      (
+        "InverseFunction[(#1 + 1)/(#1 - 1) &]",
+        "(1 + #1)/(-1 + #1) & ",
+      ),
+      (
+        "InverseWeierstrassP[2, {1, 3}]",
+        "InverseWeierstrassP[{2, 3*Sqrt[3]}, {1, 3}]",
+      ),
+      (
+        "InverseWeierstrassP[-2, {1, 3}]",
+        "InverseWeierstrassP[{-2, I*Sqrt[33]}, {1, 3}]",
+      ),
+      (
+        "InverseWeierstrassP[1/2, {Sqrt[2], 0}]",
+        "InverseWeierstrassP[{1/2, I*Sqrt[-1/2 + 1/Sqrt[2]]}, {Sqrt[2], 0}]",
+      ),
+      (
+        "InverseWeierstrassP[a, {1, 3}]",
+        "InverseWeierstrassP[a, {1, 3}]",
+      ),
+      ("SubsetMap[Reverse, {a, b, c}, {{0}, {2}}]", "b[a, List, c]"),
+      ("JoinAcross[{}, {<|a -> 1|>}, Key[a]]", "{}"),
+      ("FindCycle[{1->2, 2->3, 3->1}, -1]", "{}"),
+      (
+        "FindCycle[{1->2, 2->3, 3->1}, {2, 3}]",
+        "{{1  2, 2  3, 3  1}}",
+      ),
+      ("PrimitiveRoot[x, 0]", "PrimitiveRoot[x, 0]"),
+      (
+        "CDF[WignerSemicircleDistribution[-3, 1], x]",
+        "Piecewise[{{1/2 + ((3 + x)*Sqrt[1 - (3 + x)^2])/Pi + ArcSin[3 + x]/Pi, -4 < x < -2}, {1, x >= -2}}, 0]",
+      ),
+      (
+        "PatternTest[Array[a, {2, 2, 2}], IntegerQ]",
+        "{{{a[1, 1, 1], a[1, 1, 2]}, {a[1, 2, 1], a[1, 2, 2]}}, {{a[2, 1, 1], a[2, 1, 2]}, {a[2, 2, 1], a[2, 2, 2]}}}?IntegerQ",
+      ),
+      (
+        "CDF[WignerSemicircleDistribution[1], m]; CDF[WignerSemicircleDistribution[(-1/2), 2], x]",
+        "Piecewise[{{1/2 + ((1/2 + x)*Sqrt[1 - (1/2 + x)^2/4])/(2*Pi) + ArcSin[(1/2 + x)/2]/Pi, -5/2 < x < 3/2}, {1, x >= 3/2}}, 0]",
+      ),
+      (
+        "BooleanMinterms[{1, 2, (-1)}, {a, b, c}]; BooleanMinterms[{2, 7, 1}, {a, b, c}]",
+        "(a && b && c) || ( !a && b &&  !c) || ( !a &&  !b && c)",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn seed_1135_messages_1() {
+    reports(
+      "FindPeaks[{0, 5, 1, 7, 0}, -1]",
+      "FindPeaks[{0, 5, 1, 7, 0}, -1]",
+      &[
+        "FindPeaks::scale: The scale -1 at position 2 should be a non-negative real number.",
+      ],
+    );
+    reports(
+      "FindPeaks[{0, 5, 1, 7, 0}, x]",
+      "FindPeaks[{0, 5, 1, 7, 0}, x]",
+      &[
+        "FindPeaks::scale: The scale x at position 2 should be a non-negative real number.",
+      ],
+    );
+    reports(
+      "PrimitiveRoot[9, 0.5]",
+      "PrimitiveRoot[9, 0.5]",
+      &[
+        "PrimitiveRoot::intg: Integer greater than 0 expected at position 2 in PrimitiveRoot[9, 0.5].",
+      ],
+    );
+    reports(
+      "PrimitiveRoot[9, 0]",
+      "PrimitiveRoot[9, 0]",
+      &[
+        "PrimitiveRoot::intg: Integer greater than 0 expected at position 2 in PrimitiveRoot[9, 0].",
+      ],
+    );
+    reports(
+      "PrimitiveRoot[9, -2]",
+      "PrimitiveRoot[9, -2]",
+      &[
+        "PrimitiveRoot::intg: Integer greater than 0 expected at position 2 in PrimitiveRoot[9, -2].",
+      ],
+    );
+    reports(
+      "PrimitiveRoot[9.5]",
+      "PrimitiveRoot[9.5]",
+      &[
+        "PrimitiveRoot::intg: Integer greater than 1 expected at position 1 in PrimitiveRoot[9.5].",
+      ],
+    );
+    reports(
+      "PrimitiveRoot[1]",
+      "PrimitiveRoot[1]",
+      &[
+        "PrimitiveRoot::intg: Integer greater than 1 expected at position 1 in PrimitiveRoot[1].",
+      ],
+    );
+    reports(
+      "{PrimitiveRoot[1], 2}",
+      "{PrimitiveRoot[1], 2}",
+      &[
+        "PrimitiveRoot::intg: Integer greater than 1 expected at position 1 in PrimitiveRoot[1].",
+      ],
+    );
+    reports(
+      "SurfaceArea[{1, 2}]",
+      "SurfaceArea[{1, 2}]",
+      &["SurfaceArea::reg: {1, 2} is not a correctly specified region."],
+    );
+    reports(
+      "SurfaceArea[f[x]]",
+      "SurfaceArea[f[x]]",
+      &["SurfaceArea::reg: f[x] is not a correctly specified region."],
+    );
+    reports(
+      "Volume[f[x]]",
+      "Volume[f[x]]",
+      &["Volume::reg: f[x] is not a correctly specified region."],
+    );
+    reports(
+      "FindRoot[{x^2 == 2, y == 1}, {{x, a}, {y, 8}}]",
+      "FindRoot[{x^2 == 2, y == 1}, {{x, a}, {y, 8}}]",
+      &[
+        "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+        "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+        "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+        "General::stop: Further output of FindRoot::srect will be suppressed during this calculation.",
+      ],
+    );
+    reports(
+      "FindRoot[x^2 == 2, {x, a}]",
+      "FindRoot[x^2 == 2, {x, a}]",
+      &[
+        "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+        "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+        "FindRoot::srect: Value a in search specification {x, a} is not a number or array of numbers.",
+        "General::stop: Further output of FindRoot::srect will be suppressed during this calculation.",
+      ],
+    );
+    reports(
+      r#"FindRoot[{x^2 == 2, y == 1}, {{x, 1}, {y, "a"}}]"#,
+      "FindRoot[{x^2 == 2, y == 1}, {{x, 1}, {y, a}}]",
+      &[
+        "FindRoot::srect: Value a in search specification {y, a} is not a number or array of numbers.",
+        "FindRoot::srect: Value a in search specification {y, a} is not a number or array of numbers.",
+        "FindRoot::srect: Value a in search specification {y, a} is not a number or array of numbers.",
+        "General::stop: Further output of FindRoot::srect will be suppressed during this calculation.",
+      ],
+    );
+    reports(
+      "FindCycle[{1->2, 2->3, 3->1}, {1->2, 2->3, 3->1}]",
+      "FindCycle[{1 -> 2, 2 -> 3, 3 -> 1}, {1 -> 2, 2 -> 3, 3 -> 1}]",
+      &[
+        "FindCycle::inv: The argument {1 -> 2, 2 -> 3, 3 -> 1} in FindCycle[{1 -> 2, 2 -> 3, 3 -> 1}, {1 -> 2, 2 -> 3, 3 -> 1}] is not a valid parameter.",
+      ],
+    );
+    reports(
+      "FindCycle[{1->2, 2->3, 3->1}, x]",
+      "FindCycle[{1 -> 2, 2 -> 3, 3 -> 1}, x]",
+      &[
+        "FindCycle::inv: The argument x in FindCycle[{1 -> 2, 2 -> 3, 3 -> 1}, x] is not a valid parameter.",
+      ],
+    );
+    reports(
+      "FindCycle[{1->2, 2->3, 3->1}, {1, x}]",
+      "FindCycle[{1 -> 2, 2 -> 3, 3 -> 1}, {1, x}]",
+      &[
+        "FindCycle::inv: The argument {1, x} in FindCycle[{1 -> 2, 2 -> 3, 3 -> 1}, {1, x}] is not a valid parameter.",
+      ],
+    );
+    reports(
+      "FindCycle[{1->2, 2->3, 3->1}, 3, x]",
+      "FindCycle[{1 -> 2, 2 -> 3, 3 -> 1}, 3, x]",
+      &[
+        "FindCycle::inv: The argument x in FindCycle[{1 -> 2, 2 -> 3, 3 -> 1}, 3, x] is not a valid parameter.",
+      ],
+    );
+    reports(
+      "FindInstance[{x + y < 1, x + y > 2}, {x}]",
+      "FindInstance[{x + y < 1, x + y > 2}, {x}]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression y independent of variables {x}.",
+      ],
+    );
+    reports(
+      "FindInstance[x + y == 1, {x}]",
+      "FindInstance[x + y == 1, {x}]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression y independent of variables {x}.",
+      ],
+    );
+    reports(
+      "FindInstance[x + a == 1, x]",
+      "FindInstance[a + x == 1, x]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression a independent of variables {x}.",
+      ],
+    );
+    reports(
+      "FindInstance[{x > 1, y > 2}, {x, z}]",
+      "FindInstance[{x > 1, y > 2}, {x, z}]",
+      &[
+        "FindInstance::exvar: The system contains a nonconstant expression y independent of variables {x, z}.",
+      ],
+    );
+    reports(
+      "Discriminant[x^2 + 1, 3]",
+      "Discriminant[1 + x^2, 3]",
+      &["Discriminant::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "Discriminant[x^2 + 1, x + 1]",
+      "Discriminant[1 + x^2, 1 + x]",
+      &["Discriminant::ivar: 1 + x is not a valid variable."],
+    );
+    reports(
+      "InverseFunction[#1^2 &]",
+      "-Sqrt[#1] & ",
+      &[
+        "InverseFunction::ifun: Inverse functions are being used. Values may be lost for multivalued inverses.",
+      ],
+    );
+    reports(
+      "InverseFunction[#1^3 &][8]",
+      "2",
+      &[
+        "InverseFunction::ifun: Inverse functions are being used. Values may be lost for multivalued inverses.",
+      ],
+    );
+    reports(
+      "InverseFunction[E^#1 &][8]",
+      "Log[8]",
+      &[
+        "InverseFunction::ifun: Inverse functions are being used. Values may be lost for multivalued inverses.",
+      ],
+    );
+    reports(
+      r#"StringSplit[x, y, "a"]"#,
+      "StringSplit[x, y, a]",
+      &[
+        "StringSplit::strse: A string or list of strings is expected at position 1 in StringSplit[x, y, a].",
+      ],
+    );
+    reports(
+      r#"StringSplit[5, "a", x]"#,
+      "StringSplit[5, a, x]",
+      &[
+        "StringSplit::strse: A string or list of strings is expected at position 1 in StringSplit[5, a, x].",
+      ],
+    );
+    reports(
+      r#"StringSplit["abc", "a", x]"#,
+      "StringSplit[abc, a, x]",
+      &[
+        "StringSplit::slen: Positive integer, All or Automatic expected at position 3 in StringSplit[abc, a, x].",
+      ],
+    );
+    reports(
+      r#"StringCases[x, "a", y]"#,
+      "StringCases[x, a, y]",
+      &[
+        "StringCases::strse: A string or list of strings is expected at position 1 in StringCases[x, a, y].",
+      ],
+    );
+    reports(
+      r#"StringCases["abc", "a", y]"#,
+      "StringCases[abc, a, y]",
+      &[
+        "StringCases::innf: Non-negative integer or Infinity expected at position 3 in StringCases[abc, a, y].",
+      ],
+    );
+    reports(
+      "SparseArray[{1 -> 1, a, 3 -> 3}, {2, 2}]",
+      "SparseArray[{1 -> 1, a, 3 -> 3}, {2, 2}]",
+      &[
+        "SparseArray::posd: The left-hand side of 1 -> 1 in {1 -> 1, a, 3 -> 3} is not a position or a pattern that will match the position of an element in an array with dimensions {2, 2}.",
+      ],
+    );
+    reports(
+      "BooleanMinterms[{1, x}, {a, b}]",
+      "BooleanMinterms[{1, x}, {a, b}]",
+      &[
+        "BooleanMinterms::bspec: BooleanMinterms[{1, x}, {a, b}] is not a valid BooleanMinterms specification.",
+      ],
+    );
+    reports(
+      "ToString[x, CForm[y]]",
+      "ToString[x, CForm[y]]",
+      &["ToString::fmtval: y is not a valid format type."],
+    );
+    reports(
+      "ToString[x, NumberForm[2.5]]",
+      "ToString[x, NumberForm[2.5]]",
+      &["ToString::fmtval: 2.5 is not a valid format type."],
+    );
+    reports(
+      "SubsetMap[Reverse, {a, b, c}, {{1}, {2, 2}}]",
+      "SubsetMap[Reverse, {a, b, c}, {{1}, {2, 2}}]",
+      &[
+        "SubsetMap::psl1: Position specification {{1}, {2, 2}} in SubsetMap[Reverse, {a, b, c}, {{1}, {2, 2}}] is not applicable.",
+      ],
+    );
+    reports(
+      "SubsetMap[Reverse, {{a, b}, {c, d}}, {{1, 1}, {2, 2, 1}}]",
+      "SubsetMap[Reverse, {{a, b}, {c, d}}, {{1, 1}, {2, 2, 1}}]",
+      &[
+        "SubsetMap::psl1: Position specification {{1, 1}, {2, 2, 1}} in SubsetMap[Reverse, {{a, b}, {c, d}}, {{1, 1}, {2, 2, 1}}] is not applicable.",
+      ],
+    );
+    reports(
+      "SubsetMap[Reverse, {a, b, c}, {1, 5}]",
+      "SubsetMap[Reverse, {a, b, c}, {1, 5}]",
+      &["Part::partw: Part {1, 5} of {a, b, c} does not exist."],
+    );
+    reports(
+      r#"CoefficientRules[{x^2 + 1}, x, "foo"]"#,
+      "CoefficientRules[{1 + x^2}, x, foo]",
+      &["CoefficientRules::mnmord1: foo is not a valid monomial order."],
+    );
+    reports(
+      "Table[x, {i, 3, a}, {j, {1, 2}, a, I}]",
+      "Table[x, {i, 3, a}, {j, {1, 2}, a, I}]",
+      &["Table::iterb: Iterator {i, 3, a} does not have appropriate bounds."],
+    );
+    reports(
+      "Table[x, {i, 3, a}, {j, 1, b}]",
+      "Table[x, {i, 3, a}, {j, 1, b}]",
+      &["Table::iterb: Iterator {i, 3, a} does not have appropriate bounds."],
+    );
+    reports(
+      "Between[{1, 4}][6, 6]",
+      "Between[{1, 4}][6, 6]",
+      &[
+        "Between::argx: Between[{1, 4}] called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "Between[{1, 4}][]",
+      "Between[{1, 4}][]",
+      &[
+        "Between::argx: Between[{1, 4}] called with 0 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "GreaterThan[3][4, 5]",
+      "GreaterThan[3][4, 5]",
+      &[
+        "GreaterThan::argx: GreaterThan[3] called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "DigitSum[{12, I}]",
+      "{3, DigitSum[I]}",
+      &["DigitSum::int: Integer expected at position 1 in I."],
+    );
+    reports(
+      "DigitSum[{12, 2.5}]",
+      "{3, DigitSum[2.5]}",
+      &["DigitSum::int: Integer expected at position 1 in 2.5."],
+    );
+    reports(
+      "DigitSum[I]",
+      "DigitSum[I]",
+      &["DigitSum::int: Integer expected at position 1 in I."],
+    );
+    reports(
+      "DigitSum[2.5]",
+      "DigitSum[2.5]",
+      &["DigitSum::int: Integer expected at position 1 in 2.5."],
+    );
+    reports(
+      "SplitBy[5, {OddQ, EvenQ}]",
+      "SplitBy[5, {OddQ, EvenQ}]",
+      &[
+        "Split::normal: Nonatomic expression expected at position 1 in Split[5, OddQ[#1] === OddQ[#2] & ].",
+      ],
+    );
+    reports(
+      "SplitBy[5, OddQ]",
+      "SplitBy[5, OddQ]",
+      &[
+        "Split::normal: Nonatomic expression expected at position 1 in Split[5, OddQ[#1] === OddQ[#2] & ].",
+      ],
+    );
+    reports(
+      "Root[3, 6^3 - 2.5 x + 1., 3]",
+      "Root[3, 217. - 2.5*x, 3]",
+      &["Root::var: 217. - 2.5 x is not a valid variable."],
+    );
+    reports(
+      "Root[3, x + 1, 3]",
+      "Root[3, 1 + x, 3]",
+      &["Root::var: 1 + x is not a valid variable."],
+    );
+    reports(
+      "Root[x^2 - 2, x + 1]",
+      "Root[-2 + x^2, 1 + x]",
+      &["Root::rnum: 1 + x is not a valid root number."],
+    );
+    reports(
+      "PropertyValue[{5, 6}, VertexCoordinates]",
+      "PropertyValue[{5, 6}, VertexCoordinates]",
+      &["PropertyValue::pvobj: 5 is not an object with properties."],
+    );
+    reports(
+      "PropertyValue[{f[x], 6}, VertexCoordinates]",
+      "PropertyValue[{f[x], 6}, VertexCoordinates]",
+      &["PropertyValue::pvobj: f[x] is not an object with properties."],
+    );
+    reports(
+      "PropertyValue[f[x], VertexCoordinates]",
+      "PropertyValue[f[x], VertexCoordinates]",
+      &["PropertyValue::pvobj: f[x] is not an object with properties."],
+    );
+    reports(
+      r#"SparseArray[{1 -> 5, 12 -> 7}, 4]["Density"]"#,
+      "SparseArray[{1 -> 5, 12 -> 7}, 4][Density]",
+      &[
+        "SparseArray::posd: The left-hand side of 12 -> 7 in {1 -> 5, 12 -> 7} is not a position or a pattern that will match the position of an element in an array with dimensions {4}.",
+      ],
+    );
+    reports(
+      "JoinAcross[{<|a -> 1|>}, x, Key[a]]",
+      "JoinAcross[{<|a -> 1|>}, x, Key[a]]",
+      &[
+        "JoinAcross::invlc: The argument x is not a list of associations or a Tabular object with column keys.",
+      ],
+    );
+    reports(
+      "JoinAcross[x, {<|a -> 1|>}, Key[a]]",
+      "JoinAcross[x, {<|a -> 1|>}, Key[a]]",
+      &[
+        "JoinAcross::invlc: The argument x is not a list of associations or a Tabular object with column keys.",
+      ],
+    );
+    reports(
+      "JoinAcross[{<|a -> 1|>}, {1, 2}, Key[a]]",
+      "JoinAcross[{<|a -> 1|>}, {1, 2}, Key[a]]",
+      &[
+        "JoinAcross::invlc: The argument {1, 2} is not a list of associations or a Tabular object with column keys.",
+      ],
+    );
+    reports(
+      r#"JoinAcross[{<|a -> 1|>}, f[x], Key[a], "Inner"]"#,
+      "JoinAcross[{<|a -> 1|>}, f[x], Key[a], Inner]",
+      &[
+        "JoinAcross::invlc: The argument f[x] is not a list of associations or a Tabular object with column keys.",
+      ],
+    );
+    reports(
+      "ToString[a + b, InputForm, I]",
+      "ToString[a + b, InputForm, I]",
+      &[
+        "ToString::nonopt: Options expected (instead of I) beyond position 2 in ToString[a + b, InputForm, I]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "LinearProgramming[{1, 1}, x, {4, 6}]",
+      "LinearProgramming[{1, 1}, x, {4, 6}]",
+      &["LinearProgramming::lprank2: x is not a matrix."],
+    );
+    reports(
+      "LinearProgramming[{1, 1}, {{1, 2}, {3}}, {4, 6}]",
+      "LinearProgramming[{1, 1}, {{1, 2}, {3}}, {4, 6}]",
+      &["LinearProgramming::lprank2: {{1, 2}, {3}} is not a matrix."],
+    );
+    reports(
+      "LinearProgramming[{1, 1}, {1, 2}, {4, 6}]",
+      "LinearProgramming[{1, 1}, {1, 2}, {4, 6}]",
+      &["LinearProgramming::lprank2: {1, 2} is not a matrix."],
+    );
+    reports(
+      "LinearProgramming[{1, 1}, f[x], {{4, 1}, {6, 1}}]",
+      "LinearProgramming[{1, 1}, f[x], {{4, 1}, {6, 1}}]",
+      &["LinearProgramming::lprank2: f[x] is not a matrix."],
+    );
+    reports(
+      r#"DMSString["23.5 N"]"#,
+      "DMSString[23.5 N]",
+      &[
+        "DMSString::str: 23.5 N cannot be interpreted as a degree-minute-second string specification.",
+      ],
+    );
+    reports(
+      "DSolve[y'[x] == y[x], y[x], x, x]",
+      "DSolve[Derivative[1][y][x] == y[x], y[x], x, x]",
+      &[
+        "DSolve::dupv: Duplicate variable x found in DSolve[y'[x] == y[x], y[x], x, x].",
+      ],
+    );
+    reports(
+      "Infinity * 0; 0 * Infinity; -Infinity * 0; 0 * (-Infinity); 0 * ComplexInfinity",
+      "Indeterminate",
+      &[
+        "Infinity::indet: Indeterminate expression 0 Infinity encountered.",
+        "Infinity::indet: Indeterminate expression 0 Infinity encountered.",
+        "Infinity::indet: Indeterminate expression 0 (-Infinity) encountered.",
+        "General::stop: Further output of Infinity::indet will be suppressed during this calculation.",
+      ],
+    );
+  }
+
+  #[test]
+  fn seed_1135_messages_2() {
+    reports(
+      "c[x_]--",
+      "c[x_]--",
+      &[
+        "Decrement::rvalue: c[x_] is not a variable with a value, so its value cannot be changed.",
+      ],
+    );
+    reports(
+      "Limit[ArcTan[x], {x, 0, -5}]",
+      "Limit[ArcTan[x], {x, 0, -5}]",
+      &["Limit::lim: Limit specification x is not of the form x -> x0."],
+    );
+    reports(
+      "SubsetMap[Reverse, {a, b, c}, {{1}, {7}}]",
+      "SubsetMap[Reverse, {a, b, c}, {{1}, {7}}]",
+      &[
+        "SubsetMap::psl1: Position specification {{1}, {7}} in SubsetMap[Reverse, {a, b, c}, {{1}, {7}}] is not applicable.",
+      ],
+    );
+    reports(
+      "DigitSum[2 I]",
+      "DigitSum[2*I]",
+      &["DigitSum::int: Integer expected at position 1 in 2 I."],
+    );
+    reports(
+      r#"StringCases[f[x], "a", 2]"#,
+      "StringCases[f[x], a, 2]",
+      &[
+        "StringCases::strse: A string or list of strings is expected at position 1 in StringCases[f[x], a, 2].",
+      ],
+    );
+    reports(
+      r#"StringSplit[f[x], "a", 2]"#,
+      "StringSplit[f[x], a, 2]",
+      &[
+        "StringSplit::strse: A string or list of strings is expected at position 1 in StringSplit[f[x], a, 2].",
+      ],
+    );
+    reports(
+      r#"StringSplit[{"a", x}, "a", 2]"#,
+      "StringSplit[{a, x}, a, 2]",
+      &[
+        "StringSplit::strse: A string or list of strings is expected at position 1 in StringSplit[{a, x}, a, 2].",
+      ],
+    );
+    reports(
+      "JoinAcross[<|a -> 1|>, {<|a -> 1|>}, Key[a]]",
+      "JoinAcross[<|a -> 1|>, {<|a -> 1|>}, Key[a]]",
+      &[
+        "JoinAcross::invlc: The argument <|a -> 1|> is not a list of associations or a Tabular object with column keys.",
+      ],
+    );
+    reports(
+      "FindCycle[{1->2, 2->3, 3->1}, 3, -1]",
+      "FindCycle[{1 -> 2, 2 -> 3, 3 -> 1}, 3, -1]",
+      &[
+        "FindCycle::inv: The argument -1 in FindCycle[{1 -> 2, 2 -> 3, 3 -> 1}, 3, -1] is not a valid parameter.",
+      ],
+    );
+    reports(
+      "PrimitiveRoot[8, 0]",
+      "PrimitiveRoot[8, 0]",
+      &[
+        "PrimitiveRoot::intg: Integer greater than 0 expected at position 2 in PrimitiveRoot[8, 0].",
+      ],
+    );
+    reports(
+      r#"PropertyValue["a", x]"#,
+      "PropertyValue[a, x]",
+      &["PropertyValue::pvobj: a is not an object with properties."],
+    );
+    reports(
+      "ToString[x, FortranForm[y]]",
+      "ToString[x, FortranForm[y]]",
+      &["ToString::fmtval: y is not a valid format type."],
+    );
+    reports(
+      "ToString[x, FullForm[y]]",
+      "ToString[x, FullForm[y]]",
+      &["ToString::fmtval: y is not a valid format type."],
+    );
+    reports(
+      "ToString[x, StandardForm[y]]",
+      "ToString[x, StandardForm[y]]",
+      &["ToString::fmtval: y is not a valid format type."],
+    );
+    reports(
+      "ToString[x, OutputForm[y]]",
+      "ToString[x, OutputForm[y]]",
+      &["ToString::fmtval: y is not a valid format type."],
+    );
+    reports(
+      "ToString[x, HoldForm[y]]",
+      "ToString[x, HoldForm[y]]",
+      &["ToString::fmtval: y is not a valid format type."],
+    );
+    reports(
+      "ToString[x, MatrixForm[{y}]]",
+      "ToString[x, MatrixForm[{y}]]",
+      &["ToString::fmtval: y is not a valid format type."],
+    );
+    reports(
+      "PrimitiveRoot[9, 0.5]; PrimitiveRoot[25]",
+      "2",
+      &[
+        "PrimitiveRoot::intg: Integer greater than 0 expected at position 2 in PrimitiveRoot[9, 0.5].",
+      ],
+    );
+    reports(
+      "Head /@ FindCycle[{1->2, 2->3, 9->1}, {1->2, 2->3, 3->1}][[1]]",
+      "{Rule, Rule, Rule}",
+      &[
+        "FindCycle::inv: The argument {1 -> 2, 2 -> 3, 3 -> 1} in FindCycle[{1 -> 2, 2 -> 3, 9 -> 1}, {1 -> 2, 2 -> 3, 3 -> 1}] is not a valid parameter.",
+      ],
+    );
+    reports(
+      "LinearProgramming[{1, 1}, SparseArray[{{1}, {3, 1}}], {{4, 1}, {6, 1}}]",
+      "LinearProgramming[{1, 1}, SparseArray[{{1}, {3, 1}}], {{4, 1}, {6, 1}}]",
+      &[
+        "SparseArray::rect: List of rules or nonempty rectangular array expected at position 1 in SparseArray[{{1}, {3, 1}}].",
+        "LinearProgramming::lprank2: SparseArray[{{1}, {3, 1}}] is not a matrix.",
+      ],
+    );
+    reports(
+      r#"StringSplit[x : {"X", "Y"} :> x, x : {"X", "Y"} :> x, "aXbYc"]"#,
+      "StringSplit[x:{X, Y} :> x, x:{X, Y} :> x, aXbYc]",
+      &[
+        "StringSplit::strse: A string or list of strings is expected at position 1 in StringSplit[x:{X, Y} :> x, x:{X, Y} :> x, aXbYc].",
+      ],
+    );
+    reports(
+      r#"PolynomialQ[x, StringCases[NumberString, ".5", NumberString]]"#,
+      "True",
+      &[
+        "StringCases::strse: A string or list of strings is expected at position 1 in StringCases[NumberString, .5, NumberString].",
+      ],
+    );
+    reports(
+      "AssociationThread[{a, b, c}, {HararyGraph[3, 7], 2}]",
+      "AssociationThread[{a, b, c}, {Graph[<7>, <11>], 2}]",
+      &[
+        "AssociationThread::idim: {a, b, c} and {Graph[<7>, <11>], 2} must have the same length.",
+      ],
+    );
+    reports(
+      r#"sa = SparseArray[{1 -> 5, 12 -> 7}, 4]; {sa["NonzeroValues"], sa["NonzeroPositions"], sa["Density"], sa["Background"]}"#,
+      "{SparseArray[{1 -> 5, 12 -> 7}, 4][NonzeroValues], SparseArray[{1 -> 5, 12 -> 7}, 4][NonzeroPositions], SparseArray[{1 -> 5, 12 -> 7}, 4][Density], SparseArray[{1 -> 5, 12 -> 7}, 4][Background]}",
+      &[
+        "SparseArray::posd: The left-hand side of 12 -> 7 in {1 -> 5, 12 -> 7} is not a position or a pattern that will match the position of an element in an array with dimensions {4}.",
+      ],
+    );
+    reports(
+      "SubsetMap[Reverse, {{3, 2, 1}, {4, 5, 6}, {7, 8, 9}}, {{1, 1}, {2, 2}, {3, 3, 1}}]",
+      "SubsetMap[Reverse, {{3, 2, 1}, {4, 5, 6}, {7, 8, 9}}, {{1, 1}, {2, 2}, {3, 3, 1}}]",
+      &[
+        "SubsetMap::psl1: Position specification {{1, 1}, {2, 2}, {3, 3, 1}} in SubsetMap[Reverse, {{3, 2, 1}, {4, 5, 6}, {7, 8, 9}}, {{1, 1}, {2, 2}, {3, 3, 1}}] is not applicable.",
+      ],
+    );
+    reports(
+      "CompositeQ[{6, 5, 6}]; DigitSum[{12, I}]",
+      "{3, DigitSum[I]}",
+      &["DigitSum::int: Integer expected at position 1 in I."],
+    );
+    reports(
+      "Root[#^4 - 2. &, 2]; Root[#^2 - 2. &, 1]; Root[#^3 - 0.5 # &, 2]; Round[100 Root[3, 6^3 - 2.5 x + 1., 3]]; Im[Root[#^2 + 1. &, 2]]",
+      "1.",
+      &["Root::var: 217. - 2.5 x is not a valid variable."],
+    );
+    reports(
+      "l = Range[ConstantArray[1, {x, 2}]]; ({MinMax[#], Max @@ #} &)[l]",
+      "{{Range[SymbolicOnesArray[{x, 2}]], Range[SymbolicOnesArray[{x, 2}]]}, SymbolicOnesArray[{x, 2}]}",
+      &[
+        "Range::range: Range specification in Range[SymbolicOnesArray[{x, 2}]] does not have appropriate bounds.",
+      ],
+    );
+  }
+
+  #[test]
   fn seed_1136_1() {
     for (input, expected) in [
       ("Conjugate[I Infinity]", "DirectedInfinity[-I]"),
