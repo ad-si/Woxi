@@ -9584,7 +9584,7 @@ mod reduce_entire_function_in_disk {
   fn exact_zeros_stay_exact() {
     assert_eq!(
       interpret("Reduce[Exp[z] == 1 && Abs[z] < 7, z]").unwrap(),
-      "z == (-2*I)*Pi || z == 0 || z == (2*I)*Pi"
+      "z == 0 || z == (-2*I)*Pi || z == (2*I)*Pi"
     );
   }
 
@@ -9592,7 +9592,7 @@ mod reduce_entire_function_in_disk {
   fn closed_disk_and_no_zeros() {
     assert_eq!(
       interpret("Reduce[Exp[z] == 1 && Abs[z] <= 2 Pi, z]").unwrap(),
-      "z == (-2*I)*Pi || z == 0 || z == (2*I)*Pi"
+      "z == 0 || z == (-2*I)*Pi || z == (2*I)*Pi"
     );
     assert_eq!(
       interpret("Reduce[Exp[z] == 2 z + 5 && Abs[z] < 1/10, z]").unwrap(),
@@ -9635,11 +9635,25 @@ mod solve_periodic_family_in_disk {
     );
     assert_eq!(
       interpret("Reduce[Sin[z] == 0 && Abs[z] < 4, z]").unwrap(),
-      "z == -Pi || z == 0 || z == Pi"
+      "z == 0 || z == -Pi || z == Pi"
     );
     assert_eq!(
       interpret("Reduce[Sin[x] == 0 && -4 < x < 4, x]").unwrap(),
-      "x == -Pi || x == 0 || x == Pi"
+      "x == 0 || x == -Pi || x == Pi"
+    );
+    assert_eq!(
+      interpret("ToString[Reduce[Exp[z] == -1 && Abs[z] < 10, z], InputForm]")
+        .unwrap(),
+      "z == (-I)*Pi || z == I*Pi || z == (-3*I)*Pi || z == (3*I)*Pi"
+    );
+    // Every factor of a product has its zeros.
+    assert_eq!(
+      interpret("Reduce[Sin[x] (x - 1) == 0 && -4 < x < 4, x]").unwrap(),
+      "x == 0 || x == 1 || x == -Pi || x == Pi"
+    );
+    assert_eq!(
+      interpret("Reduce[x Cos[x] == 0 && -2 < x < 2, x]").unwrap(),
+      "x == 0 || x == -1/2*Pi || x == Pi/2"
     );
   }
 }
@@ -9678,11 +9692,23 @@ mod reduce_transcendental_in_bounded_region {
   fn exact_roots_in_a_disk() {
     assert_eq!(
       interpret("Reduce[Sin[z] == 0 && Abs[z] < 4, z]").unwrap(),
-      "z == -Pi || z == 0 || z == Pi"
+      "z == 0 || z == -Pi || z == Pi"
     );
     assert_eq!(
       interpret("Reduce[Sinh[z] == 0 && Abs[z] < 4, z]").unwrap(),
-      "z == -I*Pi || z == 0 || z == I*Pi"
+      "z == 0 || z == -I*Pi || z == I*Pi"
+    );
+    assert_eq!(
+      interpret("Reduce[Exp[2 z] == 1 && Abs[z] < 4, z]").unwrap(),
+      "z == 0 || z == -I*Pi || z == I*Pi"
+    );
+    assert_eq!(
+      interpret("Reduce[(z - 1) Sin[z] == 0 && Abs[z] < 4, z]").unwrap(),
+      "z == 0 || z == 1 || z == -Pi || z == Pi"
+    );
+    assert_eq!(
+      interpret("Reduce[Sin[x] == 0 && -4 < x < 4, x, Reals]").unwrap(),
+      "x == 0 || x == -Pi || x == Pi"
     );
     assert_eq!(
       interpret("Reduce[(z - Sin[z])^3 == 0 && Abs[z] < 1, z]").unwrap(),

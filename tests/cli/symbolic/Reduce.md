@@ -47,7 +47,7 @@ They are exact where possible, and otherwise transcendental `Root` objects:
 
 ```scrut
 $ wo 'Reduce[Sin[z] == 0 && Abs[z] < 4, z]'
-z == -Pi || z == 0 || z == Pi
+z == 0 || z == -Pi || z == Pi
 ```
 
 ```scrut
@@ -78,5 +78,5 @@ or a real interval. All of them are listed, including the complex ones:
 
 ```scrut
 $ wo 'Reduce[Sinh[z] == 0 && Abs[z] < 4, z]'
-z == -I*Pi || z == 0 || z == I*Pi
+z == 0 || z == -I*Pi || z == I*Pi
 ```

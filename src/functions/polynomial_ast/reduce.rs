@@ -445,7 +445,10 @@ fn reduce_over_domain(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let result = match reduce_parameter_range(args) {
     Some(range) => range,
-    None => reduce_ast_unquieted(args),
+    None => match reduce_bounded_product(args) {
+      Some(solutions) => Ok(solutions),
+      None => reduce_ast_unquieted(args),
+    },
   };
   let result = result.map(|result| {
     // A transcendental entire equation in a disk the solvers gave up on
@@ -472,27 +475,119 @@ fn reduce_over_domain(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ),
     error => error,
   };
+  let result = result.map(|result| {
+    if single_variable(args).is_some_and(|var| {
+      super::solve_periodic::has_periodic_function(&args[0], &var)
+    }) {
+      with_plain_numbers_first(result)
+    } else {
+      result
+    }
+  });
   REDUCE_PRESENTATION.with(|f| f.set(previous));
   crate::pop_quiet_filter();
   result
 }
 
+/// The solutions of a product of periodic and other factors between bounds
+/// (`(x - 1) Sin[x] == 0 && -4 < x < 4`), one equality each.
+fn reduce_bounded_product(args: &[Expr]) -> Option<Expr> {
+  let solved = super::solve_periodic::solve_bounded_product(args)?;
+  let Expr::List(solutions) = &solved else {
+    return None;
+  };
+  let mut equalities = Vec::with_capacity(solutions.len());
+  for solution in solutions {
+    let Expr::List(rules) = solution else {
+      return None;
+    };
+    let [
+      Expr::Rule {
+        pattern,
+        replacement,
+      },
+    ] = rules.as_slice()
+    else {
+      return None;
+    };
+    equalities.push(super::helpers::make_equality(pattern, replacement));
+  }
+  match equalities.len() {
+    0 => None,
+    1 => equalities.pop(),
+    _ => Some(call("Or", equalities)),
+  }
+}
+
+/// The solutions `x == v1 || x == v2 || …` of a periodic equation in
+/// wolframscript's order: the values without `Pi` come before the multiples
+/// of it. Both are sorted by their real parts, then by the sizes of their
+/// imaginary parts. Anything else stays as it is.
+fn with_plain_numbers_first(result: Expr) -> Expr {
+  plain_numbers_first(&result).unwrap_or(result)
+}
+
+fn plain_numbers_first(result: &Expr) -> Option<Expr> {
+  let equalities = collect_or_terms(result);
+  if equalities.len() < 2 {
+    return None;
+  }
+  let mut keyed = Vec::with_capacity(equalities.len());
+  for equality in equalities {
+    let (_, value) = super::solve_periodic::sides(&equality)?;
+    // A transcendental root `Root[{f, z0}]` lies at `z0`.
+    let at = match &value {
+      Expr::FunctionCall { name, args } if name == "Root" => {
+        match args.as_slice() {
+          [Expr::List(parts)] => parts.get(1)?,
+          _ => return None,
+        }
+      }
+      _ => &value,
+    };
+    let (re, im) = crate::functions::math_ast::try_extract_complex_float(at)?;
+    keyed.push((super::solve_periodic::holds_pi(&value), re, im, equality));
+  }
+  // Conjugates found numerically differ in their last digits, at a double
+  // zero in the last half of them.
+  let close = |a: f64, b: f64| {
+    if (a - b).abs() <= 1e-7 * a.abs().max(b.abs()).max(1.0) {
+      std::cmp::Ordering::Equal
+    } else {
+      a.total_cmp(&b)
+    }
+  };
+  keyed.sort_by(|a, b| {
+    a.0
+      .cmp(&b.0)
+      .then(close(a.1, b.1))
+      .then(close(a.2.abs(), b.2.abs()))
+      .then(a.2.total_cmp(&b.2))
+  });
+  Some(call("Or", keyed.into_iter().map(|(.., e)| e).collect()))
+}
+
 /// The variable of `Reduce[expr, z]` / `Reduce[expr, {z}]`, optionally
 /// with the domain `Complexes`.
 fn single_complex_variable(args: &[Expr]) -> Option<String> {
-  let var = match args.get(1)? {
-    Expr::Identifier(v) => v.clone(),
-    Expr::List(vs) => match vs.as_slice() {
-      [Expr::Identifier(v)] => v.clone(),
-      _ => return None,
-    },
-    _ => return None,
-  };
+  let var = single_variable(args)?;
   match args.get(2) {
     None => Some(var),
     Some(Expr::Identifier(d)) if d == "Complexes" && args.len() == 3 => {
       Some(var)
     }
+    _ => None,
+  }
+}
+
+/// The variable of `Reduce[expr, z, …]` / `Reduce[expr, {z}, …]`.
+fn single_variable(args: &[Expr]) -> Option<String> {
+  match args.get(1)? {
+    Expr::Identifier(v) => Some(v.clone()),
+    Expr::List(vs) => match vs.as_slice() {
+      [Expr::Identifier(v)] => Some(v.clone()),
+      _ => None,
+    },
     _ => None,
   }
 }
