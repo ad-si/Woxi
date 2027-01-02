@@ -13,6 +13,7 @@
 use super::*;
 #[allow(unused_imports)]
 use crate::functions::math_ast::bigfloat_fast::FastTranscendental;
+use crate::functions::math_ast::hypergeometric_bigfloat::Dd;
 use astro_float::{BigFloat, Consts, RoundingMode};
 
 /// Which Bessel function a computation is for.
@@ -477,11 +478,68 @@ fn hankel_asymptotic(
   }
 }
 
+/// The power series of `J_n` and `I_n` for a small integer order, summed in
+/// double-double arithmetic. The result is accepted only when the largest
+/// term shows that cancellation left well over 53 correct bits, so rounding
+/// it to a double gives the value of the extended-precision path at a
+/// fraction of its cost. Plots evaluate tens of thousands of points, most of
+/// which pass. `None` leaves the point to [`bessel_bigfloat`].
+fn bessel_f64_direct(kind: BesselKind, nu: f64, x: f64) -> Option<f64> {
+  const MAX_ORDER: f64 = 30.0;
+  // Past this argument the terms of J_n outgrow the sum too far.
+  const MAX_ARGUMENT: f64 = 30.0;
+  if !matches!(kind, BesselKind::J | BesselKind::I)
+    || nu.fract() != 0.0
+    || nu.abs() > MAX_ORDER
+    || x > MAX_ARGUMENT
+  {
+    return None;
+  }
+  let n = nu.abs() as u32;
+  let half_x = Dd(x / 2.0, 0.0);
+  // (x/2)^n/n!
+  let first =
+    (1..=n).fold(Dd(1.0, 0.0), |t, j| t.mul(half_x).div_f64(f64::from(j)));
+  // The low halves must stay clear of the subnormal range.
+  if first.0 < 1.0e-250 || x < 1.0e-100 {
+    return None;
+  }
+  let square = half_x.mul(half_x);
+  let ratio = if kind == BesselKind::J {
+    square.neg()
+  } else {
+    square
+  };
+  let mut term = first;
+  let mut sum = first;
+  let mut largest = first.0;
+  let tiny = 2f64.powi(-110);
+  for k in 1u32.. {
+    term = term.mul(ratio).div_f64(f64::from(k) * f64::from(k + n));
+    sum = sum.add(term);
+    largest = largest.max(term.0.abs());
+    if f64::from(k) > x && term.0.abs() <= tiny * largest {
+      break;
+    }
+  }
+  // The double-double error is a small multiple of 2^-104 times the largest
+  // term; allowing 2^36 of cancellation keeps more than 60 correct bits.
+  if largest > 2f64.powi(36) * sum.0.abs() {
+    return None;
+  }
+  // J_{−n} = (−1)^n J_n, I_{−n} = I_n.
+  let negate = kind == BesselKind::J && nu < 0.0 && n % 2 == 1;
+  Some(if negate { -sum.0 } else { sum.0 })
+}
+
 /// Machine Bessel function `kind` of real order `nu` at `x > 0`, rounded
 /// from a 64-bit result. `None` for `x ≤ 0` or a non-finite input.
 pub fn bessel_f64(kind: BesselKind, nu: f64, x: f64) -> Option<f64> {
   if x <= 0.0 || !nu.is_finite() || !x.is_finite() {
     return None;
+  }
+  if let Some(v) = bessel_f64_direct(kind, nu, x) {
+    return Some(v);
   }
   crate::functions::math_ast::with_thread_consts(|cc| {
     let rm = RoundingMode::ToEven;
@@ -874,4 +932,47 @@ pub fn scorer_f64(hi: bool, x: f64) -> Option<f64> {
     );
     crate::functions::math_ast::bigfloat_to_f64_approx(&v)
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// The double-double series returns exactly what the extended-precision
+  /// path rounds to, and covers nearly all points of a typical plot.
+  #[test]
+  fn direct_series_matches_the_extended_precision_path() {
+    let big = |kind, nu: f64, x: f64| {
+      crate::functions::math_ast::with_thread_consts(|cc| {
+        let from = crate::functions::math_ast::numerical::bigfloat_from_f64;
+        let v = bessel_bigfloat(
+          kind,
+          &from(nu, 64),
+          &from(x, 64),
+          64,
+          RoundingMode::ToEven,
+          cc,
+        )?;
+        crate::functions::math_ast::bigfloat_to_f64_approx(&v)
+      })
+    };
+    let (mut total, mut direct) = (0, 0);
+    for kind in [BesselKind::J, BesselKind::I] {
+      for nu in [-3.0, -2.0, 0.0, 1.0, 3.0, 7.0, 12.0, 30.0] {
+        for i in 1..120 {
+          let x = f64::from(i) * 0.2517;
+          total += 1;
+          if let Some(v) = bessel_f64_direct(kind, nu, x) {
+            direct += 1;
+            assert_eq!(Some(v), big(kind, nu, x), "{kind:?} {nu} {x}");
+          }
+        }
+      }
+    }
+    assert!(direct * 10 > total * 9, "{direct} of {total}");
+    // Left to the general path: other kinds, orders and large arguments.
+    assert_eq!(bessel_f64_direct(BesselKind::K, 1.0, 1.0), None);
+    assert_eq!(bessel_f64_direct(BesselKind::J, 0.5, 1.0), None);
+    assert_eq!(bessel_f64_direct(BesselKind::J, 0.0, 50.0), None);
+  }
 }

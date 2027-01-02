@@ -395,29 +395,29 @@ fn airy_constants(
 /// A double-double number `hi + lo` with `|lo| <= ulp(hi)/2` (about 106
 /// bits), built from error-free transformations.
 #[derive(Clone, Copy)]
-struct Dd(f64, f64);
+pub(super) struct Dd(pub(super) f64, pub(super) f64);
 
 impl Dd {
   fn quick_two_sum(a: f64, b: f64) -> Dd {
     let s = a + b;
     Dd(s, b - (s - a))
   }
-  fn add(self, y: Dd) -> Dd {
+  pub(super) fn add(self, y: Dd) -> Dd {
     let s = self.0 + y.0;
     let bb = s - self.0;
     let e = (self.0 - (s - bb)) + (y.0 - bb) + self.1 + y.1;
     Dd::quick_two_sum(s, e)
   }
-  fn neg(self) -> Dd {
+  pub(super) fn neg(self) -> Dd {
     Dd(-self.0, -self.1)
   }
-  fn mul(self, y: Dd) -> Dd {
+  pub(super) fn mul(self, y: Dd) -> Dd {
     let p = self.0 * y.0;
     let e = self.0.mul_add(y.0, -p) + (self.0 * y.1 + self.1 * y.0);
     Dd::quick_two_sum(p, e)
   }
   /// Division by an `f64` that is exact (a small integer here).
-  fn div_f64(self, d: f64) -> Dd {
+  pub(super) fn div_f64(self, d: f64) -> Dd {
     let q = self.0 / d;
     let p = q * d;
     let e = q.mul_add(d, -p);
