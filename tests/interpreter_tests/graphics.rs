@@ -101965,6 +101965,74 @@ fn grid_cell_magnify_is_drawn_not_printed() {
   assert!(!text.contains("Magnify"), "{text}");
 }
 
+/// Directives around a `Magnify[…]` style what it shows, which is still
+/// drawn scaled. The content of a fixed-size `Pane` in a `Grid` cell is
+/// styled this way, and used to print as the source text of the call.
+#[test]
+fn styled_magnify_is_drawn_not_printed() {
+  for content in [
+    "Grid[{{\"p\", \"q\"}, {\"r\", \"s\"}}]",
+    "Column[{7, 8}]",
+    "\"pq\"",
+  ] {
+    let cell = export_svg(&format!(
+      "Grid[{{{{1, Pane[Magnify[{content}, 2], {{90, 95}}]}}}}]"
+    ));
+    assert!(!cell.contains("Magnify"), "{cell}");
+    assert!(!cell.contains("Grid["), "{cell}");
+  }
+  let styled = export_svg("Style[Magnify[Grid[{{\"p\", \"q\"}}], 2], Red, 20]");
+  assert!(!styled.contains("Magnify"), "{styled}");
+  assert!(styled.contains("fill=\"rgb(255,0,0)\""), "{styled}");
+  assert!(styled.contains("font-size=\"20\""), "{styled}");
+  let plain =
+    root_svg_size(&export_svg("Style[Grid[{{\"p\", \"q\"}}], Red, 20]"));
+  assert_eq!(root_svg_size(&styled), (2.0 * plain.0, 2.0 * plain.1));
+}
+
+/// A magnified layout that overflows its `Pane` is cut off at the scale it
+/// is shown at, also behind scrollbars: taking its root `<svg>` tag off used
+/// to draw it at its unmagnified size.
+#[test]
+fn pane_clips_magnified_content_at_its_scale() {
+  let grid = "Grid[Table[i + j, {i, 20}, {j, 3}]]";
+  let (w, h) = root_svg_size(&export_svg(grid));
+  for options in ["", ", Scrollbars -> True"] {
+    let svg =
+      export_svg(&format!("Pane[Magnify[{grid}, 0.5], {{60, 50}}{options}]"));
+    assert_eq!(root_svg_size(&svg), (60.0, 50.0), "{svg}");
+    let nested = format!(
+      "width=\"{:.1}\" height=\"{:.1}\" viewBox=\"0 0 {w} {h}\"",
+      w / 2.0,
+      h / 2.0
+    );
+    assert!(svg.contains(&nested), "no {nested} in {svg}");
+  }
+  // Content shown at its own scale needs no nested drawing.
+  let svg = export_svg(&format!("Pane[{grid}, {{60, 50}}]"));
+  assert_eq!(svg.matches("<svg").count(), 1, "{svg}");
+}
+
+/// A `Grid` row of nothing but smaller text is as tall as a line of it,
+/// down to the 10 pt line the front end keeps for even smaller letters; one
+/// cell of full-size text keeps the whole row at the usual height.
+#[test]
+fn grid_rows_of_small_text_are_lower() {
+  let height = |row: &str| {
+    root_svg_size(&export_svg(&format!("Grid[{{{row}, {row}}}]"))).1
+  };
+  let small = |size: u32| {
+    format!(
+      "{{Style[\"p\", FontSize -> {size}], Style[\"q\", FontSize -> {size}]}}"
+    )
+  };
+  assert_eq!(height("{\"p\", \"q\"}"), 32.0);
+  assert_eq!(height(&small(12)), 28.0);
+  assert_eq!(height(&small(10)), 24.0);
+  assert_eq!(height(&small(4)), 24.0);
+  assert_eq!(height("{Style[\"p\", FontSize -> 4], \"q\"}"), 32.0);
+}
+
 /// An image spanning a `Grid` row (`SpanFromLeft`) is drawn at its own size
 /// and the row grows to hold it. It used to be stretched across the columns
 /// in a text-height row, overlapping the grid's top edge.

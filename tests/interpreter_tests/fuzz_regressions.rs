@@ -14,6 +14,34 @@ fn same(cases: &[(&str, &str)]) {
   }
 }
 
+/// Like [`same`], for results whose last digit depends on the platform's math
+/// library: decimal numbers are compared to within two ULPs, and everything
+/// around them exactly.
+fn same_up_to_last_digit(cases: &[(&str, &str)]) {
+  let decimal = regex::Regex::new(r"\d+\.\d+").unwrap();
+  let numbers = |s: &str| -> Vec<f64> {
+    decimal
+      .find_iter(s)
+      .map(|m| m.as_str().parse().unwrap())
+      .collect()
+  };
+  for (input, expected) in cases {
+    clear_state();
+    let actual = interpret(&format!("ToString[({input}), InputForm]")).unwrap();
+    assert_eq!(
+      decimal.replace_all(&actual, "#"),
+      decimal.replace_all(expected, "#"),
+      "{input}: {actual}"
+    );
+    for (a, e) in numbers(&actual).into_iter().zip(numbers(expected)) {
+      assert!(
+        (a - e).abs() <= 2.0 * f64::EPSILON * e.abs(),
+        "{input}: {a} is not {e}"
+      );
+    }
+  }
+}
+
 /// Checks that each input is within `10^tolerance` of a value and that it reports
 /// nothing.
 fn numerically(cases: &[(&str, &str, i32)]) {
@@ -124679,6 +124707,16 @@ mod fuzz_seed_2004 {
 mod fuzz_seed_2005 {
   use super::*;
 
+  /// The last digit of `atan(1/2)` is one ULP lower with glibc (which rounds it
+  /// correctly) than in wolframscript.
+  #[test]
+  fn platform_dependent_last_digits() {
+    same_up_to_last_digit(&[(
+      "NSolve[Cot[x] == 2, x]",
+      "{{x -> ConditionalExpression[1.*(0.46364760900080615 + 3.141592653589793*C[1]), Element[C[1], Integers]]}}",
+    )]);
+  }
+
   #[test]
   fn seed_2005() {
     same(&[
@@ -124812,12 +124850,12 @@ mod fuzz_seed_2005 {
         "{{x -> ConditionalExpression[1.*(-1.0471975511965976 + 6.283185307179586*C[1]), Element[C[1], Integers]]}, {x -> ConditionalExpression[1.*(1.0471975511965976 + 6.283185307179586*C[1]), Element[C[1], Integers]]}}",
       ),
       (
-        "NSolve[Cot[x] == 2, x]",
-        "{{x -> ConditionalExpression[1.*(0.46364760900080615 + 3.141592653589793*C[1]), Element[C[1], Integers]]}}",
-      ),
-      (
         "NSolve[Csc[x] == 2, x]",
         "{{x -> ConditionalExpression[1.*(0.5235987755982988 + 6.283185307179586*C[1]), Element[C[1], Integers]]}, {x -> ConditionalExpression[1.*(2.6179938779914944 + 6.283185307179586*C[1]), Element[C[1], Integers]]}}",
+      ),
+      (
+        "NSolve[Tanh[x] == 1/2, x]",
+        "{{x -> ConditionalExpression[1.*(0.5493061443340549 + (0. + 3.141592653589793*I)*C[1]), Element[C[1], Integers]]}}",
       ),
       ("NSolve[Sin[x] == -1, x]", "{{x -> -1.5707963267948966}}"),
       (
@@ -124831,10 +124869,6 @@ mod fuzz_seed_2005 {
       (
         "NSolve[Tan[x] == 1, x]",
         "{{x -> ConditionalExpression[1.*(0.7853981633974483 + 3.141592653589793*C[1]), Element[C[1], Integers]]}}",
-      ),
-      (
-        "NSolve[Tanh[x] == 1/2, x]",
-        "{{x -> ConditionalExpression[1.*(0.5493061443340549 + (0. + 3.141592653589793*I)*C[1]), Element[C[1], Integers]]}}",
       ),
       (
         "PDF[EmpiricalDistribution[{1, 2, 2, 3}]]",

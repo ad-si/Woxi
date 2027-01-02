@@ -794,7 +794,13 @@ fn try_eval_to_f64_machine(expr: &Expr) -> Option<f64> {
       "ArcCosh" if args.len() == 1 => try_eval_to_f64_machine(&args[0])
         .and_then(|v| if v >= 1.0 { Some(v.acosh()) } else { None }),
       "ArcTanh" if args.len() == 1 => try_eval_to_f64_machine(&args[0])
-        .and_then(|v| if v.abs() < 1.0 { Some(v.atanh()) } else { None }),
+        .and_then(|v| {
+          if v.abs() < 1.0 {
+            Some(crate::functions::math_ast::atanh_machine(v))
+          } else {
+            None
+          }
+        }),
       // Bessel functions with exact numeric arguments stay symbolic but
       // must numericize under Real contagion (2.*BesselI[0, 3] is a
       // machine real in wolframscript).
