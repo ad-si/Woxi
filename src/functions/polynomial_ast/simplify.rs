@@ -5938,6 +5938,11 @@ fn keep_numeric_root(original: &Expr, simplified: Expr) -> Expr {
 
 pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let simplified = simplify_ast_any(args)?;
+  let simplified = (!super::gaussian_factor::has_complex_number(&simplified))
+    .then(|| super::cancel::cancel_exponentials(&simplified))
+    .flatten()
+    .filter(|e| wl_simplify_count(e) < wl_simplify_count(&simplified))
+    .unwrap_or(simplified);
   Ok(match args.first() {
     Some(original) => keep_numeric_root(original, simplified),
     None => simplified,
@@ -5992,6 +5997,28 @@ fn simplify_ast_any(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(radical) = root_as_radical(&args[0]) {
     return Ok(radical);
+  }
+  // A number before a power of a sum of reciprocals changes nothing about
+  // the power: `(1/x + 1/y)^2/2`.
+  {
+    let factors = super::collect_multiplicative_factors(&args[0]);
+    let (numbers, rest): (Vec<Expr>, Vec<Expr>) = factors
+      .into_iter()
+      .partition(crate::functions::predicate_ast::is_numeric_q);
+    if let [power] = rest.as_slice()
+      && !numbers.is_empty()
+      && let Some((base, Expr::Integer(2..))) =
+        crate::functions::symbolic_sums::as_power(power)
+      && let terms = super::coefficient::collect_additive_terms(&base)
+      && terms.len() > 1
+      && terms.iter().all(|t| {
+        !matches!(super::together::extract_num_den(t).1, Expr::Integer(_))
+      })
+      && let Ok(simple) = simplify_ast(std::slice::from_ref(power))
+      && crate::evaluator::expr_equal(&simple, power)
+    {
+      return Ok(args[0].clone());
+    }
   }
   if let Some(rewritten) = log_of_small_powers(&args[0]) {
     return simplify_ast(&[rewritten]);

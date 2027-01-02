@@ -2128,6 +2128,11 @@ pub fn dispatch_complex_and_special(
       return Some(Ok(compute_region_equal(args)));
     }
     // FindSequenceFunction[list, var] — find a formula for an integer sequence
+    "FindSequenceFunction"
+      if args.len() == 2 && matches!(args[1], Expr::List(_)) =>
+    {
+      return Some(Ok(unevaluated("FindSequenceFunction", args)));
+    }
     "FindSequenceFunction" if args.len() == 2 => {
       return Some(find_sequence_function(&args[0], &args[1]));
     }

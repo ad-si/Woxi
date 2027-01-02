@@ -9683,6 +9683,27 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       }
     }
   }
+  // A power of a power of a sum orders as in Sort: `x*y*Sqrt[(x + y)^2]`,
+  // `x*Sqrt[(a + x)^2]*y`.
+  {
+    let nested = |e: &Expr| {
+      let (base, exponent) = extract_base_exponent_ref(e);
+      let (inner, power) = extract_base_exponent_ref(base.as_ref());
+      !matches!(exponent.as_ref(), Expr::Integer(1))
+        && !matches!(power.as_ref(), Expr::Integer(1))
+        && plus_call_args(inner.as_ref()).is_some()
+    };
+    let symbol = |e: &Expr| {
+      matches!(extract_base_exponent_ref(e).0.as_ref(), Expr::Identifier(_))
+    };
+    if nested(a) && symbol(b) || symbol(a) && nested(b) {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+  }
   // The root of a product with numeric calls or sums orders as in Sort, by
   // the last factor under it: `Erf[x]*Sqrt[2*Log[2]]`,
   // `Sqrt[Pi/Log[2]]*Zeta[x]`, `x*Sqrt[2*(1 + Log[2])]`.

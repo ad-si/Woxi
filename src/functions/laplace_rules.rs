@@ -35,9 +35,96 @@ fn unary<'a>(e: &'a Expr, head: &str) -> Option<&'a Expr> {
   }
 }
 
+/// `c/(b + a t^2)` for positive rational `a` and `b`, by the integrals of the
+/// sine and cosine at `Sqrt[b/a] s`.
+fn of_quadratic_reciprocal(f: &Expr, t: &str) -> Option<Expr> {
+  let (dependent, mut constants): (Vec<Expr>, Vec<Expr>) =
+    collect_multiplicative_factors(f)
+      .into_iter()
+      .partition(|e| contains_var(e, t));
+  let [factor] = dependent.as_slice() else {
+    return None;
+  };
+  let (base, Expr::Integer(-1)) = as_power(factor)? else {
+    return None;
+  };
+  let quadratic = coefficients(&base, t)?;
+  let [b, linear, a] = quadratic.as_slice() else {
+    return None;
+  };
+  let positive = |e: &Expr| {
+    crate::functions::math_ast::expr_to_rational(e).is_some_and(|(n, _)| n > 0)
+  };
+  if !positive(a) || !positive(b) || !is_zero(linear) {
+    return None;
+  }
+  let root = eval(&call1("Sqrt", div2(b.clone(), a.clone())));
+  let at = eval(&times2(root.clone(), id_expr(S)));
+  let sine = times2(call1("CosIntegral", at.clone()), call1("Sin", at.clone()));
+  let cosine = times2(
+    call1("Cos", at.clone()),
+    plus2(const_expr("Pi"), times2(int(-2), call1("SinIntegral", at))),
+  );
+  if matches!((a, &root), (Expr::Integer(1), Expr::Integer(1))) {
+    constants.push(plus2(sine, div2(cosine, int(2))));
+  } else {
+    constants.push(pow2(times(vec![int(2), a.clone(), root]), int(-1)));
+    constants.push(plus2(times2(int(2), sine), cosine));
+  }
+  Some(times(constants))
+}
+
+/// `E^(k t) g[t]` for a reciprocal quadratic `g`: its transform at `s - k`.
+/// A sum with such terms is transformed by its terms.
+fn of_shifted_reciprocal(f: &Expr, t: &str) -> Option<Expr> {
+  let terms = crate::functions::polynomial_ast::collect_additive_terms(f);
+  if terms.len() > 1 {
+    terms
+      .iter()
+      .any(|term| {
+        of_quadratic_reciprocal(term, t)
+          .or_else(|| of_shifted_reciprocal(term, t))
+          .is_some()
+      })
+      .then_some(())?;
+    let parts: Vec<Expr> = terms
+      .iter()
+      .map(|term| {
+        ev(
+          "LaplaceTransform",
+          vec![term.clone(), id_expr(t), id_expr(S)],
+        )
+      })
+      .collect();
+    return (!parts.iter().any(|p| mentions_head(p, "LaplaceTransform")))
+      .then(|| plus(parts));
+  }
+  let (exponentials, rest): (Vec<Expr>, Vec<Expr>) =
+    collect_multiplicative_factors(f)
+      .into_iter()
+      .partition(|e| {
+        contains_var(e, t)
+          && as_power(e)
+            .is_some_and(|(b, _)| matches!(&b, Expr::Constant(c) if c == "E"))
+      });
+  let [exponential] = exponentials.as_slice() else {
+    return None;
+  };
+  let exponent = as_power(exponential)?.1;
+  let [shift, rate] = &coefficients(&exponent, t)?[..] else {
+    return None;
+  };
+  is_zero(shift).then_some(())?;
+  let value = of_quadratic_reciprocal(&times(rest), t)?;
+  let at = plus2(id_expr(S), neg(rate.clone()));
+  Some(eval(&substitute_variable(&value, S, &at)))
+}
+
 /// The transform of `f` at `s`, `None` where none is known.
 pub(crate) fn transform(f: &Expr, t: &str, s: &Expr) -> Option<Expr> {
-  let value = over_variable(f, t)
+  let value = of_quadratic_reciprocal(f, t)
+    .or_else(|| of_shifted_reciprocal(f, t))
+    .or_else(|| over_variable(f, t))
     .or_else(|| of_tables(f, t))
     .or_else(|| by_integral(f, t))
     .or_else(|| by_derivative(f, t))?;

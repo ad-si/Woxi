@@ -7690,6 +7690,21 @@ fn collect_variables(expr: &Expr, vars: &mut Vec<Expr>) {
     | Expr::BigInteger(_)
     | Expr::BigFloat(_, _) => {}
     Expr::String(_) => {}
+    // A series is made of its variable, its point and its coefficients.
+    Expr::FunctionCall { name, args }
+      if name == "SeriesData" && args.len() == 6 =>
+    {
+      if let Expr::List(coefficients) = &args[2]
+        && !coefficients.is_empty()
+      {
+        let mut own = Vec::new();
+        for part in &args[..3] {
+          collect_variables(part, &mut own);
+        }
+        own.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+        vars.extend(own);
+      }
+    }
     Expr::Identifier(s) => {
       // Skip built-in constants
       if !matches!(

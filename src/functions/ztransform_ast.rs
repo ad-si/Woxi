@@ -2118,6 +2118,27 @@ pub fn fourier_sin_cos_coefficient_ast(
     _ => return Ok(unevaluated(args)),
   };
   let n_arg = args[2].clone();
+  // The formula for a multiple of `t` takes any number.
+  if sine
+    && !matches!(&n_arg, Expr::Identifier(_) | Expr::Integer(_))
+    && crate::functions::predicate_ast::is_numeric_q(&n_arg)
+  {
+    let (variable, constants): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(
+        &args[0],
+      )
+      .into_iter()
+      .partition(|f| crate::functions::polynomial_ast::contains_var(f, &t_var));
+    if matches!(&variable[..], [Expr::Identifier(t)] if *t == t_var) {
+      let mut factors = constants;
+      factors.extend([
+        Expr::Integer(-2),
+        pow2(Expr::Integer(-1), n_arg.clone()),
+        pow2(n_arg, Expr::Integer(-1)),
+      ]);
+      return crate::evaluator::evaluate_expr_to_expr(&times(factors));
+    }
+  }
   if !matches!(&n_arg, Expr::Identifier(_) | Expr::Integer(_)) {
     return Ok(unevaluated(args));
   }

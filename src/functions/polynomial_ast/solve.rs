@@ -23832,7 +23832,104 @@ pub fn minimize_ast(
     return Ok(nowhere);
   }
   warn_on_strict_boundary(args, maximize, &result);
+  if let Some(found) = least_of_exponential_line(args, maximize, &result) {
+    return Ok(found);
+  }
   Ok(result)
+}
+
+/// The least value of `a^x - b x` (the greatest of `b x - a^x`) with the
+/// logarithms of its place taken apart: `Log[3]/Log[2]` for `2^x - x Log[8]`.
+/// `None` for anything else.
+fn least_of_exponential_line(
+  args: &[Expr],
+  maximize: bool,
+  result: &Expr,
+) -> Option<Expr> {
+  let [goal, Expr::Identifier(x)] = args else {
+    return None;
+  };
+  let Expr::List(parts) = result else {
+    return None;
+  };
+  let [_, Expr::List(place)] = &parts[..] else {
+    return None;
+  };
+  matches!(&place[..], [Expr::Rule { .. }]).then_some(())?;
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let signed = |e: Expr| if maximize { neg(e) } else { e };
+  let turned = eval(&call1("Expand", signed(goal.clone()))).ok()?;
+  let terms = collect_additive_terms(&turned);
+  let (mut base, mut slope) = (None, None);
+  for term in &terms {
+    if let Some((b, Expr::Identifier(ref e))) =
+      crate::functions::symbolic_sums::as_power(term)
+      && *e == *x
+      && !contains_var(&b, x)
+      && base.is_none()
+    {
+      base = Some(b);
+    } else {
+      let (own, rest): (Vec<Expr>, Vec<Expr>) =
+        collect_multiplicative_factors(term)
+          .into_iter()
+          .partition(|f| contains_var(f, x));
+      if !matches!(&own[..], [Expr::Identifier(_)]) || slope.is_some() {
+        return None;
+      }
+      slope = Some(times(rest));
+    }
+  }
+  let (base, slope) = (base?, eval(&neg(slope?)).ok()?);
+  // `Log[6]` as `Log[2] + Log[3]`.
+  let apart = |e: &Expr| -> Option<Expr> {
+    eval(&crate::functions::string_ast::map_expr_tree(
+      e,
+      &|e| match e {
+        Expr::FunctionCall { name, args } if name == "Log" => {
+          let Expr::Integer(n @ 2..) = args[0] else {
+            return None;
+          };
+          let primes = crate::evaluator::evaluate_function_call_ast(
+            "FactorInteger",
+            &[Expr::Integer(n)],
+          );
+          let Ok(Expr::List(ref primes)) = primes else {
+            return None;
+          };
+          Some(plus(
+            primes
+              .iter()
+              .filter_map(|pair| match pair {
+                Expr::List(pair) => {
+                  Some(times2(pair[1].clone(), call1("Log", pair[0].clone())))
+                }
+                _ => None,
+              })
+              .collect(),
+          ))
+        }
+        _ => None,
+      },
+    ))
+    .ok()
+  };
+  let log = eval(&call1("Log", base.clone())).ok()?;
+  let ratio = eval(&div2(apart(&slope)?, apart(&log)?)).ok()?;
+  let spread = eval(&call1("PowerExpand", call1("Log", ratio.clone()))).ok()?;
+  let place = eval(&div2(apart(&spread)?, apart(&log)?)).ok()?;
+  // (The power of a base with several primes stays one.)
+  let several_primes = matches!(apart(&log)?, Expr::FunctionCall { ref name, .. } if name == "Plus");
+  let power = if several_primes {
+    eval(&pow2(base, place.clone())).ok()?
+  } else {
+    ratio
+  };
+  let fall = if maximize { slope } else { neg(slope) };
+  let least = eval(&plus2(signed(power), times2(fall, place.clone()))).ok()?;
+  Some(Expr::List(
+    vec![least, Expr::List(vec![rule_expr(id_expr(x), place)].into())].into(),
+  ))
 }
 
 /// The optimum under conditions some of which are on parameters only: where

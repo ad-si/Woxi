@@ -91,6 +91,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
   match name {
     "Abs" => Some((1, 1)),
     "AbortProtect" => Some((1, 1)),
+    "FindEdgeCover" | "FindVertexCover" => Some((1, 1)),
     "SunPosition" => Some((0, 3)),
     "DelaunayMesh" => Some((1, 1)),
     "TimeConstrained" => Some((2, 3)),

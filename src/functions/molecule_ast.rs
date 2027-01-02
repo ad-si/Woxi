@@ -607,12 +607,63 @@ fn atom_to_expr(atom: &AtomData) -> Expr {
   call("Atom", args)
 }
 
+/// The electrons of an atom with all its hydrogens given (`[CH3]`) that are
+/// left without a partner: what the bonds lack to the valence of the atom,
+/// or of its neighbor with as many electrons for a charged one.
+fn unpaired_electrons(graph: &MolGraph, index: usize) -> i64 {
+  let atom = &graph.atoms[index];
+  let Some(hydrogens) = atom.explicit_h else {
+    return 0;
+  };
+  let outer = match atom.symbol.as_str() {
+    "H" => {
+      let bonds = graph
+        .bonds
+        .iter()
+        .filter(|(a, b, _)| *a == index || *b == index)
+        .count() as i64;
+      let electrons = 1 - atom.formal_charge;
+      return i64::from(electrons == 1 && bonds + i64::from(hydrogens) == 0);
+    }
+    "Li" | "Na" | "K" | "Rb" | "Cs" => 1,
+    "Be" | "Mg" | "Ca" | "Sr" | "Ba" => 2,
+    "B" | "Al" | "Ga" | "In" | "Tl" => 3,
+    "C" | "Si" | "Ge" | "Sn" | "Pb" => 4,
+    "N" | "P" | "As" | "Sb" | "Bi" => 5,
+    "O" | "S" | "Se" | "Te" => 6,
+    "F" | "Cl" | "Br" | "I" => 7,
+    _ => return 0,
+  };
+  let electrons = outer - atom.formal_charge;
+  let valence = if electrons <= 4 {
+    electrons
+  } else {
+    8 - electrons
+  };
+  let mut bonded = i64::from(hydrogens);
+  for (a, b, kind) in &graph.bonds {
+    if *a == index || *b == index {
+      bonded += match kind {
+        BondKind::Single => 1,
+        BondKind::Double => 2,
+        BondKind::Triple => 3,
+        BondKind::Aromatic => return 0,
+      };
+    }
+  }
+  (valence - bonded).max(0)
+}
+
 /// Render an atom for the canonical `Molecule[…]` form: a bare element string
 /// when it carries no extra properties, otherwise `Atom["El", "Prop" -> v, …]`
 /// with FormalCharge, MassNumber, and (for bracket SMILES atoms) HydrogenCount.
-fn atom_to_molecule_expr(atom: &AtomData) -> Expr {
+fn atom_to_molecule_expr(atom: &AtomData, unpaired: i64) -> Expr {
   let hcount = atom.explicit_h.filter(|h| *h > 0);
-  if atom.formal_charge == 0 && atom.mass_number.is_none() && hcount.is_none() {
+  if atom.formal_charge == 0
+    && atom.mass_number.is_none()
+    && hcount.is_none()
+    && unpaired == 0
+  {
     return Expr::String(atom.symbol.clone());
   }
   let mut args = vec![Expr::String(atom.symbol.clone())];
@@ -624,6 +675,12 @@ fn atom_to_molecule_expr(atom: &AtomData) -> Expr {
   }
   if let Some(mass) = atom.mass_number {
     args.push(rule("MassNumber", Expr::Integer(mass as i128)));
+  }
+  if unpaired > 0 {
+    args.push(rule(
+      "UnpairedElectronCount",
+      Expr::Integer(unpaired.into()),
+    ));
   }
   if let Some(h) = hcount {
     args.push(rule("HydrogenCount", Expr::Integer(h as i128)));
@@ -658,7 +715,10 @@ fn graph_to_expr(graph: &MolGraph) -> Expr {
         graph
           .atoms
           .iter()
-          .map(atom_to_molecule_expr)
+          .enumerate()
+          .map(|(i, atom)| {
+            atom_to_molecule_expr(atom, unpaired_electrons(graph, i))
+          })
           .collect::<Vec<_>>()
           .into(),
       ),

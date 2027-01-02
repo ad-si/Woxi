@@ -581,9 +581,9 @@ pub fn evaluate_if_part_assigned(
 ) -> Result<Expr, InterpreterError> {
   // An unevaluated `Part` (the stored value had no such part) is the
   // answer itself; evaluating it would only extract it again.
-  if was_part_assigned(var_name)
-    || !(crate::evaluator::core_eval::is_inert_data(&part)
-      || matches!(part, Expr::Part { .. }))
+  if !matches!(part, Expr::Part { .. })
+    && (was_part_assigned(var_name)
+      || !crate::evaluator::core_eval::is_inert_data(&part))
   {
     evaluate_expr_to_expr(&part)
   } else {

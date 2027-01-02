@@ -18869,6 +18869,73 @@ Found with seed 2012:
 - `PDF[ExponentialPowerDistribution[2.5, 0, 1]]` has a product without its
   variable. `NullSpace` with a `Modulus` takes polynomial entries.
 
+Found with seed 2013:
+
+- `Sum` of polynomials and powers with machine numbers has no closed form
+  (`Sum[j + 0.5, {j, 1, m}]` is `0.5*(2.*m + m^2)`).
+- `NonlinearStateSpaceModel` and `AffineStateSpaceModel` are not implemented.
+- `CycleGraph` and `CompleteGraph` hold their edges as
+  `{Null, SparseArray[...]}`, which shows where a graph is held.
+- An `InterpolatingFunction` shows its data in another layout.
+- `Integrate[Log[x]^(2/3), x]` is written with `Gamma[2/3, -Log[x]]` and a term
+  `x*Log[x]^(2/3)`; `x^2 Sqrt[Log[x]]` is not simplified.
+- `FindMinimum[x^4, x]` stops at `1.4901161193847656*^-8`, and the
+  `srect` message shows a computed start as written (`{x, x + 1}`).
+- Messages on argument counts inside `Sum`, `Integrate`, `Series` and
+  `Solve` are issued once for each time the call is looked at.
+- Numbers beyond the machine range lose the precision that arithmetic on
+  them leaves (`1.5^3002/1.5^2999`), and report `General::munfl`.
+- `CenteredInterval` is shown by its center and radius.
+- `Solve[2 (y + 1/3)^4 + a == 0, y]` has `(-a)^(1/4)`.
+- `Simplify[x^2 - y^4 == (x + y) (x - y)]` is `y^3 == y` up to `y == 0`.
+- `Reduce[..., y]` of an equation without `y` is solved for its variables.
+- `TrigReduce` of a product with a sum of exponentials keeps the sum as a
+  factor, and `E^(I x) Cos[x]` becomes `(1 + E^((2*I)*x))/2`.
+- `Together[I/(-1 + E^(2 I x)) + I E^(2 I x)/(-1 + E^(2 I x))]` has the `I` in
+  front of its numerator.
+- `Sum[1/n, {1/x, 3}]` comes back as written; Woxi shows `n^(-1)`.
+- `Sum[1/(k (k - 1)), {k, 0, Infinity}]` reports `Power::infy` in Woxi.
+- `KochCurve[2, DataRange -> 3]` is reported with the angles filled in, and
+  `CDF` of a `MultinomialDistribution` at a machine point has a value.
+- `SquareFreeQ[x^Pi, x]` is `False`, though `SquareFreeQ[x^Pi]` is `True`.
+- `Hold[x*1/2]` keeps `Times[1, Power[2, -1]]` as its `FullForm`.
+
+Found with seed 2014:
+
+- `RealDigits[5, 2.5]` has as many digits as the precision needs; Woxi only
+  knows the digits in a base that is not an integer for a given count.
+- `D::dvar` shows a product with a simplified `DiracDelta`.
+- `NIntegrate` of integrands beyond the machine range (`x^3 Exp[-x^3]` from
+  -20 to 20) has a value with an exponent of 3475.
+- `NSolve` lists the solutions of a system in another order.
+- `Together` orders strings before the symbols.
+- `LaplaceTransform[1/(a + t^2), t, s]`, `t/(1 + t^2)` and `t^2/(1 + t^2)` have
+  values; `1/(1 - t^2)` does not. `t/(1 + t)` is one fraction, and
+  `Sin[3 (2 + s)]` in a shifted transform is `Sin[6 + 3*s]`.
+- `Kurtosis[BetaBinomialDistribution[2, a, 0]]` is `ComplexInfinity`.
+- `ExpIntegralEi[-20.]` differs in its last digit.
+- `SparseArray[{{1, 1} -> 1, {2, _} -> 2}]` has the dimensions `{2, 1}`.
+- `NDSolveValue[..., y[2]]` differs from about the seventh digit on, by the
+  steps taken, and a `ParametricFunction` shows its internals.
+- `AllSameBy[{1, 3}, Mod[2] &]` evaluates the constant function once.
+- `PolynomialRemainder` keeps `-3 + (1 + Sqrt[2])^2` where the coefficient was
+  a power of a sum, but not always.
+- `OptionValue[3]` inside a definition reports `nodef` and `optnf`.
+- `NearestNeighborGraph[{0, 2, 4}, {1}]` stays without a message, and
+  `{1, 2}` as its second argument asks for a graph with coordinates.
+
+Found with seed 2015 (not worked through yet):
+
+- **Wrong result:** `(f[{1, ___}] := 4; f[_] := 0; f[{1, 2}])` is 4; Woxi sorts
+  `f[_]` first and gives 0. It happens with `=`, in parentheses and in
+  `ToExpression`, for a list pattern with a literal before an unnamed `__` or
+  `___`, not for definitions at the top level or for `f[y_]`.
+- `Array[f, 3, 1, h]` ignores the head `h` unless it is a plain symbol.
+- `Derivative[1, -2][f]` of a defined function is not integrated.
+- `Reduce[x^1000 - 3/x + 2 == 0, x, Reals]` does not finish.
+- `Maximize[{x, x^3 <= 6}, x]` has `Root[-6 + #1^3 & , 1, 0]`.
+- `Series[Log[2/x], {x, Infinity, 3}]` keeps `Log[2/x]` as its coefficient.
+
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for
 `Sqrt[4/(3 (1 + Sqrt[5]))]` (`2/Sqrt[3*(1 + Sqrt[5])]`). The collection of a

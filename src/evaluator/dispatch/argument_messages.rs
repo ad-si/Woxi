@@ -635,6 +635,17 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[tolerance],
       ))
     }
+    ("FindIndependentVertexSet", [graph, size, ..])
+      if matches!(graph, Expr::FunctionCall { name, .. } if name == "Graph")
+        && !super::arg_count::is_option_arg(size)
+        && !is_size_specification(size) =>
+    {
+      Some(format_message_slots(
+        "FindIndependentVertexSet::inv: The argument {} in {} is not a valid \
+         parameter.",
+        &[size, &unevaluated(name, args)],
+      ))
+    }
     ("FindInstance", [condition, _, rest @ ..])
       if is_no_statement(condition)
         && !matches!(rest.first(), Some(Expr::Identifier(d))
@@ -6124,7 +6135,13 @@ fn is_no_statement(e: &Expr) -> bool {
     Expr::List(items) => items.iter().any(is_no_statement),
     Expr::FunctionCall { name, args } => match name.as_str() {
       "And" | "Or" | "Not" => args.iter().any(is_no_statement),
-      _ => matches!(name.as_str(), "Plus" | "Times" | "Power" | "Rational"),
+      _ => {
+        matches!(
+          name.as_str(),
+          "Plus" | "Times" | "Power" | "Rational" | "Cycles" | "Graph"
+        ) || crate::functions::predicate_ast::is_numeric_function(name)
+          || !crate::evaluator::functions::is_builtin_symbol(name)
+      }
     },
     Expr::BinaryOp { op, left, right } => match op {
       BinaryOperator::And | BinaryOperator::Or => {
@@ -6139,6 +6156,22 @@ fn is_no_statement(e: &Expr) -> bool {
     | Expr::String(_)
     | Expr::Constant(_) => true,
     _ => false,
+  }
+}
+
+/// Whether `e` says how many vertices to take: a count, a list of one or of
+/// two bounds, `Infinity` or `All`.
+fn is_size_specification(e: &Expr) -> bool {
+  let bound = |e: &Expr| {
+    matches!(e, Expr::Integer(0..))
+      || crate::functions::calculus_ast::is_infinity(e)
+      || matches!(e, Expr::Identifier(s) if s == "All")
+  };
+  match e {
+    Expr::List(items) => {
+      matches!(items.len(), 1 | 2) && items.iter().all(bound)
+    }
+    other => bound(other),
   }
 }
 

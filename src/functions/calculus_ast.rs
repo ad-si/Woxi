@@ -44521,6 +44521,9 @@ pub fn asymptotic_comparison_ast(
   // A fourth argument is only allowed as options (`Assumptions -> …`); the
   // assumptions themselves are not used yet.
   // A symbol in the place of options changes nothing.
+  let compares_same =
+    matches!(name, "AsymptoticEqual" | "AsymptoticEquivalent")
+      && crate::evaluator::pattern_matching::expr_equal(&args[0], &args[1]);
   if args.len() == 4
     && !matches!(
       &args[3],
@@ -44530,6 +44533,7 @@ pub fn asymptotic_comparison_ast(
     && !args[..2]
       .iter()
       .all(crate::functions::predicate_ast::is_numeric_q)
+    && !compares_same
   {
     return Ok(original());
   }

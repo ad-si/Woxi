@@ -2325,6 +2325,18 @@ pub fn real_digits_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             " is not a real number greater than 1.",
           ));
         }
+        // (Nor is there a count of digits in an irrational base.)
+        if numeric
+          && above_one
+          && args.len() == 2
+          && !matches!(args[1], Expr::Real(_) | Expr::BigFloat(..))
+          && expr_to_big_rational(&args[1]).is_none()
+        {
+          crate::emit_message(
+            "RealDigits::ndig: The number of digits to return cannot be \
+             determined.",
+          );
+        }
         if numeric
           && above_one
           && args.len() == 3

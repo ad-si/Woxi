@@ -8693,9 +8693,7 @@ fn trig_reduce(expr: &Expr, numbers: bool) -> Result<Expr, InterpreterError> {
         .into(),
     ));
   }
-  // Without circular functions there is nothing to reduce, but a quotient
-  // still gets its usual signs.
-  if ![
+  let circular = [
     "Sin",
     "Cos",
     "Tan",
@@ -8716,16 +8714,12 @@ fn trig_reduce(expr: &Expr, numbers: bool) -> Result<Expr, InterpreterError> {
     "SecDegrees",
     "CscDegrees",
     "Sinc",
-  ]
-  .iter()
-  .any(|head| crate::functions::dsolve_tools::mentions_head(&args[0], head))
-    && crate::functions::polynomial_ast::collect_additive_terms(
-      &crate::functions::polynomial_ast::together::extract_num_den(&args[0]).1,
-    )
-    .len()
-      == 1
+  ];
+  if !circular
+    .iter()
+    .any(|head| crate::functions::dsolve_tools::mentions_head(&args[0], head))
   {
-    return Ok(args[0].clone());
+    return combine_without_circular(&args[0]);
   }
   if let Some(result) = trig_reduce_hyperbolic_numbers(&args[0], numbers)? {
     return Ok(result);
@@ -8770,6 +8764,60 @@ fn trig_reduce(expr: &Expr, numbers: bool) -> Result<Expr, InterpreterError> {
   // so normalize the arguments after those algebraic passes.
 
   crate::evaluator::evaluate_expr_to_expr(&normalize_trig_arguments(&factored))
+}
+
+/// Without circular functions there is nothing to reduce. wolframscript
+/// still multiplies out and combines what mentions a symbol `x` (of any
+/// context, and only that name: `x + 1/x` is `(1 + x^2)/x`, `t + 1/t` stays),
+/// though no sums with exponentials.
+fn combine_without_circular(expr: &Expr) -> Result<Expr, InterpreterError> {
+  fn names_x(e: &Expr) -> bool {
+    matches!(e, Expr::Identifier(s) if s.rsplit('`').next() == Some("x"))
+      || matches!(e, Expr::FunctionCall { name, .. }
+        if name.rsplit('`').next() == Some("x"))
+      || crate::syntax::any_child(e, names_x)
+  }
+  if !names_x(expr) {
+    return Ok(expr.clone());
+  }
+  if let Expr::Comparison {
+    operands,
+    operators,
+  } = expr
+  {
+    return Ok(Expr::Comparison {
+      operands: operands
+        .iter()
+        .map(combine_without_circular)
+        .collect::<Result<_, _>>()?,
+      operators: operators.clone(),
+    });
+  }
+  let combined = crate::evaluator::evaluate_function_call_ast(
+    "Together",
+    std::slice::from_ref(expr),
+  )?;
+  let (num, den) =
+    crate::functions::polynomial_ast::together::extract_num_den(&combined);
+  fn exponential(e: &Expr) -> bool {
+    crate::functions::symbolic_sums::as_power(e).is_some_and(|(b, n)| {
+      crate::functions::predicate_ast::is_numeric_q(&b)
+        && !crate::functions::predicate_ast::is_numeric_q(&n)
+    }) || crate::syntax::any_child(e, exponential)
+  }
+  if exponential(&num) {
+    return Ok(combined);
+  }
+  // (A number stays in front of what is multiplied out.)
+  let (mut numbers, rest): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&num)
+      .into_iter()
+      .partition(crate::functions::predicate_ast::is_numeric_q);
+  numbers.push(crate::evaluator::evaluate_function_call_ast(
+    "Expand",
+    &[times(rest)],
+  )?);
+  crate::evaluator::evaluate_expr_to_expr(&div2(times(numbers), den))
 }
 
 /// TrigReduce of a single product with reciprocal trig factors

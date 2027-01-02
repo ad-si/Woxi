@@ -15187,6 +15187,16 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
             && matches!(e, Expr::FunctionCall { name, args }
               if name == "Alternatives" && args.len() >= 2))
       };
+      let is_quotient = |e: &Expr| {
+        in_true_input_form()
+          && matches!(
+            e,
+            Expr::BinaryOp {
+              op: BinaryOperator::Divide,
+              ..
+            }
+          )
+      };
       let left_needs_parens = looser_operand(left)
         || (matches!(op, BinaryOperator::Times)
         // Held right-nested Times chain on the left of another Times — i.e.
@@ -15292,7 +15302,8 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
               op: UnaryOperator::Minus,
               ..
             }
-          ));
+          ))
+        || (matches!(op, BinaryOperator::Times) && is_quotient(left));
       // Text that prints as one whole call (`Times[1/3]`) is an operand by
       // itself, whatever its head's infix form would need.
       let left_needs_parens = left_needs_parens && !prints_as_call(&left_str);
@@ -15430,7 +15441,8 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
               op: UnaryOperator::Minus,
               ..
             }
-          ));
+          ))
+        || (matches!(op, BinaryOperator::Times) && is_quotient(right));
       // (A nested sum keeps them even in call form: `a + (Plus[b])`.)
       let nested_sum = matches!(
         op,
@@ -16943,6 +16955,16 @@ fn held_times_factor_needs_parens(expr: &Expr) -> bool {
     expr,
     Expr::UnaryOp {
       op: UnaryOperator::Minus,
+      ..
+    }
+  ) {
+    return in_true_input_form();
+  }
+  // `/` groups before `*`, which InputForm shows: `Hold[a*(b/c)]`.
+  if matches!(
+    expr,
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
       ..
     }
   ) {
@@ -19172,6 +19194,10 @@ fn curried_head_needs_parens(func: &Expr) -> bool {
     Expr::BigFloat(digits, _) => digits.starts_with('-'),
     _ => false,
   };
+  // (A root prints as a call: `Sqrt[10][x]`.)
+  if crate::functions::is_sqrt(func).is_some() {
+    return false;
+  }
   negative_number
     || prints_as_not(func)
     // Any head printed with an infix operator: `(a . b)[x]`, `(a == b)[x]`.

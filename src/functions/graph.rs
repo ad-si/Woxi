@@ -9165,7 +9165,7 @@ pub fn find_shortest_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for (key, vertex) in [(&start, &args[1]), (&goal, &args[2])] {
     if !vexpr.contains_key(key)
       && !listed(key)
-      && matches!(vertex, Expr::Integer(_) | Expr::String(_))
+      && !matches!(vertex, Expr::List(_))
     {
       crate::emit_message(&crate::syntax::format_message_slots(
         "FindShortestPath::inv: The argument {} in {} is not a valid vertex.",
@@ -12109,6 +12109,12 @@ pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(edges.into_iter().map(|(_, e)| e).collect::<Vec<_>>().into()),
   ];
   graph_args.extend(args[2..].iter().cloned());
+  // (The options of the whole graph hold for its parts.)
+  if let Expr::FunctionCall { args: own, .. } = &args[0]
+    && args.len() == 2
+  {
+    graph_args.extend(own.iter().skip(2).cloned());
+  }
   Ok(call("Graph", graph_args))
 }
 
