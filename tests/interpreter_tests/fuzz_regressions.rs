@@ -124679,6 +124679,25 @@ mod fuzz_seed_2004 {
 mod fuzz_seed_2005 {
   use super::*;
 
+  /// wolframscript prints `0.46364760900080615` for the angle; the last digit of
+  /// `atan(1/2)` depends on the platform's math library (glibc rounds it one ULP
+  /// lower), so the angle is compared within a tolerance and the rest exactly.
+  #[test]
+  fn nsolve_cot_within_one_ulp() {
+    clear_state();
+    let r = interpret("ToString[NSolve[Cot[x] == 2, x], InputForm]").unwrap();
+    let angle = r
+      .strip_prefix("{{x -> ConditionalExpression[1.*(")
+      .and_then(|rest| {
+        rest.strip_suffix(
+          " + 3.141592653589793*C[1]), Element[C[1], Integers]]}}",
+        )
+      })
+      .unwrap_or_else(|| panic!("unexpected form: {r}"));
+    let angle: f64 = angle.parse().unwrap();
+    assert!((angle - 0.46364760900080615).abs() < 1e-15, "{r}");
+  }
+
   #[test]
   fn seed_2005() {
     same(&[
@@ -124810,10 +124829,6 @@ mod fuzz_seed_2005 {
       (
         "NSolve[Cos[x] == 1/2, x, Reals]",
         "{{x -> ConditionalExpression[1.*(-1.0471975511965976 + 6.283185307179586*C[1]), Element[C[1], Integers]]}, {x -> ConditionalExpression[1.*(1.0471975511965976 + 6.283185307179586*C[1]), Element[C[1], Integers]]}}",
-      ),
-      (
-        "NSolve[Cot[x] == 2, x]",
-        "{{x -> ConditionalExpression[1.*(0.46364760900080615 + 3.141592653589793*C[1]), Element[C[1], Integers]]}}",
       ),
       (
         "NSolve[Csc[x] == 2, x]",
