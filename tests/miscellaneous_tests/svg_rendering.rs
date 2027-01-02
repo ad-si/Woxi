@@ -5652,6 +5652,36 @@ baseline-shift=\"sub\" font-size=\"70%\">max</tspan>"
       assert_eq!(red_blue(&styled), (true, true), "{styled}");
     }
 
+    /// `Background` fills the padding around the cells, the cells a
+    /// `PlotRange` clips away, and `None` cells, but not zero cells,
+    /// which stay white.
+    #[test]
+    fn array_plot_background_shows_around_and_through_cells() {
+      let fill_count = |svg: &str, color: &str| {
+        svg
+          .split("fill=\"")
+          .skip(1)
+          .filter(|rest| {
+            rest
+              .split('"')
+              .next()
+              .is_some_and(|c| c.eq_ignore_ascii_case(color))
+          })
+          .count()
+      };
+      let padded = svg_of("ArrayPlot[{{0}}, Background -> Red]");
+      assert_eq!(fill_count(&padded, "#FF0000"), 1, "{padded}");
+      assert_eq!(fill_count(&padded, "#FFFFFF"), 1, "{padded}");
+      let blank = svg_of("ArrayPlot[{{1, None}}, Background -> Red]");
+      assert_eq!(fill_count(&blank, "#FF0000"), 2, "{blank}");
+      assert_eq!(fill_count(&blank, "#800000"), 0, "{blank}");
+      let clipped =
+        svg_of("ArrayPlot[{{1, 5}}, PlotRange -> {0, 2}, Background -> Red]");
+      assert_eq!(fill_count(&clipped, "#FF0000"), 2, "{clipped}");
+      let plain = svg_of("ArrayPlot[{{0}}]");
+      assert_eq!(fill_count(&plain, "#FF0000"), 0, "{plain}");
+    }
+
     /// Only the labeled edges take room: an unlabeled array plot keeps
     /// its size exactly.
     #[test]
