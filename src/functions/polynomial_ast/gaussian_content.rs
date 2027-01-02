@@ -324,6 +324,12 @@ pub fn with_content_taken_out(
   if !is_complex(&result) {
     return result;
   }
+  // The powers of an exponential count as those of a variable.
+  if matches!(name, "Together" | "Cancel")
+    && let Some(taken) = super::cancel::cancel_exponentials(&result)
+  {
+    return taken;
+  }
   if let (
     Expr::Comparison {
       operands: arguments,

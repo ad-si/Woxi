@@ -13177,15 +13177,29 @@ pub fn color_quantize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// call is returned unevaluated.
 pub fn threshold_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || unevaluated("Threshold", args);
-  let is_array_like = matches!(
-    &args[0],
-    Expr::Image { .. } | Expr::List(_) | Expr::FunctionCall { .. }
-  );
+  let is_array_like = matches!(&args[0], Expr::Image { .. } | Expr::List(_))
+    || matches!(&args[0], Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Image3D" | "Sound" | "SampledSoundList"
+        | "Audio" | "SparseArray" | "NumericArray" | "WaveletData"));
   if !is_array_like {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "Threshold::wlist: Argument ",
       &args[0],
       " should be one of rectangular array of any depth, image, sound or sampled sound list.",
+    ));
+    return Ok(unevaluated());
+  }
+  // Lists of different depths or lengths hold no array.
+  if let Expr::List(items) = &args[0]
+    && (items.is_empty()
+      || crate::functions::calculus_ast::is_ragged(&args[0])
+      || items.iter().any(|i| matches!(i, Expr::List(_)))
+        && !items.iter().all(|i| matches!(i, Expr::List(_))))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Threshold::nlist: Argument {} is not a nonempty list or rectangular \
+       array of numeric quantities.",
+      &[&args[0]],
     ));
     return Ok(unevaluated());
   }

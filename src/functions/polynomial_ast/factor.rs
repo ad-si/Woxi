@@ -3550,6 +3550,12 @@ fn term_lex_exponents(term: &Expr, basis: &[i128]) -> LexKey {
       &base,
       Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_)
     ) || matches!(&base, Expr::FunctionCall { name, args } if name == "Rational" && args.len() == 2);
+    // (`I` is no variable: `2 I - 6 x` leads with `x`.)
+    if crate::functions::predicate_ast::is_complex_number(&base)
+      || matches!(&base, Expr::Identifier(i) if i == "I")
+    {
+      continue;
+    }
     // A radical of a number (`Sqrt[2]`, `2^(1/3)`) ranks like a variable:
     // FactorTerms[-2 + 4 Sqrt[2]] is 2*(-1 + 2*Sqrt[2]), and of two radicals
     // of 2 the higher root exponent leads. An integer radicand counts as

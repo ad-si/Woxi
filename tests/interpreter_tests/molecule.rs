@@ -155,7 +155,7 @@ mod molecule_tests {
     clear_state();
     assert_eq!(
       interpret(r#"Molecule["[13C]"]"#).unwrap(),
-      "Molecule[{Atom[C, MassNumber -> 13]}, {}, {}]"
+      "Molecule[{Atom[C, MassNumber -> 13, UnpairedElectronCount -> 4]}, {}, {}]"
     );
   }
 

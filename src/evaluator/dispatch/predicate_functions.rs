@@ -2253,7 +2253,7 @@ pub fn dispatch_predicate_functions(
           Expr::String(s) => s.clone(),
           // A name that is neither a symbol nor a string resolves to itself.
           other => {
-            if given && !quiet {
+            if !quiet {
               crate::emit_message(&crate::syntax::format_message_slots(
                 "OptionValue::optnf: Option name {} not found in defaults for \
                  {}.",

@@ -21,7 +21,7 @@ pub fn together_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return crate::evaluator::evaluate_expr_to_expr(&div2(num, den));
     }
   }
-  Ok(combined)
+  Ok(super::cancel::cancel_exponentials(&combined).unwrap_or(combined))
 }
 
 /// `e` without the terms `0.`: a machine zero is none to `Together` and
@@ -1585,6 +1585,28 @@ fn additive_content_sign(expr: &Expr, order: &[String]) -> Option<i128> {
   .map(|(n, _, _)| if n < 0 { -1 } else { 1 })
 }
 
+/// Whether the leading term of a sum has a real coefficient: negating the
+/// imaginary terms leaves its sign as it is.
+fn leads_with_real(expr: &Expr, order: &[String]) -> bool {
+  let terms = collect_additive_terms(expr);
+  let sign = |terms: &[Expr]| {
+    super::factor::rational_content_with_priority(terms, order)
+      .map(|(n, _, _)| n < 0)
+  };
+  let conjugate: Vec<Expr> = terms
+    .iter()
+    .map(|t| {
+      if super::reduce::contains_imaginary(t) {
+        expand_and_combine(&neg1(t.clone()))
+      } else {
+        t.clone()
+      }
+    })
+    .collect();
+  let given = sign(&terms);
+  given.is_some() && given == sign(&conjugate)
+}
+
 /// The variables (and other nonnumeric factors) of `expr` in the order they
 /// first appear, as `Variables` lists them. The factors of a product stand in
 /// canonical order, those of its denominator as reciprocals: the denominator
@@ -1842,11 +1864,13 @@ pub(super) fn canonicalize_quotient_sign(
       }
       other => (other.clone(), 1),
     };
-    // Complex-coefficient sums are never flipped: rational_content would
-    // read `1 - I*x` as negative content (the -I coefficient), but
-    // wolframscript keeps Simplify[1/(1-I x) + 1/(1+I x)] → 2/(1+x^2).
+    // Complex-coefficient sums are only flipped for a real leading
+    // coefficient, and never by Simplify: rational_content would read
+    // `1 - I*x` as negative content (the -I coefficient), but wolframscript
+    // keeps Simplify[1/(1-I x) + 1/(1+I x)] → 2/(1+x^2).
     let flippable_sum = collect_additive_terms(&base).len() >= 2
-      && !super::reduce::contains_imaginary(&base)
+      && (!super::reduce::contains_imaginary(&base)
+        || !require_negative_numerator && leads_with_real(&base, order))
       && {
         let mut vars = std::collections::HashSet::new();
         super::simplify::collect_variables(&base, &mut vars);

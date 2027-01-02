@@ -6,6 +6,109 @@ use crate::functions::math_ast::make_divide;
 
 /// Cancel[expr] - Cancels common factors between numerator and denominator
 pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let canceled = cancel_as_written(args)?;
+  Ok(cancel_exponentials(&canceled).unwrap_or(canceled))
+}
+
+/// `Cancel` of a quotient with the powers of one exponential as those of a
+/// variable: `(1 + E^x)/(-1 + E^(2 x))` is `(-1 + E^x)^(-1)`. `None` where
+/// that gets nothing smaller.
+pub(super) fn cancel_exponentials(e: &Expr) -> Option<Expr> {
+  fn collect(e: &Expr, out: &mut Vec<(Expr, Expr)>) {
+    if let Some((base, exponent)) = crate::functions::symbolic_sums::as_power(e)
+      && crate::functions::predicate_ast::is_numeric_q(&base)
+      && !crate::functions::predicate_ast::is_numeric_q(&exponent)
+    {
+      if !out.iter().any(|(b, x)| {
+        crate::evaluator::expr_equal(b, &base)
+          && crate::evaluator::expr_equal(x, &exponent)
+      }) {
+        out.push((base, exponent));
+      }
+      return;
+    }
+    for child in crate::syntax::expr_children(e) {
+      collect(child, out);
+    }
+  }
+  let (_, den) = super::together::extract_num_den(e);
+  if matches!(e, Expr::List(_))
+    || !collect_multiplicative_factors(&den)
+      .iter()
+      .any(|f| collect_additive_terms(f).len() > 1)
+  {
+    return None;
+  }
+  let mut powers = Vec::new();
+  collect(e, &mut powers);
+  let complex = super::gaussian_factor::has_complex_number(e);
+  let (base, first) = powers.first().cloned()?;
+  if powers.len() < 2 && !complex {
+    return None;
+  }
+  let evaluate = crate::evaluator::evaluate_expr_to_expr;
+  // The exponents as multiples of the first one.
+  let mut multiples = Vec::new();
+  for (b, x) in &powers {
+    if !crate::evaluator::expr_equal(b, &base) {
+      return None;
+    }
+    let ratio =
+      cancel_as_written(&[evaluate(&div2(x.clone(), first.clone())).ok()?])
+        .ok()?;
+    let (p, q) = crate::functions::math_ast::expr_to_rational(&ratio)?;
+    if p <= 0 {
+      return None;
+    }
+    multiples.push((p, q));
+  }
+  let common = multiples.iter().fold(1, |l, (_, q)| lcm_i128(l, *q));
+  let whole: Vec<i128> =
+    multiples.iter().map(|(p, q)| p * (common / q)).collect();
+  let unit = whole.iter().copied().fold(0, gcd_i128);
+  let symbol = "Woxi$exponential";
+  let mut abstracted = e.clone();
+  // (The largest exponent first, as the others occur in it.)
+  let mut order: Vec<usize> = (0..powers.len()).collect();
+  order.sort_by_key(|&i| std::cmp::Reverse(whole[i]));
+  for i in order {
+    abstracted = super::solve::substitute_expr(
+      &abstracted,
+      &pow2(powers[i].0.clone(), powers[i].1.clone()),
+      &pow2(
+        Expr::Identifier(symbol.into()),
+        Expr::Integer(whole[i] / unit),
+      ),
+    );
+  }
+  let abstracted = evaluate(&abstracted).ok()?;
+  let canceled = if complex {
+    crate::evaluator::evaluate_function_call_ast("Together", &[abstracted])
+      .ok()?
+  } else {
+    cancel_as_written(&[abstracted]).ok()?
+  };
+  let root = evaluate(&pow2(
+    base,
+    times2(
+      crate::functions::math_ast::make_rational(unit, common),
+      first,
+    ),
+  ))
+  .ok()?;
+  let restored = evaluate(&crate::syntax::substitute_variable(
+    &canceled, symbol, &root,
+  ))
+  .ok()?;
+  // (A complex factor of the numerator moves out at the same size.)
+  let (now, before) = (
+    super::simplify::leaf_count(&restored),
+    super::simplify::leaf_count(e),
+  );
+  (now < before || complex && now == before).then_some(restored)
+}
+
+fn cancel_as_written(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
       "Cancel expects exactly 1 argument".into(),
@@ -18,7 +121,7 @@ pub fn cancel_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let canceled = terms
       .iter()
-      .map(|t| cancel_ast(std::slice::from_ref(t)))
+      .map(|t| cancel_as_written(std::slice::from_ref(t)))
       .collect::<Result<Vec<_>, _>>()?;
     return crate::evaluator::evaluate_function_call_ast("Plus", &canceled);
   }

@@ -7380,6 +7380,10 @@ fn format_bigfloat_for_to_string(digits: &str, prec: f64) -> String {
   } else {
     prec.round() as i64
   };
+  // A zero without a digit, `0.`, unless that is all there is to it.
+  if prec < 0.0 && prec > -1.0 && body == "0" {
+    return "0.".to_string();
+  }
   // Compact storage (`d.ddd…e<exponent>`): round the mantissa and keep the
   // exponent, renormalizing when the rounding carries into a new digit.
   if let Some((mantissa, exponent)) =
@@ -12617,10 +12621,39 @@ fn parse_program_statements(src: &str) -> Option<Vec<Expr>> {
   if exprs.is_empty() {
     return None;
   }
-  if normalized.trim_end().ends_with(';') {
+  if without_trailing_comments(&normalized).ends_with(';') {
     exprs.push(null_expr());
   }
   Some(exprs)
+}
+
+/// `src` without blanks and comments at its end (`x = 3; (* note *)`).
+fn without_trailing_comments(src: &str) -> &str {
+  let mut rest = src.trim_end();
+  while rest.ends_with("*)") {
+    let mut depth = 0;
+    let bytes = rest.as_bytes();
+    let mut i = bytes.len();
+    let start = loop {
+      if i < 2 {
+        return rest;
+      }
+      match &bytes[i - 2..i] {
+        b"*)" => depth += 1,
+        b"(*" => depth -= 1,
+        _ => {
+          i -= 1;
+          continue;
+        }
+      }
+      i -= 2;
+      if depth == 0 {
+        break i;
+      }
+    };
+    rest = rest[..start].trim_end();
+  }
+  rest
 }
 
 /// One statement as itself; several as their `CompoundExpression`.

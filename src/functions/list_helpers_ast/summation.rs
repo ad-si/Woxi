@@ -4225,6 +4225,26 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Sum", &own));
   }
   if passes_through_pole(args) {
+    // (An infinite sum goes there without a word.)
+    if let [body, Expr::List(spec)] = args
+      && let [Expr::Identifier(k), _, end] = &spec[..]
+      && crate::functions::calculus_ast::is_infinity(end)
+    {
+      if sum_term_provably_divergent(body, k) {
+        crate::emit_message("Sum::div: Sum does not converge.");
+        return Ok(unevaluated(
+          "Sum",
+          &[
+            crate::evaluator::evaluate_expr_to_expr(body)?,
+            args[1].clone(),
+          ],
+        ));
+      }
+      // (A rational summand meets its pole as it is added up.)
+      if summand_growth_degree(body, k).is_none() {
+        return Ok(id_expr("ComplexInfinity"));
+      }
+    }
     return crate::evaluator::evaluate_expr_to_expr(&pow2(
       Expr::Integer(0),
       Expr::Integer(-1),
@@ -4332,6 +4352,7 @@ fn partial_binomial_sum(args: &[Expr]) -> Option<Expr> {
     match &factor {
       Expr::FunctionCall { name, args }
         if name == "Binomial"
+          && args.len() == 2
           && order.is_none()
           && is_index(&args[1])
           && !contains_var(&args[0], k) =>
@@ -8261,7 +8282,9 @@ fn try_infinite_sum(
           var_name,
           &Expr::Integer(k),
         );
-        let val = crate::evaluator::evaluate_expr_to_expr(&substituted)?;
+        let val = crate::quietly(|| {
+          crate::evaluator::evaluate_expr_to_expr(&substituted)
+        })?;
         acc = crate::functions::math_ast::plus_ast(&[acc, val])?;
       }
       return Ok(Some(acc));
