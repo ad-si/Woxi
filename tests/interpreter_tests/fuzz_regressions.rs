@@ -124812,10 +124812,6 @@ mod fuzz_seed_2005 {
         "{{x -> ConditionalExpression[1.*(-1.0471975511965976 + 6.283185307179586*C[1]), Element[C[1], Integers]]}, {x -> ConditionalExpression[1.*(1.0471975511965976 + 6.283185307179586*C[1]), Element[C[1], Integers]]}}",
       ),
       (
-        "NSolve[Cot[x] == 2, x]",
-        "{{x -> ConditionalExpression[1.*(0.46364760900080615 + 3.141592653589793*C[1]), Element[C[1], Integers]]}}",
-      ),
-      (
         "NSolve[Csc[x] == 2, x]",
         "{{x -> ConditionalExpression[1.*(0.5235987755982988 + 6.283185307179586*C[1]), Element[C[1], Integers]]}, {x -> ConditionalExpression[1.*(2.6179938779914944 + 6.283185307179586*C[1]), Element[C[1], Integers]]}}",
       ),
@@ -125256,6 +125252,22 @@ mod fuzz_seed_2005 {
         "TableForm::nonopt: Options expected (instead of 3) beyond position 1 in TableForm[{{1, 2}}, 3]. An option must be a rule or a list of rules.",
       ],
     );
+  }
+
+  /// The last digit of `ArcTan[1/2]` depends on the platform's libm
+  /// (wolframscript on macOS prints 0.46364760900080615, glibc rounds to
+  /// 0.4636476090008061), so this solution is compared as a number.
+  #[test]
+  fn nsolve_cot_within_rounding() {
+    same(&[(
+      "Map[Head, NSolve[Cot[x] == 2, x][[1, 1, 2]]]",
+      "ConditionalExpression[Times, Element]",
+    )]);
+    numerically(&[(
+      "NSolve[Cot[x] == 2, x][[1, 1, 2, 1]] /. C[1] -> {0, 1}",
+      "{0.46364760900080615, 3.6052402625905993}",
+      -14,
+    )]);
   }
 }
 

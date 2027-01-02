@@ -4552,9 +4552,9 @@ fn try_complex_inverse_trig(
     // On the axis the cuts belong to the half planes they border clockwise:
     // `ArcTan[-2. I]` is `-Pi/2 - …I`, whatever the sign of its real zero.
     "ArcTan" if y.abs() > 1.0 => {
-      (std::f64::consts::FRAC_PI_2.copysign(y), (1.0 / y).atanh())
+      (std::f64::consts::FRAC_PI_2.copysign(y), cr::atanh(1.0 / y))
     }
-    "ArcTan" => (0.0, y.atanh()),
+    "ArcTan" => (0.0, cr::atanh(y)),
     // ArcSinh[z] = Log[z + Sqrt[z^2 + 1]]
     "ArcSinh" => {
       let z2 = cmul((x, y), (x, y));
