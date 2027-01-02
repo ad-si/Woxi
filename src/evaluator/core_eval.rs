@@ -2116,14 +2116,22 @@ fn evaluate_expr_to_expr_impl(expr: &Expr) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // Trampoline loop: tail-recursive calls return TailCall instead of
-  // recursing, so the call stack stays flat regardless of recursion depth.
-  // The vast majority of evaluations don't return TailCall, so avoid the
-  // up-front Expr::clone() and only allocate the owned `current` once a
-  // TailCall is actually observed.
   let assign_seq = crate::epoch::own_value_seq();
+  let result = evaluate_tail_calls(expr)?;
+  let result = reevaluate_after_own_value_change(expr, result, assign_seq)?;
+  Ok(share_nested_result(result))
+}
+
+/// Evaluate `expr` and the tail calls it leads to. A `Return[value, head]`
+/// that reaches a `head[…]` here gives it its value.
+///
+/// Tail-recursive calls return `TailCall` instead of recursing, so the call
+/// stack stays flat regardless of recursion depth. The vast majority of
+/// evaluations don't, so the owned `current` is only allocated once a
+/// `TailCall` is actually observed.
+pub fn evaluate_tail_calls(expr: &Expr) -> Result<Expr, InterpreterError> {
   let leaves = |expr: &Expr, head: &str| matches!(expr, Expr::FunctionCall { name, .. } if name == head);
-  let result = match evaluate_expr_to_expr_inner(expr) {
+  match evaluate_expr_to_expr_inner(expr) {
     Err(InterpreterError::TailCall(next)) => {
       let mut current = *next;
       loop {
@@ -2133,9 +2141,9 @@ fn evaluate_expr_to_expr_impl(expr: &Expr) -> Result<Expr, InterpreterError> {
           Err(InterpreterError::ReturnFrom(value, head))
             if leaves(&current, &head) || leaves(expr, &head) =>
           {
-            break Ok(*value);
+            return Ok(*value);
           }
-          result => break result,
+          result => return result,
         }
       }
     }
@@ -2143,9 +2151,7 @@ fn evaluate_expr_to_expr_impl(expr: &Expr) -> Result<Expr, InterpreterError> {
       Ok(*value)
     }
     result => result,
-  }?;
-  let result = reevaluate_after_own_value_change(expr, result, assign_seq)?;
-  Ok(share_nested_result(result))
+  }
 }
 
 /// Switch the arguments of a result nested at least three calls or lists
