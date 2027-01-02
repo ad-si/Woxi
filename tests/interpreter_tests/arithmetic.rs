@@ -3417,12 +3417,25 @@ mod infinity_arithmetic {
   fn machine_power_of_number_past_range() {
     assert_eq!(interpret("Exp[6.*^6]^0.5 == Exp[3.*^6]").unwrap(), "True");
     assert_eq!(
-      interpret("Precision[Exp[6.*^6]^1.5]").unwrap(),
-      "15.954589770191005"
+      interpret(
+        "{Precision[Exp[6.*^6]^1.5], Precision[Exp[1000.]^1.5], Precision[(2.^1100)^1.5]} - \
+         {9.000347260751681, 12.778498511135323, 12.89628036493196} // Chop"
+      )
+      .unwrap(),
+      "{0, 0, 0}"
     );
     assert_eq!(
-      interpret("(-Exp[6.*^6])^0.5").unwrap(),
-      "0. + 2.790678172222337324074659`15.954589770191005*^1302883*I"
+      interpret("{(2.^1100)^0.3, Abs[Precision[(10.^400)^1.5] - 12.814222831107895] < 10^-12}").unwrap(),
+      "{2.1872507247829898*^99, True}"
+    );
+    assert_eq!(
+      interpret(
+        "z = (-Exp[6.*^6])^0.5; \
+         {Precision[z], Abs[Re[z]/Im[z] - 6.123233995736766*^-17] < 10^-30, \
+          Im[z] == Exp[6.*^6]^0.5}"
+      )
+      .unwrap(),
+      "{15.954589770191005, True, True}"
     );
     assert_eq!(
       interpret("First[AbsoluteTiming[Do[Exp[6.*^6 + k]^0.5, {k, 20}]]] < 1")

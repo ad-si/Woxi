@@ -2984,6 +2984,59 @@ fn has_non_finite_part(expr: &Expr) -> bool {
   }
 }
 
+/// `base^exponent` of a number past the machine range and a machine number.
+/// wolframscript takes it as `Exp[y]` of the machine number
+/// `y = exponent Log[Abs[base]]`, whose rounding leaves `Log10[y]` digits
+/// less, times the machine `Cos` and `Sin` of `exponent Pi` for a negative
+/// base. `None` when the value is too small for a machine number or out of
+/// range altogether.
+fn big_power_of_machine_exponent(digits: &str, exponent: f64) -> Option<Expr> {
+  use astro_float::{BigFloat, RoundingMode};
+  const BITS: usize = 192;
+  let rm = RoundingMode::ToEven;
+  with_astro_consts(|cc| {
+    let base = parse_bigfloat_digits(digits, BITS, rm, cc);
+    let log = crate::functions::math_ast::bigfloat_to_f64_approx(
+      &base.abs().ln(BITS, rm, cc),
+    )?;
+    let y = exponent * log;
+    if !y.is_finite()
+      || y < f64::MIN_POSITIVE.ln()
+      || y * std::f64::consts::LOG10_E > MAX_BIGFLOAT_DECIMAL_EXPONENT
+    {
+      return None;
+    }
+    let size = BigFloat::from_f64(y, BITS).exp(BITS, rm, cc);
+    let in_range = y < f64::MAX.ln();
+    let mut part = |factor: f64, precision: f64| {
+      let value = size.mul(&BigFloat::from_f64(factor, BITS), BITS, rm);
+      if in_range || factor == 0.0 {
+        return crate::functions::math_ast::bigfloat_to_f64_approx(&value)
+          .map(Expr::Real);
+      }
+      let shown = wl_fraction_digits(&value, precision);
+      bigfloat_to_string(&value, Some(shown), rm, cc)
+        .ok()
+        .map(|s| Expr::BigFloat(s, precision))
+    };
+    if !base.is_negative() {
+      return part(1.0, MACHINE_OVERFLOW_PRECISION - y.abs().log10());
+    }
+    let (sin, cos) = (exponent * std::f64::consts::PI).sin_cos();
+    let re = part(cos, MACHINE_OVERFLOW_PRECISION)?;
+    if exponent.fract() == 0.0 {
+      return Some(re);
+    }
+    let im = part(sin, MACHINE_OVERFLOW_PRECISION)?;
+    Some(crate::helpers::plus2(
+      re,
+      crate::helpers::times2(im, crate::helpers::id_expr("I")),
+    ))
+  })
+  .ok()
+  .flatten()
+}
+
 /// The value of `head[args]` for a numeric function whose machine
 /// evaluation of finite numbers overflowed on the way. wolframscript
 /// carries such a computation on with arbitrary-precision numbers, so the
@@ -3003,6 +3056,12 @@ pub(crate) fn continue_past_machine_range(
       .contains(crate::evaluator::attributes::Attributes::NumericFunction)
   {
     return None;
+  }
+  if let ("Power", [Expr::BigFloat(digits, _), Expr::Real(exponent)]) =
+    (head, args)
+    && let Some(power) = big_power_of_machine_exponent(digits, *exponent)
+  {
+    return Some(power);
   }
   // The exact call may come back to the machine one: a pole is no overflow.
   thread_local! {
