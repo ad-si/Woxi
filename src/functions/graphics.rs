@@ -49762,6 +49762,26 @@ fn grid_svg_styled_internal_reporting(
   // baselines level.
   let mut row_script_offsets: Vec<f64> = vec![0.0; num_rows];
   for (i, row) in rows.iter().enumerate() {
+    // A row of nothing but text set smaller than the grid's own is as tall
+    // as a line of that text. The front end's lines stop shrinking at about
+    // 10 pt text (in a 14 pt grid): rows of smaller letters are as far apart.
+    let small_row_height = (!is_table_form)
+      .then(|| {
+        row
+          .iter()
+          .filter(|cell| !is_span_marker(cell))
+          .map(|cell| {
+            let style = extract_cell_style(cell);
+            (grid_cell_graphic(cell).is_none() && !has_fraction(cell))
+              .then(|| style.size_in(font_size))
+              .filter(|size| *size < font_size)
+          })
+          .collect::<Option<Vec<f64>>>()
+      })
+      .flatten()
+      .and_then(|sizes| sizes.into_iter().reduce(f64::max))
+      .map(|size| size.max(font_size * 10.0 / 14.0) + pad_y);
+    let base_row_height = small_row_height.unwrap_or(base_row_height);
     let mut max_h = base_row_height;
     for (j, cell) in row.iter().enumerate() {
       if is_span_placeholder(cell) {
@@ -58156,6 +58176,20 @@ pub(crate) fn style_pushed_into_layout(
     );
     return Some(call("Tooltip", new_args));
   }
+  // `Style[Magnify[content, s], directives…]`: the magnification only scales
+  // what it holds, so the directives style the content it shows. The content
+  // of a fixed-size `Pane` in a `Grid` cell is styled this way, and was set
+  // as the source text of the `Magnify` call.
+  if name == "Magnify" && (args.len() == 1 || args.len() == 2) {
+    let mut new_args: Vec<Expr> = args.iter().cloned().collect();
+    new_args[0] = call(
+      "Style",
+      std::iter::once(args[0].clone())
+        .chain(directives.iter().cloned())
+        .collect(),
+    );
+    return Some(call("Magnify", new_args));
+  }
   // `Style[Underoverscript[base, under, over], 20]`: the base takes the
   // directives as they are, and the limits take them with every type size
   // scaled down to script size (10pt scripts on 14pt text), so the stack
@@ -63930,6 +63964,38 @@ pub(crate) fn strip_svg_wrapper(svg: &str) -> &str {
   &svg[start..end]
 }
 
+/// The content of `svg` without its root tag, drawn at the scale that root
+/// shows it at. A root whose `viewBox` is not its `width` x `height` (a
+/// `Magnify[…]`ed layout) scales what it holds, which merely stripping it
+/// would undo; such content keeps a nested `<svg>` with that `viewBox`.
+fn svg_content_at_shown_scale(svg: &str) -> std::borrow::Cow<'_, str> {
+  let inner = strip_svg_wrapper(svg);
+  let root_start = svg.find("<svg").unwrap_or(0);
+  let root_end = svg[root_start..].find('>').map_or(0, |i| root_start + i);
+  let root = &svg[root_start..root_end];
+  let view_box: Option<&str> = root.find("viewBox=\"").and_then(|i| {
+    let rest = &root[i + 9..];
+    rest.find('"').map(|end| &rest[..end])
+  });
+  let dims: Vec<f64> = view_box
+    .unwrap_or("")
+    .split_whitespace()
+    .filter_map(|v| v.parse().ok())
+    .collect();
+  let (w, h) = parse_svg_wh(svg);
+  // A size rounded to whole points is no scaling.
+  let scaled = |shown: f64, own: f64| (shown - own).abs() > 1.0;
+  match (view_box, dims.as_slice()) {
+    (Some(view_box), &[_, _, vw, vh]) if scaled(w, vw) || scaled(h, vh) => {
+      format!(
+        "<svg width=\"{w}\" height=\"{h}\" viewBox=\"{view_box}\" overflow=\"visible\">{inner}</svg>"
+      )
+      .into()
+    }
+    _ => inner.into(),
+  }
+}
+
 /// Rescale a graphic whose root `<svg>` has a `viewBox` in its own coordinate
 /// system (larger than its `width`/`height`) down to fit a `width`x`height`
 /// box, keeping the aspect ratio. `None` for anything else (layouts, text),
@@ -65767,7 +65833,7 @@ fn scroll_svg_in_pane_box(
   let align = align.unwrap_or((0.0, 0.0));
   let x = ((view_w - natural_w) * align.0).max(0.0);
   let y = ((view_h - natural_h) * align.1).max(0.0);
-  let inner = strip_svg_wrapper(svg);
+  let inner = svg_content_at_shown_scale(svg);
   let clip_id = format!("paneScroll_{width:.0}x{height:.0}");
   let mut bars = String::new();
   let track = "fill=\"#fafafa\" stroke=\"#e4e4e4\" stroke-width=\"1\"";
@@ -65947,7 +66013,7 @@ pub(crate) fn clip_svg_to_pane_box(
       &scaled, scaled_w, scaled_h, width, height, align,
     );
   }
-  let inner = strip_svg_wrapper(svg);
+  let inner = svg_content_at_shown_scale(svg);
   let clip_id = format!("paneClip_{width:.0}x{height:.0}");
   // The alignment places the content along both axes, also one it
   // overflows: a table taller than its Pane stays horizontally centered
