@@ -24729,6 +24729,79 @@ mod plot3d {
       assert_ne!(delayed, plot("PlotLabel -> None"));
     }
 
+    /// `ContourPlot` has no default mesh functions, so `Mesh -> n` alone
+    /// draws nothing, while `DensityPlot` draws lines of constant x and y.
+    /// Regression: the contour plot drew the density plot's grid.
+    #[test]
+    fn contour_plot_mesh_needs_mesh_functions() {
+      let plot = |head: &str, options: &str| {
+        export_svg(&format!(
+          "{head}[x^2 - y^2, {{x, -1, 1}}, {{y, -1, 1}}{options}]"
+        ))
+      };
+      let plain = plot("ContourPlot", "");
+      assert_eq!(plain, plot("ContourPlot", ", Mesh -> 4"));
+      assert_ne!(
+        plain,
+        plot("ContourPlot", ", Mesh -> 4, MeshFunctions -> {#1 &}")
+      );
+      assert_ne!(plot("DensityPlot", ""), plot("DensityPlot", ", Mesh -> 4"));
+    }
+
+    /// The red `BoundaryStyle` polylines of a contour plot over the unit
+    /// disk, each as its `<polyline …>` tag.
+    fn red_boundary_lines(body: &str) -> Vec<String> {
+      export_svg(&format!(
+        "ContourPlot[{body}, {{x, -1.5, 1.5}}, {{y, -1.5, 1.5}}, \
+         RegionFunction -> (#1^2 + #2^2 <= 1 &), BoundaryStyle -> Red, \
+         ContourStyle -> Blue, ContourShading -> None]"
+      ))
+      .lines()
+      .filter(|l| {
+        l.starts_with("<polyline") && l.contains("stroke=\"rgb(255,0,0)\"")
+      })
+      .map(str::to_string)
+      .collect()
+    }
+
+    /// A removable singularity (0/0 at the origin) is no hole in the plot.
+    /// Regression: the region's `BoundaryStyle` outlined the one sample
+    /// point without a value, leaving a colored dot.
+    #[test]
+    fn contour_plot_removable_singularity_has_no_boundary() {
+      assert_eq!(red_boundary_lines("x^2 - y").len(), 1);
+      assert_eq!(red_boundary_lines("x^3/(x^2 + y^2)").len(), 1);
+      // A whole line of such points is filled as well.
+      assert_eq!(red_boundary_lines("y Sin[x]/x").len(), 1);
+      // A pole and an undefined part of the disk keep their outline.
+      assert_eq!(red_boundary_lines("1/(x^2 + y^2)").len(), 2);
+      assert_eq!(red_boundary_lines("Sqrt[x^2 + y^2 - 1/4]").len(), 2);
+    }
+
+    /// The region's outline is as thin as the contour lines unless its style
+    /// gives a thickness. Regression: it was drawn at twice that width.
+    #[test]
+    fn contour_plot_boundary_is_as_thin_as_the_contours() {
+      let svg = export_svg(
+        "ContourPlot[x^2 - y, {x, -1, 1}, {y, -1, 1}, \
+         RegionFunction -> (#1^2 + #2^2 <= 1 &), BoundaryStyle -> Red, \
+         ContourStyle -> Blue, ContourShading -> None]",
+      );
+      let width = |color: &str| {
+        svg
+          .lines()
+          .find(|l| {
+            l.starts_with("<polyline")
+              && l.contains(&format!("stroke=\"{color}\""))
+          })
+          .and_then(|l| l.split("stroke-width=\"").nth(1))
+          .and_then(|l| l.split('"').next())
+          .unwrap()
+          .to_string()
+      };
+      assert_eq!(width("rgb(255,0,0)"), width("rgb(0,0,255)"));
+    }
+
     /// Of an option given twice, the first setting applies, as in Wolfram.
     /// Regression: a contour plot took the last one.
     #[test]
@@ -49870,12 +49943,12 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(count(&meshed), count(&plain) + 22, "{meshed}");
       // Mesh lines are Wolfram's translucent black, under the contour.
       assert!(meshed.contains("stroke-opacity=\"0.3\""), "{meshed}");
-      // Without MeshFunctions the coordinates themselves are used.
+      // `MeshFunctions` defaults to `{}`, so a count alone draws nothing.
       let default_mesh = export_svg(
         "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
          ContourShading -> None, Contours -> 1, Mesh -> 4]",
       );
-      assert_eq!(count(&default_mesh), count(&plain) + 8, "{default_mesh}");
+      assert_eq!(default_mesh, plain);
     }
 
     /// `Mesh -> {m1, m2, …}` gives each mesh function its own lines: a
@@ -49990,7 +50063,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       for plot in ["DensityPlot", "ContourPlot"] {
         let style = |opts: &str| {
           interpret(&format!(
-            "g = {plot}[x y, {{x, 0, 1}}, {{y, 0, 1}}, Mesh -> 2{opts}]; \
+            "g = {plot}[x y, {{x, 0, 1}}, {{y, 0, 1}}, Mesh -> 2, \
+             MeshFunctions -> {{#1 &, #2 &}}{opts}]; \
              Union[Cases[g, {{s_, __Line}} :> s, Infinity]]"
           ))
           .unwrap()

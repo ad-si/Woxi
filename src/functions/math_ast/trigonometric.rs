@@ -1234,6 +1234,12 @@ fn build_complex_float_result(
   )
 }
 
+/// Correctly rounded `atanh` of a machine real in (-1, 1), so that
+/// `N[ArcTanh[1/2]]` and `ArcTanh[0.5]` agree on every platform.
+pub(crate) fn atanh_f64(x: f64) -> f64 {
+  cr::atanh(x)
+}
+
 /// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and the inverse `atan`,
 /// `asin`, `atan`, `atanh` and `acosh`) of a machine real. The
 /// platform libm's versions differ by ULPs between macOS, glibc and MSVC, which
@@ -4552,9 +4558,9 @@ fn try_complex_inverse_trig(
     // On the axis the cuts belong to the half planes they border clockwise:
     // `ArcTan[-2. I]` is `-Pi/2 - …I`, whatever the sign of its real zero.
     "ArcTan" if y.abs() > 1.0 => {
-      (std::f64::consts::FRAC_PI_2.copysign(y), (1.0 / y).atanh())
+      (std::f64::consts::FRAC_PI_2.copysign(y), cr::atanh(1.0 / y))
     }
-    "ArcTan" => (0.0, y.atanh()),
+    "ArcTan" => (0.0, cr::atanh(y)),
     // ArcSinh[z] = Log[z + Sqrt[z^2 + 1]]
     "ArcSinh" => {
       let z2 = cmul((x, y), (x, y));

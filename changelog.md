@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- `ContourPlot` draws no mesh lines for `Mesh -> n` without `MeshFunctions`,
+    as in Wolfram, leaves no hole at a removable singularity (the origin of
+    `x^3/(x^2 + y^2)`), and draws the `BoundaryStyle` outline of its region
+    as thin as its contours.
+- Machine-precision `BesselJ` and `BesselI` of integer order evaluate much
+    faster, so plots of them render several times sooner.
 - A thick translucent `Line` or curve lying on a surface in `Graphics3D` is
     drawn as a clean stroke, where it used to be cut up by the facets of the
     surface into short pieces with visible seams and notches. (#4371)

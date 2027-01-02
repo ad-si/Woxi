@@ -2782,6 +2782,25 @@ fn arctanh_machine_endpoints_are_indeterminate() {
   }
 }
 
+/// The numeric value of an exact `ArcTanh` is the one of the machine
+/// argument, to the last digit. Regression: `N` used the platform's `atanh`,
+/// one unit off on Linux.
+#[test]
+fn numeric_arctanh_agrees_with_machine_argument() {
+  for (exact, machine) in [
+    ("N[ArcTanh[1/2]]", "ArcTanh[0.5]"),
+    ("N[ArcTanh[-1/2]]", "ArcTanh[-0.5]"),
+    ("N[ArcTanh[3/4]]", "ArcTanh[0.75]"),
+  ] {
+    assert_eq!(
+      interpret(exact).unwrap(),
+      interpret(machine).unwrap(),
+      "{exact}"
+    );
+  }
+  assert_eq!(interpret("N[ArcTanh[1/2]]").unwrap(), "0.5493061443340549");
+}
+
 // Near the branch points ±1 (and ±I for ArcTan) the machine complex
 // ArcTanh/ArcTan keep full precision on both sides (issue #3561); all
 // values are wolframscript's.

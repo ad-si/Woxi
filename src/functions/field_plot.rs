@@ -5683,6 +5683,49 @@ fn bilinear_grid_value(grid: &[Vec<f64>], u: f64, v: f64) -> f64 {
   bottom * (1.0 - ty) + top * ty
 }
 
+/// Fill the `undefined` nodes of a sample grid that are removable
+/// singularities of the plotted function, like the origin of
+/// `Cos[3 ArcCos[x/Sqrt[x^2 + y^2]]]`: Wolfram's sampling doesn't hit such
+/// points exactly, so they leave no hole. A node is filled when it lies
+/// between two defined neighbors and `sample`, called with grid coordinates
+/// slightly off the node, gives a value in line with its neighbors' — a pole
+/// or a truly undefined part stays blank.
+fn fill_removable_gaps(
+  grid: &mut [Vec<f64>],
+  undefined: &[(usize, usize)],
+  sample: impl Fn(f64, f64) -> Option<f64>,
+) {
+  /// Offsets from the node, as fractions of a cell.
+  const NUDGE: (f64, f64) = (1.3e-3, 0.7e-3);
+  let filled: Vec<(usize, usize, f64)> = undefined
+    .iter()
+    .filter_map(|&(i, j)| {
+      let at = |di: isize, dj: isize| {
+        let column = grid.get(i.checked_add_signed(di)?)?;
+        let v = *column.get(j.checked_add_signed(dj)?)?;
+        v.is_finite().then_some(v)
+      };
+      let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+      for (di, dj) in [(1, 0), (0, 1), (1, 1), (1, -1)] {
+        if let (Some(a), Some(b)) = (at(di, dj), at(-di, -dj)) {
+          lo = lo.min(a).min(b);
+          hi = hi.max(a).max(b);
+        }
+      }
+      if lo > hi {
+        return None;
+      }
+      let v = sample(i as f64 + NUDGE.0, j as f64 + NUDGE.1)?;
+      // At an extremum the value lies somewhat past all its neighbors.
+      let slack = (hi - lo) + 1e-2 * lo.abs().max(hi.abs());
+      (v >= lo - slack && v <= hi + slack).then_some((i, j, v))
+    })
+    .collect();
+  for (i, j, v) in filled {
+    grid[i][j] = v;
+  }
+}
+
 pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(narrowed) = narrow_to_plot_window(args) {
     return contour_plot_ast(&narrowed);
@@ -5807,6 +5850,11 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (yvar, y_min, y_max, y_bounds) =
     parse_dependent_iterator(&args[2], "ContourPlot", &xvar, x_min, x_max)?;
   let mut opts = parse_density_contour_options(args, 3);
+  // `ContourPlot` has no mesh functions by default (`MeshFunctions -> {}`),
+  // unlike `DensityPlot`: a count alone (`Mesh -> 5`) draws no lines.
+  if opts.mesh_functions.is_empty() && opts.data_mesh.is_none() {
+    opts.mesh = None;
+  }
   opts.unpadded_axes =
     field_plot_unpadded_axes(args, 3, (x_min, x_max), (y_min, y_max));
 
@@ -5865,6 +5913,8 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Whether each grid point lies inside the region proper.
   let mut inside = vec![vec![y_bounds.is_none(); n]; n];
   let cell_dy = (y_max - y_min) / cells as f64;
+  // Grid points inside the region where the body itself has no value.
+  let mut undefined: Vec<(usize, usize)> = Vec::new();
   for i in 0..if coarse.is_some() { 0 } else { n } {
     let x = x_min + i as f64 / cells as f64 * (x_max - x_min);
     let (row_lo, row_hi) = column_bounds[i];
@@ -5905,9 +5955,21 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           grid[i][j] = v;
           samples.push(v);
         }
+      } else {
+        undefined.push((i, j));
       }
     }
   }
+  fill_removable_gaps(&mut grid, &undefined, |fi, fj| {
+    let x = x_min + fi / cells as f64 * (x_max - x_min);
+    let y = y_min + fj / cells as f64 * (y_max - y_min);
+    evaluate_at_xy(body, &xvar, &yvar, x, y).filter(|&v| {
+      opts
+        .region_function
+        .as_ref()
+        .is_none_or(|r| region_allows(r, x, y, v))
+    })
+  });
   // `Contours -> n` spaces its levels, and the band colors between them,
   // over the automatic range Wolfram gives the sampled values (see
   // `outlier_clipped_extent`): a far outlying tail is cut off, while the
@@ -6066,15 +6128,6 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect();
     let (color, weight, attrs) =
       opts.contour_stroke_for(opts.boundary_style.as_ref());
-    let weight = if opts
-      .boundary_style
-      .as_ref()
-      .is_some_and(|s| s.thickness.is_some())
-    {
-      weight
-    } else {
-      weight * 2.0
-    };
     render_contour_lines_styled(
       &mut svg,
       &defined,
