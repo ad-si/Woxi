@@ -649,21 +649,19 @@ mod union_sorting {
   use super::*;
 
   #[test]
-  fn union_merges_machine_reals_one_ulp_apart() {
-    // Like SameQ, Union counts machine reals one ulp apart as one element;
-    // each is compared with the last one kept, so three neighboring floats
-    // leave the first and the third.
+  fn union_keeps_machine_reals_one_ulp_apart() {
+    // Unlike SameQ, Union tells machine reals one ulp apart from each other.
     assert_eq!(
       interpret("Union[{1.0000000000000002, 1., 2.}]").unwrap(),
-      "{1., 2.}"
+      "{1., 1.0000000000000002, 2.}"
     );
     assert_eq!(
       interpret("Union[{1.0000000000000004, 1.0000000000000002, 1.}]").unwrap(),
-      "{1., 1.0000000000000004}"
+      "{1., 1.0000000000000002, 1.0000000000000004}"
     );
     assert_eq!(
       interpret("Union[{{1., x}}, {{1.0000000000000002, x}}]").unwrap(),
-      "{{1., x}}"
+      "{{1., x}, {1.0000000000000002, x}}"
     );
   }
 
