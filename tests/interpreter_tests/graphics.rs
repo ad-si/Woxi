@@ -49943,12 +49943,12 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(count(&meshed), count(&plain) + 22, "{meshed}");
       // Mesh lines are Wolfram's translucent black, under the contour.
       assert!(meshed.contains("stroke-opacity=\"0.3\""), "{meshed}");
-      // Without MeshFunctions the coordinates themselves are used.
+      // `MeshFunctions` defaults to `{}`, so a count alone draws nothing.
       let default_mesh = export_svg(
         "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
          ContourShading -> None, Contours -> 1, Mesh -> 4]",
       );
-      assert_eq!(count(&default_mesh), count(&plain) + 8, "{default_mesh}");
+      assert_eq!(default_mesh, plain);
     }
 
     /// `Mesh -> {m1, m2, …}` gives each mesh function its own lines: a
