@@ -208,7 +208,7 @@ fn list_of_specs(
     .iter()
     .map(|e| string_take_drop(fname, &[subject.clone(), e.clone()]))
     .collect();
-  Ok(Expr::List(results?.into()))
+  Ok(Expr::List(reported_again(fname, results?)?.into()))
 }
 
 /// Emit the `<fname>::strse: A string or list of strings is expected at
@@ -844,6 +844,22 @@ pub fn guard_sequence_pair(
 /// no-op drop; anything further reversed or out of range emits the
 /// take/drop message and stays unevaluated, as do non-string arguments
 /// (::strse).
+/// What of several extractions could not be done is evaluated once more, and
+/// reports so again.
+fn reported_again(
+  fname: &str,
+  parts: Vec<Expr>,
+) -> Result<Vec<Expr>, InterpreterError> {
+  for part in &parts {
+    if let Expr::FunctionCall { name, args } = part
+      && name == fname
+    {
+      string_take_drop(fname, args)?;
+    }
+  }
+  Ok(parts)
+}
+
 fn string_take_drop(
   fname: &str,
   args: &[Expr],
@@ -875,7 +891,7 @@ fn string_take_drop(
         }
       })
       .collect();
-    return Ok(Expr::List(results?.into()));
+    return Ok(Expr::List(reported_again(fname, results?)?.into()));
   }
   let Expr::String(s) = &args[0] else {
     emit_strse(fname, args);
@@ -950,7 +966,7 @@ fn string_take_drop(
         .iter()
         .map(|e| string_take_drop(fname, &[args[0].clone(), e.clone()]))
         .collect();
-      Ok(Expr::List(results?.into()))
+      Ok(Expr::List(reported_again(fname, results?)?.into()))
     }
     // `{}` is an empty sequence specification: take nothing / drop nothing.
     Expr::List(elems) if elems.is_empty() => Ok(empty_or_all(true)),
@@ -14516,14 +14532,13 @@ pub fn string_insert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     p if !machine(p) => Some((p.clone(), unevaluated("StringInsert", args))),
     _ => None,
   };
-  if let Some((what, place)) = bad {
-    let show =
-      |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
-    crate::emit_message(&format!(
+  let sequence = matches!(&args[0], Expr::FunctionCall { name, .. }
+    if name == "BioSequence");
+  if let Some((what, place)) = bad.filter(|_| !sequence) {
+    crate::emit_message(&crate::syntax::format_message_slots(
       "StringInsert::psl: Position specification {} in {} is not a \
        machine-sized integer or a list of machine-sized integers.",
-      show(&what),
-      show(&place)
+      &[&what, &place],
     ));
     return Ok(unevaluated("StringInsert", args));
   }
@@ -15886,10 +15901,24 @@ pub fn string_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let chars =
       crate::evaluator::evaluate_function_call_ast("Characters", &args[..1])?;
-    return crate::evaluator::evaluate_function_call_ast(
-      "Part",
-      &[chars, args[1].clone()],
-    );
+    let picked = crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast(
+        "Part",
+        &[chars, args[1].clone()],
+      )
+    })?;
+    if matches!(picked, Expr::List(_)) {
+      return Ok(picked);
+    }
+    if let Expr::FunctionCall { args: bounds, .. } = &args[1]
+      && let [from, to, ..] = &bounds[..]
+    {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "StringPart::take: Cannot take positions {} through {} in {}.",
+        &[from, to, &args[0]],
+      ));
+    }
+    return Ok(unevaluated("StringPart", args));
   }
   let s = expr_to_str(&args[0]);
   let chars: Vec<char> = s.chars().collect();

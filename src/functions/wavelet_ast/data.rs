@@ -692,11 +692,12 @@ pub fn wavelet_transform_ast(
     // (Checked above.)
     Some(_) => return Ok(unevaluated(fname, args)),
   };
-  // Sanity cap: the coarsest level must still hold data.
+  // The coarsest level must still hold data.
   let max_r = ((min_dim as f64).log2() + 0.5).floor().max(1.0) as usize;
-  if !kind.is_stationary() && r > max_r.max(1) + 8 {
+  if r > max_r {
     crate::emit_message(&format!(
-      "{fname}::invr: The refinement level {r} is too large for the given data."
+      "{fname}::maxl: The refinement specification {r} exceeds maximum \
+       allowable decomposition level {max_r}."
     ));
     return Ok(unevaluated(fname, args));
   }

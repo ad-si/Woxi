@@ -2991,8 +2991,8 @@ pub fn dispatch_linear_algebra_functions(
     "RotationMatrix" if args.len() == 1 => {
       // 2D rotation matrix: {{Cos[θ], -Sin[θ]}, {Sin[θ], Cos[θ]}}
       let theta = &args[0];
-      let cos = call1("Cos", theta.clone());
-      let sin = call1("Sin", theta.clone());
+      let cos = rotation_entry("Cos", theta);
+      let sin = rotation_entry("Sin", theta);
       let neg_sin = neg(sin.clone());
       let mat = Expr::List(
         vec![
@@ -3469,8 +3469,8 @@ pub fn dispatch_linear_algebra_functions(
         return Some(Ok(unevaluated("RotationTransform", args)));
       }
       let theta = &args[0];
-      let cos_t = call1("Cos", theta.clone());
-      let sin_t = call1("Sin", theta.clone());
+      let cos_t = rotation_entry("Cos", theta);
+      let sin_t = rotation_entry("Sin", theta);
       let neg_sin_t = neg(sin_t.clone());
       // Default last column is the zero translation
       let (tx, ty) = if args.len() == 2 {
@@ -7973,5 +7973,16 @@ fn is_triangularize_subject(m: &Expr) -> bool {
       })
     }
     _ => false,
+  }
+}
+
+/// The sine or cosine in a plane rotation matrix; those of exact angles are
+/// put over their common denominator (`Sqrt[(5 - Sqrt[5])/2]/2`).
+fn rotation_entry(function: &str, theta: &Expr) -> Expr {
+  let value = call1(function, theta.clone());
+  if crate::functions::predicate_ast::is_numeric_q(theta) {
+    call1("Together", value)
+  } else {
+    value
   }
 }

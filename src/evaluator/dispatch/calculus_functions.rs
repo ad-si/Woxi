@@ -1189,11 +1189,15 @@ pub fn dispatch_calculus_functions(
       if args.len() >= 3
         && args[1..].iter().all(|a| {
           matches!(a, Expr::List(items) if items.len() == 3
-            && matches!(items[2], Expr::Integer(_)))
+            && crate::functions::math_ast::expr_to_rational(&items[2])
+              .is_some())
         }) =>
     {
       let mut f = args[0].clone();
       for spec in &args[1..] {
+        if matches!(f, Expr::Integer(0)) {
+          break;
+        }
         f = match crate::evaluator::evaluate_function_call_ast(
           "SeriesCoefficient",
           &[f, spec.clone()],
@@ -1906,8 +1910,35 @@ pub fn dispatch_calculus_functions(
       }
       let constant = match variable {
         Expr::Identifier(t) => !depends_on(function, t),
-        Expr::String(_) => true,
-        other => crate::functions::predicate_ast::is_numeric_q(other),
+        Expr::List(_) => false,
+        other => {
+          // What is no variable is reported for each of the parts of the
+          // transform (more often for a sum of several terms).
+          if args.len() == 3
+            && !crate::functions::predicate_ast::is_numeric_q(other)
+            && crate::functions::calculus_ast::is_invalid_variable(other)
+          {
+            let times = if name.ends_with("FourierTransform") {
+              2
+            } else {
+              8
+            };
+            let terms =
+              crate::functions::polynomial_ast::collect_additive_terms(other)
+                .len();
+            // (A string is none only to the real transforms.)
+            if times > 2 || !matches!(other, Expr::String(_)) {
+              let message = crate::syntax::format_message_slots(
+                "General::ivar: {} is not a valid variable.",
+                &[other],
+              );
+              for _ in 0..times * terms {
+                crate::emit_uncounted_message(&message);
+              }
+            }
+          }
+          true
+        }
       };
       if constant
         && args.len() == 3
@@ -1917,7 +1948,27 @@ pub fn dispatch_calculus_functions(
         let two_pi =
           make_sqrt(make_times(vec![Expr::Integer(2), const_expr("Pi")]));
         let value = match name {
-          "FourierSinTransform" if matches!(variable, Expr::Identifier(_)) => {
+          "FourierSinTransform" | "InverseFourierSinTransform"
+            if crate::functions::predicate_ast::is_numeric_q(variable) =>
+          {
+            Some(vec![Expr::Integer(0)])
+          }
+          "FourierCosTransform" | "InverseFourierCosTransform"
+            if crate::functions::predicate_ast::is_numeric_q(variable) =>
+          {
+            Some(vec![
+              variable.clone(),
+              function.clone(),
+              two_pi,
+              make_dirac_delta(frequency.clone()),
+            ])
+          }
+          "InverseFourierSinTransform" | "InverseFourierCosTransform"
+            if matches!(variable, Expr::Identifier(_)) =>
+          {
+            None
+          }
+          "FourierSinTransform" | "InverseFourierSinTransform" => {
             Some(vec![
               function.clone(),
               make_sqrt(div2(Expr::Integer(2), const_expr("Pi"))),
@@ -1931,6 +1982,7 @@ pub fn dispatch_calculus_functions(
           }
           "FourierTransform"
           | "FourierCosTransform"
+          | "InverseFourierCosTransform"
           | "InverseFourierTransform" => Some(vec![
             function.clone(),
             two_pi,

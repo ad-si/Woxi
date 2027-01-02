@@ -740,6 +740,12 @@ pub fn invalid_part_spec(indices: &[Expr]) -> Option<&Expr> {
   })
 }
 
+/// `Key[]` or `Key[a, b]`, which name no key.
+pub fn is_malformed_key(index: &Expr) -> bool {
+  matches!(index, Expr::FunctionCall { name, args }
+    if name == "Key" && args.len() != 1)
+}
+
 /// Append an evaluated Part index to `indices`. Part has no SequenceHold,
 /// so an index that evaluated to a Sequence splices into several:
 /// `m[[Sequence @@ {i, j}]]` is `m[[i, j]]`, and `m[[Sequence[]]]` is `m`.
@@ -754,6 +760,14 @@ pub fn push_part_index(indices: &mut Vec<Expr>, evaluated: Expr) {
 
 /// Emit Part::pkspec1 for `index`.
 pub fn emit_pkspec1(index: &Expr) {
+  if is_malformed_key(index) {
+    crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
+      "Part::pspec1: Part specification ",
+      index,
+      " is not applicable.",
+    ));
+    return;
+  }
   crate::emit_message_to_stdout(&crate::syntax::format_message_with_expr(
     "Part::pkspec1: The expression ",
     index,

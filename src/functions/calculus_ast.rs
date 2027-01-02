@@ -936,6 +936,9 @@ pub(crate) fn is_invalid_variable(e: &Expr) -> bool {
 
 /// What of the variables a derivative is to be taken by is none.
 fn invalid_derivative_variable(spec: &Expr) -> Option<&Expr> {
+  // (An equation is none either.)
+  let is_invalid_variable =
+    |e: &Expr| is_invalid_variable(e) || matches!(e, Expr::Comparison { .. });
   let variables: Vec<&Expr> = match spec {
     Expr::List(spec) => match spec.first() {
       Some(Expr::List(vars)) if spec.len() == 1 => vars.iter().collect(),
@@ -6732,16 +6735,25 @@ fn differentiate_piecewise(
     return Ok(result);
   }
   // Bounds on the variable itself keep their pieces.
+  // (So do those on a power with a symbol in its exponent, `E^x <= 2`.)
+  fn has_symbolic_exponent(e: &Expr) -> bool {
+    crate::functions::symbolic_sums::as_power(e).is_some_and(|(_, exponent)| {
+      !crate::functions::predicate_ast::is_numeric_q(&exponent)
+    }) || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(has_symbolic_exponent)
+  }
   let bounds_variable = pairs.iter().any(|(_, c)| {
     piecewise_condition_sides(c).is_none_or(|sides| {
-      matches!(
-        crate::evaluator::evaluate_function_call_ast(
-          "Variables",
-          &[Expr::List(sides.into())],
-        ),
-        Ok(Expr::List(ref vs))
-          if vs.iter().any(|v| matches!(v, Expr::Identifier(s) if s == var))
-      )
+      sides.iter().any(has_symbolic_exponent)
+        || matches!(
+          crate::evaluator::evaluate_function_call_ast(
+            "Variables",
+            &[Expr::List(sides.into())],
+          ),
+          Ok(Expr::List(ref vs))
+            if vs.iter().any(|v| matches!(v, Expr::Identifier(s) if s == var))
+        )
     })
   });
   // The canonical form is differentiated piece by piece:
@@ -7941,15 +7953,59 @@ fn raised_orders(index: &Expr, rate: &Expr) -> Vec<(Expr, Expr)> {
 /// (`Expr::FunctionCall`) and a compound head like `Subscript[c, A][g1,...]`
 /// (`Expr::CurriedCall`):
 /// `D[h[g1(x),...,gn(x)], x] = Sum_i Derivative[0,...,1,...,0][h][g1,...,gn] * D[gi, x]`.
+/// An option, or a list of some: a rule for a symbol or a string.
+fn is_option_argument(e: &Expr) -> bool {
+  match e {
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      matches!(pattern.as_ref(), Expr::Identifier(_) | Expr::String(_))
+    }
+    Expr::List(items) => {
+      !items.is_empty() && items.iter().all(is_option_argument)
+    }
+    _ => false,
+  }
+}
+
+/// The derivative of an argument, where that of a rule is the rule of the
+/// derivatives.
+fn differentiate_argument(
+  arg: &Expr,
+  var: &str,
+) -> Result<Expr, InterpreterError> {
+  match arg {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => Ok(rule_expr(
+      differentiate(pattern, var)?,
+      differentiate(replacement, var)?,
+    )),
+    Expr::List(items) if items.iter().any(crate::syntax::is_rule_expr) => {
+      let parts = items
+        .iter()
+        .map(|item| differentiate_argument(item, var))
+        .collect::<Result<Vec<_>, _>>()?;
+      Ok(Expr::List(parts.into()))
+    }
+    _ => differentiate(arg, var),
+  }
+}
+
 fn chain_rule_unknown_function(
   head: &Expr,
   args: &[Expr],
   var: &str,
 ) -> Result<Expr, InterpreterError> {
-  let n = args.len();
+  // (Trailing options are no arguments to differentiate by.)
+  let n = args.len()
+    - args
+      .iter()
+      .rev()
+      .take_while(|a| is_option_argument(a))
+      .count();
   let mut dargs: Vec<Expr> = Vec::with_capacity(n);
-  for arg in args {
-    dargs.push(differentiate(arg, var)?);
+  for arg in &args[..n] {
+    dargs.push(differentiate_argument(arg, var)?);
   }
 
   // If `head` is itself the stringified head of an outer Derivative (e.g.
@@ -10500,14 +10556,16 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
         } = inner_func.as_ref()
         && deriv_name == "Derivative"
         && func_names.len() == 1
-        && indices.len() == args.len()
+        && indices.len() <= args.len()
+        && args[indices.len()..].iter().all(is_option_argument)
       {
         // D[Derivative[n1,...,nk][f][g1,...,gk], x]
         // = Sum_i Derivative[n1,...,ni+1,...,nk][f][g1,...,gk] * D[gi, x]
-        let n = args.len();
+        // (options may follow the arguments)
+        let n = indices.len();
         let mut dargs: Vec<Expr> = Vec::with_capacity(n);
-        for arg in args {
-          dargs.push(differentiate(arg, var)?);
+        for arg in &args[..n] {
+          dargs.push(differentiate_argument(arg, var)?);
         }
 
         let mut terms: Vec<Expr> = Vec::new();

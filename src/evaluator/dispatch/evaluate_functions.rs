@@ -17367,6 +17367,62 @@ pub(crate) fn builtin_message_text(
     ("General", "argx") => {
       Some("`1` called with `2` arguments; 1 argument is expected.")
     }
+    ("General", "argt") => {
+      Some("`1` called with `2` arguments; `3` or `4` arguments are expected.")
+    }
+    ("General", "argrx") => {
+      Some("`1` called with `2` arguments; `3` arguments are expected.")
+    }
+    ("General", "argtu") => {
+      Some("`1` called with 1 argument; `2` or `3` arguments are expected.")
+    }
+    ("General", "argb") => Some(
+      "`1` called with `2` arguments; between `3` and `4` arguments are \
+       expected.",
+    ),
+    ("General", "argbu") => Some(
+      "`1` called with 1 argument; between `2` and `3` arguments are expected.",
+    ),
+    ("General", "argm") => {
+      Some("`1` called with `2` arguments; `3` or more arguments are expected.")
+    }
+    ("General", "argmu") => {
+      Some("`1` called with 1 argument; `2` or more arguments are expected.")
+    }
+    ("General", "argct") => Some("`1` called with `2` arguments."),
+    ("General", "ivar") => Some("`1` is not a valid variable."),
+    ("General", "optx") => Some("Unknown option `1` in `2`."),
+    ("General", "nonopt") => Some(
+      "Options expected (instead of `1`) beyond position `2` in `3`. An option \
+       must be a rule or a list of rules.",
+    ),
+    ("General", "ovfl") => Some("Overflow occurred in computation."),
+    ("General", "unfl") => Some("Underflow occurred in computation."),
+    ("General", "indet") => Some("Indeterminate expression `1` encountered."),
+    ("General", "infy") => Some("Infinite expression `1` encountered."),
+    ("General", "string") => Some("String expected at position `1` in `2`."),
+    ("General", "list") => Some("List expected at position `2` in `1`."),
+    ("General", "int") => Some("Integer expected at position `2` in `1`."),
+    ("General", "intm") => {
+      Some("Machine-sized integer expected at position `2` in `1`.")
+    }
+    ("General", "intp") => {
+      Some("Positive integer expected at position `2` in `1`.")
+    }
+    ("General", "intpm") => {
+      Some("Positive machine-sized integer expected at position `2` in `1`.")
+    }
+    ("General", "normal") => {
+      Some("Nonatomic expression expected at position `1` in `2`.")
+    }
+    ("General", "sym") => {
+      Some("Argument `1` at position `2` is expected to be a symbol.")
+    }
+    ("General", "level") => {
+      Some("Level specification `1` is not of the form n, {n} or {m, n}.")
+    }
+    ("General", "partw") => Some("Part `1` of `2` does not exist."),
+    ("General", "wrsym") => Some("Symbol `1` is Protected."),
     ("General", "write") => Some("Tag `1` in `2` is Protected."),
     ("General", "tag") => {
       Some("Rule for `1` of `2` can only be attached to `3`.")
@@ -20247,6 +20303,21 @@ fn degenerate_region_measure(name: &str, args: &[Expr]) -> Option<Expr> {
   else {
     return None;
   };
+  if matches!(shape.as_str(), "Rectangle" | "Cuboid")
+    && let [Expr::List(low), Expr::List(high)] = &parts[..]
+    && low.len() == high.len()
+  {
+    return flat_box_measure(name, low, high);
+  }
+  // An axis without a length.
+  if let ("Cylinder" | "Cone", [Expr::List(axis), ..]) =
+    (shape.as_str(), &parts[..])
+    && let [from, to] = &axis[..]
+    && crate::evaluator::expr_equal(from, to)
+    && matches!(name, "Volume" | "RegionMeasure")
+  {
+    return Some(id_expr("Undefined"));
+  }
   if !matches!(
     shape.as_str(),
     "Ball"
@@ -20315,6 +20386,58 @@ fn degenerate_region_measure(name: &str, args: &[Expr]) -> Option<Expr> {
     return undefined;
   }
   None
+}
+
+/// The measure of an axis-parallel box without an extent in one of its
+/// directions: the product of its other sides in their own dimension, and
+/// undefined in another.
+fn flat_box_measure(name: &str, low: &[Expr], high: &[Expr]) -> Option<Expr> {
+  let sides: Vec<Expr> = low
+    .iter()
+    .zip(high)
+    .map(|(a, b)| {
+      crate::evaluator::evaluate_expr_to_expr(&call1(
+        "Abs",
+        minus2(b.clone(), a.clone()),
+      ))
+    })
+    .collect::<Result<_, _>>()
+    .ok()?;
+  let extents: Vec<Expr> = sides
+    .iter()
+    .filter(|s| !matches!(s, Expr::Integer(0)))
+    .cloned()
+    .collect();
+  if extents.len() == sides.len() {
+    return None;
+  }
+  let of_dimension = match name {
+    "Volume" => 3,
+    "Area" => 2,
+    "ArcLength" => 1,
+    "RegionMeasure"
+      if extents
+        .iter()
+        .any(|s| !crate::functions::predicate_ast::is_numeric_q(s)) =>
+    {
+      let corner = |c: &[Expr]| Expr::List(c.to_vec().into());
+      return Some(call1(
+        name,
+        call("Cuboid", vec![corner(low), corner(high)]),
+      ));
+    }
+    "RegionMeasure" => extents.len(),
+    "SurfaceArea" | "Perimeter" => usize::MAX,
+    _ => return None,
+  };
+  if of_dimension != extents.len() {
+    return Some(id_expr("Undefined"));
+  }
+  extents
+    .iter()
+    .all(crate::functions::predicate_ast::is_numeric_q)
+    .then(|| crate::evaluator::evaluate_expr_to_expr(&times(extents)).ok())
+    .flatten()
 }
 
 pub(crate) fn non_region_argument<'a>(

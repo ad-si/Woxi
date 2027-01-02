@@ -2443,14 +2443,20 @@ fn roots_of_equation(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return roots_of_equation(&rest);
   }
   // Nothing solves for what is no variable.
-  if args.len() == 2
+  if args[2..].iter().all(crate::syntax::is_rule_expr)
     && (crate::functions::calculus_ast::is_invalid_variable(&args[1])
-      || matches!(&args[1], Expr::Comparison { .. }))
+      || matches!(&args[1], Expr::Comparison { .. } | Expr::List(_)))
   {
     crate::functions::calculus_ast::emit_invalid_variable("General", &args[1]);
     // (Without a variable an equation holds nowhere, but for squares alone.)
     let equation = match &args[0] {
-      _ if matches!(&args[1], Expr::Comparison { .. }) => true,
+      _ if matches!(
+        &args[1],
+        Expr::Comparison { .. } | Expr::String(_) | Expr::List(_)
+      ) =>
+      {
+        true
+      }
       Expr::Comparison { operands, .. } => {
         crate::functions::predicate_ast::is_numeric_q(&args[1])
           && !crate::functions::symbolic_sums::as_power(&operands[0])
@@ -4847,6 +4853,28 @@ fn solve_periodic_in_disk(args: &[Expr]) -> Option<Expr> {
 }
 
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A variable listed again counts once.
+  if let [system, Expr::List(variables), rest @ ..] = args {
+    let mut distinct: Vec<Expr> = Vec::with_capacity(variables.len());
+    for v in variables {
+      if !distinct.iter().any(|d| crate::evaluator::expr_equal(d, v)) {
+        distinct.push(v.clone());
+      }
+    }
+    if distinct.len() < variables.len() {
+      let mut own = vec![system.clone(), Expr::List(distinct.into())];
+      own.extend_from_slice(rest);
+      let solved = solve_ast(&own)?;
+      return Ok(if matches!(solved, Expr::List(_)) {
+        solved
+      } else {
+        unevaluated("Solve", args)
+      });
+    }
+  }
+  if equates_indeterminate(args) {
+    return Ok(Expr::List(Vec::new().into()));
+  }
   let solved = solve_ast_general(args)?;
   // Without real solutions there may be complex ones.
   if matches!(&solved, Expr::List(none) if none.is_empty())
@@ -5026,7 +5054,10 @@ fn solve_ast_general(args: &[Expr]) -> Result<Expr, InterpreterError> {
         "{}::infc: The system {{}} contains an infinite object {{}}.",
         solver_head()
       ),
-      &[system, &id_expr("Infinity")],
+      &[
+        system,
+        &infinite_object(system).unwrap_or_else(|| id_expr("Infinity")),
+      ],
     ));
     return Ok(unevaluated("Solve", args));
   }
@@ -5054,21 +5085,88 @@ fn names_infinity(e: &Expr) -> bool {
     || children.into_iter().any(names_infinity)
 }
 
+/// Whether an equation has `Indeterminate` as a side, which nothing solves
+/// (reported for a linear one).
+fn equates_indeterminate(args: &[Expr]) -> bool {
+  let [system, variables, ..] = args else {
+    return false;
+  };
+  let equations: Vec<&Expr> = match system {
+    Expr::List(parts) => parts.iter().collect(),
+    Expr::FunctionCall { name, args } if name == "And" => args.iter().collect(),
+    single => vec![single],
+  };
+  let variables: Vec<&Expr> = match variables {
+    Expr::List(vs) => vs.iter().collect(),
+    v => vec![v],
+  };
+  let other_side = |e: &Expr| match e {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if matches!(operators[..], [ComparisonOp::Equal]) => {
+      match &operands[..] {
+        [side, Expr::Identifier(s)] | [Expr::Identifier(s), side]
+          if s == "Indeterminate" =>
+        {
+          Some(side.clone())
+        }
+        _ => None,
+      }
+    }
+    _ => None,
+  };
+  let Some(side) = equations.into_iter().find_map(other_side) else {
+    return false;
+  };
+  let linear = variables.iter().all(|v| {
+    matches!(v, Expr::Identifier(v)
+    if matches!(
+      crate::functions::polynomial_ast::exponent::max_power_int(&side, v),
+      Some(0 | 1)
+    ))
+  });
+  let occurs = variables
+    .iter()
+    .any(|v| matches!(v, Expr::Identifier(v) if contains_var(&side, v)));
+  if linear && occurs {
+    crate::emit_message(
+      "RowReduce::mindet: Input matrix contains an indeterminate entry.",
+    );
+  }
+  true
+}
+
+/// The first infinite object of a system with its sign: `-Infinity`,
+/// `ComplexInfinity`, `DirectedInfinity[I]`.
+fn infinite_object(e: &Expr) -> Option<Expr> {
+  let whole = match e {
+    Expr::Identifier(s) => s == "Infinity" || s == "ComplexInfinity",
+    Expr::FunctionCall { name, .. } if name == "DirectedInfinity" => true,
+    _ => crate::functions::calculus_ast::is_negative_infinity(e),
+  };
+  if whole {
+    return Some(e.clone());
+  }
+  if is_undefined_call(e) {
+    return None;
+  }
+  crate::syntax::expr_children(e)
+    .into_iter()
+    .find_map(infinite_object)
+}
+
 /// Whether an equation of the system holds `Infinity`.
 fn equation_with_infinity(system: &Expr) -> bool {
-  // (`a[Infinity]` is a name.)
-  fn holds(e: &Expr) -> bool {
-    matches!(e, Expr::Identifier(s) if s == "Infinity")
-      || !is_undefined_call(e)
-        && crate::syntax::expr_children(e).into_iter().any(holds)
-  }
   match system {
     Expr::List(parts) => parts.iter().any(equation_with_infinity),
     Expr::FunctionCall { name, args } if name == "And" => {
       args.iter().any(equation_with_infinity)
     }
     Expr::Comparison { operators, .. } => {
-      matches!(operators[..], [ComparisonOp::Equal]) && holds(system)
+      // (`a[Infinity]` is a name.)
+      matches!(operators[..], [ComparisonOp::Equal])
+        && infinite_object(system).is_some()
     }
     _ => false,
   }

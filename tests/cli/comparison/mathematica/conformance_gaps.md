@@ -18700,7 +18700,7 @@ Found with seed 2008:
   message. Graph constructors drop them silently. The calls in the messages
   of `ArrayPlot`, `MatrixPlot` and `FindMaximumFlow` are written otherwise.
 - `FindRoot[x^2 - 2, {-1/2, 1}]` shows its held `-1/2` as `-2^(-1)`.
-- `{InterpolatingFunction}`, `Graph`, `CayleyGraph` and `RandomFunction`
+- `InterpolatingFunction`, `Graph`, `CayleyGraph` and `RandomFunction`
   show other internals; `IncidenceGraph` of an invalid matrix reports
   `Part::partw`.
 - `Derivative[1]` of a pure function keeps `-1*1` and `Pi/2` unmultiplied,
@@ -18730,6 +18730,43 @@ Found with seed 2008:
 - `ArcTan[0``5]` and other odd functions of an inexact zero keep a
   precision where Wolfram gives an accuracy.
 - `StringPosition` and `StringContainsQ` of an invalid `BioSequence`.
+
+Found with seed 2009:
+
+- `Exp[2.*^9]`, `2.^(3.*^9)` and `10.^(10^10)` are arbitrary-precision
+  numbers in wolframscript, whose exponents go on to about `10^18`; Woxi
+  overflows past `10^(6*10^8)`.
+- A product or sum from a complex index on: `Product[x^k/k!, {k, I,
+  Infinity}]` reports `div`, `Product[1 + 1/k^2, {k, I, Infinity}]` is `0`,
+  and `Sum[1/k^2, {k, I, Infinity}]` reports `nord` and stays.
+- `Sum[1/(2 k - 3)^3, {k, 1, Infinity}]` is `(-8 + 7*Zeta[3])/8`, a
+  `PolyGamma` in Woxi.
+- `DiscreteWaveletData` shows other internals, and the lifting transform
+  pads lengths that are no multiple of `2^r` otherwise.
+- A held `Rational[3, 4]/x` is shown as written by wolframscript.
+- `Solve` over the integers with more unknowns than variables
+  (`Solve[{x + y == 10, x <= 5, y <= 5}, x, Integers]`) gives a
+  `ConditionalExpression`.
+- `ByteArray[Graph[...]]` in a product shows the whole graph.
+- `PDF` and `CDF` of a `ProbabilityDistribution` whose range names no
+  symbol exclude the ends of the range.
+- `Simplify[Sqrt[3/8 + Sqrt[2]/8]]` stays.
+- `StringTake[{"abcde", "ab"}, {10, 2, 3, 4}]` reports its failures string
+  by string, twice over and without `General::stop`.
+- `StringInsert` of a `BioSequence` with an invalid position reports only
+  `strse`.
+- `LogLogisticDistribution` with a `SparseArray` as a parameter reports
+  `posprm`.
+- `Volume` of a flat `Parallelepiped` stays.
+- `Snippet` of several lines counts them otherwise; `Insphere` of a
+  `Triangle` is written over `Sqrt[10]`; `CellularAutomaton` shows a
+  `SparseArray` in its background message as a list.
+- `NMinimize[Cos[x], x]` finds another of the minima, and `NMaximize[-(x -
+  5)^4, x]` stops earlier.
+- `Integrate` of a list takes the common factor out of a sum that came with
+  one (`(8*(-6/x + 5*x + x^2/2 - 12*Log[x]))/3`).
+- Invalid calls inside `Limit`, `Outer`, `Series`, `AsymptoticIntegrate` and
+  `Tally` report their messages once more when the result is put together.
 
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for

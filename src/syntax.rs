@@ -22978,6 +22978,28 @@ fn negative_power_parts(e: &Expr) -> Option<(Expr, Expr)> {
   }
 }
 
+/// `(base, x)` of a `base^(-x)`, where the product `-x` has a negative
+/// number in front (`-x - y` is no such product).
+fn negated_power_parts(e: &Expr) -> Option<(Expr, Expr)> {
+  let (base, exponent) = crate::functions::symbolic_sums::as_power(e)?;
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(&exponent);
+  let negative = factors.len() > 1
+    && factors.iter().any(|f| {
+      crate::functions::math_ast::expr_to_rational(f)
+        .is_some_and(|(p, _)| p < 0)
+    });
+  negative.then(|| {
+    (
+      base,
+      crate::evaluator::evaluate_expr_to_expr(&crate::helpers::neg(
+        exponent.clone(),
+      ))
+      .unwrap_or(exponent),
+    )
+  })
+}
+
 /// Join boxes with single-space separators, Wolfram's product row.
 fn product_row(parts: &[TextBox]) -> TextBox {
   let mut row: Vec<TextBox> = Vec::new();
@@ -23315,7 +23337,9 @@ fn render_times_textbox(args: &[Expr]) -> TextBox {
         coeff_den = Some(rargs[1].clone());
       }
       _ => {
-        if let Some((base, pos_exp)) = negative_power_parts(arg) {
+        if let Some((base, pos_exp)) =
+          negative_power_parts(arg).or_else(|| negated_power_parts(arg))
+        {
           if matches!(pos_exp, Expr::Integer(1)) {
             denom_factors.push(base);
           } else {

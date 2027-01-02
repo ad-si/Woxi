@@ -1453,9 +1453,13 @@ pub(crate) fn endlessly_repeated(
     .map(Some)
 }
 
-/// Whether the terms of an infinite sum from a fraction on (`1/n^2` from
-/// `-1/2`) have a multiple pole at a whole number on the way.
+/// Whether the terms of an infinite sum have a pole at a whole number after
+/// the first index (from a fraction on a multiple one, `1/n^2` from `-1/2`).
 fn passes_through_pole(args: &[Expr]) -> bool {
+  has_pole(args, |pole, from| pole > from)
+}
+
+fn has_pole(args: &[Expr], reached: impl Fn(f64, f64) -> bool) -> bool {
   use crate::functions::math_ast::{expr_to_rational, try_eval_to_f64};
   let [body, Expr::List(spec)] = args else {
     return false;
@@ -1463,14 +1467,16 @@ fn passes_through_pole(args: &[Expr]) -> bool {
   let [Expr::Identifier(n), start, end] = &spec[..] else {
     return false;
   };
-  if !crate::functions::calculus_ast::is_infinity(end)
-    || matches!(start, Expr::Integer(_))
-  {
+  if !crate::functions::calculus_ast::is_infinity(end) {
     return false;
   }
-  let Some(from) = try_eval_to_f64(start).filter(|s| s.fract() != 0.0) else {
+  let Some(from) = try_eval_to_f64(start) else {
     return false;
   };
+  let whole = matches!(start, Expr::Integer(_));
+  if !whole && from.fract() == 0.0 {
+    return false;
+  }
   let Ok(denominator) = crate::quietly(|| {
     crate::evaluator::evaluate_expr_to_expr(&call1(
       "Factor",
@@ -1481,8 +1487,13 @@ fn passes_through_pole(args: &[Expr]) -> bool {
   };
   crate::functions::polynomial_ast::collect_multiplicative_factors(&denominator)
     .iter()
-    .filter_map(crate::functions::symbolic_sums::as_power)
-    .filter(|(_, k)| matches!(k, Expr::Integer(2..)))
+    .map(|f| {
+      crate::functions::symbolic_sums::as_power(f)
+        .unwrap_or_else(|| (f.clone(), Expr::Integer(1)))
+    })
+    .filter(|(_, k)| {
+      matches!(k, Expr::Integer(2..)) || whole && matches!(k, Expr::Integer(1))
+    })
     .filter_map(|(base, _)| crate::functions::symbolic_sums::linear(&base, n))
     .any(|(slope, constant)| {
       let (Some((a, b)), Some((c, d))) =
@@ -1491,8 +1502,34 @@ fn passes_through_pole(args: &[Expr]) -> bool {
         return false;
       };
       // The root `-(c/d)/(a/b)`.
-      a != 0 && (b * c) % (a * d) == 0 && -((b * c) / (a * d)) as f64 > from
+      a != 0
+        && (b * c) % (a * d) == 0
+        && reached(-((b * c) / (a * d)) as f64, from)
     })
+}
+
+/// An infinite sum whose very first term is infinite is not taken: the term
+/// is reported. (But for a power of the index itself, `1/n^2` from 0.)
+fn starts_at_pole(args: &[Expr]) -> bool {
+  let [body, Expr::List(spec)] = args else {
+    return false;
+  };
+  let [Expr::Identifier(n), Expr::Integer(start), _] = &spec[..] else {
+    return false;
+  };
+  let power_of_index = *start == 0
+    && crate::functions::polynomial_ast::collect_multiplicative_factors(body)
+      .iter()
+      .all(|f| {
+        crate::functions::calculus_ast::is_constant_wrt(f, n)
+          || crate::functions::symbolic_sums::as_power(f).is_some_and(
+            |(base, exponent)| {
+              matches!(base, Expr::Identifier(ref b) if b == n)
+                && crate::functions::calculus_ast::is_constant_wrt(&exponent, n)
+            },
+          )
+      });
+  !power_of_index && has_pole(args, |pole, from| pole == from)
 }
 
 /// A sum or a product of anything but nothing that starts at `Infinity`
@@ -4146,6 +4183,19 @@ pub fn sum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(whole) = from_infinity("Sum", args) {
     return Ok(whole);
+  }
+  if let [body, range @ Expr::List(spec)] = args
+    && let [Expr::Identifier(n), start, end] = &spec[..]
+    && crate::functions::calculus_ast::is_infinity(end)
+    && let Ok(body) =
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body))
+    && let own = [body, range.clone()]
+    && starts_at_pole(&own)
+  {
+    crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(&own[0], n, start),
+    )?;
+    return Ok(unevaluated("Sum", &own));
   }
   if passes_through_pole(args) {
     return crate::evaluator::evaluate_expr_to_expr(&pow2(

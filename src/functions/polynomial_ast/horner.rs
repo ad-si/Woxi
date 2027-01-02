@@ -21,10 +21,17 @@ pub fn horner_form_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Numbers are no variables: nothing to nest.
   if !matches!(f, Expr::List(_))
     && specifications
-      .iter()
-      .any(crate::functions::predicate_ast::is_numeric_q)
+      .first()
+      .is_some_and(crate::functions::predicate_ast::is_numeric_q)
   {
     return horner_in_number(f, args);
+  }
+  // Nor are lists.
+  if specifications.iter().any(|spec| {
+    matches!(spec, Expr::List(items)
+      if items.iter().any(|i| matches!(i, Expr::List(_))))
+  }) {
+    return Ok(unevaluated("HornerForm", args));
   }
   let vars = given(0);
   if matches!(f, Expr::List(_))

@@ -3116,6 +3116,9 @@ pub fn probability_distribution_raw_moment(
   dargs: &[Expr],
   k: i128,
 ) -> Result<Option<Expr>, InterpreterError> {
+  if let Some(named) = with_named_variable(dargs) {
+    return probability_distribution_raw_moment(&named, k);
+  }
   let [pdf, Expr::List(range)] = dargs else {
     return Ok(None);
   };
@@ -3146,11 +3149,33 @@ pub fn probability_distribution_mean_variance(
   ) else {
     return Ok(None);
   };
-  let variance = eval(&plus(vec![
-    m2,
-    times(vec![int(-1), pow(m1.clone(), int(2))]),
-  ]))?;
+  // (The density need not be normalized.)
+  let Some(mass) = probability_distribution_raw_moment(dargs, 0)? else {
+    return Ok(None);
+  };
+  let squares = if matches!(mass, Expr::Integer(_)) {
+    times(vec![minus2(mass, int(2)), pow(m1.clone(), int(2))])
+  } else {
+    times(vec![int(-1), pow(m1.clone(), int(2))])
+  };
+  let variance = eval(&plus(vec![m2, squares]))?;
   Ok(Some((m1, variance)))
+}
+
+/// The arguments of a `ProbabilityDistribution` whose range does not name a
+/// symbol (`{2/3, 0, 1}`), with one in its place: the density is a constant.
+fn with_named_variable(dargs: &[Expr]) -> Option<Vec<Expr>> {
+  let [pdf, Expr::List(range)] = dargs else {
+    return None;
+  };
+  if !matches!(range.len(), 3 | 4)
+    || matches!(range[0], Expr::Identifier(_) | Expr::List(_))
+  {
+    return None;
+  }
+  let mut named = range.to_vec();
+  named[0] = Expr::Identifier("ProbabilityDistribution`x".to_string());
+  Some(vec![pdf.clone(), Expr::List(named.into())])
 }
 
 fn pdf_probability_distribution(
@@ -3162,6 +3187,9 @@ fn pdf_probability_distribution(
     return Err(InterpreterError::EvaluationError(
       "ProbabilityDistribution: missing pdf".into(),
     ));
+  }
+  if let Some(named) = with_named_variable(dargs) {
+    return pdf_probability_distribution(&named, x);
   }
   let pdf = &dargs[0];
   // Univariate: single iterator. Multivariate PDF[…, {a, b}] isn't supported here.
@@ -3205,6 +3233,9 @@ fn cdf_probability_distribution(
   };
   if dargs.len() != 2 {
     return unevaluated(x);
+  }
+  if let Some(named) = with_named_variable(dargs) {
+    return cdf_probability_distribution(&named, x);
   }
   let pdf = &dargs[0];
   let Expr::List(items) = &dargs[1] else {
@@ -4905,6 +4936,21 @@ fn cdf_binomial(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
       plus2(int(1), floor_k),
     ],
   );
+  // At a number only the number of trials can decide.
+  if !crate::functions::predicate_ast::is_numeric_q(&n)
+    && let Some(at) = try_eval_to_f64(&x)
+  {
+    if at < 0.0 {
+      return Ok(int(0));
+    }
+    if at < 1.0 {
+      return eval(&pow(minus2(int(1), dargs[1].clone()), n));
+    }
+    return eval(&piecewise(
+      vec![(value, comparison(x, ComparisonOp::Less, n))],
+      int(1),
+    ));
+  }
   let cond_mid = comparison3(
     int(0),
     ComparisonOp::LessEqual,

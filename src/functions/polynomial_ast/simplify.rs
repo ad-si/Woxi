@@ -5893,7 +5893,58 @@ fn combine_assumption_args(rest: &[Expr]) -> (Expr, bool) {
   (combined, leaf_count_complexity)
 }
 
+/// A square root of a sum of numbers (`Sqrt[5/8 - Sqrt[5]/8]`), alone or as
+/// a factor, keeps its fractions where a common denominator under it gains
+/// nothing.
+fn keep_numeric_root(original: &Expr, simplified: Expr) -> Expr {
+  let root_of_sum = |f: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(f)
+      && crate::functions::symbolic_sums::as_power(f).is_some_and(
+        |(base, exponent)| {
+          matches!(
+            crate::functions::math_ast::expr_to_rational(&exponent),
+            Some((1 | -1, 2))
+          ) && collect_additive_terms(&base).len() > 1
+        },
+      )
+  };
+  let factors = collect_multiplicative_factors(original);
+  let roots = factors.iter().filter(|f| root_of_sum(f)).count();
+  let plain = factors.iter().all(|f| {
+    root_of_sum(f) || matches!(f, Expr::Identifier(_) | Expr::Integer(_))
+  });
+  if roots != 1 || !plain {
+    return simplified;
+  }
+  let shown = crate::evaluator::evaluate_expr_to_expr(&simplified)
+    .unwrap_or_else(|_| simplified.clone());
+  // (A square taken out whole leaves a plain sum: `Sqrt[2 - Sqrt[3]]/2`.)
+  let fraction_under_root =
+    collect_multiplicative_factors(&shown).iter().any(|f| {
+      crate::functions::symbolic_sums::as_power(f).is_some_and(|(base, _)| {
+        collect_multiplicative_factors(&base).len() > 1
+      })
+    });
+  // (`1/(6 Sqrt[3])` among the terms is worth a tie.)
+  let inverse_root = crate::syntax::expr_to_string(original).contains("*Sqrt[");
+  let (before, after) =
+    (wl_simplify_count(original), wl_simplify_count(&shown));
+  if before < after || before == after && fraction_under_root && !inverse_root {
+    original.clone()
+  } else {
+    simplified
+  }
+}
+
 pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let simplified = simplify_ast_any(args)?;
+  Ok(match args.first() {
+    Some(original) => keep_numeric_root(original, simplified),
+    None => simplified,
+  })
+}
+
+fn simplify_ast_any(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_own_assumption(args) {
     return Ok(bool_expr(true));
   }
@@ -9739,6 +9790,14 @@ fn is_own_assumption(args: &[Expr]) -> bool {
 }
 
 pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let simplified = full_simplify_ast_any(args)?;
+  Ok(match args.first() {
+    Some(original) => keep_numeric_root(original, simplified),
+    None => simplified,
+  })
+}
+
+fn full_simplify_ast_any(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if is_own_assumption(args) {
     return Ok(bool_expr(true));
   }

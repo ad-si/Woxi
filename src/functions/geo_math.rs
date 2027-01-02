@@ -361,8 +361,33 @@ fn to_angle(expr: &Expr) -> Option<AngleVal> {
 /// Format a non-negative angle as `d°m's"`. Seconds of an exact angle that
 /// are integral print as a bare integer (ignoring `prec`); otherwise they are
 /// rounded half-even to `prec` decimals (a trailing `.` remains for prec 0).
+/// An angle with more digits of the seconds than a machine number has: those
+/// it has, and zeros.
+fn format_machine_dms(x: f64, prec: usize) -> String {
+  let degrees = x.floor();
+  let minutes = (x - degrees) * 60.0;
+  let seconds = (minutes - minutes.floor()) * 60.0;
+  let digits = format!("{seconds}");
+  let (whole, fraction) = digits.split_once('.').unwrap_or((&digits, ""));
+  format!(
+    "{degrees:.0}°{:.0}'{whole}.{fraction:0<prec$}\"",
+    minutes.floor()
+  )
+}
+
 fn format_dms(v: &AngleVal, prec: u32) -> String {
-  let pow = 10_i128.pow(prec);
+  // A machine number has no more digits than these.
+  const MOST_DIGITS: u32 = 27;
+  let whole_seconds = matches!(v, AngleVal::Exact(p, q) if p.checked_mul(3600).is_some_and(|s| s % q == 0));
+  if prec > MOST_DIGITS && !whole_seconds {
+    return format_machine_dms(v.to_f64(), prec as usize);
+  }
+  if let AngleVal::Real(x) = v
+    && prec > MOST_DIGITS
+  {
+    return format_machine_dms(*x, prec as usize);
+  }
+  let pow = 10_i128.pow(prec.min(MOST_DIGITS));
   // Total scaled seconds (angle * 3600 * 10^prec), rounded half-even.
   let scaled: i128 = match v {
     AngleVal::Exact(p, q) if p.checked_mul(3600).is_none() => {
@@ -557,7 +582,7 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   match args.get(1) {
     None => {}
-    Some(Expr::Integer(n)) if (0..=27).contains(n) => prec = *n as u32,
+    Some(Expr::Integer(n)) if (0..=100_000).contains(n) => prec = *n as u32,
     Some(Expr::String(s)) => match parse_hemi(s) {
       Some(h) => hemi = Some(h),
       None => return unevaluated(),
@@ -566,7 +591,7 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(Expr::List(spec))
       if matches!(
         spec.as_slice(),
-        [Expr::String(_), Expr::Integer(n)] if (0..=27).contains(n)
+        [Expr::String(_), Expr::Integer(n)] if (0..=100_000).contains(n)
       ) =>
     {
       if let [Expr::String(s), Expr::Integer(n)] = spec.as_slice() {
@@ -582,12 +607,12 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if matches!(&args[0], Expr::List(_))
         && matches!(
           spec.as_slice(),
-          [Expr::Integer(_), Expr::Integer(n)] if (0..=27).contains(n)
+          [Expr::Integer(_), Expr::Integer(n)] if (0..=100_000).contains(n)
         ) =>
     {
       if let Some(Expr::Integer(n)) = spec
         .first()
-        .filter(|n| matches!(n, Expr::Integer(n) if (0..=27).contains(n)))
+        .filter(|n| matches!(n, Expr::Integer(n) if (0..=100_000).contains(n)))
       {
         prec = *n as u32;
       }
@@ -603,6 +628,18 @@ pub fn dms_string_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         crate::emit_message(&crate::syntax::format_message_with_expr(
           "DMSString::form: Invalid formatting specification ",
           bad,
+          ".",
+        ));
+        return unevaluated();
+      }
+      let form = match form {
+        Expr::List(single) if single.len() == 1 => &single[0],
+        other => other,
+      };
+      if matches!(form, Expr::Identifier(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "DMSString::form: Invalid formatting specification ",
+          form,
           ".",
         ));
         return unevaluated();

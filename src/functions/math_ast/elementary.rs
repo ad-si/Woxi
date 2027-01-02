@@ -4755,7 +4755,9 @@ pub fn subdivide_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     // Any other concrete number (a non-positive integer, a non-integral Real,
     // or a Rational) is invalid.
-    _ if is_concrete_number(&n_expr) => {
+    _ if is_concrete_number(&n_expr)
+      || crate::functions::predicate_ast::is_complex_number(&n_expr) =>
+    {
       subdivide_sdmint(args);
       return Ok(uneval());
     }

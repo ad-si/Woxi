@@ -880,7 +880,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Laplacian" => Some((2, 3)),
     "Last" => Some((1, 2)),
     "Latitude" => Some((0, 2)),
-    "LatitudeLongitude" => Some((1, 1)),
+    "LatitudeLongitude" => Some((0, 2)),
     "LatticeReduce" => Some((1, 1)),
     "LeafCount" => Some((1, 1)),
     "LeapYearQ" => Some((1, 1)),
@@ -3283,6 +3283,7 @@ pub(crate) fn check_arg_count_with_message(
         )));
       }
     }
+    let threaded = call_on_first_side(name, args);
     crate::emit_message(&crate::syntax::format_message_pieces(&[
       MessagePiece::Text(format!(
         "{name}::nonopt: Options expected (instead of "
@@ -3295,7 +3296,7 @@ pub(crate) fn check_arg_count_with_message(
           args.iter().map(crate::syntax::expr_to_output).collect();
         MessagePiece::Text(format!("Tree[{}]", shown.join(", ")))
       } else {
-        MessagePiece::Expr(&held)
+        MessagePiece::Expr(threaded.as_ref().unwrap_or(&held))
       },
       MessagePiece::Text(
         ". An option must be a rule or a list of rules.".to_string(),
@@ -7735,4 +7736,45 @@ fn is_compiled_function_value(args: &[Expr]) -> bool {
       matches!(a, Expr::FunctionCall { name, .. } if name == "Function")
         || matches!(a, Expr::NamedFunction { .. } | Expr::Function { .. })
     })
+}
+
+/// The algebraic functions work on the sides of equations and the parts of
+/// logical combinations: what they report names the call on the first one.
+pub(crate) fn call_on_first_side(name: &str, args: &[Expr]) -> Option<Expr> {
+  if !matches!(
+    name,
+    "Factor"
+      | "FactorTerms"
+      | "FactorSquareFree"
+      | "Together"
+      | "Cancel"
+      | "Apart"
+  ) {
+    return None;
+  }
+  fn first_side(e: &Expr) -> Option<&Expr> {
+    let side = match e {
+      Expr::Comparison { operands, .. } => operands.first()?,
+      Expr::BinaryOp {
+        op: BinaryOperator::And | BinaryOperator::Or,
+        left,
+        ..
+      } => left,
+      Expr::UnaryOp {
+        op: UnaryOperator::Not,
+        operand,
+      } => operand,
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "And" | "Or" | "Not") =>
+      {
+        args.first()?
+      }
+      _ => return None,
+    };
+    Some(first_side(side).unwrap_or(side))
+  }
+  let side = first_side(args.first()?)?.clone();
+  let mut own = vec![side];
+  own.extend_from_slice(&args[1..]);
+  Some(unevaluated(name, &own))
 }

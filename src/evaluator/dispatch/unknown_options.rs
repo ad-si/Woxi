@@ -291,7 +291,11 @@ pub(crate) fn check_unknown_options(
         MessagePiece::Text(format!("{name}::optx: Unknown option ")),
         MessagePiece::Expr(&shown),
         MessagePiece::Text(" in ".into()),
-        MessagePiece::Expr(&call),
+        MessagePiece::Expr(
+          super::arg_count::call_on_first_side(name, args)
+            .as_ref()
+            .unwrap_or(&call),
+        ),
         MessagePiece::Text(".".into()),
       ]));
       return Some(Ok(call));

@@ -1067,6 +1067,36 @@ pub fn dispatch_math_functions(
         args,
       ));
     }
+    // A location in another geodetic datum than its own.
+    "LatitudeLongitude" | "Longitude" | "Latitude" if args.len() == 2 => {
+      let in_own_datum =
+        || crate::evaluator::evaluate_function_call_ast(name, &args[..1]);
+      return Some(match &args[1] {
+        Expr::String(datum) if datum == "ITRF00" => in_own_datum(),
+        Expr::String(datum) => {
+          // (Without a location that is what is reported.)
+          let result = in_own_datum();
+          if !matches!(&result, Ok(Expr::FunctionCall { name: head, .. })
+            if head == name)
+          {
+            crate::emit_message(&format!(
+              "{name}::datum: No direct transformation between datums ITRF00 \
+               and {datum} is available."
+            ));
+          }
+          Ok(unevaluated(name, args))
+        }
+        datum => {
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!("{name}::invdtm: Unknown geodetic datum "),
+            datum,
+            ". Use GeodesyData[\"Datum\"] for a list of available named \
+             datums.",
+          ));
+          Ok(unevaluated(name, args))
+        }
+      });
+    }
     "LatitudeLongitude" if args.len() == 1 => {
       return Some(crate::functions::math_ast::latitude_longitude_ast(args));
     }
@@ -3850,6 +3880,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..))
         || matches!(&args[0], Expr::FunctionCall { name, .. }
           if name == "Rational" || name == "Complex")
+        || crate::functions::predicate_ast::is_complex_number(&args[0])
       {
         crate::emit_message(&crate::syntax::format_message_with_expr(
           "PrimitiveRoot::intg: Integer greater than 1 expected at position 1 in ",

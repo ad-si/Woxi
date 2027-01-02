@@ -129998,3 +129998,1568 @@ mod fuzz_seed_2008 {
     ]);
   }
 }
+
+mod fuzz_seed_2009 {
+  use super::*;
+
+  #[test]
+  fn seed_2009() {
+    same(&[
+      ("ArcLength[Cuboid[{0, 0, 0}, {2, 0, 0}]]", "2"),
+      ("Area[Cuboid[{0, 0, 0}, {2, 0, 4}]]", "8"),
+      ("Area[Cuboid[{0, 0}, {0, 2}]]", "Undefined"),
+      ("Area[Rectangle[{0, 0}, {0, 0}]]", "Undefined"),
+      ("Area[Rectangle[{0, 0}, {0, 2}]]", "Undefined"),
+      ("Area[Rectangle[{0, 0}, {a, 0}]]", "Undefined"),
+      ("BetaRegularized[1, 2, -1.5]", "1"),
+      ("BetaRegularized[1, 2, -1/2]", "1"),
+      ("BetaRegularized[1, 2, -1]", "0"),
+      ("BetaRegularized[1, 2, -3/2]", "1"),
+      ("BetaRegularized[1, 2, I]", "1"),
+      ("BetaRegularized[1, 3, -2]", "0"),
+      ("BetaRegularized[1, 5/2, -3/2]", "1"),
+      ("BetaRegularized[1, x, -2]", "0"),
+      ("BetaRegularized[1/2, 2, -2]", "1"),
+      ("BetaRegularized[1/2, 3, -4]", "0"),
+      ("BetaRegularized[2, 2, -2]", "4"),
+      ("BetaRegularized[2, 5/2, -2]", "0"),
+      ("BetaRegularized[2., 2, -2]", "4."),
+      ("BetaRegularized[2., 3, -2]", "0."),
+      ("BetaRegularized[3, 1, -3]", "0"),
+      ("BetaRegularized[3, 2, -2]", "9/4"),
+      ("BetaRegularized[3, 2, -3]", "0"),
+      ("BetaRegularized[3, 3, -3]", "27/8"),
+      ("BetaRegularized[3, 3, -5]", "0"),
+      ("BetaRegularized[a, b, -2]", "0"),
+      ("BetaRegularized[x, 2, -1]", "0"),
+      ("BetaRegularized[x, 2, -2]", "x^2/(1 - x)^2"),
+      ("BetaRegularized[x, 2, -3]", "0"),
+      (
+        "CDF[BinomialDistribution[BooleanMinterms[{2, 7, 1}, {a, b, c}], 1/2], 100]",
+        "Piecewise[{{BetaRegularized[1/2, -100 + ((a && b && c) || ( !a && b &&  !c) || ( !a &&  !b && c)), 101], 100 < ((a && b && c) || ( !a && b &&  !c) || ( !a &&  !b && c))}}, 1]",
+      ),
+      (
+        "CDF[BinomialDistribution[a + b, p], 7]",
+        "Piecewise[{{BetaRegularized[1 - p, -7 + a + b, 8], 7 < a + b}}, 1]",
+      ),
+      (
+        "CDF[BinomialDistribution[n, 1/2], 100]",
+        "Piecewise[{{BetaRegularized[1/2, -100 + n, 101], 100 < n}}, 1]",
+      ),
+      ("CDF[BinomialDistribution[n, p], -1]", "0"),
+      ("CDF[BinomialDistribution[n, p], 0]", "(1 - p)^n"),
+      (
+        "CDF[BinomialDistribution[n, p], 3.5]",
+        "Piecewise[{{BetaRegularized[1 - p, -3 + n, 4], 3.5 < n}}, 1]",
+      ),
+      (
+        "CDF[BinomialDistribution[n, p], 3]",
+        "Piecewise[{{BetaRegularized[1 - p, -3 + n, 4], 3 < n}}, 1]",
+      ),
+      ("CDF[ProbabilityDistribution[6, {2/3, 0, 1}], 1/2]", "3"),
+      (
+        "DMSString[\"30 15 50.4\", 40]",
+        "\"30°15'50.3999999999976500000000000000000000000000\\\"\"",
+      ),
+      ("DMSString[1/3, 30]", "\"0°20'0\\\"\""),
+      ("DMSString[1/3, 40]", "\"0°20'0\\\"\""),
+      (
+        "DMSString[12.5, 30]",
+        "\"12°30'0.000000000000000000000000000000\\\"\"",
+      ),
+      (
+        "DMSString[30.264, 100]",
+        "\"30°15'50.3999999999976500000000000000000000000000000000000000000000000000000000000000000000000000000000000000\\\"\"",
+      ),
+      (
+        "DMSString[30.264, 28]",
+        "\"30°15'50.3999999999976500000000000000\\\"\"",
+      ),
+      (
+        "DMSString[30.264, 30]",
+        "\"30°15'50.399999999997650000000000000000\\\"\"",
+      ),
+      (
+        "DMSString[30.264, {\"NS\", 40}]",
+        "\"30°15'50.3999999999976500000000000000000000000000\\\"N\"",
+      ),
+      (
+        "DMSString[{30, 15, 50.4}, 40]",
+        "\"30°15'50.3999999999976500000000000000000000000000\\\"\"",
+      ),
+      (
+        "D[Piecewise[{{x, E^a <= 2}}, 5], x]",
+        "Piecewise[{{1, E^a <= 2}}, 0]",
+      ),
+      (
+        "D[Piecewise[{{x, E^x <= 2}}, -1], x]",
+        "Piecewise[{{1, E^x <= 2}}, 0]",
+      ),
+      (
+        "D[Piecewise[{{x, E^x <= 2}}, 5], x]",
+        "Piecewise[{{1, E^x <= 2}}, 0]",
+      ),
+      (
+        "D[Piecewise[{{x, a^x <= 2}}, 5], x]",
+        "Piecewise[{{1, a^x <= 2}}, 0]",
+      ),
+      (
+        "D[Piecewise[{{x^2, E^x <= 2}, {x, E^x < 5}}, 5], x]",
+        "Piecewise[{{2*x, E^x <= 2}, {1, E^x < 5}}, 0]",
+      ),
+      (
+        "D[f[a -> 1, x], x]",
+        "Derivative[0, 1][f][a -> 1, x] + (0 -> 0)*Derivative[1, 0][f][a -> 1, x]",
+      ),
+      ("D[f[x -> 1], x]", "0"),
+      ("D[f[x, \"a\" -> 1], x]", "Derivative[1][f][x, \"a\" -> 1]"),
+      ("D[f[x, a -> x], x]", "Derivative[1][f][x, a -> x]"),
+      ("D[f[x, x :> 1], x]", "Derivative[1][f][x, x :> 1]"),
+      (
+        "D[f[x, y, a -> 1], {x, 2}]",
+        "Derivative[2, 0][f][x, y, a -> 1]",
+      ),
+      (
+        "D[f[x, {a -> 1, 2 x -> 3}], x]",
+        "(2 -> 0)*Derivative[0, {0, 1}][f][x, {a -> 1, 2*x -> 3}] + (0 -> 0)*Derivative[0, {1, 0}][f][x, {a -> 1, 2*x -> 3}] + Derivative[1, {0, 0}][f][x, {a -> 1, 2*x -> 3}]",
+      ),
+      ("D[f[x, {a -> x}], x]", "Derivative[1][f][x, {a -> x}]"),
+      (
+        "D[f[x, {x -> 100, y -> 1000}], x]",
+        "Derivative[1][f][x, {x -> 100, y -> 1000}]",
+      ),
+      ("D[f[x, {{a -> 1}}], x]", "Derivative[1][f][x, {{a -> 1}}]"),
+      ("D[f[x^2, a -> 1], x]", "2*x*Derivative[1][f][x^2, a -> 1]"),
+      ("D[f[{x -> 1}], x]", "0"),
+      (
+        "D[g[x, {2 x -> 100}], x]",
+        "(2 -> 0)*Derivative[0, {1}][g][x, {2*x -> 100}] + Derivative[1, {0}][g][x, {2*x -> 100}]",
+      ),
+      (
+        "FourierCosTransform[w, 2, t]",
+        "2*Sqrt[2*Pi]*w*DiracDelta[t]",
+      ),
+      ("FourierSinTransform[w, 2, t]", "0"),
+      ("FourierTransform[w, f[x], t]", "Sqrt[2*Pi]*w*DiracDelta[t]"),
+      (
+        "FourierTransform[w, x == y, t]",
+        "Sqrt[2*Pi]*w*DiracDelta[t]",
+      ),
+      (
+        "FullSimplify[Sqrt[5/8 - Sqrt[5]/8]]",
+        "Sqrt[5/8 - Sqrt[5]/8]",
+      ),
+      (
+        "HornerForm[(a + b x + c x^2)/(1 + x + x^2), x, 3]",
+        "(a + x*(b + c*x))/(1 + x + x^2)",
+      ),
+      ("HornerForm[a + b x + c x^2, x, 3.5]", "a + x*(b + c*x)"),
+      ("HornerForm[a + b x + c x^2, x, 3]", "a + x*(b + c*x)"),
+      (
+        "HornerForm[a + b x + c x^2, x, {{1, 2}, {3, 4}}]",
+        "HornerForm[a + b*x + c*x^2, x, {{1, 2}, {3, 4}}]",
+      ),
+      (
+        "HornerForm[a + b x + c x^2, x, {{1,2},{3,4}}]+1.5",
+        "1.5 + HornerForm[a + b*x + c*x^2, x, {{1, 2}, {3, 4}}]",
+      ),
+      (
+        "HornerForm[a + b x + c x^2, x, {{1}}]",
+        "HornerForm[a + b*x + c*x^2, x, {{1}}]",
+      ),
+      (
+        "HornerForm[a + b x + c x^2, {x, {y}}]",
+        "HornerForm[a + b*x + c*x^2, {x, {y}}]",
+      ),
+      (
+        "HornerForm[a + b x + c x^2, {{1, 2}}]",
+        "HornerForm[a + b*x + c*x^2, {{1, 2}}]",
+      ),
+      (
+        "InverseFourierCosTransform[w, 2, t]",
+        "2*Sqrt[2*Pi]*w*DiracDelta[t]",
+      ),
+      ("InverseFourierSinTransform[w, 2, t]", "0"),
+      (
+        "Longitude[{1, 2}, \"ITRF00\"]",
+        "Quantity[2, \"AngularDegrees\"]",
+      ),
+      ("Mean[ProbabilityDistribution[1, {5, 0, 1}]]", "1/2"),
+      ("Mean[ProbabilityDistribution[4 (3/2), {(2/3), 0, 1}]]", "3"),
+      ("Mean[ProbabilityDistribution[6, {\"a\", 0, 1}]]", "3"),
+      ("Mean[ProbabilityDistribution[6, {2/3, 0, 1}]]", "3"),
+      ("Mean[ProbabilityDistribution[6, {5, 0, 1}]]", "3"),
+      ("Mean[ProbabilityDistribution[6, {x^2, 0, 1}]]", "3"),
+      ("Minors[{{a, b, c}}]", "{{1}}"),
+      ("Minors[{{a, b}}]", "{{1}}"),
+      ("Minors[{{a}, {b}}]", "{{1}}"),
+      ("Minors[{{a}}]", "{{1}}"),
+      ("PDF[ProbabilityDistribution[6, {2/3, 0, 1}], 1/2]", "6"),
+      ("Perimeter[Rectangle[{0, 0}, {0, 2}]]", "Undefined"),
+      ("RegionMeasure[Cuboid[{0, 0, 0}, {0, 0, 0}]]", "1"),
+      ("RegionMeasure[Cuboid[{0, 0, 0}, {2, 0, 0}]]", "2"),
+      ("RegionMeasure[Cuboid[{0, 0, 0}, {2, 0, 4}]]", "8"),
+      (
+        "RegionMeasure[Cuboid[{0, 0, 0}, {a, 0, 4}]]",
+        "RegionMeasure[Cuboid[{0, 0, 0}, {a, 0, 4}]]",
+      ),
+      (
+        "RegionMeasure[Cylinder[{{0, 0, 0}, {0, 0, 0}}, 1]]",
+        "Undefined",
+      ),
+      ("RegionMeasure[Rectangle[{0, 0}, {0, 2}]]", "2"),
+      (
+        "RotationMatrix[-Pi/5]",
+        "{{(1 + Sqrt[5])/4, Sqrt[(5 - Sqrt[5])/2]/2}, {-1/2*Sqrt[(5 - Sqrt[5])/2], (1 + Sqrt[5])/4}}",
+      ),
+      (
+        "RotationMatrix[2 Pi/5]",
+        "{{(-1 + Sqrt[5])/4, -1/2*Sqrt[(5 + Sqrt[5])/2]}, {Sqrt[(5 + Sqrt[5])/2]/2, (-1 + Sqrt[5])/4}}",
+      ),
+      (
+        "RotationMatrix[3 Pi/5]",
+        "{{(1 - Sqrt[5])/4, -1/2*Sqrt[(5 + Sqrt[5])/2]}, {Sqrt[(5 + Sqrt[5])/2]/2, (1 - Sqrt[5])/4}}",
+      ),
+      (
+        "RotationMatrix[Pi/10]",
+        "{{Sqrt[(5 + Sqrt[5])/2]/2, (1 - Sqrt[5])/4}, {(-1 + Sqrt[5])/4, Sqrt[(5 + Sqrt[5])/2]/2}}",
+      ),
+      (
+        "RotationMatrix[Pi/5]",
+        "{{(1 + Sqrt[5])/4, -1/2*Sqrt[(5 - Sqrt[5])/2]}, {Sqrt[(5 - Sqrt[5])/2]/2, (1 + Sqrt[5])/4}}",
+      ),
+      (
+        "RotationTransform[Pi/5]",
+        "TransformationFunction[{{(1 + Sqrt[5])/4, -1/2*Sqrt[(5 - Sqrt[5])/2], 0}, {Sqrt[(5 - Sqrt[5])/2]/2, (1 + Sqrt[5])/4, 0}, {0, 0, 1}}]",
+      ),
+      (
+        "SeriesCoefficient[Exp[x + y], {x, 0, (2/3)}, {y, 0, 3}]",
+        "0",
+      ),
+      ("SeriesCoefficient[Exp[x y], {x, 0, 1/2}, {y, 0, 2}]", "0"),
+      ("SeriesCoefficient[Exp[x y], {x, 0, 1/3}, {y, 0, 1/2}]", "0"),
+      ("SeriesCoefficient[Exp[x y], {x, 0, 1}, {y, 0, 1/2}]", "0"),
+      ("SeriesCoefficient[Sqrt[x] y, {x, 0, 1/2}, {y, 0, 1}]", "1"),
+      ("Simplify[-Sqrt[5/8 - Sqrt[5]/8]]", "-Sqrt[5/8 - Sqrt[5]/8]"),
+      ("Simplify[Sin[Pi/5]]", "Sqrt[5/8 - Sqrt[5]/8]"),
+      (
+        "Simplify[Sqrt[3/8 + Sqrt[2]/8]]",
+        "Sqrt[3/8 + 1/(4*Sqrt[2])]",
+      ),
+      ("Simplify[Sqrt[5/8 - Sqrt[5]/8]]", "Sqrt[5/8 - Sqrt[5]/8]"),
+      ("Solve[x^2 == Indeterminate, x]", "{}"),
+      (
+        "Solve[{x + y == 10, x - y == 2}, {x, y, x}]",
+        "{{x -> 6, y -> 4}}",
+      ),
+      (
+        "StandardDeviation[ProbabilityDistribution[6, {x, 0, 1}]]",
+        "Sqrt[38]",
+      ),
+      ("SurfaceArea[Cuboid[{0, 0, 0}, {2, 0, 4}]]", "Undefined"),
+      ("TensorSymmetry[0.]", "ZeroSymmetric[{}]"),
+      ("TensorSymmetry[0]", "ZeroSymmetric[{}]"),
+      (
+        "ToString[D[Piecewise[{{x, Sin[x] > 12}}, 0], x], InputForm]; ToString[D[Piecewise[{{x, E^x <= 2}}, I^2], x], InputForm]",
+        "\"Piecewise[{{1, E^x <= 2}}, 0]\"",
+      ),
+      ("Variance[ProbabilityDistribution[3, {x, 0, 2}]]", "152"),
+      ("Variance[ProbabilityDistribution[6, {2/3, 0, 1}]]", "38"),
+      ("Variance[ProbabilityDistribution[6, {x, 0, 1}]]", "38"),
+      ("Volume[Cone[{{0, 0, 0}, {0, 0, 0}}, 1]]", "Undefined"),
+      ("Volume[Cuboid[{0, 0, 0}, {0, 0, 0}]]", "Undefined"),
+      ("Volume[Cuboid[{0, 0, 0}, {2, 0, 0}]]", "Undefined"),
+      ("Volume[Cuboid[{0, 0, 0}, {2, 0, 4}]]", "Undefined"),
+      ("Volume[Cuboid[{0, 0, 0}, {a, 0, 4}]]", "Undefined"),
+      ("Volume[Cuboid[{1, 2, 3}, {1, 5, 6}]]", "Undefined"),
+      ("Volume[Cylinder[{{0, 0, 0}, {0, 0, 0}}, 1]]", "Undefined"),
+    ]);
+  }
+
+  #[test]
+  fn seed_2009_messages() {
+    reports(
+      "ToString[(BetaRegularized[1, 2, (-1/(1/2))]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                  -2\nPower::infy: Infinite expression 0   encountered.",
+      ],
+    );
+    reports(
+      "ToString[(BetaRegularized[1, 2, -2]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                  -2\nPower::infy: Infinite expression 0   encountered.",
+      ],
+    );
+    reports(
+      "ToString[(Catenate[Sum[1/k^2, {k, (-1), Infinity}]]), InputForm]",
+      "Catenate[ComplexInfinity]",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(D[(FilterRules[Re[x], {x -> 100, y -> 1000}]),x]), InputForm]",
+      "Derivative[1][FilterRules][Re[x], {x -> 100, y -> 1000}]*Derivative[1][Re][x]",
+      &["FilterRules::rep: Re[x] is not a valid replacement rule."],
+    );
+    reports(
+      "ToString[(D[FilterRules[x, {x -> 100}], x]), InputForm]",
+      "Derivative[1][FilterRules][x, {x -> 100}]",
+      &["FilterRules::rep: x is not a valid replacement rule."],
+    );
+    reports(
+      "ToString[(D[x, (1 + x) E^-x]), InputForm]",
+      "D[x, (1 + x)/E^x]",
+      &[
+        "         1 + x\nD::ivar: ----- is not a valid variable.\n           x\n          E",
+      ],
+    );
+    reports(
+      "ToString[(D[x, E^-x y]), InputForm]",
+      "D[x, y/E^x]",
+      &[
+        "         y\nD::ivar: -- is not a valid variable.\n          x\n         E",
+      ],
+    );
+    reports(
+      "ToString[(D[x, a^-x y]), InputForm]",
+      "D[x, y/a^x]",
+      &[
+        "         y\nD::ivar: -- is not a valid variable.\n          x\n         a",
+      ],
+    );
+    reports(
+      "ToString[(D[x, f[x/E^x]^2]), InputForm]",
+      "D[x, f[x/E^x]^2]",
+      &[
+        "           x  2\nD::ivar: f[--]  is not a valid variable.\n            x\n           E",
+      ],
+    );
+    reports(
+      "ToString[(D[x, x < 9]), InputForm]",
+      "D[x, x < 9]",
+      &["D::ivar: x < 9 is not a valid variable."],
+    );
+    reports(
+      "ToString[(D[x, x == 9]), InputForm]",
+      "D[x, x == 9]",
+      &["D::ivar: x == 9 is not a valid variable."],
+    );
+    reports(
+      "ToString[(D[x, x/E^x]), InputForm]",
+      "D[x, x/E^x]",
+      &[
+        "         x\nD::ivar: -- is not a valid variable.\n          x\n         E",
+      ],
+    );
+    reports(
+      "ToString[(D[x, x^2 == 3 3]), InputForm]",
+      "D[x, x^2 == 9]",
+      &["          2\nD::ivar: x  == 9 is not a valid variable."],
+    );
+    reports(
+      "ToString[(D[x, x^2 == 9]), InputForm]",
+      "D[x, x^2 == 9]",
+      &["          2\nD::ivar: x  == 9 is not a valid variable."],
+    );
+    reports(
+      "ToString[(D[x, x^2 E^(-x/2)/3]), InputForm]",
+      "D[x, x^2/(3*E^(x/2))]",
+      &[
+        "            2\n           x\nD::ivar: ------ is not a valid variable.\n            x/2\n         3 E",
+      ],
+    );
+    reports(
+      "ToString[(D[x, x^2/E^x]), InputForm]",
+      "D[x, x^2/E^x]",
+      &[
+        "          2\n         x\nD::ivar: -- is not a valid variable.\n          x\n         E",
+      ],
+    );
+    reports(
+      "ToString[(D[x, {x == 9, 2}]), InputForm]",
+      "D[x, {x == 9, 2}]",
+      &["D::ivar: x == 9 is not a valid variable."],
+    );
+    reports(
+      "ToString[(DiscreteWaveletPacketTransform[{(-1), 0, 1, 0}, HaarWavelet[], 4][\"WaveletIndex\", 10]), InputForm]",
+      "DiscreteWaveletPacketTransform[{-1, 0, 1, 0}, HaarWavelet[], 4][\"WaveletIndex\", 10]",
+      &[
+        "DiscreteWaveletPacketTransform::maxl: The refinement specification 4 exceeds maximum allowable decomposition level 2.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletPacketTransform[{1, 2, 3, 4, 5, 6, 7, 8}, DaubechiesWavelet[2], 4]), InputForm]",
+      "DiscreteWaveletPacketTransform[{1, 2, 3, 4, 5, 6, 7, 8}, DaubechiesWavelet[2], 4]",
+      &[
+        "DiscreteWaveletPacketTransform::maxl: The refinement specification 4 exceeds maximum allowable decomposition level 3.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletPacketTransform[{1, 2, 3, 4, 5}, HaarWavelet[], 3][\"WaveletIndex\"]), InputForm]",
+      "DiscreteWaveletPacketTransform[{1, 2, 3, 4, 5}, HaarWavelet[], 3][\"WaveletIndex\"]",
+      &[
+        "DiscreteWaveletPacketTransform::maxl: The refinement specification 3 exceeds maximum allowable decomposition level 2.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletPacketTransform[{1, 2, 3, 4, 5}, HaarWavelet[], 4]), InputForm]",
+      "DiscreteWaveletPacketTransform[{1, 2, 3, 4, 5}, HaarWavelet[], 4]",
+      &[
+        "DiscreteWaveletPacketTransform::maxl: The refinement specification 4 exceeds maximum allowable decomposition level 2.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletPacketTransform[{1, 2, 3, 4}, HaarWavelet[], 3]), InputForm]",
+      "DiscreteWaveletPacketTransform[{1, 2, 3, 4}, HaarWavelet[], 3]",
+      &[
+        "DiscreteWaveletPacketTransform::maxl: The refinement specification 3 exceeds maximum allowable decomposition level 2.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletTransform[Range[11], HaarWavelet[], 4]), InputForm]",
+      "DiscreteWaveletTransform[{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, HaarWavelet[], 4]",
+      &[
+        "DiscreteWaveletTransform::maxl: The refinement specification 4 exceeds maximum allowable decomposition level 3.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletTransform[Range[12], HaarWavelet[], 5]), InputForm]",
+      "DiscreteWaveletTransform[{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, HaarWavelet[], 5]",
+      &[
+        "DiscreteWaveletTransform::maxl: The refinement specification 5 exceeds maximum allowable decomposition level 4.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletTransform[{1, 2, 3, 4, 5, 6}, HaarWavelet[], 4]), InputForm]",
+      "DiscreteWaveletTransform[{1, 2, 3, 4, 5, 6}, HaarWavelet[], 4]",
+      &[
+        "DiscreteWaveletTransform::maxl: The refinement specification 4 exceeds maximum allowable decomposition level 3.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletTransform[{1, 2, 3, 4}, HaarWavelet[], 3]), InputForm]",
+      "DiscreteWaveletTransform[{1, 2, 3, 4}, HaarWavelet[], 3]",
+      &[
+        "DiscreteWaveletTransform::maxl: The refinement specification 3 exceeds maximum allowable decomposition level 2.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletTransform[{1, 2, 3}, HaarWavelet[], 3]), InputForm]",
+      "DiscreteWaveletTransform[{1, 2, 3}, HaarWavelet[], 3]",
+      &[
+        "DiscreteWaveletTransform::maxl: The refinement specification 3 exceeds maximum allowable decomposition level 2.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletTransform[{a, b, c, d}, HaarWavelet[], 3]), InputForm]",
+      "DiscreteWaveletTransform[{a, b, c, d}, HaarWavelet[], 3]",
+      &[
+        "DiscreteWaveletTransform::maxl: The refinement specification 3 exceeds maximum allowable decomposition level 2.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletTransform[{{1, 2, 3, 4}, {5, 6, 7, 8}}, HaarWavelet[], 2]), InputForm]",
+      "DiscreteWaveletTransform[{{1, 2, 3, 4}, {5, 6, 7, 8}}, HaarWavelet[], 2]",
+      &[
+        "DiscreteWaveletTransform::maxl: The refinement specification 2 exceeds maximum allowable decomposition level 1.",
+      ],
+    );
+    reports(
+      "ToString[(FourierCosTransform[w, w^2, t]), InputForm]",
+      "Sqrt[2*Pi]*w*DiracDelta[t]",
+      &[
+        "                2\nGeneral::ivar: w  is not a valid variable.",
+        "                2\nGeneral::ivar: w  is not a valid variable.",
+        "                2\nGeneral::ivar: w  is not a valid variable.",
+        "                2\nGeneral::ivar: w  is not a valid variable.",
+        "                2\nGeneral::ivar: w  is not a valid variable.",
+        "                2\nGeneral::ivar: w  is not a valid variable.",
+        "                2\nGeneral::ivar: w  is not a valid variable.",
+        "                2\nGeneral::ivar: w  is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(FourierSinTransform[w, \"a\", t]), InputForm]",
+      "(Sqrt[2/Pi]*w)/t",
+      &[
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(FourierSinTransform[w, 1/w, t]), InputForm]",
+      "(Sqrt[2/Pi]*w)/t",
+      &[
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+      ],
+    );
+    reports(
+      "ToString[(FourierSinTransform[w, x + y, t]), InputForm]",
+      "(Sqrt[2/Pi]*w)/t",
+      &[
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(FourierTransform[t, 1/w, t]), InputForm]",
+      "FourierTransform[t, w^(-1), t]",
+      &[
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+      ],
+    );
+    reports(
+      "ToString[(FourierTransform[w, 1/w, t]), InputForm]",
+      "Sqrt[2*Pi]*w*DiracDelta[t]",
+      &[
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+      ],
+    );
+    reports(
+      "ToString[(FourierTransform[w, x + y, t]), InputForm]",
+      "Sqrt[2*Pi]*w*DiracDelta[t]",
+      &[
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+        "General::ivar: x + y is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(Integrate[x, a/E^b]), InputForm]",
+      "Integrate[x, a/E^b]",
+      &[
+        "                                                             a\nIntegrate::ilim: Invalid integration variable or limit(s) in --.\n                                                              b\n                                                             E",
+      ],
+    );
+    reports(
+      "ToString[(Integrate[x, x Exp[-x^2]]), InputForm]",
+      "Integrate[x, x/E^x^2]",
+      &[
+        "                                                              x\nIntegrate::ilim: Invalid integration variable or limit(s) in ---.\n                                                               2\n                                                              x\n                                                             E",
+      ],
+    );
+    reports(
+      "ToString[(Integrate[x, x/E^x]), InputForm]",
+      "Integrate[x, x/E^x]",
+      &[
+        "                                                             x\nIntegrate::ilim: Invalid integration variable or limit(s) in --.\n                                                              x\n                                                             E",
+      ],
+    );
+    reports(
+      "ToString[(InverseFourierCosTransform[w, \"a\", t]), InputForm]",
+      "Sqrt[2*Pi]*w*DiracDelta[t]",
+      &[
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(InverseFourierCosTransform[w, 1/w, t]), InputForm]",
+      "Sqrt[2*Pi]*w*DiracDelta[t]",
+      &[
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+      ],
+    );
+    reports(
+      "ToString[(InverseFourierSinTransform[E^(-w), w, t]; InverseFourierCosTransform[E^(-w), w, t]; InverseFourierSinTransform[w, 1/w, t]; InverseFourierCosTransform[1/(1 + w^2), w, t]), InputForm]",
+      "Sqrt[Pi/2]/E^t",
+      &[
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+      ],
+    );
+    reports(
+      "ToString[(InverseFourierSinTransform[w, \"a\", t]), InputForm]",
+      "(Sqrt[2/Pi]*w)/t",
+      &[
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(InverseFourierSinTransform[w, 1/w, t]), InputForm]",
+      "(Sqrt[2/Pi]*w)/t",
+      &[
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+      ],
+    );
+    reports(
+      "ToString[(InverseFourierTransform[w, 1/w, t]), InputForm]",
+      "Sqrt[2*Pi]*w*DiracDelta[t]",
+      &[
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+      ],
+    );
+    reports(
+      "ToString[(LiftingWaveletTransform[{1, 2, 3, 4}, HaarWavelet[], 3]), InputForm]",
+      "LiftingWaveletTransform[{1, 2, 3, 4}, HaarWavelet[], 3]",
+      &[
+        "LiftingWaveletTransform::maxl: The refinement specification 3 exceeds maximum allowable decomposition level 2.",
+      ],
+    );
+    reports(
+      "ToString[(Message[D::ivar, -x/E^x]), InputForm]",
+      "Null",
+      &[
+        "           x\nD::ivar: -(--) is not a valid variable.\n            x\n           E",
+      ],
+    );
+    reports(
+      "ToString[(Message[D::ivar, 2/E^x]), InputForm]",
+      "Null",
+      &[
+        "         2\nD::ivar: -- is not a valid variable.\n          x\n         E",
+      ],
+    );
+    reports(
+      "ToString[(Message[D::ivar, E^-x + x E^-x]), InputForm]",
+      "Null",
+      &[
+        "          -x   x\nD::ivar: E   + -- is not a valid variable.\n                x\n               E",
+      ],
+    );
+    reports(
+      "ToString[(Message[D::ivar, E^-x/2]), InputForm]",
+      "Null",
+      &[
+        "          1\nD::ivar: ---- is not a valid variable.\n            x\n         2 E",
+      ],
+    );
+    reports(
+      "ToString[(Message[D::ivar, E^-x/z]), InputForm]",
+      "Null",
+      &[
+        "          1\nD::ivar: ---- is not a valid variable.\n          x\n         E  z",
+      ],
+    );
+    reports(
+      "ToString[(Message[D::ivar, a^(-x y) y]), InputForm]",
+      "Null",
+      &[
+        "          y\nD::ivar: ---- is not a valid variable.\n          x y\n         a",
+      ],
+    );
+    reports(
+      "ToString[(Message[D::ivar, a^-x y]), InputForm]",
+      "Null",
+      &[
+        "         y\nD::ivar: -- is not a valid variable.\n          x\n         a",
+      ],
+    );
+    reports(
+      "ToString[(Message[D::ivar, x E^(-x/2)]), InputForm]",
+      "Null",
+      &[
+        "          x\nD::ivar: ---- is not a valid variable.\n          x/2\n         E",
+      ],
+    );
+    reports(
+      "ToString[(Message[D::ivar, x/E^x]), InputForm]",
+      "Null",
+      &[
+        "         x\nD::ivar: -- is not a valid variable.\n          x\n         E",
+      ],
+    );
+    reports(
+      "ToString[(Minors[{{, }}]), InputForm]",
+      "{{1}}",
+      &[
+        "Syntax::com: Warning: comma encountered with no adjacent expression. The expression will be treated as Null. .",
+        "Syntax::com: Warning: comma encountered with no adjacent expression. The expression will be treated as Null. .",
+      ],
+    );
+    reports(
+      "ToString[(Roots[x == 1, \"a\"]), InputForm]",
+      "False",
+      &["General::ivar: a is not a valid variable."],
+    );
+    reports(
+      "ToString[(Roots[x == 1, {x}]), InputForm]",
+      "False",
+      &["General::ivar: {x} is not a valid variable."],
+    );
+    reports(
+      "ToString[(Roots[x, (x - a)^3 (x - b) == 0, Multiplicity -> 2]; Roots[(x - a)^3 (x - b) == 0, x, Multiplicity -> 1]), InputForm]",
+      "x == a || x == a || x == a || x == b",
+      &[
+        "                       3\nGeneral::ivar: (-a + x)  (-b + x) == 0 is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x + 2 == ComplexInfinity, x]), InputForm]",
+      "Solve[2 + x == ComplexInfinity, x]",
+      &[
+        "Solve::infc: The system 2 + x == ComplexInfinity contains an infinite object ComplexInfinity.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x == ComplexInfinity, x]), InputForm]",
+      "Solve[x == ComplexInfinity, x]",
+      &[
+        "Solve::infc: The system x == ComplexInfinity contains an infinite object ComplexInfinity.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x == DirectedInfinity[I], x]), InputForm]",
+      "Solve[x == DirectedInfinity[I], x]",
+      &[
+        "Solve::infc: The system x == I Infinity contains an infinite object I Infinity.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x == DirectedInfinity[], x]), InputForm]",
+      "Solve[x == ComplexInfinity, x]",
+      &[
+        "Solve::infc: The system x == ComplexInfinity contains an infinite object ComplexInfinity.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x == Indeterminate, x]), InputForm]",
+      "{}",
+      &["RowReduce::mindet: Input matrix contains an indeterminate entry."],
+    );
+    reports(
+      "ToString[(Solve[x^2 == ComplexInfinity, x]), InputForm]",
+      "Solve[x^2 == ComplexInfinity, x]",
+      &[
+        "                         2\nSolve::infc: The system x  == ComplexInfinity contains an infinite object ComplexInfinity.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x^2 == DirectedInfinity[1 + I], x]), InputForm]",
+      "Solve[x^2 == DirectedInfinity[(1 + I)/Sqrt[2]], x]",
+      &[
+        "                         2    (1 + I) Infinity                             (1 + I) Infinity\nSolve::infc: The system x  == ---------------- contains an infinite object ----------------.\n                                  Sqrt[2]                                      Sqrt[2]",
+      ],
+    );
+    reports(
+      "ToString[(StationaryWaveletPacketTransform[{1, 2, 3, 4}, HaarWavelet[], 3]), InputForm]",
+      "StationaryWaveletPacketTransform[{1, 2, 3, 4}, HaarWavelet[], 3]",
+      &[
+        "StationaryWaveletPacketTransform::maxl: The refinement specification 3 exceeds maximum allowable decomposition level 2.",
+      ],
+    );
+    reports(
+      "ToString[(StationaryWaveletTransform[Range[6], HaarWavelet[], 4]), InputForm]",
+      "StationaryWaveletTransform[{1, 2, 3, 4, 5, 6}, HaarWavelet[], 4]",
+      &[
+        "StationaryWaveletTransform::maxl: The refinement specification 4 exceeds maximum allowable decomposition level 3.",
+      ],
+    );
+    reports(
+      "ToString[(StationaryWaveletTransform[{1, 2, 3, 4}, HaarWavelet[], 3]), InputForm]",
+      "StationaryWaveletTransform[{1, 2, 3, 4}, HaarWavelet[], 3]",
+      &[
+        "StationaryWaveletTransform::maxl: The refinement specification 3 exceeds maximum allowable decomposition level 2.",
+      ],
+    );
+    reports(
+      "ToString[(StringInsert[\"abc\", \"x\", 8/3]), InputForm]",
+      "StringInsert[\"abc\", \"x\", 8/3]",
+      &[
+        "                                          8                         8\nStringInsert::psl: Position specification - in StringInsert[abc, x, -] is not a machine-sized integer or a list of machine-sized integers.\n                                          3                         3",
+      ],
+    );
+    reports(
+      "ToString[(StringPart[\"abcde\", -9 ;; 3]), InputForm]",
+      "StringPart[\"abcde\", -9 ;; 3]",
+      &["StringPart::take: Cannot take positions -9 through 3 in abcde."],
+    );
+    reports(
+      "ToString[(StringPart[\"abcde\", 1 ;; 9 ;; 2]), InputForm]",
+      "StringPart[\"abcde\", 1 ;; 9 ;; 2]",
+      &["StringPart::take: Cannot take positions 1 through 9 in abcde."],
+    );
+    reports(
+      "ToString[(StringPart[\"abcde\", 4 ;; 2]), InputForm]",
+      "StringPart[\"abcde\", 4 ;; 2]",
+      &["StringPart::take: Cannot take positions 4 through 2 in abcde."],
+    );
+    reports(
+      "ToString[(StringPart[\"abcde\", 9 ;;]), InputForm]",
+      "StringPart[\"abcde\", 9 ;; All]",
+      &["StringPart::take: Cannot take positions 9 through All in abcde."],
+    );
+    reports(
+      "ToString[(StringPart[\"abcde\", ;; 9]), InputForm]",
+      "StringPart[\"abcde\", 1 ;; 9]",
+      &["StringPart::take: Cannot take positions 1 through 9 in abcde."],
+    );
+    reports(
+      "ToString[(StringPart[\"abcde\", ;; ;; 0]), InputForm]",
+      "StringPart[\"abcde\", 1 ;; All ;; 0]",
+      &["StringPart::take: Cannot take positions 1 through All in abcde."],
+    );
+    reports(
+      "ToString[(StringPart[\"abcde\", x ;; 2]), InputForm]",
+      "StringPart[\"abcde\", x ;; 2]",
+      &["StringPart::take: Cannot take positions x through 2 in abcde."],
+    );
+    reports(
+      "ToString[(StringPart[\"abcdefghijklm\", 0 ;; 1 ;; -2]), InputForm]",
+      "StringPart[\"abcdefghijklm\", 0 ;; 1 ;; -2]",
+      &[
+        "StringPart::take: Cannot take positions 0 through 1 in abcdefghijklm.",
+      ],
+    );
+    reports(
+      "ToString[(StringPart[\"abcdefghijklm\", 0 ;; 1]), InputForm]",
+      "StringPart[\"abcdefghijklm\", 0 ;; 1]",
+      &[
+        "StringPart::take: Cannot take positions 0 through 1 in abcdefghijklm.",
+      ],
+    );
+    reports(
+      "ToString[(StringPart[\"abcdefghijklm\", 1 ;; 6]; StringPart[\"abcdefghijklm\", 1 ;; -1 ;; 2]; StringPart[\"abcdefghijklm\", -0 ;; 1 ;; -2]), InputForm]",
+      "StringPart[\"abcdefghijklm\", 0 ;; 1 ;; -2]",
+      &[
+        "StringPart::take: Cannot take positions 0 through 1 in abcdefghijklm.",
+      ],
+    );
+    reports(
+      "ToString[(StringPart[\"abcdefghijklm\", 20 ;; 3]), InputForm]",
+      "StringPart[\"abcdefghijklm\", 20 ;; 3]",
+      &[
+        "StringPart::take: Cannot take positions 20 through 3 in abcdefghijklm.",
+      ],
+    );
+    reports(
+      "ToString[(StringPart[\"abcdefghijklm\", 3 ;; 20]), InputForm]",
+      "StringPart[\"abcdefghijklm\", 3 ;; 20]",
+      &[
+        "StringPart::take: Cannot take positions 3 through 20 in abcdefghijklm.",
+      ],
+    );
+    reports(
+      "ToString[(StringPart[{\"abc\", \"de\"}, 1 ;; 3]), InputForm]",
+      "{{\"a\", \"b\", \"c\"}, StringPart[\"de\", 1 ;; 3]}",
+      &["StringPart::take: Cannot take positions 1 through 3 in de."],
+    );
+    reports(
+      "ToString[(Sum[1/(2 k - 4)^3, {k, 1, Infinity}]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[1/(k (k + 1)), {k, 0, Infinity}]), InputForm]",
+      "Sum[1/(k*(1 + k)), {k, 0, Infinity}]",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[1/(k (k - 2)), {k, 1, Infinity}]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[1/(k - 1)^2, {k, 1, Infinity}]), InputForm]",
+      "Sum[(-1 + k)^(-2), {k, 1, Infinity}]",
+      &[
+        "                                  -2\nPower::infy: Infinite expression 0   encountered.",
+      ],
+    );
+    reports(
+      "ToString[(Sum[1/(k - 2)^3, {k, 1, Infinity}]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[1/(k - 3)^2, {k, 1, Infinity}]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[1/(k^2 (k + 1)), {k, 0, Infinity}]), InputForm]",
+      "Sum[1/(k^2*(1 + k)), {k, 0, Infinity}]",
+      &[
+        "                                  -2\nPower::infy: Infinite expression 0   encountered.",
+      ],
+    );
+    reports(
+      "ToString[(Sum[1/(k^2 - 1), {k, 1, Infinity}]), InputForm]",
+      "Sum[(-1 + k^2)^(-1), {k, 1, Infinity}]",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[1/(k^2 - 4), {k, 1, Infinity}]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[1/k^2, {k, -1, Infinity}]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[1/k^3, {k, -2, Infinity}]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[2^-k/k, {k, 0, Infinity}]), InputForm]",
+      "Sum[1/(2^k*k), {k, 0, Infinity}]",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[3/(k - 2)^3, {k, 1, Infinity}]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[k/(k - 2)^3, {k, 1, Infinity}]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[k^-2, {k, -1, Infinity}]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(Sum[x/(k - 2)^3, {k, 1, Infinity}]), InputForm]",
+      "ComplexInfinity",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(TensorSymmetry[{{0, 0}, {0, 0, 0}, {0, 0, 0}}]), InputForm]",
+      "ZeroSymmetric[{}]",
+      &["TensorSymmetry::rect: Nonrectangular array encountered."],
+    );
+    reports(
+      "ToString[(TensorSymmetry[{{0, 0}, {0, 0, 0}}]), InputForm]",
+      "ZeroSymmetric[{}]",
+      &["TensorSymmetry::rect: Nonrectangular array encountered."],
+    );
+    reports(
+      "ToString[(TensorSymmetry[{{0, 0}, {0}}]), InputForm]",
+      "ZeroSymmetric[{}]",
+      &["TensorSymmetry::rect: Nonrectangular array encountered."],
+    );
+    reports(
+      "ToString[(TensorSymmetry[{{0., 0}, {0}}]), InputForm]",
+      "ZeroSymmetric[{}]",
+      &["TensorSymmetry::rect: Nonrectangular array encountered."],
+    );
+    reports(
+      "ToString[(Together[x == 1/x + 1, 100]), InputForm]",
+      "Together[x == 1 + x^(-1), 100]",
+      &[
+        "Together::nonopt: Options expected (instead of 100) beyond position 1 in Together[x, 100]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(n = <|5 -> a, 6 -> b|>; n[[Key[8, 8]]] = c; n[[5]] = d; n), InputForm]",
+      "<|5 -> a, 6 -> b|>",
+      &[
+        "Key::argx: Key called with 2 arguments; 1 argument is expected.",
+        "Set::pspec1: Part specification Key[8, 8] is not applicable.",
+        "Set::partw: Part 5 of <|5 -> a, 6 -> b|> does not exist.",
+      ],
+    );
+    reports(
+      "ToString[(n = <|5 -> a|>; n[[Key[8, 8]]] = c; n), InputForm]",
+      "<|5 -> a|>",
+      &[
+        "Key::argx: Key called with 2 arguments; 1 argument is expected.",
+        "Set::pspec1: Part specification Key[8, 8] is not applicable.",
+      ],
+    );
+    reports(
+      "ToString[(n = <|5 -> a|>; n[[Key[]]] = c; n), InputForm]",
+      "<|5 -> a|>",
+      &[
+        "Key::argx: Key called with 0 arguments; 1 argument is expected.",
+        "Set::pspec1: Part specification Key[] is not applicable.",
+      ],
+    );
+    reports(
+      "ToString[(<|5 -> a|>[[Key[8, 8]]]), InputForm]",
+      "<|5 -> a|>[[Key[8, 8]]]",
+      &[
+        "Key::argx: Key called with 2 arguments; 1 argument is expected.",
+        "Part::pspec1: Part specification Key[8, 8] is not applicable.",
+      ],
+    );
+    reports(
+      "ToString[(<|5 -> a|>[[Key[]]]), InputForm]",
+      "<|5 -> a|>[[Key[]]]",
+      &[
+        "Key::argx: Key called with 0 arguments; 1 argument is expected.",
+        "Part::pspec1: Part specification Key[] is not applicable.",
+      ],
+    );
+    reports(
+      "ToString[(DMSString[30, x]), InputForm]",
+      "DMSString[30, x]",
+      &["DMSString::form: Invalid formatting specification x."],
+    );
+    reports(
+      "ToString[(DMSString[30, {x}]), InputForm]",
+      "DMSString[30, {x}]",
+      &["DMSString::form: Invalid formatting specification x."],
+    );
+    reports(
+      "ToString[(DMSString[30.264, x]), InputForm]",
+      "DMSString[30.264, x]",
+      &["DMSString::form: Invalid formatting specification x."],
+    );
+    reports(
+      "ToString[(DMSString[{30, 40}, x]), InputForm]",
+      "DMSString[{30, 40}, x]",
+      &["DMSString::form: Invalid formatting specification x."],
+    );
+    reports(
+      "ToString[(FourierCosTransform[w, \"a\", t]), InputForm]",
+      "Sqrt[2*Pi]*w*DiracDelta[t]",
+      &[
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+        "General::ivar: a is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(LatitudeLongitude[{1, 2}, \"foo\"]), InputForm]",
+      "LatitudeLongitude[{1, 2}, \"foo\"]",
+      &[
+        "LatitudeLongitude::datum: No direct transformation between datums ITRF00 and foo is available.",
+      ],
+    );
+    reports(
+      "ToString[(LatitudeLongitude[{1, 2}, x]), InputForm]",
+      "LatitudeLongitude[{1, 2}, x]",
+      &[
+        "LatitudeLongitude::invdtm: Unknown geodetic datum x. Use GeodesyData[\"Datum\"] for a list of available named datums.",
+      ],
+    );
+    reports(
+      "ToString[(Latitude[{1, 2}, {1, 2}]), InputForm]",
+      "Latitude[{1, 2}, {1, 2}]",
+      &[
+        "Latitude::invdtm: Unknown geodetic datum {1, 2}. Use GeodesyData[\"Datum\"] for a list of available named datums.",
+      ],
+    );
+    reports(
+      "ToString[(Latitude[{{1, 2}, {3, 4}}, x]), InputForm]",
+      "Latitude[{{1, 2}, {3, 4}}, x]",
+      &[
+        "Latitude::invdtm: Unknown geodetic datum x. Use GeodesyData[\"Datum\"] for a list of available named datums.",
+      ],
+    );
+    reports(
+      "ToString[(Longitude[5, y]), InputForm]",
+      "Longitude[5, y]",
+      &[
+        "Longitude::invdtm: Unknown geodetic datum y. Use GeodesyData[\"Datum\"] for a list of available named datums.",
+      ],
+    );
+    reports(
+      "ToString[(Longitude[GeoPosition[{1, 2}], \"WGS84\"]), InputForm]",
+      "Longitude[GeoPosition[{1, 2}], \"WGS84\"]",
+      &[
+        "Longitude::datum: No direct transformation between datums ITRF00 and WGS84 is available.",
+      ],
+    );
+    reports(
+      "ToString[(Longitude[GeoPosition[{1, 2}], x]), InputForm]",
+      "Longitude[GeoPosition[{1, 2}], x]",
+      &[
+        "Longitude::invdtm: Unknown geodetic datum x. Use GeodesyData[\"Datum\"] for a list of available named datums.",
+      ],
+    );
+    reports(
+      "ToString[(Longitude[x, \"WGS84\"]), InputForm]",
+      "Longitude[x, \"WGS84\"]",
+      &["Longitude::invloc: x is not a valid location specification."],
+    );
+    reports(
+      "ToString[(Longitude[x, y]), InputForm]",
+      "Longitude[x, y]",
+      &[
+        "Longitude::invdtm: Unknown geodetic datum y. Use GeodesyData[\"Datum\"] for a list of available named datums.",
+      ],
+    );
+    reports(
+      "ToString[(Longitude[{1, 2}, \"WGS84\"]), InputForm]",
+      "Longitude[{1, 2}, \"WGS84\"]",
+      &[
+        "Longitude::datum: No direct transformation between datums ITRF00 and WGS84 is available.",
+      ],
+    );
+    reports(
+      "ToString[(Longitude[{1, 2}, \"foo\"]), InputForm]",
+      "Longitude[{1, 2}, \"foo\"]",
+      &[
+        "Longitude::datum: No direct transformation between datums ITRF00 and foo is available.",
+      ],
+    );
+    reports(
+      "ToString[(Longitude[{1, 2}, x]), InputForm]",
+      "Longitude[{1, 2}, x]",
+      &[
+        "Longitude::invdtm: Unknown geodetic datum x. Use GeodesyData[\"Datum\"] for a list of available named datums.",
+      ],
+    );
+    reports(
+      "ToString[(Longitude[{1, 2}, {1, 2}]), InputForm]",
+      "Longitude[{1, 2}, {1, 2}]",
+      &[
+        "Longitude::invdtm: Unknown geodetic datum {1, 2}. Use GeodesyData[\"Datum\"] for a list of available named datums.",
+      ],
+    );
+    reports(
+      "ToString[(PrimitiveRoot[2 + I]), InputForm]",
+      "PrimitiveRoot[2 + I]",
+      &[
+        "PrimitiveRoot::intg: Integer greater than 1 expected at position 1 in PrimitiveRoot[2 + I].",
+      ],
+    );
+    reports(
+      "ToString[(PrimitiveRoot[3]; PrimitiveRoot[12]; PrimitiveRoot[I]), InputForm]",
+      "PrimitiveRoot[I]",
+      &[
+        "PrimitiveRoot::intg: Integer greater than 1 expected at position 1 in PrimitiveRoot[I].",
+      ],
+    );
+    reports(
+      "ToString[(PrimitiveRoot[I]), InputForm]",
+      "PrimitiveRoot[I]",
+      &[
+        "PrimitiveRoot::intg: Integer greater than 1 expected at position 1 in PrimitiveRoot[I].",
+      ],
+    );
+    reports(
+      "ToString[(Solve[{x == 1, y == Indeterminate}, {x, y}]), InputForm]",
+      "{}",
+      &["RowReduce::mindet: Input matrix contains an indeterminate entry."],
+    );
+    reports(
+      "ToString[(Subdivide[1, 2, 2 I]), InputForm]",
+      "Subdivide[1, 2, 2*I]",
+      &[
+        "Subdivide::sdmint: The number of subdivisions given in position 3 of Subdivide[1, 2, 2 I] should be a positive machine-sized integer.",
+      ],
+    );
+    reports(
+      "ToString[(Subdivide[2, 2*I]), InputForm]",
+      "Subdivide[2, 2*I]",
+      &[
+        "Subdivide::sdmint: The number of subdivisions given in position 2 of Subdivide[2, 2 I] should be a positive machine-sized integer.",
+      ],
+    );
+    reports(
+      "ToString[(Subdivide[2, I]), InputForm]",
+      "Subdivide[2, I]",
+      &[
+        "Subdivide::sdmint: The number of subdivisions given in position 2 of Subdivide[2, I] should be a positive machine-sized integer.",
+      ],
+    );
+    reports(
+      "ToString[(n = {1, 2}; n[[Key[8, 8]]] = c; n), InputForm]",
+      "{1, 2}",
+      &[
+        "Key::argx: Key called with 2 arguments; 1 argument is expected.",
+        "Set::pspec1: Part specification Key[8, 8] is not applicable.",
+      ],
+    );
+    reports(
+      "ToString[(StringDrop[{\"abcde\", \"ab\"}, 4]), InputForm]",
+      "{\"e\", StringDrop[\"ab\", 4]}",
+      &[
+        "StringDrop::drop: Cannot drop positions 1 through 4 in \"ab\".",
+        "StringDrop::drop: Cannot drop positions 1 through 4 in \"ab\".",
+      ],
+    );
+    reports(
+      "ToString[(StringTake[\"abcde\", {{1, 9}, {2}}]), InputForm]",
+      "{StringTake[\"abcde\", {1, 9}], \"b\"}",
+      &[
+        "StringTake::take: Cannot take positions 1 through 9 in \"abcde\".",
+        "StringTake::take: Cannot take positions 1 through 9 in \"abcde\".",
+      ],
+    );
+    reports(
+      "ToString[(StringTake[\"abcde\", {{9}, {2}}]), InputForm]",
+      "{StringTake[\"abcde\", {9}], \"b\"}",
+      &[
+        "StringTake::take: Cannot take positions 9 through 9 in \"abcde\".",
+        "StringTake::take: Cannot take positions 9 through 9 in \"abcde\".",
+      ],
+    );
+    reports(
+      "ToString[(StringTake[{\"ab\"}, 4]), InputForm]",
+      "{StringTake[\"ab\", 4]}",
+      &[
+        "StringTake::take: Cannot take positions 1 through 4 in \"ab\".",
+        "StringTake::take: Cannot take positions 1 through 4 in \"ab\".",
+      ],
+    );
+    reports(
+      "ToString[(StringTake[{\"abcde\", \"ab\"}, 4]), InputForm]",
+      "{\"abcd\", StringTake[\"ab\", 4]}",
+      &[
+        "StringTake::take: Cannot take positions 1 through 4 in \"ab\".",
+        "StringTake::take: Cannot take positions 1 through 4 in \"ab\".",
+      ],
+    );
+    reports(
+      "ToString[(StringTake[{\"abcde\", \"ab\"}, {1, 4}]), InputForm]",
+      "{\"abcd\", StringTake[\"ab\", {1, 4}]}",
+      &[
+        "StringTake::take: Cannot take positions 1 through 4 in \"ab\".",
+        "StringTake::take: Cannot take positions 1 through 4 in \"ab\".",
+      ],
+    );
+    reports(
+      "ToString[(StringTake[{\"abcde\", \"ab\"}, {{4}, {1}}]), InputForm]",
+      "{{\"d\", \"a\"}, {StringTake[\"ab\", {4}], \"a\"}}",
+      &[
+        "StringTake::take: Cannot take positions 4 through 4 in \"ab\".",
+        "StringTake::take: Cannot take positions 4 through 4 in \"ab\".",
+      ],
+    );
+    reports(
+      "ToString[(Together[StringTake[\"abcde\", {2, 9, 0}]]), InputForm]",
+      "{\"ab\", StringTake[\"abcde\", 9], \"\"}",
+      &[
+        "StringTake::take: Cannot take positions 1 through 9 in \"abcde\".",
+        "StringTake::take: Cannot take positions 1 through 9 in \"abcde\".",
+      ],
+    );
+    reports(
+      "ToString[(f[StringTake[{\"abcde\", \"ab\"}, 4]]), InputForm]",
+      "f[{\"abcd\", StringTake[\"ab\", 4]}]",
+      &[
+        "StringTake::take: Cannot take positions 1 through 4 in \"ab\".",
+        "StringTake::take: Cannot take positions 1 through 4 in \"ab\".",
+      ],
+    );
+    reports(
+      "ToString[(Apart[x == 1, x, 5]), InputForm]",
+      "Apart[x == 1, x, 5]",
+      &[
+        "Apart::nonopt: Options expected (instead of 5) beyond position 2 in Apart[x, x, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Cancel[x == 1, 5]), InputForm]",
+      "Cancel[x == 1, 5]",
+      &[
+        "Cancel::nonopt: Options expected (instead of 5) beyond position 1 in Cancel[x, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(FactorSquareFree[x == 1, 5]), InputForm]",
+      "FactorSquareFree[x == 1, 5]",
+      &[
+        "FactorSquareFree::nonopt: Options expected (instead of 5) beyond position 1 in FactorSquareFree[x, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(FactorTerms[x == 1, 5, 6]), InputForm]",
+      "FactorTerms[x == 1, 5, 6]",
+      &[
+        "FactorTerms::nonopt: Options expected (instead of 6) beyond position 2 in FactorTerms[x, 5, 6]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Factor[!x, 5]), InputForm]",
+      "Factor[ !x, 5]",
+      &[
+        "Factor::nonopt: Options expected (instead of 5) beyond position 1 in Factor[x, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Factor[1 == x == y, 5]), InputForm]",
+      "Factor[1 == x == y, 5]",
+      &[
+        "Factor::nonopt: Options expected (instead of 5) beyond position 1 in Factor[1, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Factor[x != 1, 5]), InputForm]",
+      "Factor[x != 1, 5]",
+      &[
+        "Factor::nonopt: Options expected (instead of 5) beyond position 1 in Factor[x, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Factor[x && y, 5]), InputForm]",
+      "Factor[x && y, 5]",
+      &[
+        "Factor::nonopt: Options expected (instead of 5) beyond position 1 in Factor[x, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Factor[x == 1 && y == 2, 5]), InputForm]",
+      "Factor[x == 1 && y == 2, 5]",
+      &[
+        "Factor::nonopt: Options expected (instead of 5) beyond position 1 in Factor[x, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Factor[x == 1, 5] && y), InputForm]",
+      "Factor[x == 1, 5] && y",
+      &[
+        "Factor::nonopt: Options expected (instead of 5) beyond position 1 in Factor[x, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Factor[x a < x b + x c, 100]), InputForm]",
+      "Factor[a*x < b*x + c*x, 100]",
+      &[
+        "Factor::nonopt: Options expected (instead of 100) beyond position 1 in Factor[a x, 100]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Factor[x a == x b + x c, 100]), InputForm]",
+      "Factor[a*x == b*x + c*x, 100]",
+      &[
+        "Factor::nonopt: Options expected (instead of 100) beyond position 1 in Factor[a x, 100]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Factor[x a == x b + x c, Foo -> 1]), InputForm]",
+      "Factor[a*x == b*x + c*x, Foo -> 1]",
+      &["Factor::optx: Unknown option Foo in Factor[a x, Foo -> 1]."],
+    );
+    reports(
+      "ToString[(Factor[{x == 1, y}, 5]), InputForm]",
+      "{Factor[x == 1, 5], Factor[y, 5]}",
+      &[
+        "Factor::nonopt: Options expected (instead of 5) beyond position 1 in Factor[x, 5]. An option must be a rule or a list of rules.",
+        "Factor::nonopt: Options expected (instead of 5) beyond position 1 in Factor[y, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Message[D::ivar, E^-x]), InputForm]",
+      "Null",
+      &["          -x\nD::ivar: E   is not a valid variable."],
+    );
+    reports(
+      "ToString[(Message[D::ivar, a^(-x - y) y]), InputForm]",
+      "Null",
+      &["          -x - y\nD::ivar: a       y is not a valid variable."],
+    );
+    reports(
+      "ToString[(NSolve[x == -Infinity, x]), InputForm]",
+      "NSolve[x == -Infinity, x]",
+      &[
+        "NSolve::infc: The system x == -Infinity contains an infinite object -Infinity.",
+      ],
+    );
+    reports(
+      "ToString[(Position[Factor[x a == x b + x c, 100],_Integer]), InputForm]",
+      "{{2}}",
+      &[
+        "Factor::nonopt: Options expected (instead of 100) beyond position 1 in Factor[a x, 100]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[(x^2 - 0)/(x - 1) == 3, x]; Solve[(x^2 - Infinity)/(x - 1) == y, x]; Solve[(x^2 - 1)/(x - 1) == 2, x]; Solve[(x^2 - 1)/(x - 1) == 2 x^2, x]; Solve[(x^3 - 1)/(x - 1) == 3, x]), InputForm]",
+      "{{x -> -2}, {x -> 1}}",
+      &[
+        "                        -Infinity\nSolve::infc: The system --------- == y contains an infinite object -Infinity.\n                         -1 + x",
+      ],
+    );
+    reports(
+      "ToString[(Solve[(x^2 - Infinity)/(x - 1) == y, x]), InputForm]",
+      "Solve[-Infinity/(-1 + x) == y, x]",
+      &[
+        "                        -Infinity\nSolve::infc: The system --------- == y contains an infinite object -Infinity.\n                         -1 + x",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x + y == -Infinity, x]), InputForm]",
+      "Solve[x + y == -Infinity, x]",
+      &[
+        "Solve::infc: The system x + y == -Infinity contains an infinite object -Infinity.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x - Infinity == 2 y, x]), InputForm]",
+      "Solve[-Infinity == 2*y, x]",
+      &[
+        "Solve::infc: The system -Infinity == 2 y contains an infinite object -Infinity.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x == -Infinity && y == 1, {x, y}]), InputForm]",
+      "Solve[x == -Infinity && y == 1, {x, y}]",
+      &[
+        "Solve::infc: The system x == -Infinity && y == 1 contains an infinite object -Infinity.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x^2 - Infinity == y, x]), InputForm]",
+      "Solve[-Infinity == y, x]",
+      &[
+        "Solve::infc: The system -Infinity == y contains an infinite object -Infinity.",
+      ],
+    );
+    reports(
+      "ToString[(Together[x == 1, Foo -> 1]), InputForm]",
+      "Together[x == 1, Foo -> 1]",
+      &["Together::optx: Unknown option Foo in Together[x, Foo -> 1]."],
+    );
+    reports(
+      "ToString[(Together[{x == 1, y}, 5]), InputForm]",
+      "{Together[x == 1, 5], Together[y, 5]}",
+      &[
+        "Together::nonopt: Options expected (instead of 5) beyond position 1 in Together[x, 5]. An option must be a rule or a list of rules.",
+        "Together::nonopt: Options expected (instead of 5) beyond position 1 in Together[y, 5]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+}
+
+mod fuzz_seed_2009_more {
+  use super::*;
+
+  #[test]
+  fn seed_2009_more() {
+    same(&[
+      ("Simplify[Sqrt[1/2 - Sqrt[5]/8]]", "Sqrt[1/2 - Sqrt[5]/8]"),
+      ("Simplify[Sqrt[1/2 - Sqrt[3]/8]]", "Sqrt[1/2 - Sqrt[3]/8]"),
+      ("Simplify[Sqrt[1/2 - Sqrt[3]/4]]", "Sqrt[2 - Sqrt[3]]/2"),
+      (
+        "Simplify[Sqrt[7/18 + Sqrt[3]/18]]",
+        "Sqrt[(7 + Sqrt[3])/2]/3",
+      ),
+      ("Simplify[Sqrt[5/8 - Sqrt[5]/8]]", "Sqrt[5/8 - Sqrt[5]/8]"),
+      (
+        "Simplify[1/Sqrt[5/8 - Sqrt[5]/8]]",
+        "1/Sqrt[5/8 - Sqrt[5]/8]",
+      ),
+      (
+        "Simplify[x Sqrt[5/8 - Sqrt[5]/8]]",
+        "Sqrt[5/8 - Sqrt[5]/8]*x",
+      ),
+      (
+        "Simplify[Sqrt[5/18 - Sqrt[5]/18]]",
+        "Sqrt[5/18 - Sqrt[5]/18]",
+      ),
+      ("Simplify[Sqrt[8 + 4 Sqrt[5]]]", "2*Sqrt[2 + Sqrt[5]]"),
+      ("Simplify[Sqrt[12 - 6 Sqrt[3]]]", "Sqrt[12 - 6*Sqrt[3]]"),
+      ("Simplify[3 Sqrt[8/9 + 4 Sqrt[5]/9]]", "2*Sqrt[2 + Sqrt[5]]"),
+    ]);
+  }
+
+  #[test]
+  fn seed_2009_more_messages() {
+    reports(
+      "ToString[(StringTake[\"abcde\", {10, 2, 3, 4}]), InputForm]",
+      "{StringTake[\"abcde\", 10], \"ab\", \"abc\", \"abcd\"}",
+      &[
+        "StringTake::ambgsntx: Warning: interpreting list of integers as a list of sequence specifications.",
+        "StringTake::take: Cannot take positions 1 through 10 in \"abcde\".",
+        "StringTake::take: Cannot take positions 1 through 10 in \"abcde\".",
+      ],
+    );
+    reports(
+      "ToString[(StringTake[\"abcde\", {2, 9, 0}]), InputForm]",
+      "{\"ab\", StringTake[\"abcde\", 9], \"\"}",
+      &[
+        "StringTake::take: Cannot take positions 1 through 9 in \"abcde\".",
+        "StringTake::take: Cannot take positions 1 through 9 in \"abcde\".",
+      ],
+    );
+  }
+}

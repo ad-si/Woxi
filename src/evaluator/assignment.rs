@@ -4242,6 +4242,17 @@ fn assign_part(
     }
   }
 
+  if let Some(bad) = eval_indices
+    .iter()
+    .find(|i| crate::evaluator::part_extraction::is_malformed_key(i))
+  {
+    emit_part_message(&crate::syntax::format_message_slots(
+      "Set::pspec1: Part specification {} is not applicable.",
+      &[bad],
+    ));
+    return Ok(rhs_value);
+  }
+
   // Part assignment into a variable bound to an Association (stored in the
   // string-keyed `StoredValue::Association` form). Convert it to an
   // `Expr::Association`, apply the assignment via `set_part_deep` — which

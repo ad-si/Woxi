@@ -12029,6 +12029,11 @@ pub fn minors_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // empty row has no minors at all, and subtracting from zero used to
     // wrap round.
     match nrows.min(ncols).checked_sub(1) {
+      Some(0) => {
+        return Ok(Expr::List(
+          vec![Expr::List(vec![Expr::Integer(1)].into())].into(),
+        ));
+      }
       Some(k) => k,
       None => return Ok(Expr::List(Vec::new().into())),
     }
