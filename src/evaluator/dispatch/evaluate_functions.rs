@@ -3527,6 +3527,11 @@ fn evaluate_function_call_ast_inner(
       return Ok(crate::helpers::unevaluated(name, args));
     }
     if let Some(value) =
+      crate::evaluator::dispatch::math_functions::machine_zero(name, args)
+    {
+      return Ok(value);
+    }
+    if let Some(value) =
       crate::functions::math_ast::distribution_forms::tabulated(name, args)
     {
       return Ok(value);
@@ -12730,6 +12735,17 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     if matches!(&args[0], Expr::Identifier(s) if s == "Indeterminate") {
       return Ok(unevaluated(name, args));
     }
+    // Nothing is known of a function without a definition.
+    fn has_unknown_function(e: &Expr) -> bool {
+      matches!(e, Expr::FunctionCall { name, args }
+        if !crate::evaluator::functions::is_builtin_symbol(name)
+          || name == "Sqrt" && args.len() != 1)
+        || matches!(e, Expr::CurriedCall { .. })
+        || crate::syntax::any_child(e, has_unknown_function)
+    }
+    if has_unknown_function(&args[0]) {
+      return Ok(unevaluated(name, args));
+    }
     // Helper: check if an expression is continuous over all reals w.r.t. given variables
     fn is_continuous_on_reals(expr: &Expr, vars: &[String]) -> Option<bool> {
       if matches!(expr, Expr::FunctionCall { .. })
@@ -12809,7 +12825,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
             }
             // Functions not continuous on all reals
             "Tan" | "Cot" | "Sec" | "Csc" | "Log" | "Sqrt" | "Floor"
-            | "Ceiling" | "Round" | "Sign" | "Coth" | "Csch" => {
+            | "Ceiling" | "Round" | "Sign" | "Coth" | "Csch"
+              if args.len() == 1
+                || matches!(
+                  name.as_str(),
+                  "Log" | "Floor" | "Ceiling" | "Round"
+                ) && args.len() == 2 =>
+            {
               if args.iter().any(|a| expr_mentions_vars(a, vars)) {
                 Some(false)
               } else {

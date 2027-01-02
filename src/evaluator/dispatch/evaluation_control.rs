@@ -669,6 +669,12 @@ pub fn dispatch_evaluation_control(
         && !rest.is_empty()
         && let Some(mut rates) =
           rest.iter().map(&rate).collect::<Option<Vec<Expr>>>()
+        && rates.iter().chain([&r1]).all(|r| {
+          !crate::functions::predicate_ast::is_numeric_q(r)
+            && !crate::functions::calculus_ast::is_nonfinite_result(r)
+            || crate::functions::math_ast::try_eval_to_f64(r)
+              .is_some_and(|r| r > 0.0 && r.is_finite())
+        })
       {
         rates.insert(0, r1);
         return Some(Ok(call1(

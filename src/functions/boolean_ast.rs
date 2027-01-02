@@ -319,8 +319,37 @@ pub fn same_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // SameQ[] and SameQ[x] return True (vacuously true). SameQ is not
   // HoldAll, so its arguments are already evaluated by the time this runs.
   Ok(bool_expr(
-    args.len() < 2 || args[1..].iter().all(|arg| same_q_pair(&args[0], arg)),
+    args.len() < 2
+      || args[1..]
+        .iter()
+        .all(|arg| same_q_among(args.len(), &args[0], arg)),
   ))
+}
+
+/// SameQ of two out of `count` expressions: of more than two, machine
+/// numbers have to be the same to the last bit.
+pub(crate) fn same_q_among(count: usize, a: &Expr, b: &Expr) -> bool {
+  fn reals(e: &Expr, out: &mut Vec<f64>) {
+    match e {
+      Expr::Real(x) => out.push(*x),
+      other => {
+        for child in crate::syntax::expr_children(other) {
+          reals(child, out);
+        }
+      }
+    }
+  }
+  same_q_pair(a, b)
+    && (count < 3 || {
+      let (mut left, mut right) = (Vec::new(), Vec::new());
+      reals(a, &mut left);
+      reals(b, &mut right);
+      left.len() != right.len()
+        || left
+          .iter()
+          .zip(&right)
+          .all(|(x, y)| x == y || x.is_nan() && y.is_nan())
+    })
 }
 
 /// The one SameQ test, also behind `===` and `=!=`: the display form plus
@@ -583,7 +612,7 @@ pub fn unsame_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // pair must differ.
   for i in 0..args.len() {
     for j in (i + 1)..args.len() {
-      if same_q_pair(&args[i], &args[j]) {
+      if same_q_among(args.len(), &args[i], &args[j]) {
         return Ok(bool_expr(false));
       }
     }

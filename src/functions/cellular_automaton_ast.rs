@@ -1116,6 +1116,57 @@ fn parse_neighborhood(
   }
 }
 
+/// Whether `function` is a pure Boolean function: one that gives True or
+/// False for each choice of them as arguments.
+struct BooleanRule<'a>(&'a Expr);
+
+impl BooleanRule<'_> {
+  /// The number of its parameters. `None` for other functions.
+  fn arity(&self) -> Option<usize> {
+    fn slots(e: &Expr) -> Option<usize> {
+      match e {
+        Expr::Slot(n) => Some(*n),
+        Expr::SlotSequence(_) => None,
+        Expr::Function { .. } => Some(0),
+        other => crate::syntax::expr_children(other)
+          .into_iter()
+          .try_fold(0, |most, child| Some(most.max(slots(child)?))),
+      }
+    }
+    let arity = match self.0 {
+      Expr::Function { body } => slots(body)?,
+      Expr::NamedFunction { params, .. } => params.len(),
+      _ => return None,
+    };
+    (arity <= 10 && self.number(arity).is_some()).then_some(arity)
+  }
+
+  /// The number of the rule for neighborhoods of `cells` cells.
+  fn number(&self, cells: usize) -> Option<BigInt> {
+    crate::quietly(|| {
+      let mut number = BigInt::from(0);
+      for state in 0..1_u32 << cells {
+        let arguments: Vec<Expr> = (0..cells)
+          .rev()
+          .map(|bit| bool_expr(state >> bit & 1 == 1))
+          .collect();
+        let value = crate::evaluator::function_application::apply_curried_call(
+          self.0, &arguments,
+        )
+        .ok()?;
+        match &value {
+          Expr::Identifier(t) if t == "True" => {
+            number.set_bit(u64::from(state), true);
+          }
+          Expr::Identifier(f) if f == "False" => {}
+          _ => return None,
+        }
+      }
+      Some(number)
+    })
+  }
+}
+
 /// Parse a rule spec. `Err` carries the message to emit.
 fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
   let nspecnl = || {
@@ -1165,8 +1216,61 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
   {
     return Err(kspec());
   }
+  let is_function =
+    |e: &Expr| matches!(e, Expr::Function { .. } | Expr::NamedFunction { .. });
+  let (function, colors) = match expr {
+    Expr::List(items) if (2..=3).contains(&items.len()) => {
+      (&items[0], Some(&items[1]))
+    }
+    other => (other, None),
+  };
+  if is_function(function)
+    && !matches!(colors, Some(Expr::List(c)) if c.is_empty())
+    && let Some(arity) = BooleanRule(function).arity()
+  {
+    if !matches!(colors, None | Some(Expr::Integer(2))) {
+      return Err(crate::syntax::format_message_slots(
+        "CellularAutomaton::boolk: Since position 2 of rule specification {} \
+         is not 2, position 1 cannot be a pure Boolean function.",
+        &[expr],
+      ));
+    }
+    let range = match expr {
+      Expr::List(items) => items.get(2).cloned(),
+      _ => None,
+    }
+    .map_or_else(
+      // (As wide as there are parameters.)
+      || {
+        crate::evaluator::evaluate_expr_to_expr(&div2(
+          Expr::Integer(arity.max(1) as i128 - 1),
+          Expr::Integer(2),
+        ))
+        .map_err(|_| nspecnl())
+      },
+      Ok,
+    )?;
+    let cells = parse_neighborhood(&range, expr)
+      .map_err(|msg| msg.unwrap_or_else(nspecnl))?
+      .offsets
+      .len();
+    let number = (arity <= cells && cells <= 16)
+      .then(|| BooleanRule(function).number(cells))
+      .flatten()
+      .ok_or_else(nspecnl)?;
+    return parse_rule(&Expr::List(
+      vec![
+        crate::functions::math_ast::bigint_to_expr(number),
+        Expr::Integer(2),
+        range,
+      ]
+      .into(),
+    ));
+  }
   if let Expr::List(items) = expr
-    && let [Expr::Identifier(_) | Expr::List(_), colors, ..] = items.as_ref()
+    && let [first, colors, ..] = items.as_ref()
+    && (matches!(first, Expr::Identifier(_) | Expr::List(_))
+      || is_function(first))
     && !matches!(colors, Expr::List(c) if c.is_empty())
     && items.len() <= 3
   {

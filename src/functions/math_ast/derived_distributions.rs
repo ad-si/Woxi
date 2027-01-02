@@ -660,6 +660,9 @@ fn order_density_of(
   n: &Expr,
   k: &Expr,
 ) -> Option<Expr> {
+  if is_int(&density, 0) {
+    return Some(density);
+  }
   let above = evaluated(&minus2(int(1), below.clone()))?;
   let one = || int(1);
   let after = evaluated(&minus2(n.clone(), k.clone()))?;
@@ -765,8 +768,15 @@ pub(super) fn derived_density(
           k,
         );
       }
+      let condition = support_condition(base, x)?;
+      if let Some(condition) = &condition
+        && matches!(evaluated(condition), Some(Expr::Identifier(ref f))
+          if f == "False")
+      {
+        return Some(int(0));
+      }
       let value = order_density(base, n, k, x)?;
-      match support_condition(base, x)? {
+      match condition {
         Some(condition) => piecewise(vec![(value, condition)]),
         None => Some(value),
       }

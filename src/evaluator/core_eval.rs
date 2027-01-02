@@ -7853,6 +7853,11 @@ pub fn compare_values(
   // to be distinct, not just adjacent ones. Delegate to unsame_q_ast,
   // which implements the correct all-pairs check.
   if operators.len() >= 2
+    && operators.iter().all(|op| *op == ComparisonOp::SameQ)
+  {
+    return crate::functions::boolean_ast::same_q_ast(&values);
+  }
+  if operators.len() >= 2
     && operators.iter().all(|op| *op == ComparisonOp::UnsameQ)
   {
     return crate::functions::boolean_ast::unsame_q_ast(&values);

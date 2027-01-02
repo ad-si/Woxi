@@ -482,7 +482,7 @@ fn head_children<'a>(expr: &'a Expr, head: &str) -> Option<&'a [Expr]> {
 
 /// Number of levels that can be flattened together: levels at which every
 /// node has the target head. Empty nodes allow any depth below them.
-fn flatten_together_depth(expr: &Expr, head: &str) -> usize {
+pub(crate) fn flatten_together_depth(expr: &Expr, head: &str) -> usize {
   match head_children(expr, head) {
     None => 0,
     Some(items) => {

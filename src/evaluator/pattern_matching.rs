@@ -2465,7 +2465,11 @@ fn association_with_head(head: Expr, pairs: Vec<(Expr, Expr)>) -> Expr {
 
 /// `Function[parameters, body]` after a replacement, which can leave
 /// something else than symbols for the parameters.
-fn with_parameters(parameters: Vec<Expr>, body: Expr, bracketed: bool) -> Expr {
+pub(crate) fn with_parameters(
+  parameters: Vec<Expr>,
+  body: Expr,
+  bracketed: bool,
+) -> Expr {
   let names: Option<Vec<String>> = parameters
     .iter()
     .map(|p| match p {

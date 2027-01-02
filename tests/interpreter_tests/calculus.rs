@@ -23888,7 +23888,7 @@ mod inverse_z_transform {
   }
 
   #[test]
-  fn machine_coefficients_unsupported_stay_unevaluated() {
+  fn machine_coefficients_beside_simple_poles() {
     // Not causal (more zeros than poles), a repeated nonzero pole, and a
     // symbolic coefficient.
     for (input, expected) in [
@@ -23898,12 +23898,9 @@ mod inverse_z_transform {
       ),
       (
         "InverseZTransform[1./(z - 0.5)^2, z, m]",
-        "InverseZTransform[1./(-0.5 + z)^2, z, m]",
+        "2.^(2. - 1.*m)*(-1. + m)*UnitStep[-1. + m]",
       ),
-      (
-        "InverseZTransform[(a*z)/(z - 1.5), z, m]",
-        "InverseZTransform[(a*z)/(-1.5 + z), z, m]",
-      ),
+      ("InverseZTransform[(a*z)/(z - 1.5), z, m]", "1.5^m*a"),
     ] {
       assert_eq!(interpret(input).unwrap(), expected);
     }

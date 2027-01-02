@@ -132723,3 +132723,1371 @@ mod fuzz_seed_2010 {
     );
   }
 }
+
+mod fuzz_seed_2011 {
+  use super::*;
+
+  #[test]
+  fn seed_2011() {
+    same(&[
+      ("Solve[x^12345 - 2/x + 1 == 0, x, Integers]", "{{x -> 1}}"),
+      (
+        "Solve[x^12345 - 2 x^(-1) + 1 == 0, x, Integers]; Reduce[x^1000 - 8 x^777 + 1 == 0, x, Integers]",
+        "False",
+      ),
+      ("PDF[WeibullDistribution[2, 10], -2.]", "0."),
+      ("PDF[GammaDistribution[2, 3], -1.5]", "0."),
+      ("PDF[LogNormalDistribution[0, 1], -1.5]", "0."),
+      ("PDF[BetaDistribution[2, 3], -1.5]", "0."),
+      ("PDF[ChiSquareDistribution[3], -1.5]", "0."),
+      ("PDF[ParetoDistribution[1, 2], 0.5]", "0."),
+      ("PDF[WeibullDistribution[2., 10], -2]", "0."),
+      (
+        "SameQ[2.0, 2.0000000000000004, 2.0000000000000004]",
+        "False",
+      ),
+      ("SameQ[2.0, 2.0, 2.0000000000000004]", "False"),
+      ("SameQ[2.0000000000000004, 2.0, 2.0]", "False"),
+      ("SameQ[1.0, 1.0000000000000002, 1.0]", "False"),
+      ("UnsameQ[2.0, 2.0000000000000004, 3.]", "True"),
+      (
+        "DifferenceQuotient[f[n], {n, h}, 3]",
+        "DifferenceQuotient[f[n], {n, h}, 3]",
+      ),
+      ("Around[2, 2, {x, 0.2}]^2", "Around[4., 8.]"),
+      ("Around[2, 2, x]^2", "Around[4., 8.]"),
+      ("Around[2, 2, {x, 0.2}] + 1", "Around[3., 2.]"),
+      ("2 Around[2, 2, {x, 0.2}]", "Around[4., 4.]"),
+      ("Around[2, 2, {1, 0.2}]^2", "Around[4., 8.]"),
+      (
+        "SeriesCoefficient[1, {x, 0, n}]",
+        "Piecewise[{{1, n == 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[5, {x, 0, n}]",
+        "Piecewise[{{5, n == 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[a, {x, 0, n}]",
+        "Piecewise[{{a, n == 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[a b, {x, 2, n}]",
+        "Piecewise[{{a*b, n == 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[x, {x, 0, n}]",
+        "Piecewise[{{1, n == 1}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[x^3, {x, 0, n}]",
+        "Piecewise[{{1, n == 3}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[1 + x, {x, 0, n}]",
+        "Piecewise[{{1, n == 0 || n == 1}}, 0]",
+      ),
+      (
+        "InverseZTransform[a z/(a - z)^(1/2), z, n]",
+        "a*InverseZTransform[z/Sqrt[a - z], z, n]",
+      ),
+      (
+        "InverseZTransform[3 f[z], z, n]",
+        "3*InverseZTransform[f[z], z, n]",
+      ),
+      (
+        "InverseZTransform[a f[z], z, n]",
+        "a*InverseZTransform[f[z], z, n]",
+      ),
+      (
+        "InverseZTransform[a b g[z] z, z, n]",
+        "a*b*InverseZTransform[z*g[z], z, n]",
+      ),
+      ("InverseZTransform[z/(z - 0.25), z, n]", "4.^(-1.*n)"),
+      ("InverseZTransform[z/(z - 1.5), z, n]", "1.5^n"),
+      ("InverseZTransform[2 z/(z - 0.5), z, n]", "2.^(1. - 1.*n)"),
+      ("InverseZTransform[z/(z - 3.), z, n]", "3.^n"),
+      ("InverseZTransform[z/(z + 0.5), z, n]", "(-0.5)^n"),
+      (
+        "FunctionContinuous[f[x] + 1/x, x]",
+        "FunctionContinuous[x^(-1) + f[x], x]",
+      ),
+      (
+        "StandbyDistribution[ExponentialDistribution[-2], {ExponentialDistribution[b]}]",
+        "StandbyDistribution[ExponentialDistribution[-2], {ExponentialDistribution[b]}]",
+      ),
+      (
+        "StandbyDistribution[ExponentialDistribution[0], {ExponentialDistribution[b]}]",
+        "StandbyDistribution[ExponentialDistribution[0], {ExponentialDistribution[b]}]",
+      ),
+      (
+        "StandbyDistribution[ExponentialDistribution[2], {ExponentialDistribution[-3]}]",
+        "StandbyDistribution[ExponentialDistribution[2], {ExponentialDistribution[-3]}]",
+      ),
+      (
+        "StandbyDistribution[ExponentialDistribution[I], {ExponentialDistribution[3]}]",
+        "StandbyDistribution[ExponentialDistribution[I], {ExponentialDistribution[3]}]",
+      ),
+      ("Simplify[1/(x - 1) + 1/(x + 1)]", "(2*x)/(-1 + x^2)"),
+      (
+        "Simplify[1/(x - 2) - 1/x + 1/(x + 2)]",
+        "(4 + x^2)/(x*(-4 + x^2))",
+      ),
+      ("FullSimplify[1 - 1/(2 - x)]", "1 + (-2 + x)^(-1)"),
+      ("FullSimplify[1 - 1/(3 - x)]", "1 + (-3 + x)^(-1)"),
+      ("Simplify[1 - 1/(2 - x)]", "(-1 + x)/(-2 + x)"),
+      ("Simplify[a - 1/(2 - x)]", "a + (-2 + x)^(-1)"),
+      ("Simplify[1 - 3/(2 - x)]", "(1 + x)/(-2 + x)"),
+      ("Simplify[1 - 1/(2 - x)^2]", "1 - (-2 + x)^(-2)"),
+      ("Simplify[1 - 1/(2 - x)^3]", "1 + (-2 + x)^(-3)"),
+      ("FullSimplify[1 - 1/(2 - x - y)]", "1 + (-2 + x + y)^(-1)"),
+      ("MittagLefflerE[-1, x]", "-(E^x^(-1)*(1 - E^(-x^(-1))))"),
+      ("MittagLefflerE[-1/2, 1]", "1 - E*Erfc[-1]"),
+      ("ToExpression[\"a::b[c]\"]", "a::b[c]"),
+      (
+        "FactorSquareFree[2^Sqrt[2] + x, Extension -> Sqrt[3]]",
+        "2^Sqrt[2] + x",
+      ),
+      (
+        "Factor[2^Sqrt[2] + x, Extension -> Sqrt[3]]",
+        "2^Sqrt[2] + x",
+      ),
+      (
+        "Factor[2 Sqrt[2] x + 2, Extension -> Sqrt[3]]",
+        "2*(1 + Sqrt[2]*x)",
+      ),
+      ("Factor[Pi + x, Extension -> Sqrt[3]]", "Pi + x"),
+      (
+        "MittagLefflerE[-2, x]",
+        "(x - ((E^(-Sqrt[x^(-1)]) + E^Sqrt[x^(-1)])*x)/2)/x",
+      ),
+      (
+        "MittagLefflerE[-1, 2, x]",
+        "-(E^x^(-1)*x*GammaRegularized[2, 0, x^(-1)])",
+      ),
+      (
+        "MittagLefflerE[-1, 3, x]",
+        "-(E^x^(-1)*x^2*GammaRegularized[3, 0, x^(-1)])",
+      ),
+      (
+        "MittagLefflerE[-2, 2, x]",
+        "(-1/2*(-E^(-Sqrt[x^(-1)]) + E^Sqrt[x^(-1)])/(x^(-1))^(3/2) + x)/x",
+      ),
+      ("MittagLefflerE[-1/2, x]", "1 - E^x^(-2)*Erfc[-x^(-1)]"),
+      ("MittagLefflerE[-1, 2]", "-((1 - 1/Sqrt[E])*Sqrt[E])"),
+      (
+        "MittagLefflerE[-1, b, x]",
+        "-(E^x^(-1)*(x^(-1))^(1 - b)*GammaRegularized[b, 0, x^(-1)])",
+      ),
+      ("MittagLefflerE[-1, 0, x]", "-(E^x^(-1)/x)"),
+      (
+        "f[s_] := Function[{s, t}, s + t]; f[a]",
+        "Function[{a, t$}, a + t$]",
+      ),
+      (
+        "Simplify[1/(x - 1) + 1/(x + 1) + y]",
+        "(2*x)/(-1 + x^2) + y",
+      ),
+      ("Simplify[1/(x - 1) + x/(x + 1)]", "(1 + x^2)/(-1 + x^2)"),
+      ("Simplify[1/(2 - x) + 1/(x + 1)]", "3/(2 + x - x^2)"),
+      ("Simplify[3 - y/(2 - x)]", "(-6 + 3*x + y)/(-2 + x)"),
+      ("Simplify[a - b/(2 - x)]", "a + b/(-2 + x)"),
+      ("Simplify[a - 1/(2 - x)^2]", "a - (-2 + x)^(-2)"),
+      ("Simplify[a + 1/(2 - x)^2]", "a + (-2 + x)^(-2)"),
+      ("Simplify[a - 1/(b - x)]", "a + (-b + x)^(-1)"),
+      ("Simplify[a - 1/(-b - x)]", "a + (b + x)^(-1)"),
+      ("Simplify[1 - 1/(b - x)]", "1 + (-b + x)^(-1)"),
+      ("Simplify[1 - 1/(x - b)]", "1 + (b - x)^(-1)"),
+      (
+        "{PDF[ArcSinDistribution[{0,1}], -1.5], CDF[ArcSinDistribution[{0,1}], -1.5], SurvivalFunction[ArcSinDistribution[{0,1}], -1.5], HazardFunction[ArcSinDistribution[{0,1}], -1.5], PDF[ArcSinDistribution[{0,1}], -2]}",
+        "{0, 0, 1, 0, 0}",
+      ),
+      (
+        "{PDF[BetaPrimeDistribution[2,3], -1.5], CDF[BetaPrimeDistribution[2,3], -1.5], SurvivalFunction[BetaPrimeDistribution[2,3], -1.5], HazardFunction[BetaPrimeDistribution[2,3], -1.5], PDF[BetaPrimeDistribution[2,3], -2]}",
+        "{0., 0, 1, 0., 0}",
+      ),
+      (
+        "{PDF[BirnbaumSaundersDistribution[1,2], -1.5], CDF[BirnbaumSaundersDistribution[1,2], -1.5], SurvivalFunction[BirnbaumSaundersDistribution[1,2], -1.5], HazardFunction[BirnbaumSaundersDistribution[1,2], -1.5], PDF[BirnbaumSaundersDistribution[1,2], -2]}",
+        "{0., 0, 1, 0, 0}",
+      ),
+      (
+        "{PDF[ChiDistribution[3], -1.5], CDF[ChiDistribution[3], -1.5], SurvivalFunction[ChiDistribution[3], -1.5], HazardFunction[ChiDistribution[3], -1.5], PDF[ChiDistribution[3], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[DagumDistribution[1,2,3], -1.5], CDF[DagumDistribution[1,2,3], -1.5], SurvivalFunction[DagumDistribution[1,2,3], -1.5], HazardFunction[DagumDistribution[1,2,3], -1.5], PDF[DagumDistribution[1,2,3], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[ErlangDistribution[2,3], -1.5], CDF[ErlangDistribution[2,3], -1.5], SurvivalFunction[ErlangDistribution[2,3], -1.5], HazardFunction[ErlangDistribution[2,3], -1.5], PDF[ErlangDistribution[2,3], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[FrechetDistribution[1,2], -1.5], CDF[FrechetDistribution[1,2], -1.5], SurvivalFunction[FrechetDistribution[1,2], -1.5], HazardFunction[FrechetDistribution[1,2], -1.5], PDF[FrechetDistribution[1,2], -2]}",
+        "{0., 0, 1, 0, 0}",
+      ),
+      (
+        "{PDF[FRatioDistribution[3,4], -1.5], CDF[FRatioDistribution[3,4], -1.5], SurvivalFunction[FRatioDistribution[3,4], -1.5], HazardFunction[FRatioDistribution[3,4], -1.5], PDF[FRatioDistribution[3,4], -2]}",
+        "{0., 0, 1, 0., 0}",
+      ),
+      (
+        "{PDF[HalfNormalDistribution[2], -1.5], CDF[HalfNormalDistribution[2], -1.5], SurvivalFunction[HalfNormalDistribution[2], -1.5], HazardFunction[HalfNormalDistribution[2], -1.5], PDF[HalfNormalDistribution[2], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[HotellingTSquareDistribution[3,5], -1.5], CDF[HotellingTSquareDistribution[3,5], -1.5], SurvivalFunction[HotellingTSquareDistribution[3,5], -1.5], HazardFunction[HotellingTSquareDistribution[3,5], -1.5], PDF[HotellingTSquareDistribution[3,5], -2]}",
+        "{0., 0, 1, 0., 0}",
+      ),
+      (
+        "{PDF[InverseChiSquareDistribution[3], -1.5], CDF[InverseChiSquareDistribution[3], -1.5], SurvivalFunction[InverseChiSquareDistribution[3], -1.5], HazardFunction[InverseChiSquareDistribution[3], -1.5], PDF[InverseChiSquareDistribution[3], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[InverseGammaDistribution[2,3], -1.5], CDF[InverseGammaDistribution[2,3], -1.5], SurvivalFunction[InverseGammaDistribution[2,3], -1.5], HazardFunction[InverseGammaDistribution[2,3], -1.5], PDF[InverseGammaDistribution[2,3], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[InverseGaussianDistribution[1,2], -1.5], CDF[InverseGaussianDistribution[1,2], -1.5], SurvivalFunction[InverseGaussianDistribution[1,2], -1.5], HazardFunction[InverseGaussianDistribution[1,2], -1.5], PDF[InverseGaussianDistribution[1,2], -2]}",
+        "{0., 0, 1, 0., 0}",
+      ),
+      (
+        "{PDF[LevyDistribution[0,1], -1.5], CDF[LevyDistribution[0,1], -1.5], SurvivalFunction[LevyDistribution[0,1], -1.5], HazardFunction[LevyDistribution[0,1], -1.5], PDF[LevyDistribution[0,1], -2]}",
+        "{0., 0, 1, 0, 0}",
+      ),
+      (
+        "{PDF[LogGammaDistribution[2,3,1], -1.5], CDF[LogGammaDistribution[2,3,1], -1.5], SurvivalFunction[LogGammaDistribution[2,3,1], -1.5], HazardFunction[LogGammaDistribution[2,3,1], -1.5], PDF[LogGammaDistribution[2,3,1], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[LogLogisticDistribution[2,3], -1.5], CDF[LogLogisticDistribution[2,3], -1.5], SurvivalFunction[LogLogisticDistribution[2,3], -1.5], HazardFunction[LogLogisticDistribution[2,3], -1.5], PDF[LogLogisticDistribution[2,3], -2]}",
+        "{0., 0, 1, 0, 0}",
+      ),
+      (
+        "{PDF[NakagamiDistribution[2,3], -1.5], CDF[NakagamiDistribution[2,3], -1.5], SurvivalFunction[NakagamiDistribution[2,3], -1.5], HazardFunction[NakagamiDistribution[2,3], -1.5], PDF[NakagamiDistribution[2,3], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[NoncentralChiSquareDistribution[3,1], -1.5], CDF[NoncentralChiSquareDistribution[3,1], -1.5], SurvivalFunction[NoncentralChiSquareDistribution[3,1], -1.5], HazardFunction[NoncentralChiSquareDistribution[3,1], -1.5], PDF[NoncentralChiSquareDistribution[3,1], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[PowerDistribution[2,3], -1.5], CDF[PowerDistribution[2,3], -1.5], SurvivalFunction[PowerDistribution[2,3], -1.5], HazardFunction[PowerDistribution[2,3], -1.5], PDF[PowerDistribution[2,3], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[RiceDistribution[1,2], -1.5], CDF[RiceDistribution[1,2], -1.5], SurvivalFunction[RiceDistribution[1,2], -1.5], HazardFunction[RiceDistribution[1,2], -1.5], PDF[RiceDistribution[1,2], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[SinghMaddalaDistribution[1,2,3], -1.5], CDF[SinghMaddalaDistribution[1,2,3], -1.5], SurvivalFunction[SinghMaddalaDistribution[1,2,3], -1.5], HazardFunction[SinghMaddalaDistribution[1,2,3], -1.5], PDF[SinghMaddalaDistribution[1,2,3], -2]}",
+        "{0., 0, 1, 0, 0}",
+      ),
+      (
+        "{PDF[GammaDistribution[2,3], -1.5], CDF[GammaDistribution[2,3], -1.5], SurvivalFunction[GammaDistribution[2,3], -1.5], HazardFunction[GammaDistribution[2,3], -1.5], PDF[GammaDistribution[2,3], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[BetaDistribution[2,3], -1.5], CDF[BetaDistribution[2,3], -1.5], SurvivalFunction[BetaDistribution[2,3], -1.5], HazardFunction[BetaDistribution[2,3], -1.5], PDF[BetaDistribution[2,3], -2]}",
+        "{0., 0., 1., 0., 0}",
+      ),
+      (
+        "{PDF[LogNormalDistribution[0,1], -1.5], CDF[LogNormalDistribution[0,1], -1.5], SurvivalFunction[LogNormalDistribution[0,1], -1.5], HazardFunction[LogNormalDistribution[0,1], -1.5], PDF[LogNormalDistribution[0,1], -2]}",
+        "{0., 0., 0., 0., 0}",
+      ),
+      (
+        "{PDF[WeibullDistribution[2,3], -1.5], CDF[WeibullDistribution[2,3], -1.5], SurvivalFunction[WeibullDistribution[2,3], -1.5], HazardFunction[WeibullDistribution[2,3], -1.5], PDF[WeibullDistribution[2,3], -2]}",
+        "{0., 0, 1, 0, 0}",
+      ),
+      (
+        "{PDF[WeibullDistribution[2,3,0], -1.5], CDF[WeibullDistribution[2,3,0], -1.5], SurvivalFunction[WeibullDistribution[2,3,0], -1.5], HazardFunction[WeibullDistribution[2,3,0], -1.5], PDF[WeibullDistribution[2,3,0], -2]}",
+        "{0., 0, 1, 0, 0}",
+      ),
+      (
+        "{PDF[UniformSumDistribution[2], -1.5], CDF[UniformSumDistribution[2], -1.5], SurvivalFunction[UniformSumDistribution[2], -1.5], HazardFunction[UniformSumDistribution[2], -1.5], PDF[UniformSumDistribution[2], -2]}",
+        "{0, 0., 1., 0, 0}",
+      ),
+      (
+        "{PDF[BatesDistribution[2], -1.5], CDF[BatesDistribution[2], -1.5], SurvivalFunction[BatesDistribution[2], -1.5], HazardFunction[BatesDistribution[2], -1.5], PDF[BatesDistribution[2], -2]}",
+        "{0, 0., 1., 0, 0}",
+      ),
+      (
+        "SeriesCoefficient[1 + 2 x, {x, 0, n}]",
+        "Piecewise[{{1, n == 0}, {2, n == 1}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[1 + 2 x + x^2, {x, 0, n}]",
+        "Piecewise[{{1, n == 0 || n == 2}, {2, n == 1}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[1 + x + x^2, {x, 0, n}]",
+        "Piecewise[{{1, Inequality[0, LessEqual, n, LessEqual, 2]}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[3 + 2 x + 3 x^2, {x, 0, n}]",
+        "Piecewise[{{2, n == 1}, {3, n == 0 || n == 2}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[a + b x, {x, 0, n}]",
+        "Piecewise[{{a, n == 0}, {b, n == 1}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[a x^2, {x, 0, n}]",
+        "Piecewise[{{a, n == 2}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[x^2, {x, 1, n}]",
+        "Piecewise[{{Binomial[2, n], Inequality[0, LessEqual, n, LessEqual, 2]}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[1/x, {x, 0, n}]",
+        "Piecewise[{{1, n == -1}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[2/x + x, {x, 0, n}]",
+        "Piecewise[{{1, n == 1}, {2, n == -1}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[x - 1, {x, 1, n}]",
+        "Piecewise[{{1, n == 1}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[y, {x, 0, k}]",
+        "Piecewise[{{y, k == 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[2.5, {x, 0, n}]",
+        "Piecewise[{{5/2, n == 0}}, 0]",
+      ),
+      ("SeriesCoefficient[0, {x, 0, n}]", "0"),
+      (
+        "SeriesCoefficient[Pi x, {x, 0, n}]",
+        "Piecewise[{{Pi, n == 1}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[1, {x, Infinity, n}]",
+        "Piecewise[{{1, n == 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[n, {x, 0, n}]",
+        "Piecewise[{{n, n == 0}}, 0]",
+      ),
+      ("DiscreteRatio[f[n], {n, a}, {m, 3}]", "1"),
+      ("DiscreteRatio[f[n], n, \"m\"]", "1"),
+      (
+        "InverseZTransform[z^2/(z - 0.5)^2, z, n]",
+        "(1. + n)/2.^(1.*n)",
+      ),
+      ("InverseZTransform[z/(z - 0.5)^2, z, n]", "2.^(1. - 1.*n)*n"),
+      ("InverseZTransform[1.5 z/(z - 2), z, n]", "3.*2.^(-1. + n)"),
+      ("InverseZTransform[z/(z - 0.3), z, n]", "0.3^n"),
+      ("InverseZTransform[E^(0.5/z), z, n]", "1/(2.^(1.*n)*n!)"),
+      ("InverseZTransform[z/(2. z - 1), z, n]", "2.^(-1. - 1.*n)"),
+      (
+        "StandbyDistribution[ExponentialDistribution[Infinity], {ExponentialDistribution[2]}]",
+        "StandbyDistribution[ExponentialDistribution[Infinity], {ExponentialDistribution[2]}]",
+      ),
+      (
+        "CellularAutomaton[{Function[#], 2, {1}}, {0, 0, 1}, 1]",
+        "{{0, 0, 1}, {1, 0, 0}}",
+      ),
+      (
+        "Integrate[Sqrt[4 + (-1.5)^(-1)]/Sqrt[2 + 3*x^2], x]",
+        "1.05409255338946*ArcSinh[Sqrt[3/2]*x]",
+      ),
+      (
+        "Integrate[2.5/Sqrt[2 + 3*x^2], x]",
+        "1.4433756729740645*ArcSinh[Sqrt[3/2]*x]",
+      ),
+      ("Integrate[2.5/Sqrt[1 + x^2], x]", "2.5*ArcSinh[x]"),
+      (
+        "SeriesCoefficient[1 + x + x^3, {x, 0, n}]",
+        "Piecewise[{{1, n == 0 || n == 1 || n == 3}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[1 + x + x^2 + x^4, {x, 0, n}]",
+        "Piecewise[{{1, n == 0 || n == 1 || n == 2 || n == 4}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[x + x^2 + x^3, {x, 0, n}]",
+        "Piecewise[{{1, Inequality[0, Less, n, Less, 4]}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[1 + x + x^2 + 2 x^3 + 2 x^4 + 2 x^5, {x, 0, n}]",
+        "Piecewise[{{1, Inequality[0, LessEqual, n, LessEqual, 2]}, {2, Inequality[2, Less, n, Less, 6]}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[a + x + a x^2, {x, 0, n}]",
+        "Piecewise[{{1, n == 1}, {a, n == 0 || n == 2}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[x, {x, 1, n}]",
+        "Piecewise[{{1, n == 0 || n == 1}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[3 x + 1, {x, 2, n}]",
+        "Piecewise[{{3, n == 1}, {7, n == 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[1 - x, {x, 0, n}]",
+        "Piecewise[{{-1, n == 1}, {1, n == 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[1/x^2 + 1/x + 1, {x, 0, n}]",
+        "Piecewise[{{1, Inequality[-3, Less, n, Less, 1]}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[1.5 + x, {x, 0, n}]",
+        "Piecewise[{{1, n == 1}, {3/2, n == 0}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[1 + x^2, {x, 1, n}]",
+        "Piecewise[{{1, n == 2}, {2, n == 0 || n == 1}}, 0]",
+      ),
+      (
+        "CellularAutomaton[Xor[#1, #2] &, {0, 0, 1}, 1]",
+        "{{0, 0, 1}, {1, 0, 1}}",
+      ),
+      (
+        "CellularAutomaton[{Xor[#1, #2] &, 2}, {0, 0, 1}, 1]",
+        "{{0, 0, 1}, {1, 0, 1}}",
+      ),
+      (
+        "CellularAutomaton[{Xor[#1, #2] &, 2, 1}, {0, 0, 1, 0}, 2]",
+        "{{0, 0, 1, 0}, {0, 0, 1, 1}, {1, 0, 1, 0}}",
+      ),
+      (
+        "CellularAutomaton[{Xor[#1, #2] &, 2, 2}, {0, 0, 1, 0, 0, 0}, 2]",
+        "{{0, 0, 1, 0, 0, 0}, {0, 0, 0, 1, 1, 0}, {1, 0, 0, 0, 1, 0}}",
+      ),
+      (
+        "CellularAutomaton[{Xor[#1, #3] &, 2, 1}, {{1}, 0}, 2]",
+        "{{0, 0, 1, 0, 0}, {0, 1, 0, 1, 0}, {1, 0, 0, 0, 1}}",
+      ),
+      (
+        "CellularAutomaton[{And[#1, #2] || #3 &, 2, 1}, {0, 1, 1, 0}, 2]",
+        "{{0, 1, 1, 0}, {1, 1, 1, 0}, {1, 1, 1, 1}}",
+      ),
+      (
+        "CellularAutomaton[{Function[x, !x], 2, 1}, {0, 1, 1, 0}, 2]",
+        "{{0, 1, 1, 0}, {1, 1, 0, 0}, {1, 0, 0, 1}}",
+      ),
+      (
+        "CellularAutomaton[{True &, 2, 1}, {0, 1, 1, 0}, 1]",
+        "{{0, 1, 1, 0}, {1, 1, 1, 1}}",
+      ),
+      (
+        "CellularAutomaton[Function[x, x], {0, 1, 1, 0}, 1]",
+        "{{0, 1, 1, 0}, {0, 1, 1, 0}}",
+      ),
+      ("Integrate[1.5 Cos[x] + 0., x]", "1.5*Sin[x]"),
+      ("Integrate[1.5/Sqrt[1 - x^2], x]", "1.5*ArcSin[x]"),
+      (
+        "Integrate[1.5/Sqrt[4 - x^2], x]",
+        "-1.5*ArcTan[(x*Sqrt[4 - x^2])/(-4 + x^2)]",
+      ),
+      (
+        "Integrate[1.5/Sqrt[x^2 - 1], x]",
+        "1.5*Log[x + Sqrt[-1 + x^2]]",
+      ),
+      ("f[s_] := Function[t, s + t]; f[3]", "Function[t$, 3 + t$]"),
+      (
+        "f[s_] := {Function[u, s], Function[t, t]}; f[3]",
+        "{Function[u$, 3], Function[t, t]}",
+      ),
+      (
+        "f[s_] := Function[{t, u}, s]; f[3]",
+        "Function[{t$, u$}, 3]",
+      ),
+      (
+        "f[s_] := Function[{t, u}, s + t]; f[u]",
+        "Function[{t$, u$}, u + t$]",
+      ),
+      (
+        "f[s_] := Function[t, Function[u, s]]; f[3]",
+        "Function[t$, Function[u$, 3]]",
+      ),
+      (
+        "f[s_] := Function[t, {s, Function[u, t + u]}]; f[3]",
+        "Function[t$, {3, Function[u$, t$ + u$]}]",
+      ),
+      (
+        "f[s_] := Hold[Function[t, s + t]]; f[3]",
+        "Hold[Function[t$, 3 + t$]]",
+      ),
+      (
+        "f[s_] := Hold[Module[{t}, s + t]]; f[3]",
+        "Hold[Module[{t$}, 3 + t$]]",
+      ),
+      (
+        "f[s_] := Hold[With[{t = 2}, s + t]]; f[3]",
+        "Hold[With[{t$ = 2}, 3 + t$]]",
+      ),
+      ("f[s_] := Hold[t_ :> s + t]; f[3]", "Hold[t$_ :> 3 + t$]"),
+      (
+        "f[s_] := Hold[g[t_] := s + t]; f[3]",
+        "Hold[g[t$_] := 3 + t$]",
+      ),
+      ("f[s_] := Hold[t_ -> s + t]; f[3]", "Hold[t$_ -> 3 + t$]"),
+      ("f[s_] = Function[t, s + t]; f[3]", "Function[t$, 3 + t$]"),
+      ("3 /. s_ :> Function[t, s + t]", "Function[t$, 3 + t$]"),
+      ("3 /. s_ -> Function[t, s + t]", "Function[t$, 3 + t$]"),
+      (
+        "Replace[3, s_ :> Function[t, s + t]]",
+        "Function[t$, 3 + t$]",
+      ),
+      (
+        "Cases[{3}, s_ :> Function[t, s + t]]",
+        "{Function[t$, 3 + t$]}",
+      ),
+      ("Function[s, Function[t, s + t]][3]", "Function[t$, 3 + t$]"),
+      (
+        "Function[{s}, Hold[Module[{t}, s + t]]][3]",
+        "Hold[Module[{t$}, 3 + t$]]",
+      ),
+      ("Function[s, Hold[t_ :> s + t]][3]", "Hold[t$_ :> 3 + t$]"),
+      (
+        "f[s_, r_] := Function[t, s + t]; f[3, 4]",
+        "Function[t$, 3 + t$]",
+      ),
+      (
+        "f[s_] := Function[t, s + t, Listable]; f[3]",
+        "Function[t$, 3 + t$, Listable]",
+      ),
+      (
+        "f[s_] := Hold[g[t_] = s + t]; f[3]",
+        "Hold[g[t$_] = 3 + t$]",
+      ),
+      (
+        "f[s_] := Hold[g[t_] ^:= s + t]; f[3]",
+        "Hold[g[t$_] ^:= 3 + t$]",
+      ),
+      (
+        "f[s_] := Hold[a /: g[t_] := s + t]; f[3]",
+        "Hold[a /: g[t$_] := 3 + t$]",
+      ),
+      ("f[s_] := Hold[t_ /; t > s]; f[3]", "Hold[t$_ /; t$ > 3]"),
+      (
+        "f[s_] := Hold[Cases[x, t_ /; t > s]]; f[3]",
+        "Hold[Cases[x, t$_ /; t$ > 3]]",
+      ),
+      (
+        "f[s_] := Hold[Cases[x, t_ /; t > s :> t]]; f[3]",
+        "Hold[Cases[x, t$_ /; t$ > 3 :> t$]]",
+      ),
+      (
+        "f[s_] := Hold[g[t_, u : {__}] := {s, t, u}]; f[3]",
+        "Hold[g[t$_, u$:{__}] := {3, t$, u$}]",
+      ),
+      (
+        "f[s_] := Hold[g[t_Integer] :> t^s]; f[3]",
+        "Hold[g[t$_Integer] :> t$^3]",
+      ),
+      (
+        "f[s_] := Hold[Module[{s, t}, s]]; f[3]",
+        "Hold[Module[{3, t$}, 3]]",
+      ),
+      (
+        "f[s_] := Hold[Module[{s = 2, t}, s]]; f[3]",
+        "Hold[Module[{3 = 2, t$}, 3]]",
+      ),
+      (
+        "f[s_] := Hold[With[{s = 2, t = 1}, s]]; f[3]",
+        "Hold[With[{3 = 2, t$ = 1}, 3]]",
+      ),
+      (
+        "f[s_] := Hold[Compile[{t}, s + t]]; f[3]",
+        "Hold[Compile[{t$}, 3 + t$]]",
+      ),
+      ("f[s_] := Hold[t_ -> s]; f[3]", "Hold[t$_ -> 3]"),
+      (
+        "f[s_] := Hold[(x : _) :> s + x]; f[3]",
+        "Hold[x$_ :> 3 + x$]",
+      ),
+      (
+        "f[s_] := Hold[(x_ -> y_) :> s + x]; f[3]",
+        "Hold[(x$_ -> y$_) :> 3 + x$]",
+      ),
+      (
+        "f[s_] := Hold[StringReplace[\"a\", t : \"a\" :> t <> s]]; f[3]",
+        "Hold[StringReplace[\"a\", t$:\"a\" :> StringJoin[t$, 3]]]",
+      ),
+      (
+        "Map[Function[s, Function[t, s + t]], {3}]",
+        "{Function[t$, 3 + t$]}",
+      ),
+      (
+        "Function[{s, t}, Function[u, s]] @@ {1, 2}",
+        "Function[u$, 1]",
+      ),
+      (
+        "Fold[Function[{a, b}, Function[u, a + b + u]], 1, {2}]",
+        "Function[u$, 1 + 2 + u$]",
+      ),
+      (
+        "g[s_] := (h[t_] := s + t); g[3]; DownValues[h]",
+        "{HoldPattern[h[t$_]] :> 3 + t$}",
+      ),
+      ("Simplify[x - 1/(2 - x)]", "(-1 + x)^2/(-2 + x)"),
+      ("Simplify[x - 3/(2 - x)]", "3/(-2 + x) + x"),
+      ("Simplify[a x - 1/(2 - x)]", "(-2 + x)^(-1) + a*x"),
+      ("Simplify[x^2 - 1/(1 - x)]", "(-1 + x)^(-1) + x^2"),
+      ("Simplify[2 - a/(2 - x)]", "(-4 + a + 2*x)/(-2 + x)"),
+      ("Simplify[a - y/(2 - x)]", "a + y/(-2 + x)"),
+      ("Simplify[1 + y - 1/(2 - x)]", "1 + (-2 + x)^(-1) + y"),
+      ("Simplify[1 - 1/(2 - x - y)]", "(-1 + x + y)/(-2 + x + y)"),
+      ("Simplify[1 - 1/(2 - x^2)]", "(-1 + x^2)/(-2 + x^2)"),
+      ("Simplify[1 - x^2/(2 - x)]", "(-2 + x + x^2)/(-2 + x)"),
+      (
+        "Simplify[2 - 1/(1 - x) + 1/(1 + x)]",
+        "(2*(-1 + x + x^2))/(-1 + x^2)",
+      ),
+      ("Simplify[1/x - 1/(1 - x)]", "(-1 + x)^(-1) + x^(-1)"),
+      (
+        "Simplify[1/(x - 1) + 1/(x + 1) + 1/(x - 2) + 1/(x + 2)]",
+        "(2*x*(-5 + 2*x^2))/(4 - 5*x^2 + x^4)",
+      ),
+      (
+        "Simplify[{1 - 1/(2 - x), 1/(x - 1) + 1/(x + 1)}]",
+        "{(-1 + x)/(-2 + x), (2*x)/(-1 + x^2)}",
+      ),
+      ("Simplify[f[1 - 1/(2 - x)]]", "f[(-1 + x)/(-2 + x)]"),
+      ("Simplify[1 - 1/(2 - x) == y]", "(-1 + x)/(-2 + x) == y"),
+      ("Simplify[1 - 1/(2 - x), x > 0]", "(-1 + x)/(-2 + x)"),
+      ("FullSimplify[1/(x - 1) + 1/(x + 1)]", "(2*x)/(-1 + x^2)"),
+      (
+        "SeriesCoefficient[x^3, {x, 2, n}]",
+        "Piecewise[{{2^(3 - n)*Binomial[3, n], Inequality[0, LessEqual, n, LessEqual, 3]}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[x^3, {x, 1, n}]",
+        "Piecewise[{{Binomial[3, n], Inequality[0, LessEqual, n, LessEqual, 3]}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[x^2, {x, 2, n}]",
+        "Piecewise[{{2^(2 - n)*Binomial[2, n], Inequality[0, LessEqual, n, LessEqual, 2]}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[x^2, {x, a, n}]",
+        "Piecewise[{{a^(2 - n)*Binomial[2, n], Inequality[0, LessEqual, n, LessEqual, 2]}}, 0]",
+      ),
+      (
+        "SeriesCoefficient[3 x^2, {x, 1, n}]",
+        "Piecewise[{{3*Binomial[2, n], Inequality[0, LessEqual, n, LessEqual, 2]}}, 0]",
+      ),
+      ("InverseZTransform[(a*z)/(z - 1.5), z, m]", "1.5^m*a"),
+      (
+        "First[Integrate[Sqrt[4 + (-1.5)^(-1)]/Sqrt[2 + 3*x^2], x]]",
+        "1.05409255338946",
+      ),
+      (
+        "f[1] = g + 1; g = 5; f[1]; y[1] = 1 - y[2] - y[3]; y[3] = xs/(2 - xs); y[2] = (1 - xs)/(2 - xs); FullSimplify[y[1]]",
+        "1 + (-2 + xs)^(-1)",
+      ),
+      (
+        "InverseZTransform[(a*z)/(a - z)^(1/2), z, n]",
+        "a*InverseZTransform[z/Sqrt[a - z], z, n]",
+      ),
+      (
+        "StandbyDistribution[ExponentialDistribution[2], {ExponentialDistribution[7]}]; StandbyDistribution[ExponentialDistribution[(-1.5)], {ExponentialDistribution[b], ExponentialDistribution[c]}]",
+        "StandbyDistribution[ExponentialDistribution[-1.5], {ExponentialDistribution[b], ExponentialDistribution[c]}]",
+      ),
+      ("Around[2, 2, {Conjugate[x], 0.2}]^2", "Around[4., 8.]"),
+      ("PDF[WeibullDistribution[2, 10], (-1.5)]", "0."),
+      (
+        "FactorSquareFree[4^(Sqrt[2]) + 2 Sqrt[2] x + 2, Extension -> Sqrt[3]]",
+        "2 + 4^Sqrt[2] + 2*Sqrt[2]*x",
+      ),
+      (
+        "SeriesCoefficient[Log[1 + x], {x, 0, n}]; SeriesCoefficient[Log[1 + 2 x, 1 + 2 x], {x, 0, n}]",
+        "Piecewise[{{1, n == 0}}, 0]",
+      ),
+      (
+        "InverseZTransform[z/(z - a), z, n]; InverseZTransform[z, z/(z - 1), z, n]; InverseZTransform[z/(z - (0.5)), z, n]",
+        "2.^(-1.*n)",
+      ),
+      (
+        "1.0 === 1.0000000000000002; 1.0000000000000002 === 1.0000000000000004; SameQ[2.0, 2.0000000000000004, 2.0000000000000004]",
+        "False",
+      ),
+      ("Minimize[{x, x == I}, x]", "Minimize[{x, x == I}, x]"),
+      ("Maximize[{x, x == I}, x]", "Maximize[{x, x == I}, x]"),
+      ("Maximize[x == I, x]", "Maximize[x == I, x]"),
+    ]);
+  }
+
+  #[test]
+  fn seed_2011_messages() {
+    reports(
+      "ToString[(Refine[Piecewise[{{x, x > 0, x > 0}}], x > 0]), InputForm]",
+      "Piecewise[{{x, x > 0, x > 0}}]",
+      &[
+        "Piecewise::pairs: The first argument {{x, x > 0, x > 0}} of Piecewise is not a list of pairs.",
+      ],
+    );
+    reports(
+      "ToString[(Refine[Piecewise[{{x, x > 0}, 3}], x > 0]), InputForm]",
+      "Piecewise[{{x, x > 0}, 3}]",
+      &[
+        "Piecewise::pairs: The first argument {{x, x > 0}, 3} of Piecewise is not a list of pairs.",
+      ],
+    );
+    reports(
+      "ToString[(Simplify[Piecewise[{{x, x > 0, x > 0}}], x > 0]), InputForm]",
+      "Piecewise[{{x, x > 0, x > 0}}]",
+      &[
+        "Piecewise::pairs: The first argument {{x, x > 0, x > 0}} of Piecewise is not a list of pairs.",
+      ],
+    );
+    reports(
+      "ToString[(MittagLefflerE[-1/2, 0]), InputForm]",
+      "Indeterminate",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+        "                                           ComplexInfinity\nInfinity::indet: Indeterminate expression E                encountered.",
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(MittagLefflerE[-1, 0]), InputForm]",
+      "Indeterminate",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+        "                                           ComplexInfinity\nInfinity::indet: Indeterminate expression E                encountered.",
+        "                                           ComplexInfinity\nInfinity::indet: Indeterminate expression E                encountered.",
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(MittagLefflerE[-1, 3, 0]), InputForm]",
+      "Indeterminate",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+        "                                           ComplexInfinity\nInfinity::indet: Indeterminate expression E                encountered.",
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(IrreduciblePolynomialQ[x == 2]), InputForm]",
+      "IrreduciblePolynomialQ[x == 2]",
+      &["IrreduciblePolynomialQ::poly: x == 2 is not a polynomial."],
+    );
+    reports(
+      "ToString[(IrreduciblePolynomialQ[\"a\"]), InputForm]",
+      "IrreduciblePolynomialQ[\"a\"]",
+      &[
+        "General::ivar: a is not a valid variable.",
+        "IrreduciblePolynomialQ::poly: a is not a polynomial.",
+      ],
+    );
+    reports(
+      "ToString[(ToExpression[\"a::(x)\"]), InputForm]",
+      "$Failed",
+      &[
+        "ToExpression::sntx: Invalid syntax in or before \"a::(x)\".\n                                                     ^",
+      ],
+    );
+    reports(
+      "ToString[(ToExpression[\"a::{x}\"]), InputForm]",
+      "$Failed",
+      &[
+        "ToExpression::sntx: Invalid syntax in or before \"a::{x}\".\n                                                     ^",
+      ],
+    );
+    reports(
+      "ToString[(f[s_] := Function[s, s + 1]; f[u^2]), InputForm]",
+      "Function[u^2, u^2 + 1]",
+      &[
+        "                                          2              2   2\nFunction::flpar: Parameter specification u  in Function[u , u  + 1] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "ToString[(f[s_] := Function[s, s + 1]; f[u^2][3]), InputForm]",
+      "Function[u^2, u^2 + 1][3]",
+      &[
+        "                                          2              2   2\nFunction::flpar: Parameter specification u  in Function[u , u  + 1] should be a symbol or a list of symbols.",
+        "                                          2              2   2\nFunction::flpar: Parameter specification u  in Function[u , u  + 1] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "ToString[(s^2 /. s_ :> Function[s, 3]), InputForm]",
+      "Function[s^2, 3]",
+      &[
+        "                                          2              2\nFunction::flpar: Parameter specification s  in Function[s , 3] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "ToString[(qb[s_, f_, v_] := Function[s, f][v]; qb[s^2, s, 3]), InputForm]",
+      "Function[s^2, s][3]",
+      &[
+        "                                          2              2\nFunction::flpar: Parameter specification s  in Function[s , s] should be a symbol or a list of symbols.",
+        "                                          2              2\nFunction::flpar: Parameter specification s  in Function[s , s] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "ToString[(qb[s_, f_] := Function[s, f]; qb[3, 4]), InputForm]",
+      "Function[3, 4]",
+      &[
+        "Function::flpar: Parameter specification 3 in Function[3, 4] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "ToString[(qb[s_, f_] := Function[{s}, f]; qb[y^2, 4]), InputForm]",
+      "Function[{y^2}, 4]",
+      &[
+        "                                           2                2\nFunction::flpar: Parameter specification {y } in Function[{y }, 4] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "ToString[(Flatten[{SparseArray[{1 -> 2}]}, {{1, 12}}]), InputForm]",
+      "Flatten[{SparseArray[Automatic, {1}, 0, {1, {{0, 1}, {{1}}}, {2}}]}, {{1, 12}}]",
+      &[
+        "Flatten::fldep: Level 12 specified in {{1, 12}} exceeds the levels, 2, which can be flattened together in {SparseArray[<1>, {1}]}.",
+      ],
+    );
+    reports(
+      "ToString[(Flatten[{SparseArray[{1 -> 2}], 3}, {{1, 12}}]), InputForm]",
+      "Flatten[{SparseArray[Automatic, {1}, 0, {1, {{0, 1}, {{1}}}, {2}}], 3}, {{1, 12}}]",
+      &[
+        "Flatten::fldep: Level 12 specified in {{1, 12}} exceeds the levels, 1, which can be flattened together in {SparseArray[<1>, {1}], 3}.",
+      ],
+    );
+    reports(
+      "ToString[(Flatten[SparseArray[{1 -> 2}], {{1, 12}}]), InputForm]",
+      "Flatten[SparseArray[Automatic, {1}, 0, {1, {{0, 1}, {{1}}}, {2}}], {{1, 12}}]",
+      &[
+        "Flatten::fldep: Level 12 specified in {{1, 12}} exceeds the levels, 1, which can be flattened together in SparseArray[<1>, {1}].",
+      ],
+    );
+    reports(
+      "ToString[(Flatten[SparseArray[{{1, 2} -> 1}, {2, 2}], {{1}, {5}}]), InputForm]",
+      "Flatten[SparseArray[Automatic, {2, 2}, 0, {1, {{0, 1, 1}, {{2}}}, {1}}], {{1}, {5}}]",
+      &[
+        "Flatten::fldep: Level 5 specified in {{1}, {5}} exceeds the levels, 2, which can be flattened together in SparseArray[<1>, {2, 2}].",
+      ],
+    );
+    reports(
+      "ToString[(Resolve[Exists[x^2 <= 1 && y > 2, {x, y}]]), InputForm]",
+      "x && y",
+      &[
+        "               2\nExists::ivar: x  <= 1 && y > 2 is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(Resolve[ForAll[x^2 <= 1 && y > 2, {x, y}]]), InputForm]",
+      "x && y",
+      &[
+        "               2\nForAll::ivar: x  <= 1 && y > 2 is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(f[s_] := Function[{s, t}, s + t]; f[a^2]), InputForm]",
+      "Function[{a^2, t$}, a^2 + t$]",
+      &[
+        "                                           2                    2        2\nFunction::flpar: Parameter specification {a , t$} in Function[{a , t$}, a  + t$] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "ToString[(f[s_] := Function[{s, t}, s + t]; f[3]), InputForm]",
+      "Function[{3, t$}, 3 + t$]",
+      &[
+        "Function::flpar: Parameter specification {3, t$} in Function[{3, t$}, 3 + t$] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "ToString[(f[s_] := Function[{s}, s + 1]; f[\"a\"]), InputForm]",
+      "Function[{\"a\"}, \"a\" + 1]",
+      &[
+        "Function::flpar: Parameter specification {a} in Function[{a}, a + 1] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "ToString[(f[s_] := Function[s, Function[s, s]]; f[3]), InputForm]",
+      "Function[3, Function[3, 3]]",
+      &[
+        "Function::flpar: Parameter specification 3 in Function[3, Function[3, 3]] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "ToString[(f[s_] := s -> Function[s, s]; f[3]), InputForm]",
+      "3 -> Function[3, 3]",
+      &[
+        "Function::flpar: Parameter specification 3 in Function[3, 3] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "ToString[(Resolve[Exists[x^2 <= 1, x]]), InputForm]",
+      "x",
+      &["               2\nExists::ivar: x  <= 1 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Resolve[Exists[x^2 <= 1, x], Reals]), InputForm]",
+      "x",
+      &["               2\nExists::ivar: x  <= 1 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Resolve[Exists[x^2 <= 1, {x}]]), InputForm]",
+      "x",
+      &["               2\nExists::ivar: x  <= 1 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Resolve[ForAll[x^2 <= 1, x]]), InputForm]",
+      "x",
+      &["               2\nForAll::ivar: x  <= 1 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Resolve[Exists[x > 1, x > 0, y]]), InputForm]",
+      "x > 0 && y",
+      &["Exists::ivar: x > 1 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Resolve[Exists[3, x]]), InputForm]",
+      "x",
+      &["Exists::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Reduce[Exists[x^2 <= 1, a == 3], a]), InputForm]",
+      "a == 3",
+      &["               2\nExists::ivar: x  <= 1 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Reduce[Exists[a + b, a^2 == 3], a]), InputForm]",
+      "a == -Sqrt[3] || a == Sqrt[3]",
+      &["Exists::ivar: a + b is not a valid variable."],
+    );
+    reports(
+      "ToString[(IrreduciblePolynomialQ[x > 2]), InputForm]",
+      "IrreduciblePolynomialQ[x > 2]",
+      &["IrreduciblePolynomialQ::poly: x > 2 is not a polynomial."],
+    );
+    reports(
+      "ToString[(IrreduciblePolynomialQ[x && y]), InputForm]",
+      "IrreduciblePolynomialQ[x && y]",
+      &["IrreduciblePolynomialQ::poly: x && y is not a polynomial."],
+    );
+    reports(
+      "ToString[(IrreduciblePolynomialQ[x -> y]), InputForm]",
+      "IrreduciblePolynomialQ[x -> y]",
+      &["IrreduciblePolynomialQ::poly: x -> y is not a polynomial."],
+    );
+    reports(
+      "ToString[(IrreduciblePolynomialQ[x + \"a\"]), InputForm]",
+      "IrreduciblePolynomialQ[\"a\" + x]",
+      &["IrreduciblePolynomialQ::poly: a + x is not a polynomial."],
+    );
+    reports(
+      "ToString[(IrreduciblePolynomialQ[!x]), InputForm]",
+      "IrreduciblePolynomialQ[ !x]",
+      &["IrreduciblePolynomialQ::poly: !x is not a polynomial."],
+    );
+    reports(
+      "ToString[(IrreduciblePolynomialQ[x == 2 + y]), InputForm]",
+      "IrreduciblePolynomialQ[x == 2 + y]",
+      &["IrreduciblePolynomialQ::poly: x == 2 + y is not a polynomial."],
+    );
+    reports(
+      "ToString[(Resolve[Exists[3, a == 3]]), InputForm]",
+      "a == 3",
+      &["Exists::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Resolve[Exists[3, {a == 3, b}]]), InputForm]",
+      "a == 3 && b",
+      &["Exists::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Resolve[Exists[3, {}]]), InputForm]",
+      "True",
+      &["Exists::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Resolve[Exists[3, x] && y > 2]), InputForm]",
+      "x && y > 2",
+      &["Exists::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Resolve[!Exists[3, x]]), InputForm]",
+      " !x",
+      &[
+        "Exists::ivar: 3 is not a valid variable.",
+        "ForAll::ivar: 3 is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[Exists[3, {a == 3, b > 2}], {a, b}]), InputForm]",
+      "a == 3 && b > 2",
+      &["Exists::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Reduce[Exists[3, True], a]), InputForm]",
+      "True",
+      &["Exists::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Reduce[!Exists[3, a == 3], a]), InputForm]",
+      "-3 + a != 0",
+      &[
+        "Exists::ivar: 3 is not a valid variable.",
+        "ForAll::ivar: 3 is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[Exists[3, a > 2, a < 5], a]), InputForm]",
+      "Inequality[2, Less, a, Less, 5]",
+      &["Exists::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Refine[Piecewise[x > 0], x > 0]), InputForm]",
+      "Piecewise[x > 0]",
+      &[
+        "Piecewise::pairs: The first argument x > 0 of Piecewise is not a list of pairs.",
+      ],
+    );
+    reports(
+      "ToString[(f[s_] := Function[{t, t$}, s + t]; f[3]), InputForm]",
+      "Function[{t$, t$}, 3 + t$]",
+      &["Function::fdup: Duplicate parameter t$ found in {t$, t$}."],
+    );
+    reports(
+      "ToString[(IrreduciblePolynomialQ[x^(-1) + y^(2.5)]), InputForm]",
+      "IrreduciblePolynomialQ[x^(-1) + y^2.5]",
+      &[
+        "                              1    2.5\nIrreduciblePolynomialQ::poly: - + y    is not a polynomial.\n                              x",
+      ],
+    );
+    reports(
+      "ToString[(MittagLefflerE[(-1/2), 0]; MittagLefflerE[2, 0]; MittagLefflerE[ArcSin[0.5], 0.0]; MittagLefflerE[2.0, 0]), InputForm]",
+      "1.",
+      &[
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+        "                                           ComplexInfinity\nInfinity::indet: Indeterminate expression E                encountered.",
+        "                                 1\nPower::infy: Infinite expression - encountered.\n                                 0",
+      ],
+    );
+    reports(
+      "ToString[(IrreduciblePolynomialQ[x^(-1) + y^(2.5)]; IrreduciblePolynomialQ[x*y, x*y]), InputForm]",
+      "IrreduciblePolynomialQ[x*y, x*y]",
+      &[
+        "                              1    2.5\nIrreduciblePolynomialQ::poly: - + y    is not a polynomial.\n                              x",
+        "IrreduciblePolynomialQ::nonopt: Options expected (instead of x y) beyond position 1 in IrreduciblePolynomialQ[x y, x y]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(FunctionContinuous[1/x, x]; FunctionContinuous[IntegerPart[x], x]; FunctionContinuous[Sign[x], x]; FunctionContinuous[Sqrt[x, x], x]), InputForm]",
+      "FunctionContinuous[Sqrt[x, x], x]",
+      &["Sqrt::argx: Sqrt called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(Refine[Piecewise[{{x, x > 0}}], x > 0]; Refine[Piecewise[{{x, x > 0, x > 0}}], x < 0]), InputForm]",
+      "Piecewise[{{x, x > 0, x > 0}}]",
+      &[
+        "Piecewise::pairs: The first argument {{x, x > 0, x > 0}} of Piecewise is not a list of pairs.",
+      ],
+    );
+    reports(
+      "ToString[(qa[f_, s_] := Function[s, f]; qa[1/(1 + s^2), s]; qb[s_, f_, v_] := Function[s, f][v]; qb[s^2, s, 3]; qc[f_, s_] := Function[s, f]; qc[u^2, u][4]; qd[s^2, s] /. qd[f_, s_] :> Function[s, f][5]), InputForm]",
+      "25",
+      &[
+        "                                          2              2\nFunction::flpar: Parameter specification s  in Function[s , s] should be a symbol or a list of symbols.",
+        "                                          2              2\nFunction::flpar: Parameter specification s  in Function[s , s] should be a symbol or a list of symbols.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteRatio[f[n], {n, a}, 3]), InputForm]",
+      "DiscreteRatio[f[n], {n, a}, 3]",
+      &["General::ivar: 3 is not a valid variable."],
+    );
+    reports(
+      "ToString[(SparseArray[{{1, 2 I} -> 1, {2, 1} -> 2}, {2, 2}]), InputForm]",
+      "SparseArray[{{1, 2*I} -> 1, {2, 1} -> 2}, {2, 2}]",
+      &[
+        "SparseArray::posd: The left-hand side of {1, 2 I} -> 1 in {{1, 2 I} -> 1, {2, 1} -> 2} is not a position or a pattern that will match the position of an element in an array with dimensions {2, 2}.",
+      ],
+    );
+    reports(
+      "ToString[(SparseArray[{{1, 2 I} -> 1, {2, 1} -> 2}]), InputForm]",
+      "SparseArray[{{1, 2*I} -> 1, {2, 1} -> 2}]",
+      &[
+        "SparseArray::posr: The left-hand side of {1, 2 I} -> 1 in {{1, 2 I} -> 1, {2, 1} -> 2} is not a position or a pattern that will match the position of an element in an array with depth 2.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[Exists[x^2 <= 1, x], a]), InputForm]",
+      "Reduce[Exists[x^2 <= 1, x], a]",
+      &[
+        "               2\nExists::ivar: x  <= 1 is not a valid variable.",
+        "Reduce::naqs: x is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[Exists[x^2 <= 1 && x > 2, x], y]), InputForm]",
+      "Reduce[Exists[x^2 <= 1 && x > 2, x], y]",
+      &[
+        "               2\nExists::ivar: x  <= 1 && x > 2 is not a valid variable.",
+        "Reduce::naqs: x is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[Exists[x^2 + 1, x], a]), InputForm]",
+      "Reduce[Exists[x^2 + 1, x], a]",
+      &[
+        "               2\nExists::ivar: x  + 1 is not a valid variable.",
+        "Reduce::naqs: x is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[Exists[x^2 <= 1 && y > 2, {x, y}], a]), InputForm]",
+      "Reduce[Exists[x^2 <= 1 && y > 2, {x, y}], a]",
+      &[
+        "               2\nExists::ivar: x  <= 1 && y > 2 is not a valid variable.",
+        "Reduce::naqs: x && y is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[ForAll[x^2 <= 1 && y > 2, {x, y}], a]), InputForm]",
+      "Reduce[ForAll[x^2 <= 1 && y > 2, {x, y}], a]",
+      &[
+        "               2\nForAll::ivar: x  <= 1 && y > 2 is not a valid variable.",
+        "Reduce::naqs: x && y is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[Exists[x > 1 || y > 2, {x, y}], a]), InputForm]",
+      "Reduce[Exists[x > 1 || y > 2, {x, y}], a]",
+      &[
+        "Exists::ivar: x > 1 || y > 2 is not a valid variable.",
+        "Reduce::naqs: x && y is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "ToString[(Maximize[{x, a <= I}, x]), InputForm]",
+      "Maximize[{x, a <= I}, x]",
+      &["LessEqual::nord: Invalid comparison with I attempted."],
+    );
+    reports(
+      "ToString[(Maximize[x <= I, x]), InputForm]",
+      "Maximize[x <= I, x]",
+      &["LessEqual::nord: Invalid comparison with I attempted."],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[#], 3, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{#1 & , 3, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::boolk: Since position 2 of rule specification {#1 & , 3, {1}} is not 2, position 1 cannot be a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[#], {a}, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{#1 & , {a}, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::boolk: Since position 2 of rule specification {#1 & , {a}, {1}} is not 2, position 1 cannot be a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[#], {2, {1, 2}}, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{#1 & , {2, {1, 2}}, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::boolk: Since position 2 of rule specification {#1 & , {2, {1, 2}}, {1}} is not 2, position 1 cannot be a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[Exists[3, x], a]), InputForm]",
+      "Reduce[Exists[3, x], a]",
+      &[
+        "Exists::ivar: 3 is not a valid variable.",
+        "Reduce::naqs: x is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[Exists[x^2 <= 1, x]]), InputForm]",
+      "Reduce[Exists[x^2 <= 1, x]]",
+      &[
+        "               2\nExists::ivar: x  <= 1 is not a valid variable.",
+        "Reduce::naqs: x is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[Exists[x^2 <= 1, x] && a > 1, a]), InputForm]",
+      "Reduce[Exists[x^2 <= 1, x] && a > 1, a]",
+      &[
+        "               2\nExists::ivar: x  <= 1 is not a valid variable.",
+        "Reduce::naqs: x && a > 1 is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[Exists[x^2 <= 1, {x}], a]), InputForm]",
+      "Reduce[Exists[x^2 <= 1, {x}], a]",
+      &[
+        "               2\nExists::ivar: x  <= 1 is not a valid variable.",
+        "Reduce::naqs: x is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "ToString[(Maximize[{x, y <= I}, x]), InputForm]",
+      "Maximize[{x, y <= I}, x]",
+      &["LessEqual::nord: Invalid comparison with I attempted."],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[#], {1, 2}, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{#1 & , {1, 2}, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::boolk: Since position 2 of rule specification {#1 & , {1, 2}, {1}} is not 2, position 1 cannot be a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[#], {a, b}, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{#1 & , {a, b}, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::boolk: Since position 2 of rule specification {#1 & , {a, b}, {1}} is not 2, position 1 cannot be a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[#], {2, a}, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{#1 & , {2, a}, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::boolk: Since position 2 of rule specification {#1 & , {2, a}, {1}} is not 2, position 1 cannot be a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[#], {2, 3}, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{#1 & , {2, 3}, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::boolk: Since position 2 of rule specification {#1 & , {2, 3}, {1}} is not 2, position 1 cannot be a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[#], x, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{#1 & , x, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::boolk: Since position 2 of rule specification {#1 & , x, {1}} is not 2, position 1 cannot be a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[#[[1]]], 3, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{#1[[1]] & , 3, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::nocol: Since position 2 of rule specification {#1[[1]] & , 3, {1}} is not {}, position 1 must be an integer or a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[#[[1]] + 1], 3, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{#1[[1]] + 1 & , 3, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::nocol: Since position 2 of rule specification {#1[[1]] + 1 & , 3, {1}} is not {}, position 1 must be an integer or a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[If[#1 == 1, 1, 0]], 3, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{If[#1 == 1, 1, 0] & , 3, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::nocol: Since position 2 of rule specification {If[#1 == 1, 1, 0] & , 3, {1}} is not {}, position 1 must be an integer or a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[If[#[[1]] == 1, 1, 0]], 3, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{If[#1[[1]] == 1, 1, 0] & , 3, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::nocol: Since position 2 of rule specification {If[#1[[1]] == 1, 1, 0] & , 3, {1}} is not {}, position 1 must be an integer or a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[x, x], 3, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{Function[x, x], 3, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::boolk: Since position 2 of rule specification {Function[x, x], 3, {1}} is not 2, position 1 cannot be a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Xor[#1, #2] &, 3, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{Xor[#1, #2] & , 3, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::boolk: Since position 2 of rule specification {Xor[#1, #2] & , 3, {1}} is not 2, position 1 cannot be a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Xor[#1, #2] &, {3, 1}, {1}}, {0, 0, 1}, 1]), InputForm]",
+      "CellularAutomaton[{Xor[#1, #2] & , {3, 1}, {1}}, {0, 0, 1}, 1]",
+      &[
+        "CellularAutomaton::boolk: Since position 2 of rule specification {Xor[#1, #2] & , {3, 1}, {1}} is not 2, position 1 cannot be a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Function[#[[1]]], 2, 1}, {0, 0, 1, 0}, 2]), InputForm]",
+      "CellularAutomaton[{#1[[1]] & , 2, 1}, {0, 0, 1, 0}, 2]",
+      &[
+        "CellularAutomaton::nocol: Since position 2 of rule specification {#1[[1]] & , 2, 1} is not {}, position 1 must be an integer or a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Xor[##] &, 2, 1}, {0, 1, 1, 0}, 2]), InputForm]",
+      "CellularAutomaton[{Xor[##1] & , 2, 1}, {0, 1, 1, 0}, 2]",
+      &[
+        "CellularAutomaton::nocol: Since position 2 of rule specification {Xor[##1] & , 2, 1} is not {}, position 1 must be an integer or a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{Xor[##] &, 2, {1, 1}}, {{0, 1}, {1, 0}}, 1]), InputForm]",
+      "CellularAutomaton[{Xor[##1] & , 2, {1, 1}}, {{0, 1}, {1, 0}}, 1]",
+      &[
+        "CellularAutomaton::nocol: Since position 2 of rule specification {Xor[##1] & , 2, {1, 1}} is not {}, position 1 must be an integer or a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{If[#1, #2, 0] &, 2, 1}, {0, 1, 1, 0}, 2]), InputForm]",
+      "CellularAutomaton[{If[#1, #2, 0] & , 2, 1}, {0, 1, 1, 0}, 2]",
+      &[
+        "CellularAutomaton::nocol: Since position 2 of rule specification {If[#1, #2, 0] & , 2, 1} is not {}, position 1 must be an integer or a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{1 &, 2, 1}, {0, 1, 1, 0}, 1]), InputForm]",
+      "CellularAutomaton[{1 & , 2, 1}, {0, 1, 1, 0}, 1]",
+      &[
+        "CellularAutomaton::nocol: Since position 2 of rule specification {1 & , 2, 1} is not {}, position 1 must be an integer or a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{x &, 2, 1}, {0, 1, 1, 0}, 1]), InputForm]",
+      "CellularAutomaton[{x & , 2, 1}, {0, 1, 1, 0}, 1]",
+      &[
+        "CellularAutomaton::nocol: Since position 2 of rule specification {x & , 2, 1} is not {}, position 1 must be an integer or a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteRatio[f[n], {n, a}, -1.5]), InputForm]",
+      "DiscreteRatio[f[n], {n, a}, -1.5]",
+      &["General::ivar: -1.5 is not a valid variable."],
+    );
+    reports(
+      "ToString[(s = SparseArray[{{1, 2} -> 1, {2, 1} -> 2}, {2, 2}]; Flatten[{{s, s}, {s, s}}, {{1, 12}, {2, 4}}]; s = SparseArray[{{1, (2*I)} -> 1, {2, 1} -> 2}, {2, 2}]; ArrayFlatten[{{s, s}, {s, s}}]), InputForm]",
+      "{{SparseArray[{{1, 2*I} -> 1, {2, 1} -> 2}, {2, 2}], SparseArray[{{1, 2*I} -> 1, {2, 1} -> 2}, {2, 2}]}, {SparseArray[{{1, 2*I} -> 1, {2, 1} -> 2}, {2, 2}], SparseArray[{{1, 2*I} -> 1, {2, 1} -> 2}, {2, 2}]}}",
+      &[
+        "Flatten::fldep: Level 12 specified in {{1, 12}, {2, 4}} exceeds the levels, 4, which can be flattened together in {{SparseArray[<2>, {2, 2}], SparseArray[<2>, {2, 2}]}, {SparseArray[<2>, {2, 2}], SparseArray[<2>, {2, 2}]}}.",
+        "SparseArray::posd: The left-hand side of {1, 2 I} -> 1 in {{1, 2 I} -> 1, {2, 1} -> 2} is not a position or a pattern that will match the position of an element in an array with dimensions {2, 2}.",
+      ],
+    );
+    reports(
+      "ToString[(Reduce[Exists[x^1 + a*y^2 <= 1 && x - y >= 2, {x, y}], a]), InputForm]",
+      "Reduce[Exists[x^1 + a*y^2 <= 1 && x - y >= 2, {x, y}], a]",
+      &[
+        "               1      2\nExists::ivar: x  + a y  <= 1 && x - y >= 2 is not a valid variable.",
+        "Reduce::naqs: x && y is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[{30, 2, {1}}, {0, 0, 1, 0, 0}, 2]; CellularAutomaton[{Function[If[#[[1]] + #[[3]] == 1, 1, 0]], {, }, {1}}, {0, 0, 1, 0, 0}, 1]), InputForm]",
+      "CellularAutomaton[{If[#1[[1]] + #1[[3]] == 1, 1, 0] & , {Null, Null}, {1}}, {0, 0, 1, 0, 0}, 1]",
+      &[
+        "Syntax::com: Warning: comma encountered with no adjacent expression. The expression will be treated as Null. .",
+        "Syntax::com: Warning: comma encountered with no adjacent expression. The expression will be treated as Null. .",
+        "CellularAutomaton::nocol: Since position 2 of rule specification {If[#1[[1]] + #1[[3]] == 1, 1, 0] & , {Null, Null}, {1}} is not {}, position 1 must be an integer or a pure Boolean function.",
+      ],
+    );
+    reports(
+      "ToString[(Simplify[Piecewise[{1, 2}], x > 0]), InputForm]",
+      "Piecewise[{1, 2}]",
+      &[
+        "Piecewise::pairs: The first argument {1, 2} of Piecewise is not a list of pairs.",
+      ],
+    );
+  }
+}

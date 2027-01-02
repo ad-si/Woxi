@@ -18798,6 +18798,43 @@ Found with seed 2010:
   `MeanShiftFilter`, `CurvatureFlowFilter`, `PeronaMalikFilter` and
   `LocalAdaptiveBinarize` are not implemented.
 
+Found with seed 2011:
+
+- `FindIndependentEdgeSet` picks another maximum matching
+  (`{1 <-> 3}` of `{1 <-> 2, 1 <-> 3}`).
+- `Simplify[1/(x - 1) - 1/x + 1/(x + 1)]` is `-((1 + x^2)/(x - x^3))`,
+  `Simplify[1/(x - 1)^2 - 1/(x + 1)^2]` is `(4*x)/(-1 + x^2)^2`, and
+  `FullSimplify[1/(2 - x) + 1/(x + 1)]` is `3/(2 + x - x^2)`. Sums under a
+  root are not brought together (`Sqrt[1 - 1/(2 - x)]`).
+- `Series[(2 + a/n)^n, n -> Infinity]` is a power of `E` with the series
+  in the exponent; `Series[ArcCsc[x], x -> 0]` has a logarithmic term.
+- `MatrixPower` with a symbolic exponent writes its eigenvectors otherwise.
+- `MittagLefflerE[-3, x]` has a form with the three cube roots.
+- `InverseZTransform` of machine numbers with complex or several poles has
+  the powers split up (`2.^(1. - 2.*n)*5.^(1. - 1.*n)*...`).
+- `VoigtDistribution` is not implemented. Left of their supports the
+  functions of `ParetoDistribution` (survival 0), `CoxianDistribution`
+  (`CDF` 1), `HypoexponentialDistribution` (hazard) and mixtures have other
+  values, and `PDF` of an `OrderDistribution` is 0.
+- A parameter that is filled with a number is a pattern on the left of an
+  inner rule: `f[s_] := Hold[g[s_] :> t^s]; f[3]` reports
+  `RuleDelayed::rhs` and has `Pattern[3, _]`.
+- `Function::flpar` is issued for each application in `Map`, and shows
+  `1 b` for the product `1*b`.
+- Nonreal bounds in `Maximize` are reported two or three times, and so are
+  invalid calls of `Abs` and `Sqrt` in `ComplexExpand`, `MinimalPolynomial`
+  and `InverseLaplaceTransform`; `Maximize[{x, x <= 1 && y == I}, {x, y}]`
+  is infeasible.
+- `FindMinimum` reports `lstol` where it cannot get any lower.
+- `Solve[{x^2 + y^2 == 1, (y - 1)^2 == -3}, {x, y}]` keeps the value of `y`
+  in the root for `x`, and orders the solutions by it.
+- `DSolve` with a complex power in the integrating factor integrates it.
+- `NSolve[x^2 == 2, x, Reals, 2/3]` takes the precision by position.
+- `AdjacencyList[CycleGraph[6], 9]` shows the edges as a `SparseArray`.
+- `SparseArray[{{1, x_} -> 1}, {2, 2}]` lists its columns from the last one.
+- `NRoots` over something other than a symbol reports `nnumeq`, and `Solve`
+  reports `bdomv` for a third argument that is no domain.
+
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for
 `Sqrt[4/(3 (1 + Sqrt[5]))]` (`2/Sqrt[3*(1 + Sqrt[5])]`). The collection of a

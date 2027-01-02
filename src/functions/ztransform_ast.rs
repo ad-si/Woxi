@@ -869,13 +869,66 @@ fn split_fraction(expr: &Expr) -> (i128, Expr, Expr) {
   }
 }
 
+/// Whether `e` has an irrational or complex number or a transform in it.
+fn has_roots_or_integrals(e: &Expr) -> bool {
+  let fractional = crate::functions::symbolic_sums::as_power(e).is_some_and(
+    |(base, exponent)| {
+      matches!(exponent, Expr::FunctionCall { ref name, .. }
+        if name == "Rational")
+        && crate::functions::predicate_ast::is_numeric_q(&base)
+    },
+  );
+  fractional
+    || crate::functions::predicate_ast::is_complex_number(e)
+    || matches!(e, Expr::FunctionCall { name, .. }
+    if matches!(name.as_str(), "InverseZTransform" | "Root" | "RootSum"
+    ))
+    || crate::syntax::any_child(e, has_roots_or_integrals)
+}
+
 /// InverseZTransform[expr, z, n] — inverse of the sequence shapes that
 /// ZTransform produces: c·n^k·a^n monomial sequences, Binomial-type
 /// z/(z-1)^m inputs, and exponential E^(a/z) forms.
 pub fn inverse_z_transform_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  // Machine numbers are made exact, and the sequence machine numbers again.
+  let inexact = args.len() == 3 && crate::syntax::contains_inexact(&args[0]);
+  if inexact
+    && let Ok(exact) = crate::evaluator::evaluate_function_call_ast(
+      "Rationalize",
+      &[args[0].clone(), Expr::Integer(0)],
+    )
+    && !crate::syntax::contains_inexact(&exact)
+    && !is_constant_wrt(&exact, &expr_to_string(&args[1]))
+  {
+    let sequence =
+      inverse_z_transform_ast(&[exact, args[1].clone(), args[2].clone()])?;
+    if !has_roots_or_integrals(&sequence) {
+      return crate::functions::math_ast::n_ast(&[sequence]);
+    }
+  }
   let mut result = inverse_z_transform_any(args)?;
+  // Constant factors come out of a transform that stays.
+  if let Expr::FunctionCall { name, args: parts } = &result
+    && name == "InverseZTransform"
+    && let [f, Expr::Identifier(z), _] = &parts[..]
+  {
+    let (constant, rest): (Vec<Expr>, Vec<Expr>) =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(f)
+        .into_iter()
+        .partition(|factor| {
+          is_constant_wrt(factor, z) && !crate::syntax::contains_inexact(factor)
+        });
+    if !constant.is_empty() && !rest.is_empty() {
+      let mut inner = parts.to_vec();
+      inner[0] = crate::evaluator::evaluate_expr_to_expr(&times(rest))?;
+      let mut factors = constant;
+      factors.push(unevaluated("InverseZTransform", &inner));
+      return crate::evaluator::evaluate_function_call_ast("Times", &factors);
+    }
+    return Ok(result);
+  }
   // The power of `n` common to the terms of a polynomial comes out.
   if let [_, _, Expr::Identifier(n)] = args {
     let factors =

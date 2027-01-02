@@ -223,6 +223,139 @@ fn quotient_or_infinity(
   evaluate_expr_to_expr(&div2(num, den))
 }
 
+/// Whether the `property` of `distribution` left of its support is a machine
+/// number when one is given.
+fn machine_outside_support(property: &str, distribution: &str) -> bool {
+  match distribution {
+    "BirnbaumSaundersDistribution"
+    | "FrechetDistribution"
+    | "LevyDistribution"
+    | "LogLogisticDistribution"
+    | "SinghMaddalaDistribution"
+    | "ParetoDistribution"
+    | "WeibullDistribution"
+    | "CoxianDistribution" => property == "PDF",
+    "BetaPrimeDistribution"
+    | "FRatioDistribution"
+    | "HotellingTSquareDistribution"
+    | "InverseGaussianDistribution" => {
+      matches!(property, "PDF" | "HazardFunction")
+    }
+    "HypoexponentialDistribution" => property != "HazardFunction",
+    "ChiDistribution"
+    | "DagumDistribution"
+    | "ErlangDistribution"
+    | "HalfNormalDistribution"
+    | "InverseChiSquareDistribution"
+    | "InverseGammaDistribution"
+    | "LogGammaDistribution"
+    | "NakagamiDistribution"
+    | "NoncentralChiSquareDistribution"
+    | "PowerDistribution"
+    | "RiceDistribution"
+    | "GammaDistribution"
+    | "BetaDistribution"
+    | "ChiSquareDistribution"
+    | "UniformSumDistribution"
+    | "BatesDistribution"
+    | "LogNormalDistribution" => true,
+    _ => false,
+  }
+}
+
+/// The value of the survival function, 1, when `x` lies left of the support
+/// of `distribution`.
+fn left_of_support(
+  distribution: &str,
+  parameters: &[Expr],
+  x: &Expr,
+) -> Option<f64> {
+  let value = crate::functions::math_ast::try_eval_to_f64;
+  let parameters: Vec<f64> =
+    parameters.iter().map(value).collect::<Option<_>>()?;
+  // The parameter the support starts at (0 when there is none), and how
+  // many there can be.
+  let (start, counts) = match distribution {
+    "LevyDistribution" => (Some(0), 2..=2),
+    "LogGammaDistribution" => (Some(2), 3..=3),
+    "ParetoDistribution" => (Some(0), 2..=2),
+    "WeibullDistribution" | "FrechetDistribution" => (Some(2), 2..=3),
+    "ChiDistribution"
+    | "HalfNormalDistribution"
+    | "InverseChiSquareDistribution"
+    | "UniformSumDistribution"
+    | "BatesDistribution"
+    | "ChiSquareDistribution" => (None, 1..=1),
+    "HypoexponentialDistribution" => (None, 1..=usize::MAX),
+    "DagumDistribution" | "SinghMaddalaDistribution" => (None, 3..=3),
+    _ => (None, 2..=2),
+  };
+  let valid = distribution == "LogNormalDistribution"
+    || distribution == "LevyDistribution"
+    || parameters
+      .iter()
+      .enumerate()
+      .all(|(i, p)| *p > 0.0 || start == Some(i));
+  let start = start
+    .and_then(|i| parameters.get(i))
+    .copied()
+    .unwrap_or(0.0);
+  (valid && counts.contains(&parameters.len()) && value(x)? < start)
+    .then_some(1.0)
+}
+
+/// A `PDF`, `CDF`, `SurvivalFunction` or `HazardFunction` left of the support
+/// of a distribution with machine numbers, where it is a machine number.
+pub(crate) fn machine_zero(name: &str, args: &[Expr]) -> Option<Expr> {
+  let [
+    Expr::FunctionCall {
+      name: distribution,
+      args: parameters,
+    },
+    x,
+  ] = args
+  else {
+    return None;
+  };
+  // (The rates of a hypoexponential distribution are in a list.)
+  // (`UniformSumDistribution[n]` has become one over `{0, 1}`.)
+  let unit = |p: &Expr| {
+    matches!(p, Expr::List(range)
+      if matches!(range[..], [Expr::Integer(0), Expr::Integer(1)]))
+  };
+  let parameters: Vec<Expr> = parameters
+    .iter()
+    .filter(|p| !(distribution == "UniformSumDistribution" && unit(p)))
+    .flat_map(|p| match p {
+      Expr::List(items) if distribution == "HypoexponentialDistribution" => {
+        items.to_vec()
+      }
+      other => vec![other.clone()],
+    })
+    .collect();
+  let all = || parameters.iter().chain([x]);
+  if !machine_outside_support(name, distribution)
+    || !all().any(|e| matches!(e, Expr::Real(_)))
+    || !all().all(crate::functions::predicate_ast::is_numeric_q)
+  {
+    return None;
+  }
+  let beyond = left_of_support(distribution, &parameters, x)?;
+  Some(
+    if name == "SurvivalFunction" && distribution != "LogNormalDistribution" {
+      Expr::Real(beyond)
+    } else if matches!(
+      distribution.as_str(),
+      "UniformSumDistribution" | "BatesDistribution"
+    ) && name != "CDF"
+    {
+      Expr::Integer(0)
+    } else {
+      Expr::Real(0.0)
+    },
+  )
+}
+
 pub fn dispatch_math_functions(
   name: &str,
   args: &[Expr],

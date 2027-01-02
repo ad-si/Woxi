@@ -21480,11 +21480,8 @@ fn as_around(e: &Expr) -> Option<AroundNum> {
   let Expr::FunctionCall { name, args } = e else {
     return None;
   };
-  // (A name behind the uncertainty is lost in sums, products and powers.)
-  if name != "Around"
-    || !(args.len() == 2
-      || args.len() == 3 && matches!(args[2], Expr::String(_)))
-  {
+  // (A third argument is lost in sums, products and powers.)
+  if name != "Around" || !(2..=3).contains(&args.len()) {
     return None;
   }
   let value = around_literal(&args[0])?;

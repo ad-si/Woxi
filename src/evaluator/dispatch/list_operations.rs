@@ -2473,6 +2473,36 @@ pub fn dispatch_list_operations(
     return Some(result);
   }
 
+  // (Levels that are not there are reported of the arrays as they are.)
+  if name == "Flatten"
+    && let [subject, levels @ Expr::List(groups)] = args
+    && contains_array_object(subject)
+    && let Some(levels_wanted) = groups
+      .iter()
+      .map(|group| match group {
+        Expr::List(group) if !group.is_empty() => Some(group.to_vec()),
+        _ => None,
+      })
+      .collect::<Option<Vec<_>>>()
+    && let Ok(dense) = densify_nested_arrays(subject)
+    && let depth = list_helpers_ast::flatten_together_depth(&dense, "List")
+    && let Some(level) = levels_wanted
+      .iter()
+      .flatten()
+      .find(|l| matches!(l, Expr::Integer(l) if *l > depth as i128))
+    && levels_wanted
+      .iter()
+      .flatten()
+      .all(|l| matches!(l, Expr::Integer(1..)))
+  {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Flatten::fldep: Level {} specified in {} exceeds the levels, {}, \
+       which can be flattened together in {}.",
+      &[level, levels, &Expr::Integer(depth as i128), subject],
+    ));
+    return Some(Ok(unevaluated(name, args)));
+  }
+
   // A list of SparseArray blocks (`ArrayFlatten[{{s, s}, {s, s}}]`,
   // `Flatten[{{s, s}}, {{1, 3}, {2, 4}}]`) is an array like any other: its
   // blocks are densified first, and a glued block array is sparse again.
@@ -5015,7 +5045,10 @@ pub fn dispatch_list_operations(
           match pattern.as_ref() {
             Expr::Integer(p) => depth != 1 || *p == 0,
             Expr::List(p) => {
-              p.iter().any(|i| matches!(i, Expr::Integer(0))) ||
+              p.iter().any(|i| {
+                matches!(i, Expr::Integer(0))
+                  || crate::functions::predicate_ast::is_complex_number(i)
+              }) ||
               // (A sequence pattern may stand for any number of indices.)
               p.iter().all(|i| {
                 matches!(i, Expr::Integer(_) | Expr::Real(_))
@@ -14440,6 +14473,8 @@ pub(crate) fn sparse_array_misplaced_rule<'a>(
     | Expr::String(_)
     | Expr::Real(_)
     | Expr::Constant(_) => true,
+    Expr::FunctionCall { name, .. } if name != "Times" => no_position(p),
+    e if crate::functions::predicate_ast::is_numeric_q(e) => true,
     Expr::FunctionCall { .. } => no_position(p),
     _ => false,
   };

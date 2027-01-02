@@ -1149,7 +1149,7 @@ pub fn apply_apply_ast(
         .zip(items.iter())
         .map(|(p, a)| (p.as_str(), a))
         .collect();
-      let substituted = crate::syntax::substitute_variables(body, &bindings);
+      let substituted = crate::syntax::substitute_parameters(body, &bindings);
       evaluate_expr_to_expr(&substituted)
     }
     // Apply replaces the head of `list` with the whole `func`, whatever it
@@ -1328,8 +1328,10 @@ pub fn apply_function_to_arg(
       }
       let mut substituted = (**body).clone();
       if let Some(param) = params.first() {
-        substituted =
-          crate::syntax::substitute_variable(&substituted, param, arg);
+        substituted = crate::syntax::substitute_parameters(
+          &substituted,
+          &[(param.as_str(), arg)],
+        );
       }
       evaluate_expr_to_expr(&substituted)
     }
@@ -2713,7 +2715,7 @@ body,
         .zip(args.iter())
         .map(|(p, a)| (p.as_str(), a))
         .collect();
-      let substituted = crate::syntax::substitute_variables(body, &bindings);
+      let substituted = crate::syntax::substitute_parameters(body, &bindings);
       evaluate_expr_to_expr(&substituted)
     }
     // TemplateObject[…][args…] fills the template's slots with the arguments.
@@ -4067,7 +4069,7 @@ body,
         .collect();
       let bindings: Vec<(&str, &Expr)> =
         bound.iter().map(|(p, a)| (p.as_str(), a)).collect();
-      let substituted = crate::syntax::substitute_variables(body, &bindings);
+      let substituted = crate::syntax::substitute_parameters(body, &bindings);
       let result = evaluate_expr_to_expr(&substituted)?;
       // A compiled function whose arguments include a real works in machine
       // reals throughout, so exact numbers that leaked in from literals come
@@ -4937,7 +4939,7 @@ body,
             .map(|(p, a)| (p.as_str(), a))
             .collect();
           let substituted =
-            crate::syntax::substitute_variables(body, &bindings);
+            crate::syntax::substitute_parameters(body, &bindings);
           evaluate_expr_to_expr(&substituted)
         }
       } else if let Some(result) = try_sub_value_curried_match(func, args) {

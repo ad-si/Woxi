@@ -2806,7 +2806,7 @@ fn integrate_discrete_delta(
 }
 
 /// Whether a `Piecewise` with something else than pairs occurs in `e`.
-fn has_malformed_piecewise(e: &Expr) -> bool {
+pub(crate) fn has_malformed_piecewise(e: &Expr) -> bool {
   matches!(e, Expr::FunctionCall { name, args }
   if name == "Piecewise"
     && !matches!(args.first(), Some(Expr::List(pieces))
@@ -41758,7 +41758,8 @@ pub fn discrete_ratio_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     !crate::functions::predicate_ast::is_numeric_q(var)
       && match var {
-        Expr::BinaryOp { .. } => true,
+        Expr::BinaryOp { .. } | Expr::String(_) => true,
+        Expr::Identifier(v) if args.len() > 2 => is_constant_wrt(&args[0], v),
         Expr::FunctionCall { name, .. } => {
           matches!(name.as_str(), "Plus" | "Times" | "Power")
             || shifts_nothing(&args[0], var)
@@ -41777,6 +41778,19 @@ pub fn discrete_ratio_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect::<Result<Vec<_>, _>>()
       .map(|ratios| Expr::List(ratios.into()));
   }
+  if let Some(bad) = args[1..]
+    .iter()
+    .find(|spec| crate::functions::predicate_ast::is_numeric_q(spec))
+    && !matches!(args[1], Expr::List(_) | Expr::String(_))
+    && args.len() > 2
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "General::ivar: ",
+      bad,
+      " is not a valid variable.",
+    ));
+    return unevaluated();
+  }
   if args[1..].iter().any(is_compound) {
     return Ok(Expr::Integer(1));
   }
@@ -41784,6 +41798,17 @@ pub fn discrete_ratio_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     match parse_spec(spec) {
       SpecResult::Ok(v, o, s) => specs.push((v, o, s)),
       SpecResult::Symbolic => {
+        // (Another one may be no variable at all.)
+        for other in &args[1..] {
+          if let SpecResult::Ivar(bad) = parse_spec(other) {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "General::ivar: ",
+              &bad,
+              " is not a valid variable.",
+            ));
+            return unevaluated();
+          }
+        }
         // (A constant has the ratio 1, however often it is taken.)
         let constant = matches!(spec, Expr::List(items)
           if matches!(items.first(), Some(Expr::Identifier(v))
@@ -42300,11 +42325,10 @@ fn sign_into_numerator_sum(e: Expr) -> Expr {
 
 /// DifferenceQuotient[f, {x, h}] = (f(x+h) - f(x)) / h
 /// DifferenceQuotient[f, x] = f(x+1) - f(x) (i.e. DifferenceDelta with step 1)
-/// DifferenceQuotient[f, {x, h}, n] = n-th order difference quotient
 pub fn difference_quotient_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
-  if args.is_empty() || args.len() > 3 {
+  if args.is_empty() || args.len() > 2 {
     return Ok(unevaluated("DifferenceQuotient", args));
   }
 
@@ -42333,44 +42357,20 @@ pub fn difference_quotient_ast(
     return Ok(Expr::Integer(0));
   }
 
-  let order = if args.len() == 3 {
-    match crate::functions::math_ast::expr_to_i128(&args[2]) {
-      Some(n) if n >= 0 => n as usize,
-      _ => {
-        return Ok(unevaluated("DifferenceQuotient", args));
-      }
-    }
-  } else {
-    1
-  };
-
-  if order == 0 {
-    return crate::evaluator::evaluate_expr_to_expr(expr);
-  }
-
-  // Apply difference quotient n times: (DifferenceDelta[f, {x, 1, h}]) / h^n
-  // Build DifferenceDelta args
+  // DifferenceDelta[f, {x, 1, h}]/h
   let delta_args = vec![
     expr.clone(),
     Expr::List(
       vec![
         Expr::Identifier(var_name.clone()),
-        Expr::Integer(order as i128),
+        Expr::Integer(1),
         step.clone(),
       ]
       .into(),
     ),
   ];
   let delta_result = difference_delta_ast(&delta_args)?;
-
-  // Divide by h^n
-  let divisor = if order == 1 {
-    step.clone()
-  } else {
-    pow2(step.clone(), Expr::Integer(order as i128))
-  };
-
-  let quotient = div2(delta_result, divisor);
+  let quotient = div2(delta_result, step);
   let result = call1("Cancel", quotient);
 
   crate::evaluator::evaluate_expr_to_expr(&result)

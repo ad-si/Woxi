@@ -12690,6 +12690,10 @@ fn to_expression_syntax_error(
     }
     _ => {}
   }
+  // A bracket is no message tag: `a::(x)`.
+  if let Some(end) = bracket_as_tag(&normalized) {
+    return Some(invalid_syntax_message(symbol, &normalized, end));
+  }
   // Both paths failed: classify the parse error by where it occurred.
   let offset = match crate::parse(&preprocessed) {
     Err(e) => {
@@ -12725,6 +12729,32 @@ fn to_expression_syntax_error(
       .unwrap_or(0);
     Some(invalid_syntax_message(symbol, &preprocessed, start + width))
   }
+}
+
+/// The position after the first `(` or `{` that stands where the tag of a
+/// message should, outside of strings.
+fn bracket_as_tag(src: &str) -> Option<usize> {
+  let bytes = src.as_bytes();
+  let (mut inside, mut i) = (false, 0);
+  while i < bytes.len() {
+    match bytes[i] {
+      b'"' => inside = !inside,
+      b'\\' => i += 1,
+      b':' if !inside && bytes.get(i + 1) == Some(&b':') => {
+        i += 2;
+        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+          i += 1;
+        }
+        if matches!(bytes.get(i), Some(b'(' | b'{')) {
+          return Some(i + 1);
+        }
+        continue;
+      }
+      _ => {}
+    }
+    i += 1;
+  }
+  None
 }
 
 /// What a look at the brackets, strings and numbers of a source finds wrong.

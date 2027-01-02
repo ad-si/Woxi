@@ -1493,6 +1493,9 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if crate::functions::math_ast::expr_to_rational(&args[0]).is_some() {
       return Ok(args[0].clone());
     }
+    if has_foreign_number(&args[0], Some(d)) {
+      return factor_ast(&args[..1]);
+    }
     if d == -1
       && let Some(factored) =
         super::gaussian_factor::factored_fraction(&args[0])
@@ -3098,11 +3101,49 @@ pub fn irreducible_polynomial_q_ast(
   // Sums of powers with machine numbers do not factor.
   if super::real_powers::has_real_powers(&args[0])
     && collect_additive_terms(&args[0]).len() > 1
+    && !collect_additive_terms(&args[0]).iter().any(|term| {
+      crate::functions::symbolic_sums::as_power(term).is_some_and(
+        |(base, exponent)| {
+          super::simplify::contains_symbols(&base)
+            && matches!(exponent, Expr::Integer(..0))
+        },
+      )
+    })
   {
     return Ok(bool_expr(true));
   }
 
-  if has_non_polynomial_power(&args[0]) {
+  // Relations, statements and strings are no polynomials.
+  fn has_other_part(e: &Expr) -> bool {
+    match e {
+      Expr::String(_)
+      | Expr::Comparison { .. }
+      | Expr::Rule { .. }
+      | Expr::RuleDelayed { .. } => true,
+      Expr::BinaryOp { op, left, right } => {
+        matches!(op, BinaryOperator::And | BinaryOperator::Or)
+          || has_other_part(left)
+          || has_other_part(right)
+      }
+      Expr::UnaryOp { op, operand } => {
+        matches!(op, UnaryOperator::Not) || has_other_part(operand)
+      }
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "And" | "Or" | "Not" => true,
+        "Plus" | "Times" | "Power" => args.iter().any(has_other_part),
+        _ => false,
+      },
+      _ => false,
+    }
+  }
+  if matches!(args[0], Expr::String(_)) {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "General::ivar: ",
+      &args[0],
+      " is not a valid variable.",
+    ));
+  }
+  if has_non_polynomial_power(&args[0]) || has_other_part(&args[0]) {
     crate::emit_message(&crate::syntax::format_message_with_expr(
       "IrreduciblePolynomialQ::poly: ",
       &args[0],
@@ -6181,6 +6222,33 @@ fn extension_field(expr: &Expr, opt: &Expr) -> Option<Option<i128>> {
   }
 }
 
+/// Whether `e` has an irrational number that is not in `Q(Sqrt[d])`, for
+/// `None` one that is in no quadratic field.
+fn has_foreign_number(e: &Expr, d: Option<i128>) -> bool {
+  let irrational = |e: &Expr| {
+    crate::functions::predicate_ast::is_numeric_q(e)
+      && !crate::syntax::contains_inexact(e)
+  };
+  match e {
+    Expr::Constant(_) => true,
+    _ if let Some((base, exponent)) =
+      crate::functions::symbolic_sums::as_power(e)
+      && irrational(&base)
+      && !matches!(exponent, Expr::Integer(_)) =>
+    {
+      let mut found = std::collections::BTreeSet::new();
+      irrational(&exponent)
+        && (!matches!(&exponent, Expr::FunctionCall { name, .. }
+          if name == "Rational")
+          || !collect_square_roots(e, &mut found)
+          || d.is_some_and(|d| found.iter().any(|other| *other != d)))
+    }
+    _ => crate::syntax::expr_children(e)
+      .into_iter()
+      .any(|child| has_foreign_number(child, d)),
+  }
+}
+
 /// Collect the radicands d of the square roots Sqrt[d] (d an integer, -1
 /// for I) occurring in e. Returns false for other algebraic numbers.
 fn collect_square_roots(
@@ -6495,6 +6563,9 @@ pub fn extension_rational_operation(
   } else {
     &args[1]
   };
+  if name == "FactorSquareFree" && has_foreign_number(&args[0], None) {
+    return factor_ast(&args[..1]).map(Some);
+  }
   let Some(field) = extension_field(&args[0], option) else {
     return Ok(None);
   };

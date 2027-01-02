@@ -87,7 +87,7 @@ pub fn apply_func_to_args(
         .zip(call_args.iter())
         .map(|(p, a)| (p.as_str(), a))
         .collect();
-      let substituted = crate::syntax::substitute_variables(body, &bindings);
+      let substituted = crate::syntax::substitute_parameters(body, &bindings);
       crate::evaluator::evaluate_expr_to_expr(&substituted)
     }
     // A compound head is applied to the arguments, never extended by them:

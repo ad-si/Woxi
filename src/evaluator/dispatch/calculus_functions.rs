@@ -1004,7 +1004,8 @@ pub fn dispatch_calculus_functions(
             _ => integral,
           })
           .and_then(without_constant_factors)
-          .and_then(|value| inexact_logarithms(args, value)),
+          .and_then(|value| inexact_logarithms(args, value))
+          .map(without_zero_constant),
       );
     }
     "NIntegrate`GaussRuleData" if args.len() == 2 => {
@@ -10716,6 +10717,30 @@ fn inexact_logarithms(
     return Ok(value);
   }
   crate::evaluator::evaluate_expr_to_expr(&times(factors))
+}
+
+/// A machine zero among the terms of an integral is no constant to keep.
+fn without_zero_constant(integral: Expr) -> Expr {
+  let zero = |e: &Expr| matches!(e, Expr::Real(x) if *x == 0.0);
+  match &integral {
+    Expr::FunctionCall { name, args }
+      if name == "Plus" && args.len() > 1 && args.iter().any(zero) =>
+    {
+      let mut rest: Vec<Expr> =
+        args.iter().filter(|t| !zero(t)).cloned().collect();
+      if rest.len() == 1 {
+        rest.remove(0)
+      } else {
+        call("Plus", rest)
+      }
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus,
+      left,
+      right,
+    } if zero(left) => right.as_ref().clone(),
+    _ => integral,
+  }
 }
 
 /// An indefinite integral that stays, with the constant factors of its

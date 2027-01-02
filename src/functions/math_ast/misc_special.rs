@@ -240,12 +240,78 @@ pub fn mittag_leffler_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if exact_integer_value(&args[1]) == Some(1) {
         return mittag_leffler_two_arg(&args[0], &args[2]);
       }
+      if let Some(value) =
+        mittag_leffler_negative_order(&args[0], &args[1..2], &args[2])?
+      {
+        return Ok(value);
+      }
       mittag_leffler_three_arg(&args[0], &args[1], &args[2])
     }
     _ => Err(InterpreterError::EvaluationError(
       "MittagLefflerE expects 2 or 3 arguments".into(),
     )),
   }
+}
+
+/// `E_{-a, b}(z)` for an exact `a > 0` as `-E_{a, a + b}(1/z)/z`.
+fn mittag_leffler_negative_order(
+  alpha: &Expr,
+  beta: &[Expr],
+  z: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr as ev;
+  let half = match alpha {
+    Expr::Integer(-34..=-1) => false,
+    Expr::FunctionCall { name, args }
+      if name == "Rational"
+        && beta.is_empty()
+        && matches!(args[..], [Expr::Integer(-1), Expr::Integer(2)]) =>
+    {
+      true
+    }
+    _ => return Ok(None),
+  };
+  if crate::syntax::contains_inexact(z)
+    || beta.iter().any(crate::syntax::contains_inexact)
+  {
+    return Ok(None);
+  }
+  let order = ev(&neg(alpha.clone()))?;
+  let reciprocal = || pow(z.clone(), Expr::Integer(-1));
+  // (The closed forms are not all known: what is left alone is not reported.)
+  let known = |order: &Expr, rest: &[Expr]| {
+    let mut arguments = vec![order.clone()];
+    arguments.extend(rest.iter().cloned());
+    arguments.push(id_expr("z$"));
+    mittag_leffler_e_ast(&arguments).ok().filter(|closed| {
+      !crate::functions::dsolve_tools::mentions_head(closed, "MittagLefflerE")
+    })
+  };
+  let at_reciprocal = |closed: &Expr| -> Result<Expr, InterpreterError> {
+    Ok(crate::syntax::substitute_variable(
+      closed,
+      "z$",
+      &ev(&reciprocal())?,
+    ))
+  };
+  if half {
+    let Some(closed) = known(&order, &[]) else {
+      return Ok(None);
+    };
+    let value =
+      ev(&plus(vec![Expr::Integer(1), neg(at_reciprocal(&closed)?)]))?;
+    if is_expr_zero(z) {
+      ev(&reciprocal())?;
+    }
+    return Ok(Some(value));
+  }
+  let beta = beta.first().cloned().unwrap_or(Expr::Integer(1));
+  let Some(closed) = known(&order, &[ev(&plus(vec![order.clone(), beta]))?])
+  else {
+    return Ok(None);
+  };
+  let negated = ev(&neg(at_reciprocal(&closed)?))?;
+  ev(&times(vec![negated, reciprocal()])).map(Some)
 }
 
 fn mittag_leffler_unevaluated(args: Vec<Expr>) -> Expr {
@@ -258,6 +324,9 @@ fn mittag_leffler_two_arg(
 ) -> Result<Expr, InterpreterError> {
   // E_alpha(0) = 1 for any alpha (only the k = 0 term survives). A Real
   // argument makes the result a machine-precision `1.`.
+  if let Some(value) = mittag_leffler_negative_order(alpha, &[], z)? {
+    return Ok(value);
+  }
   if is_expr_zero(z) {
     if matches!(alpha, Expr::Real(_)) || matches!(z, Expr::Real(_)) {
       return Ok(Expr::Real(1.0));

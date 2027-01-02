@@ -2660,7 +2660,7 @@ pub fn array_multi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               .map(|(p, a)| (p.as_str(), a))
               .collect();
             let substituted =
-              crate::syntax::substitute_variables(body, &bindings);
+              crate::syntax::substitute_parameters(body, &bindings);
             crate::evaluator::evaluate_expr_to_expr(&substituted)
           }
           _ => crate::evaluator::apply_curried_call(func, &index_args),

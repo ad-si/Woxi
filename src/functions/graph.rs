@@ -9895,7 +9895,7 @@ pub fn acyclic_graph_q(graph: &Expr) -> bool {
 
 /// FindIndependentEdgeSet[g] - a maximum independent edge set (maximum
 /// matching) of g. Directed edges count via the underlying undirected
-/// graph; self-loops can never be part of a matching. The matching
+/// graph; a self-loop counts only at a vertex without other edges. The matching
 /// starts greedily from the edge list and is then enlarged along
 /// augmenting paths (Edmonds' blossom algorithm), so it is maximum for
 /// any graph, bipartite or not. The chosen edges keep their original
@@ -9991,6 +9991,17 @@ pub fn find_independent_edge_set_ast(
         }
         edge => edge.clone(),
       });
+    }
+  }
+  // A loop counts where a vertex has no other edge, the last one first.
+  for (v, neighbors) in adj.iter().enumerate().rev() {
+    if neighbors.is_empty()
+      && let Some(edge) = edges.iter().find(|edge| {
+        matches!(edge, Expr::FunctionCall { args, .. }
+          if index.get(&expr_to_string(&args[0])) == Some(&v))
+      })
+    {
+      chosen.push(edge.clone());
     }
   }
   Ok(Expr::List(chosen.into()))

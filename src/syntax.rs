@@ -7747,13 +7747,8 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
     "::" => {
       // MessageName[sym, "tag"]. The right-hand side is treated as a string tag:
       // identifiers become strings, integers become their decimal string form.
-      let tag = match right {
-        Expr::Identifier(name) => Expr::String(name.clone()),
-        Expr::Integer(n) => Expr::String(n.to_string()),
-        other => other.clone(),
-      };
       // `f::a::b` is one name with a language: MessageName[f, "a", "b"].
-      match left {
+      let message = |tag: Expr| match left {
         Expr::FunctionCall { name, args }
           if name == "MessageName"
             && args.len() == 2
@@ -7764,6 +7759,22 @@ fn make_binary_op(left: &Expr, op_str: &str, right: &Expr) -> Expr {
           call("MessageName", parts)
         }
         _ => call("MessageName", vec![left.clone(), tag]),
+      };
+      match right {
+        Expr::Identifier(name) => message(Expr::String(name.clone())),
+        Expr::Integer(n) => message(Expr::String(n.to_string())),
+        // `f::a[x]` is the message `f::a` applied to `x`.
+        Expr::FunctionCall { name, args }
+          if name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '$' | '`')) =>
+        {
+          Expr::CurriedCall {
+            func: Box::new(message(Expr::String(name.clone()))),
+            args: args.to_vec(),
+          }
+        }
+        other => message(other.clone()),
       }
     }
     "/;" => call("Condition", vec![left.clone(), right.clone()]),
@@ -20393,7 +20404,166 @@ pub fn substitute_pattern_bindings(
   expr: &Expr,
   bindings: &[(&str, &Expr)],
 ) -> Expr {
-  substitute_variables_impl(expr, bindings, true)
+  let names: Vec<&str> = bindings.iter().map(|(name, _)| *name).collect();
+  match with_fresh_locals(expr, &names) {
+    Some(fresh) => substitute_variables_impl(&fresh, bindings, true),
+    None => substitute_variables_impl(expr, bindings, true),
+  }
+}
+
+/// Substitute the arguments of a pure function for its named parameters.
+pub fn substitute_parameters(body: &Expr, bindings: &[(&str, &Expr)]) -> Expr {
+  let names: Vec<&str> = bindings.iter().map(|(name, _)| *name).collect();
+  match with_fresh_locals(body, &names) {
+    Some(fresh) => substitute_variables_impl(&fresh, bindings, false),
+    None => substitute_variables_impl(body, bindings, false),
+  }
+}
+
+/// The names a scoping construct binds: the parameters of a `Function`, the
+/// locals of `With`, `Module` and `Compile`, and the pattern variables of
+/// rules, definitions and conditions.
+fn names_bound_by(expr: &Expr) -> Vec<String> {
+  let symbol = |e: &Expr| match e {
+    Expr::Identifier(name) if name != "Null" => Some(name.clone()),
+    _ => None,
+  };
+  match expr {
+    Expr::NamedFunction { params, .. } => {
+      params.iter().filter(|p| *p != "Null").cloned().collect()
+    }
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      crate::evaluator::pattern_variable_names(pattern)
+    }
+    Expr::FunctionCall { name, args } if args.len() >= 2 => {
+      match name.as_str() {
+        "Function" => match &args[0] {
+          Expr::List(items) => items.iter().filter_map(symbol).collect(),
+          other => symbol(other).into_iter().collect(),
+        },
+        "Compile" => match &args[0] {
+          Expr::List(items) => items
+            .iter()
+            .filter_map(|item| match item {
+              // (Locals with a type keep their names.)
+              Expr::List(_) => None,
+              other => symbol(other),
+            })
+            .collect(),
+          _ => Vec::new(),
+        },
+        "With" | "Module" => args[..args.len() - 1]
+          .iter()
+          .flat_map(scoping_binder_names)
+          .collect(),
+        "Set" | "SetDelayed" | "UpSet" | "UpSetDelayed" | "Condition" => {
+          crate::evaluator::pattern_variable_names(&args[0])
+        }
+        "TagSet" | "TagSetDelayed" => {
+          crate::evaluator::pattern_variable_names(&args[1])
+        }
+        _ => Vec::new(),
+      }
+    }
+    _ => Vec::new(),
+  }
+}
+
+/// `expr` with the local names of every scoping construct that one of
+/// `names` is substituted into renamed from `t` to `t$`, which Wolfram does
+/// whether or not they clash with anything: with `f[s_] := Function[t, s +
+/// t]`, `f[3]` is `Function[t$, 3 + t$]`. `None` when nothing is renamed.
+fn with_fresh_locals(expr: &Expr, names: &[&str]) -> Option<Expr> {
+  fn mentions(e: &Expr, names: &[String]) -> bool {
+    let is_name = |s: &String| names.contains(s);
+    match e {
+      Expr::Identifier(s) => is_name(s),
+      Expr::NamedFunction { params, body, .. } => {
+        params.iter().any(is_name) || mentions(body, names)
+      }
+      Expr::FunctionCall { name, args } => {
+        is_name(name) || args.iter().any(|a| mentions(a, names))
+      }
+      Expr::List(items) if crate::evaluator::is_shared_inert_list(items) => {
+        false
+      }
+      Expr::Pattern { name, head, .. } => {
+        is_name(name) || head.as_ref().is_some_and(is_name)
+      }
+      other => expr_children(other).iter().any(|c| mentions(c, names)),
+    }
+  }
+  /// The names that reach into `e` are `names`: what is substituted, and
+  /// the locals already renamed.
+  fn fresh(e: &Expr, names: &[String]) -> Expr {
+    let locals: Vec<String> = names_bound_by(e)
+      .into_iter()
+      .filter(|n| {
+        !n.is_empty()
+          && !n.ends_with('$')
+          && !n.starts_with("_lp")
+          && !names.contains(n)
+      })
+      .collect();
+    let reached = match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "With" | "Module") =>
+      {
+        args.last().is_some_and(|body| mentions(body, names))
+      }
+      _ => mentions(e, names),
+    };
+    if locals.is_empty() || !reached {
+      return map_children(e, &|c| fresh(c, names));
+    }
+    let renamed = |part: &Expr| {
+      locals.iter().fold(part.clone(), |part, old| {
+        rename_symbol(&part, old, &format!("{old}$"))
+      })
+    };
+    let whole = match e {
+      Expr::NamedFunction {
+        params,
+        body,
+        bracketed,
+      } => Expr::NamedFunction {
+        params: params
+          .iter()
+          .map(|p| {
+            if locals.contains(p) {
+              format!("{p}$")
+            } else {
+              p.clone()
+            }
+          })
+          .collect(),
+        body: Box::new(renamed(body)),
+        bracketed: *bracketed,
+      },
+      Expr::FunctionCall { name, args } => Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(renamed).collect(),
+      },
+      other => map_children(other, &renamed),
+    };
+    let mut names = names.to_vec();
+    names.extend(locals.iter().map(|n| format!("{n}$")));
+    map_children(&whole, &|c| fresh(c, &names))
+  }
+  fn binds(e: &Expr) -> bool {
+    match e {
+      Expr::List(items) if crate::evaluator::is_shared_inert_list(items) => {
+        false
+      }
+      Expr::FunctionCall { name, .. } if name == "ParametricFunction" => false,
+      _ => !names_bound_by(e).is_empty() || any_child(e, binds),
+    }
+  }
+  if names.is_empty() || !binds(expr) {
+    return None;
+  }
+  let names: Vec<String> = names.iter().map(|n| (*n).to_string()).collect();
+  Some(fresh(expr, &names))
 }
 
 /// Substitute into each part of a list or a call, splicing a part that was a
@@ -20451,13 +20621,13 @@ fn resolve_function_params<'a>(
   body: &Expr,
   bindings: &[(&'a str, &'a Expr)],
   template: bool,
-) -> Option<(Vec<String>, Vec<(&'a str, &'a Expr)>, Expr)> {
+) -> Option<(Vec<Expr>, Vec<(&'a str, &'a Expr)>, Expr)> {
   if bindings.is_empty() {
     return None;
   }
-  // Parameter names the caller supplied (template mode only). A non-symbol
-  // value can't name a parameter, so such a parameter keeps binding.
-  let supplied: Vec<Option<String>> = params
+  // Parameters the caller supplied (template mode only). Something else than
+  // a symbol makes the function an invalid one.
+  let supplied: Vec<Option<Expr>> = params
     .iter()
     .map(|p| {
       if !template {
@@ -20466,10 +20636,7 @@ fn resolve_function_params<'a>(
       bindings
         .iter()
         .find(|(var_name, _)| var_name == p)
-        .and_then(|(_, value)| match value {
-          Expr::Identifier(n) => Some(n.clone()),
-          _ => None,
-        })
+        .map(|(_, value)| (*value).clone())
     })
     .collect();
   let filtered: Vec<(&'a str, &'a Expr)> = bindings
@@ -20493,7 +20660,7 @@ fn resolve_function_params<'a>(
   let mut new_body = body.clone();
   for (param, supplied_name) in params.iter().zip(&supplied) {
     match supplied_name {
-      Some(name) => new_params.push(name.clone()),
+      Some(value) => new_params.push(value.clone()),
       None if value_names.contains(param) => {
         let fresh = format!("{param}$");
         new_body = substitute_variable(
@@ -20501,9 +20668,9 @@ fn resolve_function_params<'a>(
           param,
           &Expr::Identifier(fresh.clone()),
         );
-        new_params.push(fresh);
+        new_params.push(Expr::Identifier(fresh));
       }
-      None => new_params.push(param.clone()),
+      None => new_params.push(Expr::Identifier(param.clone())),
     }
   }
   Some((new_params, filtered, new_body))
@@ -20830,10 +20997,9 @@ fn substitute_variables_impl(
           let substituted_body =
             substitute_variables_impl(&new_body, &filtered, template);
           let new_params_arg = if matches!(params_arg, Expr::List(_)) {
-            Expr::List(new_params.into_iter().map(Expr::Identifier).collect())
+            Expr::List(new_params.into())
           } else {
-            // Bare identifier form; must still be a list of 1 after rename.
-            Expr::Identifier(new_params.into_iter().next().unwrap_or_default())
+            new_params.into_iter().next().unwrap_or_else(null_expr)
           };
           return call("Function", vec![new_params_arg, substituted_body]);
         }
@@ -21088,13 +21254,13 @@ fn substitute_variables_impl(
       bracketed,
     } => match resolve_function_params(params, body, bindings, template) {
       None => expr.clone(),
-      Some((new_params, filtered, new_body)) => Expr::NamedFunction {
-        params: new_params,
-        body: Box::new(substitute_variables_impl(
-          &new_body, &filtered, template,
-        )),
-        bracketed: *bracketed,
-      },
+      Some((new_params, filtered, new_body)) => {
+        crate::evaluator::pattern_matching::with_parameters(
+          new_params,
+          substitute_variables_impl(&new_body, &filtered, template),
+          *bracketed,
+        )
+      }
     },
     Expr::PatternOptional {
       name,

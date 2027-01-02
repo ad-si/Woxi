@@ -6434,6 +6434,9 @@ fn with_expanded_sides(expr: &Expr) -> Option<Expr> {
 }
 
 fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
+  if let Some(quotient) = as_shorter_quotient(input) {
+    return quotient;
+  }
   // wolframscript merges integer-base logs (whether standalone like
   // `2 Log[2]` -> `Log[4]` or summed like `Log[2]+Log[3]` -> `Log[6]`) into
   // a single Log when that reduces its digit-aware complexity measure.
@@ -6455,6 +6458,7 @@ fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
       .filter(|powers| wl_simplify_count(powers) <= wl_simplify_count(&expr))
       .unwrap_or(expr);
   let expr = factored_constant(&expr).unwrap_or(expr);
+  let expr = with_simpler_fractions(&expr).unwrap_or(expr);
   let expr = half_angle_power(&expr)
     .filter(|power| half_angle_is_simpler(power, &expr))
     .unwrap_or(expr);
@@ -6468,6 +6472,216 @@ fn finishing_passes(input: &Expr, expr: Expr) -> Expr {
     }
     None => expr,
   }
+}
+
+thread_local! {
+  /// Set while `with_simpler_fractions` simplifies a quotient, which would
+  /// come apart into the same sum again.
+  static JOINING_FRACTIONS: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+  /// Set in `FullSimplify`.
+  static FULL_SIMPLIFYING: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// The value of `e`, if there is one.
+fn evaluated(e: &Expr) -> Option<Expr> {
+  crate::evaluator::evaluate_expr_to_expr(e).ok()
+}
+
+fn polynomial_in_all(e: &Expr) -> bool {
+  let mut vars = std::collections::HashSet::new();
+  collect_variables(e, &mut vars);
+  vars
+    .iter()
+    .all(|v| super::polynomial_q::is_polynomial(e, v))
+}
+
+/// Whether `term` is a quotient of polynomials that is none itself.
+fn is_polynomial_fraction(term: &Expr) -> bool {
+  let (num, den) = super::together::extract_num_den(term);
+  contains_symbols(&den) && polynomial_in_all(&num) && polynomial_in_all(&den)
+}
+
+/// Whether a sum is in the denominator of `term`, and not only a product of
+/// powers.
+fn has_sum_below(term: &Expr) -> bool {
+  let (_, den) = super::together::extract_num_den(term);
+  crate::syntax::expr_children(&den)
+    .into_iter()
+    .chain([&den])
+    .any(|part| super::coefficient::collect_additive_terms(part).len() > 1)
+}
+
+/// The terms of a sum with one to four fractions, and where those are.
+fn fraction_terms(expr: &Expr) -> Option<(Vec<Expr>, Vec<usize>)> {
+  if JOINING_FRACTIONS.get() || crate::syntax::contains_inexact(expr) {
+    return None;
+  }
+  let terms = super::coefficient::collect_additive_terms(expr);
+  if !(2..=12).contains(&terms.len()) {
+    return None;
+  }
+  let fractions: Vec<usize> = (0..terms.len())
+    .filter(|i| is_polynomial_fraction(&terms[*i]))
+    .collect();
+  (1..=4)
+    .contains(&fractions.len())
+    .then_some((terms, fractions))
+}
+
+/// A sum as one quotient.
+fn one_quotient(terms: Vec<Expr>) -> Option<Expr> {
+  evaluated(&call1("Together", plus(terms))).filter(|quotient| {
+    !matches!(quotient, Expr::FunctionCall { name, .. } if name == "Plus")
+  })
+}
+
+/// The simpler one of `quotient` simplified as it is and with the sums in
+/// its denominator multiplied out: `x (x - 2) (x + 2)` is `x (x^2 - 4)`.
+fn simplified_quotient(quotient: Expr) -> Option<Expr> {
+  let before = JOINING_FRACTIONS.replace(true);
+  let (num, den) = super::together::extract_num_den(&quotient);
+  let (sums, single): (Vec<_>, Vec<_>) =
+    super::collect_multiplicative_factors(&den)
+      .into_iter()
+      .partition(|f| super::coefficient::collect_additive_terms(f).len() > 1);
+  let expanded = evaluated(&call1("Expand", times(sums))).and_then(|sum| {
+    let den = single.into_iter().chain([sum]).collect();
+    evaluated(&div2(num, times(den)))
+  });
+  let simplified = [Some(quotient), expanded]
+    .into_iter()
+    .flatten()
+    .filter_map(|form| simplify_ast(&[form]).ok())
+    .min_by_key(wl_simplify_count);
+  JOINING_FRACTIONS.set(before);
+  simplified
+}
+
+/// A sum with fractions over one denominator, where that is shorter right
+/// away. `FullSimplify` looks for more.
+fn as_shorter_quotient(expr: &Expr) -> Option<Expr> {
+  if FULL_SIMPLIFYING.get() {
+    return None;
+  }
+  let (terms, _) = fraction_terms(expr)?;
+  if !terms
+    .iter()
+    .all(|t| is_polynomial_fraction(t) || polynomial_in_all(t))
+  {
+    return None;
+  }
+  // (Fractions over nothing but powers stay apart.)
+  let all_fractions = terms.iter().all(is_polynomial_fraction);
+  if all_fractions && !terms.iter().any(has_sum_below) {
+    return None;
+  }
+  let cost = wl_simplify_count(expr);
+  let simplified = simplified_quotient(one_quotient(terms.clone())?)?;
+  // (Of two forms as long, a sum of nothing but fractions stays one, and so
+  // does one with powers of the variables alone below.)
+  let count = wl_simplify_count(&simplified);
+  let over_sums = || {
+    terms
+      .iter()
+      .filter(|t| is_polynomial_fraction(t))
+      .all(has_sum_below)
+  };
+  if count > cost || count == cost && (all_fractions || !over_sums()) {
+    return None;
+  }
+  // A sum with symbols of its own can be shorter with its fractions turned
+  // around, and one of fractions with only some of them together.
+  let symbols = |fractions: bool| {
+    let mut found = std::collections::HashSet::new();
+    for term in &terms {
+      if fractions && is_polynomial_fraction(term) {
+        let (_, den) = super::together::extract_num_den(term);
+        collect_variables(&den, &mut found);
+      } else if !fractions && !is_polynomial_fraction(term) {
+        collect_variables(term, &mut found);
+      }
+    }
+    found
+  };
+  let symbolic = !symbols(false).is_subset(&symbols(true));
+  if (symbolic || all_fractions)
+    && with_simpler_fractions(expr)
+      .is_some_and(|other| wl_simplify_count(&other) < count)
+  {
+    return None;
+  }
+  Some(simplified)
+}
+
+/// A sum with fractions in simpler form: some of the fractions together,
+/// else a fraction over `2 - x` as the negative one over `-2 + x`.
+fn with_simpler_fractions(expr: &Expr) -> Option<Expr> {
+  use super::coefficient::collect_additive_terms;
+  let (terms, fractions) = fraction_terms(expr)?;
+  let cost = wl_simplify_count(expr);
+  let shorter = |candidate: &Expr| wl_simplify_count(candidate) < cost;
+  // The chosen terms as one quotient, with the rest.
+  let joined = |chosen: &[usize]| -> Option<Expr> {
+    let (together, rest): (Vec<_>, Vec<_>) = terms
+      .iter()
+      .cloned()
+      .enumerate()
+      .partition(|(i, _)| chosen.contains(i));
+    let quotient = one_quotient(together.into_iter().map(|(_, t)| t).collect());
+    let mut parts = vec![simplified_quotient(quotient?)?];
+    parts.extend(rest.into_iter().map(|(_, t)| t));
+    evaluated(&plus(parts))
+  };
+  let some_joined = (1_u32..1 << fractions.len())
+    .filter(|set| set.count_ones() > 1)
+    .filter_map(|set| {
+      let chosen: Vec<usize> = (0..fractions.len())
+        .filter(|i| set >> i & 1 == 1)
+        .map(|i| fractions[i])
+        .collect();
+      if !chosen.iter().any(|i| has_sum_below(&terms[*i])) {
+        return None;
+      }
+      joined(&chosen)
+    })
+    .filter(shorter)
+    .min_by_key(wl_simplify_count);
+  if some_joined.is_some() {
+    return some_joined;
+  }
+  // The denominators turned around where that is shorter.
+  let turned = |term: &Expr| -> Option<Expr> {
+    let (num, den) = super::together::extract_num_den(term);
+    let (base, power) = match crate::functions::symbolic_sums::as_power(&den) {
+      Some((base, Expr::Integer(n))) => (base, n),
+      _ => (den.clone(), 1),
+    };
+    if collect_additive_terms(&base).len() < 2 {
+      return None;
+    }
+    let sign = if power % 2 == 0 { 1 } else { -1 };
+    let turned_base = evaluated(&call1("Expand", neg(base)))?;
+    evaluated(&times(vec![
+      Expr::Integer(sign),
+      num,
+      pow2(turned_base, Expr::Integer(-power)),
+    ]))
+  };
+  let parts: Vec<Expr> = terms
+    .iter()
+    .enumerate()
+    .map(|(i, term)| {
+      fractions
+        .contains(&i)
+        .then(|| turned(term))
+        .flatten()
+        .filter(|t| wl_simplify_count(t) < wl_simplify_count(term))
+        .unwrap_or_else(|| term.clone())
+    })
+    .collect();
+  evaluated(&plus(parts)).filter(shorter)
 }
 
 /// Whether the form with a half angle is no more complex; half a sum counts
@@ -9790,7 +10004,10 @@ fn is_own_assumption(args: &[Expr]) -> bool {
 }
 
 pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let simplified = full_simplify_ast_any(args)?;
+  let before = FULL_SIMPLIFYING.replace(true);
+  let simplified = full_simplify_ast_any(args);
+  FULL_SIMPLIFYING.set(before);
+  let simplified = simplified?;
   Ok(match args.first() {
     Some(original) => keep_numeric_root(original, simplified),
     None => simplified,
@@ -12491,7 +12708,7 @@ fn prune_max_min(is_max: bool, args: &[Expr]) -> Option<Expr> {
 }
 
 /// Whether `e` mentions a symbol (other than the numeric constants).
-fn contains_symbols(e: &Expr) -> bool {
+pub(super) fn contains_symbols(e: &Expr) -> bool {
   match e {
     Expr::Identifier(n) => !matches!(n.as_str(), "Pi" | "E" | "I"),
     Expr::FunctionCall { args, .. } | Expr::List(args) => {

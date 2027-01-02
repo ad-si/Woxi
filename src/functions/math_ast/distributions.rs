@@ -4156,6 +4156,16 @@ fn cdf_ast_at_point(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(int(0));
   }
+  if let [Expr::FunctionCall { name, args: params }, x] = args
+    && name == "ArcSinDistribution"
+    && let [Expr::List(bounds)] = &params[..]
+    && bounds.len() == 2
+    && try_eval_to_f64(x)
+      .zip(try_eval_to_f64(&bounds[0]))
+      .is_some_and(|(x, start)| x < start)
+  {
+    return Ok(int(0));
+  }
   if let [dist, x] = args
     && let Some(value) =
       crate::functions::math_ast::process_slices::probability(dist, x, true)
