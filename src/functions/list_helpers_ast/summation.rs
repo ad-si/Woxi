@@ -1586,6 +1586,33 @@ pub fn product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(value) = doubling_product(args) {
     return Ok(value);
   }
+  // Factors of zero leave zero, however many a symbolic range has.
+  if let [body, outer @ .., Expr::List(spec)] = args
+    && let [Expr::Identifier(_), bounds @ ..] = &spec[..]
+    && let [last] | [_, last] | [_, last, _] = bounds
+  {
+    let first = if bounds.len() > 1 {
+      bounds[0].clone()
+    } else {
+      Expr::Integer(1)
+    };
+    let length =
+      crate::evaluator::evaluate_expr_to_expr(&minus2(last.clone(), first))?;
+    if !matches!(last, Expr::List(_))
+      && !crate::functions::predicate_ast::is_numeric_q(&length)
+      && !crate::functions::calculus_ast::is_infinity(&length)
+      && let factor =
+        crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(body))?
+      && matches!(factor, Expr::Integer(0) | Expr::Real(0.0))
+    {
+      if outer.is_empty() {
+        return Ok(factor);
+      }
+      let mut rest = vec![factor];
+      rest.extend(outer.iter().cloned());
+      return product_ast(&rest);
+    }
+  }
   // Steps are counted.
   if let [body, Expr::List(spec)] = args
     && let [
@@ -5678,6 +5705,81 @@ fn sum_polynomial_over_var(
   crate::evaluator::evaluate_expr_to_expr(&plus(terms))
 }
 
+/// `Sum[Binomial[n, k]^p x^k, {k, 0, n}]` for a power `p` above 1 (above 2
+/// without `x`).
+fn binomial_power_sum(body: &Expr, k: &str, n: &Expr) -> Option<Expr> {
+  let index = |e: &Expr| matches!(e, Expr::Identifier(v) if v == k);
+  let (mut power, mut bases) = (None, Vec::new());
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(body)
+  {
+    let (base, exponent) = crate::functions::symbolic_sums::as_power(&factor)?;
+    if let (Expr::FunctionCall { name, args }, Expr::Integer(p @ 2..=20)) =
+      (&base, &exponent)
+      && name == "Binomial"
+      && args.len() == 2
+      && index(&args[1])
+      && expr_to_string(&args[0]) == expr_to_string(n)
+      && power.is_none()
+    {
+      power = Some(*p);
+      continue;
+    }
+    // `c^(m k)` is the k-th power of `c^m`.
+    let (slope, start) = crate::functions::symbolic_sums::linear(&exponent, k)?;
+    if !crate::functions::calculus_ast::is_constant_wrt(&base, k)
+      || !matches!(start, Expr::Integer(0))
+    {
+      return None;
+    }
+    bases.push(pow(base, slope));
+  }
+  let p = power?;
+  let x = crate::evaluator::evaluate_expr_to_expr(&times(bases)).ok()?;
+  let one = || Expr::Integer(1);
+  let of =
+    |value: Expr, count: i128| Expr::List(vec![value; count as usize].into());
+  let minus_n = neg(n.clone());
+  match (p, &x) {
+    (2, Expr::Integer(1 | -1)) => None,
+    (2, x) if crate::functions::predicate_ast::is_numeric_q(x) => Some(call(
+      "Hypergeometric2F1",
+      vec![minus_n.clone(), minus_n, one(), x.clone()],
+    )),
+    (2, x) => Some(times2(
+      pow(minus2(one(), x.clone()), n.clone()),
+      call(
+        "LegendreP",
+        vec![
+          n.clone(),
+          div2(plus2(one(), x.clone()), minus2(one(), x.clone())),
+        ],
+      ),
+    )),
+    // Dixon's identity: only an even `n` leaves something.
+    (3, Expr::Integer(-1)) => {
+      let half = div2(n.clone(), Expr::Integer(2));
+      Some(div2(
+        times(vec![
+          pow(id_expr("I"), n.clone()),
+          plus2(one(), pow(Expr::Integer(-1), n.clone())),
+          call("Binomial", vec![n.clone(), half.clone()]),
+          call("Binomial", vec![times2(Expr::Integer(3), half), n.clone()]),
+        ]),
+        Expr::Integer(2),
+      ))
+    }
+    _ => Some(call(
+      "HypergeometricPFQ",
+      vec![
+        of(minus_n, p),
+        of(one(), p - 1),
+        times2(Expr::Integer(if p % 2 == 0 { 1 } else { -1 }), x),
+      ],
+    )),
+  }
+}
+
 /// Binomial theorem with a polynomial weight P of the index:
 /// `Sum[c P(k) Binomial[n, k] a^k b^(n-k), {k, 0, n}]`, where the upper limit
 /// equals the Binomial's first argument. `k (k-1) … (k-l+1)` contributes
@@ -6069,6 +6171,18 @@ fn try_symbolic_sum(
   {
     let two_n = times2(Expr::Integer(2), max_expr.clone());
     let result = call("Binomial", vec![two_n, max_expr.clone()]);
+    return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
+  }
+
+  // Higher powers, and those with `x^k`, are Legendre and hypergeometric
+  // functions.
+  if let Some(min @ ..=1) = min_concrete
+    && let Some(mut result) = binomial_power_sum(body, var_name, max_expr)
+  {
+    // (The term at 0 is 1, those below it are 0.)
+    if min == 1 {
+      result = plus2(Expr::Integer(-1), result);
+    }
     return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
   }
 

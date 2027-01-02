@@ -20906,6 +20906,25 @@ fn symbolic_ldl(
   Ok(Some(Ok((l, d))))
 }
 
+/// Whether a point has coordinates its chart does not reach: a radius is
+/// positive, an azimuth in (-Pi, Pi] and a polar angle in (0, Pi).
+pub(crate) fn is_outside_chart(chart: &str, point: &[Expr]) -> bool {
+  let outside = |e: &Expr, low: f64, high: f64, closed: bool| {
+    crate::functions::math_ast::try_eval_to_f64(e)
+      .is_some_and(|v| v <= low || v > high || !closed && v >= high)
+  };
+  let pi = std::f64::consts::PI;
+  let radius = |e: &Expr| outside(e, 0.0, f64::INFINITY, true);
+  let azimuth = |e: &Expr| outside(e, -pi, pi, true);
+  match (chart, point) {
+    ("Polar", [r, t]) | ("Cylindrical", [r, t, _]) => radius(r) || azimuth(t),
+    ("Spherical", [r, t, p]) => {
+      radius(r) || outside(t, 0.0, pi, false) || azimuth(p)
+    }
+    _ => false,
+  }
+}
+
 /// CoordinateTransform[src -> dst, pt] for the named coordinate systems
 /// Polar/Cartesian (2D) and Spherical/Cylindrical/Cartesian (3D), in
 /// wolframscript's conventions (e.g. ArcTan[x, y] for the polar angle,
@@ -21006,23 +21025,7 @@ pub fn coordinate_transform_ast(
   let Expr::List(pt) = &args[1] else {
     return Ok(unevaluated(args));
   };
-  // A radius is positive, an azimuth in (-Pi, Pi] and a polar angle in
-  // (0, Pi).
-  let outside = |e: &Expr, low: f64, high: f64, closed: bool| {
-    crate::functions::math_ast::try_eval_to_f64(e)
-      .is_some_and(|v| v <= low || v > high || !closed && v >= high)
-  };
-  let pi = std::f64::consts::PI;
-  let radius = |e: &Expr| outside(e, 0.0, f64::INFINITY, true);
-  let azimuth = |e: &Expr| outside(e, -pi, pi, true);
-  let incompatible = match (src.as_str(), &pt[..]) {
-    ("Polar", [r, t]) | ("Cylindrical", [r, t, _]) => radius(r) || azimuth(t),
-    ("Spherical", [r, t, p]) => {
-      radius(r) || outside(t, 0.0, pi, false) || azimuth(p)
-    }
-    _ => false,
-  };
-  if incompatible {
+  if is_outside_chart(&src, pt) {
     crate::emit_message(&crate::syntax::format_message_slots(
       "CoordinateTransform::bdpt: Evaluation point {} is incompatible with \
        the coordinate assumptions of the specified coordinate chart.",

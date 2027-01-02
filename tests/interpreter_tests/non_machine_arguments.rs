@@ -1383,7 +1383,10 @@ mod fuzz_crash_artifacts {
     check(
       "Erosion[{{1, 1, 1}, {1, 1}, {1, 1, 1}}, 1]",
       "Erosion[{{1, 1, 1}, {1, 1}, {1, 1, 1}}, 1]",
-      &[],
+      &[
+        "Erosion::arg1: The first argument {{1, 1, 1}, {1, 1}, {1, 1, 1}} \
+         should be a rectangular array, image or video.",
+      ],
     );
     check(
       "Erosion[{{1, 1, 1}, {1, 1, 1}}, {{1, 1}, {1}}]",

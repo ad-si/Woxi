@@ -187,6 +187,7 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
         Expr::List(items) => items.iter().any(|e| {
           let symbol = matches!(e, Expr::Identifier(_) | Expr::Constant(_));
           (numeric(e)
+            || matches!(e, Expr::List(_))
             || !symbol && crate::functions::predicate_ast::is_numeric_q(e))
             && !valid(e)
         }),
@@ -7989,67 +7990,61 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     return crate::functions::computational_geometry::diagram_plot_ast(args);
   }
 
-  // ExpressionGraph[expr] → Graph of the expression tree
-  if name == "ExpressionGraph" && args.len() == 1 {
-    let mut counter = 0u64;
-    let mut vertices = Vec::new();
-    let mut edges = Vec::new();
+  // ExpressionGraph[expr] → Graph of the expression tree;
+  // ExpressionGraph[expr, n] down to level n, ExpressionGraph[expr, patt]
+  // down to the parts that match.
+  if name == "ExpressionGraph" && (args.len() == 1 || args.len() == 2) {
+    let depth = match args.get(1) {
+      Some(Expr::Integer(n)) => {
+        let Ok(n) = usize::try_from(*n) else {
+          crate::emit_message(&crate::syntax::format_message_slots(
+            "ExpressionGraph::intnm: Non-negative machine-sized integer \
+             expected at position 2 in {}.",
+            &[&unevaluated(name, args)],
+          ));
+          return Ok(unevaluated(name, args));
+        };
+        n
+      }
+      _ => usize::MAX,
+    };
+    let leaf = args.get(1).filter(|a| !matches!(a, Expr::Integer(_)));
 
-    fn walk_expr(
+    fn walk(
       expr: &Expr,
-      counter: &mut u64,
+      depth: usize,
+      leaf: Option<&Expr>,
       vertices: &mut Vec<Expr>,
       edges: &mut Vec<Expr>,
-    ) -> u64 {
-      *counter += 1;
-      let my_id = *counter;
-      vertices.push(Expr::Integer(my_id as i128));
-
-      // Get children based on expression type
-      let children: Option<&[Expr]> = match expr {
-        // Exact fractions and complex numbers are atoms.
-        Expr::FunctionCall { name, .. }
-          if matches!(name.as_str(), "Rational" | "Complex") =>
-        {
-          None
-        }
-        Expr::FunctionCall { args, .. } => Some(args),
-        Expr::List(items) => Some(items),
-        Expr::BinaryOp { .. } => None, // handled separately
-        _ => None,
-      };
-
-      if let Some(kids) = children {
-        for child in kids {
-          let child_id = *counter + 1;
-          let edge = vec![
-            Expr::Integer(my_id as i128),
-            Expr::Integer(child_id as i128),
-          ];
-          edges.push(call("UndirectedEdge", edge));
-          walk_expr(child, counter, vertices, edges);
-        }
-      } else if let Expr::BinaryOp { left, right, .. } = expr {
-        let left_id = *counter + 1;
-        let edge =
-          vec![Expr::Integer(my_id as i128), Expr::Integer(left_id as i128)];
-        edges.push(call("UndirectedEdge", edge));
-        walk_expr(left, counter, vertices, edges);
-        let right_id = *counter + 1;
-        let edge = vec![
-          Expr::Integer(my_id as i128),
-          Expr::Integer(right_id as i128),
-        ];
-        edges.push(call("UndirectedEdge", edge));
-        walk_expr(right, counter, vertices, edges);
+    ) -> Expr {
+      let id = Expr::Integer(vertices.len() as i128 + 1);
+      vertices.push(id.clone());
+      // Exact fractions and complex numbers are atoms.
+      let atom = matches!(expr, Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "Rational" | "Complex"));
+      if depth == 0
+        || atom
+        || leaf.is_some_and(|p| {
+          crate::evaluator::pattern_matching::match_pattern(expr, p).is_some()
+        })
+      {
+        return id;
       }
-      // Atoms (Integer, Real, Identifier, String, etc.) have no children
-
-      my_id
+      if let crate::functions::expr_form::ExprForm::Composite {
+        children, ..
+      } = crate::functions::expr_form::decompose_expr(expr)
+      {
+        for child in &children {
+          let at = edges.len();
+          let to = walk(child, depth - 1, leaf, vertices, edges);
+          edges.insert(at, call("UndirectedEdge", vec![id.clone(), to]));
+        }
+      }
+      id
     }
 
-    walk_expr(&args[0], &mut counter, &mut vertices, &mut edges);
-
+    let (mut vertices, mut edges) = (Vec::new(), Vec::new());
+    walk(&args[0], depth, leaf, &mut vertices, &mut edges);
     return Ok(call(
       "Graph",
       vec![Expr::List(vertices.into()), Expr::List(edges.into())],
@@ -12206,6 +12201,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         let var_str = expr_to_string(var);
         let prop_var_matches =
           !prop_args.is_empty() && expr_to_string(&prop_args[0]) == var_str;
+        // The vertices are 1 to n: no other number has a degree.
+        let is_vertex = |v: &Expr, n: &Expr| match (v, n) {
+          (Expr::Integer(v), Expr::Integer(n)) => (1..=*n).contains(v),
+          (Expr::Integer(v), _) => *v >= 1,
+          _ => !crate::functions::predicate_ast::is_numeric_q(v),
+        };
 
         match (prop_name.as_str(), dist_name.as_str()) {
           // EdgeCount[g] with BernoulliGraphDistribution[n, p]
@@ -12224,7 +12225,10 @@ crate::syntax::MessagePiece::Text(".".to_string()),
               n_minus_1,
               n.clone(),
             ]);
-            return Ok(call("BinomialDistribution", vec![half, p.clone()]));
+            return evaluate_expr_to_expr(&call(
+              "BinomialDistribution",
+              vec![half, p.clone()],
+            ));
           }
 
           // VertexCount[g] with BernoulliGraphDistribution[n, p]
@@ -12246,12 +12250,13 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           ("VertexDegree", "BernoulliGraphDistribution")
             if prop_var_matches
               && prop_args.len() == 2
-              && dist_args.len() == 2 =>
+              && dist_args.len() == 2
+              && is_vertex(&prop_args[1], &dist_args[0]) =>
           {
             let n = &dist_args[0];
             let p = &dist_args[1];
             let n_minus_1 = plus(vec![Expr::Integer(-1), n.clone()]);
-            return Ok(call(
+            return evaluate_expr_to_expr(&call(
               "BinomialDistribution",
               vec![n_minus_1, p.clone()],
             ));
@@ -12290,7 +12295,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           ("VertexDegree", "UniformGraphDistribution")
             if prop_var_matches
               && prop_args.len() == 2
-              && dist_args.len() == 2 =>
+              && dist_args.len() == 2
+              && is_vertex(&prop_args[1], &dist_args[0]) =>
           {
             let n = &dist_args[0];
             let m = &dist_args[1];
@@ -12301,7 +12307,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
               n_minus_1.clone(),
               n.clone(),
             ]);
-            return Ok(call(
+            return evaluate_expr_to_expr(&call(
               "HypergeometricDistribution",
               vec![m.clone(), n_minus_1, half],
             ));
@@ -15525,6 +15531,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         | "Button"
         | "ActionMenu"
         | "Deploy"
+        | "Deployed"
         | "ExpressionCell"
         | "Dynamic"
         | "DynamicWrapper"
@@ -20910,6 +20917,37 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
       | "HarmonicMeanFilter",
       [first, _, ..],
     ) if !matches!(first, Expr::List(_)) => image_argument_message(name, first),
+    // A list must be a full array.
+    (
+      "MeanFilter"
+      | "MedianFilter"
+      | "MinFilter"
+      | "MaxFilter"
+      | "CommonestFilter"
+      | "StandardDeviationFilter"
+      | "GradientFilter"
+      | "LaplacianFilter"
+      | "LaplacianGaussianFilter"
+      | "GaussianFilter"
+      | "GeometricMeanFilter"
+      | "HarmonicMeanFilter"
+      | "EntropyFilter"
+      | "BilateralFilter"
+      | "MeanShiftFilter"
+      | "Dilation"
+      | "Erosion"
+      | "Opening"
+      | "Closing",
+      [first, _, ..],
+    ) if crate::functions::calculus_ast::is_ragged(first) => {
+      Some(crate::syntax::format_message_slots(
+        &format!(
+          "{name}::arg1: The first argument {{}} should be a rectangular \
+           array, image or video."
+        ),
+        &[first],
+      ))
+    }
     ("FourierDCT" | "FourierDST", [_, kind])
       if !matches!(kind, Expr::Integer(1..=4))
         && !matches!(kind, Expr::String(t)

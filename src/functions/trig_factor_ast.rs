@@ -32,6 +32,20 @@ pub fn trig_factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(product);
   }
+  // A sum without factors has its products and powers of sines and cosines
+  // as multiple angles, over a common denominator.
+  if crate::functions::polynomial_ast::collect_additive_terms(&factored).len()
+    > 1
+    && !["Tan", "Cot", "Sec", "Csc", "Tanh", "Coth", "Sech", "Csch"]
+      .iter()
+      .any(|h| crate::functions::dsolve_tools::mentions_head(&factored, h))
+  {
+    let evaluate = crate::evaluator::evaluate_function_call_ast;
+    let reduced = evaluate("TrigReduce", std::slice::from_ref(sum))?;
+    if !crate::evaluator::expr_equal(&reduced, sum) {
+      return evaluate("Factor", &[reduced]);
+    }
+  }
   Ok(factored)
 }
 

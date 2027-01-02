@@ -338,6 +338,32 @@ pub fn n_eval(expr: &Expr) -> Result<Expr, InterpreterError> {
   Ok(value)
 }
 
+/// An association with `n` applied to its values; the keys stay.
+fn of_values(
+  pairs: &[(Expr, Expr)],
+  mut n: impl FnMut(&Expr) -> Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  let pairs: Result<Vec<_>, InterpreterError> = pairs
+    .iter()
+    .map(|(key, value)| {
+      let value = match value {
+        Expr::RuleDelayed {
+          pattern,
+          replacement,
+        } if crate::syntax::assoc_marker_matches(key, pattern) => {
+          Expr::RuleDelayed {
+            pattern: pattern.clone(),
+            replacement: Box::new(n(replacement)?),
+          }
+        }
+        value => n(value)?,
+      };
+      Ok((key.clone(), value))
+    })
+    .collect();
+  Ok(Expr::Association(pairs?))
+}
+
 /// What `expr[[i, j, …]]`, stored as nested parts, is taken from, with `n`
 /// applied to it.
 fn part_base(
@@ -529,6 +555,7 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       let results: Result<Vec<Expr>, _> = items.iter().map(n_eval).collect();
       Ok(Expr::List(results?.into()))
     }
+    Expr::Association(pairs) => of_values(pairs, n_eval),
     // A pure function's body is held, so N reaches only its numbers:
     // `N[FoldList[Plus, 0, #] &]` is `FoldList[Plus, 0., #] &`.
     Expr::Function { body } => Ok(Expr::Function {
@@ -2350,6 +2377,9 @@ fn set_precision_walk(
       }
       Ok(Expr::List(out.into()))
     }
+    Expr::Association(pairs) => {
+      of_values(pairs, |e| set_precision_walk(e, precision, bits, rm, cc))
+    }
     Expr::FunctionCall { name, args } => {
       let mut out = Vec::with_capacity(args.len());
       for (i, a) in args.iter().enumerate() {
@@ -2685,6 +2715,9 @@ fn set_accuracy_walk(
       }
       Ok(Expr::List(out.into()))
     }
+    Expr::Association(pairs) => {
+      of_values(pairs, |e| set_accuracy_walk(e, accuracy, rm, cc))
+    }
     Expr::FunctionCall { name, args } => {
       let mut out = Vec::with_capacity(args.len());
       for (i, a) in args.iter().enumerate() {
@@ -2797,6 +2830,7 @@ fn set_precision_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       }
       Ok(Expr::List(out.into()))
     }
+    Expr::Association(pairs) => of_values(pairs, set_precision_machine),
     Expr::FunctionCall { name, args } => {
       let mut out = Vec::with_capacity(args.len());
       for (i, a) in args.iter().enumerate() {
@@ -3608,6 +3642,9 @@ pub fn n_eval_arbitrary(
   crate::evaluator::reserve_memory(
     (precision * std::f64::consts::LOG2_10 / 8.0) as u128,
   )?;
+  if let Expr::Association(pairs) = expr {
+    return of_values(pairs, |e| n_eval_arbitrary(e, precision));
+  }
   // Handle List recursively at the Expr level
   if let Expr::List(items) = expr {
     let results: Result<Vec<Expr>, _> = items

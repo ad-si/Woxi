@@ -206,9 +206,9 @@ fn list_of_specs(
   }
   let results: Result<Vec<Expr>, InterpreterError> = elems
     .iter()
-    .map(|e| string_take_drop(fname, &[subject.clone(), e.clone()]))
+    .map(|e| take_drop_once(fname, &[subject.clone(), e.clone()]))
     .collect();
-  Ok(Expr::List(reported_again(fname, results?)?.into()))
+  Ok(Expr::List(results?.into()))
 }
 
 /// Emit the `<fname>::strse: A string or list of strings is expected at
@@ -838,29 +838,37 @@ pub fn guard_sequence_pair(
   }
 }
 
+/// `StringTake`/`StringDrop`. What of several extractions could not be done
+/// is evaluated once more in the resulting list, and reports so again.
+fn string_take_drop(
+  fname: &str,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  fn report_again(fname: &str, parts: &Expr) -> Result<(), InterpreterError> {
+    match parts {
+      Expr::List(parts) => {
+        parts.iter().try_for_each(|part| report_again(fname, part))
+      }
+      Expr::FunctionCall { name, args } if name == fname => {
+        take_drop_once(fname, args).map(|_| ())
+      }
+      _ => Ok(()),
+    }
+  }
+  let result = take_drop_once(fname, args)?;
+  if matches!(result, Expr::List(_)) {
+    report_again(fname, &result)?;
+  }
+  Ok(result)
+}
+
 /// Shared StringTake/StringDrop engine, mirroring the Take/Drop position
 /// conventions: scalar n / -n, {i}, {i, j}, {i, j, step}, All, None,
 /// UpTo[n]. The adjacent reversed range {i, i-1} is an empty take /
 /// no-op drop; anything further reversed or out of range emits the
 /// take/drop message and stays unevaluated, as do non-string arguments
 /// (::strse).
-/// What of several extractions could not be done is evaluated once more, and
-/// reports so again.
-fn reported_again(
-  fname: &str,
-  parts: Vec<Expr>,
-) -> Result<Vec<Expr>, InterpreterError> {
-  for part in &parts {
-    if let Expr::FunctionCall { name, args } = part
-      && name == fname
-    {
-      string_take_drop(fname, args)?;
-    }
-  }
-  Ok(parts)
-}
-
-fn string_take_drop(
+fn take_drop_once(
   fname: &str,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -887,11 +895,11 @@ fn string_take_drop(
           };
           list_of_specs(fname, &inner[0], elems, false)
         } else {
-          string_take_drop(fname, &inner)
+          take_drop_once(fname, &inner)
         }
       })
       .collect();
-    return Ok(Expr::List(reported_again(fname, results?)?.into()));
+    return Ok(Expr::List(results?.into()));
   }
   let Expr::String(s) = &args[0] else {
     emit_strse(fname, args);
@@ -964,9 +972,9 @@ fn string_take_drop(
     Expr::List(elems) if elems.iter().any(|e| matches!(e, Expr::List(_))) => {
       let results: Result<Vec<Expr>, InterpreterError> = elems
         .iter()
-        .map(|e| string_take_drop(fname, &[args[0].clone(), e.clone()]))
+        .map(|e| take_drop_once(fname, &[args[0].clone(), e.clone()]))
         .collect();
-      Ok(Expr::List(reported_again(fname, results?)?.into()))
+      Ok(Expr::List(results?.into()))
     }
     // `{}` is an empty sequence specification: take nothing / drop nothing.
     Expr::List(elems) if elems.is_empty() => Ok(empty_or_all(true)),

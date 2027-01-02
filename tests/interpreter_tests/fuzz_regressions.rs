@@ -130474,11 +130474,7 @@ mod fuzz_seed_2009 {
         "                2\nGeneral::ivar: w  is not a valid variable.",
         "                2\nGeneral::ivar: w  is not a valid variable.",
         "                2\nGeneral::ivar: w  is not a valid variable.",
-        "                2\nGeneral::ivar: w  is not a valid variable.",
-        "                2\nGeneral::ivar: w  is not a valid variable.",
-        "                2\nGeneral::ivar: w  is not a valid variable.",
-        "                2\nGeneral::ivar: w  is not a valid variable.",
-        "                2\nGeneral::ivar: w  is not a valid variable.",
+        "General::stop: Further output of General::ivar will be suppressed during this calculation.",
       ],
     );
     reports(
@@ -130488,11 +130484,7 @@ mod fuzz_seed_2009 {
         "General::ivar: a is not a valid variable.",
         "General::ivar: a is not a valid variable.",
         "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
+        "General::stop: Further output of General::ivar will be suppressed during this calculation.",
       ],
     );
     reports(
@@ -130502,11 +130494,7 @@ mod fuzz_seed_2009 {
         "               1\nGeneral::ivar: - is not a valid variable.\n               w",
         "               1\nGeneral::ivar: - is not a valid variable.\n               w",
         "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "General::stop: Further output of General::ivar will be suppressed during this calculation.",
       ],
     );
     reports(
@@ -130516,19 +130504,7 @@ mod fuzz_seed_2009 {
         "General::ivar: x + y is not a valid variable.",
         "General::ivar: x + y is not a valid variable.",
         "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
+        "General::stop: Further output of General::ivar will be suppressed during this calculation.",
       ],
     );
     reports(
@@ -130554,7 +130530,7 @@ mod fuzz_seed_2009 {
         "General::ivar: x + y is not a valid variable.",
         "General::ivar: x + y is not a valid variable.",
         "General::ivar: x + y is not a valid variable.",
-        "General::ivar: x + y is not a valid variable.",
+        "General::stop: Further output of General::ivar will be suppressed during this calculation.",
       ],
     );
     reports(
@@ -130585,11 +130561,7 @@ mod fuzz_seed_2009 {
         "General::ivar: a is not a valid variable.",
         "General::ivar: a is not a valid variable.",
         "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
+        "General::stop: Further output of General::ivar will be suppressed during this calculation.",
       ],
     );
     reports(
@@ -130599,11 +130571,7 @@ mod fuzz_seed_2009 {
         "               1\nGeneral::ivar: - is not a valid variable.\n               w",
         "               1\nGeneral::ivar: - is not a valid variable.\n               w",
         "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "General::stop: Further output of General::ivar will be suppressed during this calculation.",
       ],
     );
     reports(
@@ -130613,11 +130581,7 @@ mod fuzz_seed_2009 {
         "               1\nGeneral::ivar: - is not a valid variable.\n               w",
         "               1\nGeneral::ivar: - is not a valid variable.\n               w",
         "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "General::stop: Further output of General::ivar will be suppressed during this calculation.",
       ],
     );
     reports(
@@ -130627,11 +130591,7 @@ mod fuzz_seed_2009 {
         "General::ivar: a is not a valid variable.",
         "General::ivar: a is not a valid variable.",
         "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
+        "General::stop: Further output of General::ivar will be suppressed during this calculation.",
       ],
     );
     reports(
@@ -130641,11 +130601,7 @@ mod fuzz_seed_2009 {
         "               1\nGeneral::ivar: - is not a valid variable.\n               w",
         "               1\nGeneral::ivar: - is not a valid variable.\n               w",
         "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
-        "               1\nGeneral::ivar: - is not a valid variable.\n               w",
+        "General::stop: Further output of General::ivar will be suppressed during this calculation.",
       ],
     );
     reports(
@@ -131108,11 +131064,7 @@ mod fuzz_seed_2009 {
         "General::ivar: a is not a valid variable.",
         "General::ivar: a is not a valid variable.",
         "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
-        "General::ivar: a is not a valid variable.",
+        "General::stop: Further output of General::ivar will be suppressed during this calculation.",
       ],
     );
     reports(
@@ -131559,6 +131511,1214 @@ mod fuzz_seed_2009_more {
       &[
         "StringTake::take: Cannot take positions 1 through 9 in \"abcde\".",
         "StringTake::take: Cannot take positions 1 through 9 in \"abcde\".",
+      ],
+    );
+  }
+}
+
+mod fuzz_seed_2010 {
+  use super::*;
+
+  #[test]
+  fn seed_2010() {
+    same(&[
+      ("\"a\" + 2 3^y", "2*3^y + \"a\""),
+      ("\"a\" + 2^(x + 1)", "2^(1 + x) + \"a\""),
+      ("\"a\" + 3^\"b\"", "3^\"b\" + \"a\""),
+      ("\"a\" + 3^y", "3^y + \"a\""),
+      ("\"a\" + 3^y + \"b\" + 2", "2 + 3^y + \"a\" + \"b\""),
+      ("\"a\" + 3^y + 2^z", "2^z + 3^y + \"a\""),
+      ("\"a\" + 3^y + x", "3^y + \"a\" + x"),
+      ("\"a\" + Sqrt[2] + 2^x", "Sqrt[2] + 2^x + \"a\""),
+      ("\"a\" x + 3^y", "3^y + \"a\"*x"),
+      ("\"a\"^2 + 3^y", "3^y + \"a\"^2"),
+      ("\"a\"^2 x + 3^y", "3^y + \"a\"^2*x"),
+      ("\"b\" + (-2)^y", "(-2)^y + \"b\""),
+      ("\"b\" + (1 + I)^y", "(1 + I)^y + \"b\""),
+      ("\"b\" + (1/2)^y", "2^(-y) + \"b\""),
+      ("\"b\" + 2.5^y", "2.5^y + \"b\""),
+      ("\"b\" + 2^y + E^y + Pi^y", "2^y + \"b\" + E^y + Pi^y"),
+      ("\"b\" + 2^y 3^z", "2^y*3^z + \"b\""),
+      ("\"b\" + I^y", "I^y + \"b\""),
+      ("\"b\"^y + 2^y", "2^y + \"b\"^y"),
+      ("\"b\"^y + 3^z", "3^z + \"b\"^y"),
+      ("Deployed[]", "Deployed[]"),
+      ("Deployed[x, x]", "Deployed[x, x]"),
+      ("Deployed[x]", "Deployed[x]"),
+      (
+        "E^(-2) - E^(-y); Pi^2 + Pi^(Sqrt[2]); Sqrt[StringTake[\"abc\", None]] + 3^y",
+        "3^y + Sqrt[\"\"]",
+      ),
+      (
+        "EdgeList[ExpressionGraph[a -> b]]",
+        "{UndirectedEdge[1, 2], UndirectedEdge[1, 3]}",
+      ),
+      (
+        "EdgeList[ExpressionGraph[a == b && c]]",
+        "{UndirectedEdge[1, 2], UndirectedEdge[2, 3], UndirectedEdge[2, 4], UndirectedEdge[1, 5]}",
+      ),
+      (
+        "EdgeList[ExpressionGraph[f[x, g[y]], 1]]",
+        "{UndirectedEdge[1, 2], UndirectedEdge[1, 3]}",
+      ),
+      (
+        "EdgeList[ExpressionGraph[f[x, g[y]], 2]]",
+        "{UndirectedEdge[1, 2], UndirectedEdge[1, 3], UndirectedEdge[3, 4]}",
+      ),
+      (
+        "EdgeList[ExpressionGraph[f[x, g[y]], x]]",
+        "{UndirectedEdge[1, 2], UndirectedEdge[1, 3], UndirectedEdge[3, 4]}",
+      ),
+      (
+        "EdgeList[ExpressionGraph[f[x, g[y]], {1}]]",
+        "{UndirectedEdge[1, 2], UndirectedEdge[1, 3], UndirectedEdge[3, 4]}",
+      ),
+      ("EdgeList[ExpressionGraph[f[x, y], f[x, y]]]", "{}"),
+      (
+        "GraphPropertyDistribution[VertexDegree[g, \"a\"], Distributed[g, BernoulliGraphDistribution[5, p]]]",
+        "BinomialDistribution[4, p]",
+      ),
+      (
+        "GraphPropertyDistribution[VertexDegree[g, (-1)], Distributed[g, BernoulliGraphDistribution[n, p]]]",
+        "GraphPropertyDistribution[VertexDegree[\\[FormalG], -1], Distributed[\\[FormalG], BernoulliGraphDistribution[n, p]]]",
+      ),
+      (
+        "GraphPropertyDistribution[VertexDegree[g, 0], Distributed[g, BernoulliGraphDistribution[n, p]]]",
+        "GraphPropertyDistribution[VertexDegree[\\[FormalG], 0], Distributed[\\[FormalG], BernoulliGraphDistribution[n, p]]]",
+      ),
+      (
+        "GraphPropertyDistribution[VertexDegree[g, 0], Distributed[g, UniformGraphDistribution[5, 4]]]",
+        "GraphPropertyDistribution[VertexDegree[\\[FormalG], 0], Distributed[\\[FormalG], UniformGraphDistribution[5, 4]]]",
+      ),
+      (
+        "GraphPropertyDistribution[VertexDegree[g, 1/2], Distributed[g, BernoulliGraphDistribution[5, p]]]",
+        "GraphPropertyDistribution[VertexDegree[\\[FormalG], 1/2], Distributed[\\[FormalG], BernoulliGraphDistribution[5, p]]]",
+      ),
+      (
+        "GraphPropertyDistribution[VertexDegree[g, 1], Distributed[g, BernoulliGraphDistribution[5, 1/3]]]",
+        "BinomialDistribution[4, 1/3]",
+      ),
+      (
+        "GraphPropertyDistribution[VertexDegree[g, 1], Distributed[g, UniformGraphDistribution[5, 4]]]",
+        "HypergeometricDistribution[4, 4, 10]",
+      ),
+      (
+        "GraphPropertyDistribution[VertexDegree[g, 5], Distributed[g, BernoulliGraphDistribution[5, p]]]",
+        "BinomialDistribution[4, p]",
+      ),
+      (
+        "GraphPropertyDistribution[VertexDegree[g, 7], Distributed[g, BernoulliGraphDistribution[5, p]]]",
+        "GraphPropertyDistribution[VertexDegree[\\[FormalG], 7], Distributed[\\[FormalG], BernoulliGraphDistribution[5, p]]]",
+      ),
+      (
+        "GraphPropertyDistribution[VertexDegree[g, 7], Distributed[g, UniformGraphDistribution[5, 4]]]",
+        "GraphPropertyDistribution[VertexDegree[\\[FormalG], 7], Distributed[\\[FormalG], UniformGraphDistribution[5, 4]]]",
+      ),
+      (
+        "GraphPropertyDistribution[VertexDegree[g, v + 1], Distributed[g, BernoulliGraphDistribution[5, p]]]",
+        "BinomialDistribution[4, p]",
+      ),
+      (
+        "GraphPropertyDistribution[VertexDegree[g, v], Distributed[g, BernoulliGraphDistribution[5, p]]]",
+        "BinomialDistribution[4, p]",
+      ),
+      ("HarmonicMeanFilter[{1, 0, 5}, 1]", "{0, 0, 0}"),
+      (
+        "HarmonicMeanFilter[{1, 2, 5, 9, 3}, 2]",
+        "{30/17, 360/163, 450/193, 360/103, 135/29}",
+      ),
+      ("HarmonicMeanFilter[{1, 2, 5}, 1]", "{4/3, 30/17, 20/7}"),
+      (
+        "HarmonicMeanFilter[{1., 2, 5}, 1]",
+        "{1.3333333333333333, 1.7647058823529411, 20/7}",
+      ),
+      (
+        "HarmonicMeanFilter[{a, b, c}, 1]",
+        "{2/(a^(-1) + b^(-1)), 3/(a^(-1) + b^(-1) + c^(-1)), 2/(b^(-1) + c^(-1))}",
+      ),
+      (
+        "HarmonicMeanFilter[{{1, 2, 7}, {4, 5, 6}, {9, 1, 2}}, 1]",
+        "{{80/39, 2520/949, 210/53}, {1080/551, 11340/4877, 1260/527}, {720/281, 1080/401, 15/7}}",
+      ),
+      ("Head[Deployed[2]]", "Deployed"),
+      (
+        "ImageData[HarmonicMeanFilter[Image[{{0.25, 0.5, 1.}, {0.25, 0.75, 0.5}}], 1]]",
+        "{{0.3529411852359772, 0.41860464215278625, 0.6315789222717285}, {0.3529411852359772, 0.41860464215278625, 0.6315789222717285}}",
+      ),
+      (
+        "ImageData[RangeFilter[Image[{{0., 0.5, 1.}, {0.25, 0.75, 0.5}}], 1]]",
+        "{{0.75, 1., 0.5}, {0.75, 1., 0.5}}",
+      ),
+      ("MaxLimit[Sin[f[y]], f[y] -> Infinity]", "1"),
+      ("MaxLimit[Sin[x]/x, f[x] -> 0]", "Sin[x]/x"),
+      ("Mean[TimeSeries[{{1, 2}, {1, 3}, {2, 5}}]]", "15/4"),
+      ("MinLimit[Abs[x]/x, x[1] -> 0]", "Abs[x]/x"),
+      ("MinLimit[Sin[1/x], f[y] -> 0]", "Sin[x^(-1)]"),
+      ("MinLimit[Sin[f[x]]/f[x], f[x] -> 0]", "1"),
+      ("MinLimit[Sin[f[y]], f[y] -> Infinity]", "-1"),
+      ("MinLimit[Sin[x]/x, (f[x, x]) -> 0]", "Sin[x]/x"),
+      ("MinLimit[Sin[x]/x, f[x, x] -> 0]", "Sin[x]/x"),
+      (
+        "MinLimit[Sin[x]/x, f[x] -> 0, Direction -> \"FromAbove\"]",
+        "Sin[x]/x",
+      ),
+      ("MinLimit[Sin[x]/x, f[x] -> 0]", "Sin[x]/x"),
+      ("MinLimit[Subscript[x, 1]^2, Subscript[x, 1] -> 0]", "0"),
+      ("MinLimit[x^2, Subscript[x, 1] -> 0]", "x^2"),
+      (
+        "Mod[2, Infinity]; Quotient[-2, Infinity]; Mod[2.5, Infinity]; Mod[2, -Infinity]; Quotient[2, Infinity, 1/2]",
+        "0",
+      ),
+      (
+        "N[(KeySortBy[<|\"ba\" -> 2, \"a\" -> 1, \"ccc\" -> 3|>, StringLength]),20]",
+        "<|\"a\" -> 1.`20., \"ba\" -> 2.`20., \"ccc\" -> 3.`20.|>",
+      ),
+      (
+        "N[<|\"a\" -> Pi, \"b\" -> {1, 2}|>, 5]",
+        "<|\"a\" -> 3.1415926535897932385`5., \"b\" -> {1.`5., 2.`5.}|>",
+      ),
+      ("N[<|1/3 -> 1/3|>]", "<|1/3 -> 0.3333333333333333|>"),
+      ("N[<|a -> 1/3|>]", "<|a -> 0.3333333333333333|>"),
+      (
+        "N[<|a -> 2, b -> 1/3|>, 10]",
+        "<|a -> 2.`10., b -> 0.33333333333333333333333333333333333333`10.|>",
+      ),
+      (
+        "N[<|a -> 2, b -> 1/3|>]",
+        "<|a -> 2., b -> 0.3333333333333333|>",
+      ),
+      ("N[<|a :> 1/3|>]", "<|a :> 0.3333333333333333|>"),
+      ("N[f[<|a -> 1/3|>]]", "f[<|a -> 0.3333333333333333|>]"),
+      ("N[{<|a -> 2|>}]", "{<|a -> 2.|>}"),
+      (
+        "NumericArray[{3, 300, 3}, Automatic]",
+        "NumericArray[{3, 300, 3}, \"UnsignedInteger16\"]",
+      ),
+      (
+        "NumericArray[{3, 6, 3}, Automatic]",
+        "NumericArray[{3, 6, 3}, \"UnsignedInteger8\"]",
+      ),
+      (
+        "NumericArray[{3, 6.5, 3}, Automatic]",
+        "NumericArray[{3., 6.5, 3.}, \"Real64\"]",
+      ),
+      ("PolyLog[-1, 0, 1/2]", "0"),
+      ("PolyLog[0, 0, -1/2]", "1"),
+      ("PolyLog[0, 0, 0.5]", "1."),
+      ("PolyLog[0, 0, 0]", "Infinity"),
+      ("PolyLog[0, 0, 2]", "1"),
+      ("PolyLog[0, 0, Pi]", "1"),
+      ("PolyLog[0, 0, x]", "1"),
+      ("PolyLog[0, x]; PolyLog[0, 0, -1/2]", "1"),
+      ("PolyLog[1, 0, 0]", "Infinity"),
+      ("Product[0 x, {k, 1, n}]", "0"),
+      ("Product[0, {k, 1, n}, {j, 1, m}]", "0"),
+      ("Product[0, {k, 1, n}]", "0"),
+      ("Product[0, {k, a, b}]", "0"),
+      ("Product[0, {k, n, 2 n}]", "0"),
+      ("Product[0, {k, n}]", "0"),
+      ("Product[0., {k, 1, n}]", "0."),
+      ("Product[0/(k + n), {k, n, 2 n}]", "0"),
+      ("Product[k - k, {k, 1, n}]", "0"),
+      ("Quotient[-2, Infinity, 1]", "0"),
+      ("Quotient[2, -Infinity, 1]", "0"),
+      ("Quotient[2, Infinity, 1/2]", "0"),
+      ("Quotient[2, Infinity, x]", "0"),
+      ("RangeFilter[{1, 2, 5, 9, 3}, 2]", "{4, 8, 8, 7, 6}"),
+      ("RangeFilter[{1, 2, 5}, 1.5]", "{4, 4, 4}"),
+      ("RangeFilter[{1, 2, 5}, 1]", "{1, 4, 3}"),
+      (
+        "RangeFilter[{1, x, 5}, 1]",
+        "{Max[1, x] - Min[1, x], Max[5, x] - Min[1, x], Max[5, x] - Min[5, x]}",
+      ),
+      (
+        "RangeFilter[{{1, 2, 7}, {4, 5, 6}, {9, 1, 2}}, 1]",
+        "{{4, 6, 5}, {8, 8, 6}, {8, 8, 5}}",
+      ),
+      ("Reduce[(a + b) y == 0, y]", "a == -b || y == 0"),
+      (
+        "Reduce[(a^2 - 1) y == b, y]",
+        "(b == 0 && (a == -1 || a == 1)) || (-1 + a^2 != 0 && y == b/(-1 + a^2))",
+      ),
+      (
+        "Reduce[(c - 1) y == b, y]",
+        "(c == 1 && b == 0) || (-1 + c != 0 && y == b/(-1 + c))",
+      ),
+      (
+        "Reduce[(x - 1) (z - 2) y == 3, y]",
+        "(-1 + x)*(-2 + z) != 0 && y == 3/((-1 + x)*(-2 + z))",
+      ),
+      (
+        "Reduce[(x - 1) (z - 2) y == 3, {m, y}]",
+        "(-1 + x)*(-2 + z) != 0 && y == 3/((-1 + x)*(-2 + z))",
+      ),
+      (
+        "Reduce[(x - 1) y == 3, {m, y}]",
+        "-1 + x != 0 && y == 3/(-1 + x)",
+      ),
+      (
+        "Reduce[(x - 1) y == 3, {y, m}]",
+        "-1 + x != 0 && y == 3/(-1 + x)",
+      ),
+      (
+        "Reduce[(x - 1) y == b, y]",
+        "(x == 1 && b == 0) || (-1 + x != 0 && y == b/(-1 + x))",
+      ),
+      (
+        "Reduce[(x - 1) y == b, {m, y}]",
+        "(x == 1 && b == 0) || (-1 + x != 0 && y == b/(-1 + x))",
+      ),
+      (
+        "Reduce[(x - 1) y == b, {y}]",
+        "(x == 1 && b == 0) || (-1 + x != 0 && y == b/(-1 + x))",
+      ),
+      ("Reduce[2 a^2 y == 3, y]", "a != 0 && y == 3/(2*a^2)"),
+      (
+        "Reduce[2 c y == b, y]",
+        "(c == 0 && b == 0) || (c != 0 && y == b/(2*c))",
+      ),
+      (
+        "Reduce[a (b - 1) y == 3, y]",
+        "a*(-1 + b) != 0 && y == 3/(a*(-1 + b))",
+      ),
+      ("Reduce[a b y == 0, y]", "a == 0 || b == 0 || y == 0"),
+      ("Reduce[a b y == 3, y]", "a*b != 0 && y == 3/(a*b)"),
+      (
+        "Reduce[a x + b == 0, {m, x}]",
+        "(b == 0 && a == 0) || (a != 0 && x == -(b/a))",
+      ),
+      (
+        "Reduce[a y == b, {m, y}]",
+        "(b == 0 && a == 0) || (a != 0 && y == b/a)",
+      ),
+      ("Reduce[a^2 b y == 3, y]", "a*b != 0 && y == 3/(a^2*b)"),
+      ("Reduce[a^2 y == 0, y]", "a == 0 || y == 0"),
+      ("Reduce[a^2 y == 3, y]", "a != 0 && y == 3/a^2"),
+      (
+        "Reduce[a^2 y == b, y]",
+        "(b == 0 && a == 0) || (a != 0 && y == b/a^2)",
+      ),
+      (
+        "Reduce[c y == -b, y]",
+        "(c == 0 && b == 0) || (c != 0 && y == -(b/c))",
+      ),
+      (
+        "Reduce[c y == b + 1, y]",
+        "(c == 0 && b == -1) || (c != 0 && y == (1 + b)/c)",
+      ),
+      (
+        "Reduce[c y == b, y]",
+        "(c == 0 && b == 0) || (c != 0 && y == b/c)",
+      ),
+      (
+        "Reduce[c y == b, {y}]",
+        "(c == 0 && b == 0) || (c != 0 && y == b/c)",
+      ),
+      (
+        "Reduce[d y == b, y]",
+        "(d == 0 && b == 0) || (d != 0 && y == b/d)",
+      ),
+      (
+        "Reduce[x y == 9, {x, y}]; Reduce[a y == b, {a, b, y}]; Reduce[(x - 1) y == 3, {m, y}]",
+        "-1 + x != 0 && y == 3/(-1 + x)",
+      ),
+      (
+        "Reduce[y == x/(x - 1), {m, y}]",
+        "-1 + x != 0 && y == x/(-1 + x)",
+      ),
+      ("Sqrt[\"\"] + 3^y", "3^y + Sqrt[\"\"]"),
+      ("Sqrt[\"a\"] + 3^y", "3^y + Sqrt[\"a\"]"),
+      (
+        "Sum[(-1)^k Binomial[m, k]^3, {k, 0, m}]",
+        "(I^m*(1 + (-1)^m)*Binomial[m, m/2]*Binomial[(3*m)/2, m])/2",
+      ),
+      (
+        "Sum[(-2)^k Binomial[n, k]^3, {k, 0, n}]",
+        "HypergeometricPFQ[{-n, -n, -n}, {1, 1}, 2]",
+      ),
+      (
+        "Sum[(1/2)^k Binomial[n, k]^3, {k, 0, n}]",
+        "HypergeometricPFQ[{-n, -n, -n}, {1, 1}, -1/2]",
+      ),
+      (
+        "Sum[1/(n + k), {k, 1, n}]; Product[0/(k + n), {k, n, 2 n}]",
+        "0",
+      ),
+      (
+        "Sum[2 Binomial[n, k]^3, {k, 0, n}]",
+        "2*HypergeometricPFQ[{-n, -n, -n}, {1, 1}, -1]",
+      ),
+      (
+        "Sum[2^k Binomial[n, k]^2, {k, 0, n}]",
+        "Hypergeometric2F1[-n, -n, 1, 2]",
+      ),
+      (
+        "Sum[2^k Binomial[n, k]^4, {k, 0, n}]",
+        "HypergeometricPFQ[{-n, -n, -n, -n}, {1, 1, 1}, 2]",
+      ),
+      (
+        "Sum[3 Binomial[n, k]^3, {k, 0, n}]",
+        "3*HypergeometricPFQ[{-n, -n, -n}, {1, 1}, -1]",
+      ),
+      (
+        "Sum[Binomial[2 n, k]^3, {k, 0, 2 n}]",
+        "HypergeometricPFQ[{-2*n, -2*n, -2*n}, {1, 1}, -1]",
+      ),
+      (
+        "Sum[Binomial[m, k]^2 x^k, {k, 0, m}]",
+        "(1 - x)^m*LegendreP[m, (1 + x)/(1 - x)]",
+      ),
+      (
+        "Sum[Binomial[m, k]^3 x^k, {k, 0, m}]",
+        "HypergeometricPFQ[{-m, -m, -m}, {1, 1}, -x]",
+      ),
+      (
+        "Sum[Binomial[m, k]^3, {k, 0, m}]",
+        "HypergeometricPFQ[{-m, -m, -m}, {1, 1}, -1]",
+      ),
+      (
+        "Sum[Binomial[m, k]^4, {k, 0, m}]",
+        "HypergeometricPFQ[{-m, -m, -m, -m}, {1, 1, 1}, 1]",
+      ),
+      (
+        "Sum[Binomial[n, k]^2 2^k, {k, 0, n}]",
+        "Hypergeometric2F1[-n, -n, 1, 2]",
+      ),
+      (
+        "Sum[Binomial[n, k]^2, {k, 0, n}]; Sum[Binomial[m, k]^3, {k, 0, m}]",
+        "HypergeometricPFQ[{-m, -m, -m}, {1, 1}, -1]",
+      ),
+      (
+        "Sum[Binomial[n, k]^3 2^k, {k, 0, n}]",
+        "HypergeometricPFQ[{-n, -n, -n}, {1, 1}, -2]",
+      ),
+      (
+        "Sum[Binomial[n, k]^3, {k, 1, n}]",
+        "-1 + HypergeometricPFQ[{-n, -n, -n}, {1, 1}, -1]",
+      ),
+      (
+        "Sum[Binomial[n, k]^4 (-1)^k, {k, 0, n}]",
+        "HypergeometricPFQ[{-n, -n, -n, -n}, {1, 1, 1}, -1]",
+      ),
+      (
+        "Sum[Binomial[n, k]^5 (-1)^k, {k, 0, n}]",
+        "HypergeometricPFQ[{-n, -n, -n, -n, -n}, {1, 1, 1, 1}, 1]",
+      ),
+      (
+        "Sum[Binomial[n, k]^5, {k, 0, n}]",
+        "HypergeometricPFQ[{-n, -n, -n, -n, -n}, {1, 1, 1, 1}, -1]",
+      ),
+      (
+        "Sum[a Binomial[n, k]^3, {k, 0, n}]",
+        "a*HypergeometricPFQ[{-n, -n, -n}, {1, 1}, -1]",
+      ),
+      (
+        "Sum[x^(2 k) Binomial[n, k]^3, {k, 0, n}]",
+        "HypergeometricPFQ[{-n, -n, -n}, {1, 1}, -x^2]",
+      ),
+      (
+        "Sum[x^k y^k Binomial[n, k]^3, {k, 0, n}]",
+        "HypergeometricPFQ[{-n, -n, -n}, {1, 1}, -(x*y)]",
+      ),
+      (
+        "TemporalData[{2, 1, 6, 5, 7, 4}, {{1, 2, 5, 10, 12, 5}}][\"Path\"]",
+        "{{1, 2}, {2, 1}, {5, 5}, {10, 5}, {12, 7}}",
+      ),
+      (
+        "TemporalData[{2, 1, 6}, {{1, 1, 5}}][\"Path\"]",
+        "{{1, 3/2}, {5, 6}}",
+      ),
+      (
+        "TemporalData[{2, 1, 6}, {{5, 1, 5}}][\"Path\"]",
+        "{{1, 1}, {5, 4}}",
+      ),
+      (
+        "TemporalData[{{1, 2}, {1, 3}, {2, 5}}][\"Path\"]",
+        "{{1, 5/2}, {2, 5}}",
+      ),
+      (
+        "TemporalData[{{2, 1, 6}, {1, 2, 3}}, {{5, 1, 5}}][\"Paths\"]",
+        "{{{1, 1}, {5, 4}}, {{1, 2}, {5, 2}}}",
+      ),
+      (
+        "TimeSeries[{2, 1, 6}, {{5, 1, 5}}][\"Path\"]",
+        "{{1, 1}, {5, 4}}",
+      ),
+      (
+        "TimeSeries[{<|a -> 1|>, <|a -> 2|>}, {{1, 1}}][\"Path\"]",
+        "{{1, <|a -> 3/2|>}}",
+      ),
+      (
+        "TimeSeries[{{1, \"a\"}, {1, \"b\"}, {2, \"c\"}}][\"Path\"]",
+        "{{1, \"a\"}, {2, \"c\"}}",
+      ),
+      (
+        "TimeSeries[{{1, 2}, {1, 3}, {1, 7}, {2, 5}}][\"Path\"]",
+        "{{1, 4}, {2, 5}}",
+      ),
+      (
+        "TimeSeries[{{1, 2}, {1, 3}, {2, 5}}][\"Path\"]",
+        "{{1, 5/2}, {2, 5}}",
+      ),
+      ("TimeSeries[{{1, 2}, {1, 3}, {2, 5}}][\"PathLength\"]", "2"),
+      ("TimeSeries[{{1, 2}, {1, 3}, {2, 5}}][\"Times\"]", "{1, 2}"),
+      ("TimeSeries[{{1, 2}, {1, 3}, {2, 5}}][1]", "5/2"),
+      (
+        "TimeSeries[{{1, x}, {1, y}, {2, z}}][\"Path\"]",
+        "{{1, x}, {2, z}}",
+      ),
+      (
+        "TimeSeries[{{1, {2, 3}}, {1, {3, 4}}, {2, {5, 6}}}][\"Path\"]",
+        "{{1, {5/2, 7/2}}, {2, {5, 6}}}",
+      ),
+      ("TrigFactor[2 Sin[x]^2 + 3 y]", "1 + 3*y - Cos[2*x]"),
+      (
+        "TrigFactor[Cos[x] Cos[y] + z]",
+        "(2*z + Cos[x - y] + Cos[x + y])/2",
+      ),
+      (
+        "TrigFactor[Cos[x]^2 + y^2 + y]",
+        "(1 + 2*y + 2*y^2 + Cos[2*x])/2",
+      ),
+      ("TrigFactor[Cos[x]^2 - 1 + y]", "(-1 + 2*y + Cos[2*x])/2"),
+      ("TrigFactor[Cos[x]^2 - Sin[x]^2 + y]", "y + Cos[2*x]"),
+      (
+        "TrigFactor[Cos[x]^2 - f[x]^2]",
+        "(1 + Cos[2*x] - 2*f[x]^2)/2",
+      ),
+      ("TrigFactor[Cos[x]^2 - y]", "(1 - 2*y + Cos[2*x])/2"),
+      ("TrigFactor[Cos[x]^3 + y]", "(4*y + 3*Cos[x] + Cos[3*x])/4"),
+      ("TrigFactor[Cosh[x]^2 - y]", "(1 - 2*y + Cosh[2*x])/2"),
+      ("TrigFactor[Sin[2 x]^2 + y]", "(1 + 2*y - Cos[4*x])/2"),
+      ("TrigFactor[Sin[x] Cos[x] + y]", "(2*y + Sin[2*x])/2"),
+      (
+        "TrigFactor[Sin[x] Cos[y] + z]",
+        "(2*z + Sin[x - y] + Sin[x + y])/2",
+      ),
+      (
+        "TrigFactor[Sin[x] Sin[y] Sin[z] + 1]",
+        "(4 - Sin[x - y - z] + Sin[x + y - z] + Sin[x - y + z] - Sin[x + y + z])/4",
+      ),
+      ("TrigFactor[Sin[x]^2 + 1]", "(3 - Cos[2*x])/2"),
+      ("TrigFactor[Sin[x]^2 + 2 + y]", "(5 + 2*y - Cos[2*x])/2"),
+      ("TrigFactor[Sin[x]^2 + 2]", "(5 - Cos[2*x])/2"),
+      (
+        "TrigFactor[Sin[x]^2 + Cos[y]^2 + z]",
+        "(2 + 2*z - Cos[2*x] + Cos[2*y])/2",
+      ),
+      ("TrigFactor[Sin[x]^2 + y^2]", "(1 + 2*y^2 - Cos[2*x])/2"),
+      ("TrigFactor[Sin[x]^2 - y]", "(1 - 2*y - Cos[2*x])/2"),
+      (
+        "TrigFactor[Sin[x]^2 Cos[x] + y]",
+        "(4*y + Cos[x] - Cos[3*x])/4",
+      ),
+      (
+        "TrigFactor[Sin[x]^3 + Cos[y]]",
+        "(4*Cos[y] + 3*Sin[x] - Sin[3*x])/4",
+      ),
+      (
+        "TrigFactor[Sin[x]^4 + y]",
+        "(3 + 8*y - 4*Cos[2*x] + Cos[4*x])/8",
+      ),
+      ("TrigFactor[Sinh[x]^2 + y]", "(-1 + 2*y + Cosh[2*x])/2"),
+      ("TrigFactor[a Sin[x]^2 + b]", "(a + 2*b - a*Cos[2*x])/2"),
+      ("TrigFactor[x Sin[x] Cos[x] + z]", "(2*z + x*Sin[2*x])/2"),
+      ("TrigFactor[y Cos[x]^2 - z]", "(y - 2*z + y*Cos[2*x])/2"),
+      (
+        "TrigFactor[{Sin[x]^2 + y, 2}]",
+        "{(1 + 2*y - Cos[2*x])/2, 2}",
+      ),
+      ("VertexList[ExpressionGraph[f[x, y], f[x, y]]]", "{1}"),
+      ("Table[x, {k, 1, 0}, {x, 0, {2, 1}[[dn1]]}]", "{}"),
+    ]);
+  }
+
+  #[test]
+  fn seed_2010_messages() {
+    reports(
+      "ToString[(ArcLength[{-1, 1, 1}, {t, 0, 1}, \"Cylindrical\"]), InputForm]",
+      "ArcLength[{-1, 1, 1}, {t, 0, 1}, \"Cylindrical\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {-1, 1, 1} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{-1, t}, {t, 0, 1}, \"Polar\"]), InputForm]",
+      "ArcLength[{-1, t}, {t, 0, 1}, \"Polar\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {-1, t} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{0, 1}, {t, 0, 1}, \"Polar\"]), InputForm]",
+      "ArcLength[{0, 1}, {t, 0, 1}, \"Polar\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {0, 1} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{1, -4}, {t, 0, 1}, \"Polar\"]), InputForm]",
+      "ArcLength[{1, -4}, {t, 0, 1}, \"Polar\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {1, -4} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{1, -Pi}, {t, 0, 1}, \"Polar\"]), InputForm]",
+      "ArcLength[{1, -Pi}, {t, 0, 1}, \"Polar\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {1, -Pi} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{1, 1, 5}, {t, 0, 1}, \"Spherical\"]), InputForm]",
+      "ArcLength[{1, 1, 5}, {t, 0, 1}, \"Spherical\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {1, 1, 5} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{1, 4}, {t, 0, Pi}, \"Polar\"]), InputForm]",
+      "ArcLength[{1, 4}, {t, 0, Pi}, \"Polar\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {1, 4} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{1, 5, 1}, {t, 0, 1}, \"Cylindrical\"]), InputForm]",
+      "ArcLength[{1, 5, 1}, {t, 0, 1}, \"Cylindrical\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {1, 5, 1} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{1, 5, 1}, {t, 0, 1}, \"Spherical\"]), InputForm]",
+      "ArcLength[{1, 5, 1}, {t, 0, 1}, \"Spherical\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {1, 5, 1} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{1, 5}, {t, 0, Pi}, \"Polar\"]), InputForm]",
+      "ArcLength[{1, 5}, {t, 0, Pi}, \"Polar\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {1, 5} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{1, 7}, {t, 0, 1}, \"Polar\"]), InputForm]",
+      "ArcLength[{1, 7}, {t, 0, 1}, \"Polar\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {1, 7} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{1, t, 5}, {t, 0, 1}, \"Spherical\"]), InputForm]",
+      "ArcLength[{1, t, 5}, {t, 0, 1}, \"Spherical\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {1, t, 5} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{Exp[-t/10], t}, {t, 0, Infinity}, \"Polar\"]; ArcLength[{1, 5}, {t, 0, Pi}, \"Polar\"]), InputForm]",
+      "ArcLength[{1, 5}, {t, 0, Pi}, \"Polar\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {1, 5} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(ArcLength[{x, 5}, {t, 0, 1}, \"Polar\"]), InputForm]",
+      "ArcLength[{x, 5}, {t, 0, 1}, \"Polar\"]",
+      &[
+        "ArcLength::bdpt: Evaluation point {x, 5} is incompatible with the coordinate assumptions of the specified coordinate chart.",
+      ],
+    );
+    reports(
+      "ToString[(AtomQ[NumericArray[{3, 6, 3}, \"foo\"]]), InputForm]",
+      "False",
+      &[
+        "NumericArray::natype: Type foo is not one of the supported array types {Integer8, UnsignedInteger8, Integer16, UnsignedInteger16, Integer32, UnsignedInteger32, Integer64, UnsignedInteger64, Real32, Real64, ComplexReal32, ComplexReal64, Real16, Automatic}.",
+      ],
+    );
+    reports(
+      "ToString[(AtomQ[NumericArray[{3, 6, 3}, {3, 6, 3}]]), InputForm]",
+      "False",
+      &[
+        "NumericArray::natype: Type {3, 6, 3} is not one of the supported array types {Integer8, UnsignedInteger8, Integer16, UnsignedInteger16, Integer32, UnsignedInteger32, Integer64, UnsignedInteger64, Real32, Real64, ComplexReal32, ComplexReal64, Real16, Automatic}.",
+      ],
+    );
+    reports(
+      "ToString[(BilateralFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1, 1]), InputForm]",
+      "BilateralFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1, 1]",
+      &[
+        "BilateralFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(CommonestFilter[{1, {2, 3}}, 1]), InputForm]",
+      "CommonestFilter[{1, {2, 3}}, 1]",
+      &[
+        "CommonestFilter::arg1: The first argument {1, {2, 3}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(CoordinateBoundingBox[{{1, 5}, {3, 2}, {-I, 7}}]), InputForm]",
+      "{{Min[-I, 1], 2}, {Max[-I, 3], 7}}",
+      &[
+        "Max::nord: Invalid comparison with -I attempted.",
+        "Min::nord: Invalid comparison with Min[-I, 1] attempted.",
+      ],
+    );
+    reports(
+      "ToString[(CoordinateBounds[{{1, 5}, {3, 2}, {-I, 7}}]), InputForm]",
+      "{{Min[-I, 1], Max[-I, 3]}, {2, 7}}",
+      &[
+        "Max::nord: Invalid comparison with -I attempted.",
+        "Min::nord: Invalid comparison with Min[-I, 1] attempted.",
+      ],
+    );
+    reports(
+      "ToString[(CoordinateBounds[{{1, I}, {2, 3}}]), InputForm]",
+      "{{1, 2}, {Min[I, 3], Max[I, 3]}}",
+      &[
+        "Max::nord: Invalid comparison with I attempted.",
+        "Min::nord: Invalid comparison with Min[I, 3] attempted.",
+      ],
+    );
+    reports(
+      "ToString[(CoordinateBounds[{{I, 1}, {2, 3}}, 1]), InputForm]",
+      "{{-1 + Min[I, 2], 1 + Max[I, 2]}, {0, 4}}",
+      &[
+        "Max::nord: Invalid comparison with I attempted.",
+        "Min::nord: Invalid comparison with Min[I, 2] attempted.",
+      ],
+    );
+    reports(
+      "ToString[(EntropyFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "EntropyFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "EntropyFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(GeometricMeanFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "GeometricMeanFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "GeometricMeanFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(HarmonicMeanFilter[{1, 2, 5}]), InputForm]",
+      "HarmonicMeanFilter[{1, 2, 5}]",
+      &[
+        "HarmonicMeanFilter::argr: HarmonicMeanFilter called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(HarmonicMeanFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "HarmonicMeanFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "HarmonicMeanFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(LaplacianGaussianFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "LaplacianGaussianFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "LaplacianGaussianFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(MaxFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "MaxFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "MaxFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(MeanFilter[{1, {2, 3}}, 1]), InputForm]",
+      "MeanFilter[{1, {2, 3}}, 1]",
+      &[
+        "MeanFilter::arg1: The first argument {1, {2, 3}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(MeanFilter[{{1, 2, 1, 3}, {4, 5, 6}, {7, 8, 9}}, 1]), InputForm]",
+      "MeanFilter[{{1, 2, 1, 3}, {4, 5, 6}, {7, 8, 9}}, 1]",
+      &[
+        "MeanFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}, {7, 8, 9}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(MeanFilter[{{1, 2}, 3}, 1]), InputForm]",
+      "MeanFilter[{{1, 2}, 3}, 1]",
+      &[
+        "MeanFilter::arg1: The first argument {{1, 2}, 3} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(MeanFilter[{{{1, 2}, {3, 4}}, {{1, 2}, {3}}}, 1]), InputForm]",
+      "MeanFilter[{{{1, 2}, {3, 4}}, {{1, 2}, {3}}}, 1]",
+      &[
+        "MeanFilter::arg1: The first argument {{{1, 2}, {3, 4}}, {{1, 2}, {3}}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(MeanShiftFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1, 1]), InputForm]",
+      "MeanShiftFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1, 1]",
+      &[
+        "MeanShiftFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(MedianFilter[{1, {2, 3}}, 1]), InputForm]",
+      "MedianFilter[{1, {2, 3}}, 1]",
+      &[
+        "MedianFilter::arg1: The first argument {1, {2, 3}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(MedianFilter[{{1, 2, 1, 3}, {4, 5, 6}, {7, 8, 9}}, 1]), InputForm]",
+      "MedianFilter[{{1, 2, 1, 3}, {4, 5, 6}, {7, 8, 9}}, 1]",
+      &[
+        "MedianFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}, {7, 8, 9}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(MinFilter[{1, {2, 3}}, 1]), InputForm]",
+      "MinFilter[{1, {2, 3}}, 1]",
+      &[
+        "MinFilter::arg1: The first argument {1, {2, 3}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(MinFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "MinFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "MinFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(MinMax[{1, 2, I}]), InputForm]",
+      "MinMax[{1, 2, I}]",
+      &["MinMax::nord: Invalid comparison with {1, 2, I} attempted."],
+    );
+    reports(
+      "ToString[(MinMax[{1, I}, 2]), InputForm]",
+      "MinMax[{1, I}, 2]",
+      &["MinMax::nord: Invalid comparison with {1, I} attempted."],
+    );
+    reports(
+      "ToString[(MinMax[{1, x, I}]), InputForm]",
+      "MinMax[{1, x, I}]",
+      &["MinMax::nord: Invalid comparison with {1, x, I} attempted."],
+    );
+    reports(
+      "ToString[(MinMax[{1.5, 2 + I, 3}]), InputForm]",
+      "MinMax[{1.5, 2 + I, 3}]",
+      &["MinMax::nord: Invalid comparison with {1.5, 2 + I, 3} attempted."],
+    );
+    reports(
+      "ToString[(MinMax[{{1, 2}, {I, 3}}]), InputForm]",
+      "MinMax[{{1, 2}, {I, 3}}]",
+      &["MinMax::nord: Invalid comparison with {I, 3} attempted."],
+    );
+    reports(
+      "ToString[(RangeFilter[{1, 2, 5}]), InputForm]",
+      "RangeFilter[{1, 2, 5}]",
+      &[
+        "RangeFilter::argr: RangeFilter called with 1 argument; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(StandardDeviationFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "StandardDeviationFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "StandardDeviationFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(TrigFactor[Sin[x]^2 - Cos[x]^I]; TrigFactor[Cos[x]^2 - Sin[x, x]^2]), InputForm]",
+      "(1 + Cos[2*x] - 2*Sin[x, x]^2)/2",
+      &["Sin::argx: Sin called with 2 arguments; 1 argument is expected."],
+    );
+    reports(
+      "ToString[(BipartiteGraphQ[CompleteGraph[{2, {1.5, 2.5}}]]), InputForm]",
+      "False",
+      &[
+        "CompleteGraph::ilsmp: Single or list of positive machine-sized integers expected at position 1 of CompleteGraph[{2, {1.5, 2.5}}].",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30, {{1, 1}, 0}, {{-2, 3}}]), InputForm]",
+      "CellularAutomaton[30, {{1, 1}, 0}, {{-2, 3}}]",
+      &[
+        "CellularAutomaton::offtm: Temporal offset specification {-2, 3} requests step -2 but the lowest step is 0.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30, {{1, 1}, 0}, {{-2}}]), InputForm]",
+      "CellularAutomaton[30, {{1, 1}, 0}, {{-2}}]",
+      &[
+        "CellularAutomaton::offtm: Temporal offset specification {-2} requests step -2 but the lowest step is 0.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30, {{1, 1}, 0}, {{-4}}]), InputForm]",
+      "CellularAutomaton[30, {{1, 1}, 0}, {{-4}}]",
+      &[
+        "CellularAutomaton::offtm: Temporal offset specification {-4} requests step -4 but the lowest step is 0.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30, {{1, 1}, 0}, {{-5, -2}}]), InputForm]",
+      "CellularAutomaton[30, {{1, 1}, 0}, {{-5, -2}}]",
+      &[
+        "CellularAutomaton::offtm: Temporal offset specification {-5, -2} requests step -5 but the lowest step is 0.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30, {{1, 1}, 0}, {{{-2}}}]), InputForm]",
+      "CellularAutomaton[30, {{1, 1}, 0}, {{{-2}}}]",
+      &[
+        "CellularAutomaton::offtm: Temporal offset specification {{-2}} requests step -2 but the lowest step is 0.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> x|>, {{{1}}, 0}, 2]), InputForm]",
+      "CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> x|>, {{{1}}, 0}, 2]",
+      &[
+        "CellularAutomaton::invgc: Value x of key GrowthCases should be an empty list or a list of distinct non-negative integers.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \"Neighborhood\" -> \"Foo\"|>, {{{1}}, 0}, 2]), InputForm]",
+      "CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \"Neighborhood\" -> \"Foo\"|>, {{{1}}, 0}, 2]",
+      &[
+        "CellularAutomaton::invn: Value Foo of key \"Neighborhood\" should be an array of non-negative machine integers, \"Moore\", \"VonNeumann\" or a size of a \"Moore\" or \"VonNeumann\" neighborhood.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \"Neighborhood\" -> 0|>, {{{1}}, 0}, 2]), InputForm]",
+      "CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \"Neighborhood\" -> 0|>, {{{1}}, 0}, 2]",
+      &[
+        "CellularAutomaton::invn: Value 0 of key \"Neighborhood\" should be an array of non-negative machine integers, \"Moore\", \"VonNeumann\" or a size of a \"Moore\" or \"VonNeumann\" neighborhood.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \"Neighborhood\" -> 2.5|>, {{{1}}, 0}, 2]), InputForm]",
+      "CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \"Neighborhood\" -> 2.5|>, {{{1}}, 0}, 2]",
+      &[
+        "CellularAutomaton::invn: Value 2.5 of key \"Neighborhood\" should be an array of non-negative machine integers, \"Moore\", \"VonNeumann\" or a size of a \"Moore\" or \"VonNeumann\" neighborhood.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \"Neighborhood\" -> 4|>, {{{1}}, 0}, 2]), InputForm]",
+      "CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \"Neighborhood\" -> 4|>, {{{1}}, 0}, 2]",
+      &[
+        "CellularAutomaton::invn: Value 4 of key \"Neighborhood\" should be an array of non-negative machine integers, \"Moore\", \"VonNeumann\" or a size of a \"Moore\" or \"VonNeumann\" neighborhood.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \"Neighborhood\" -> x|>, {{{1}}, 0}, 2]), InputForm]",
+      "CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \"Neighborhood\" -> x|>, {{{1}}, 0}, 2]",
+      &[
+        "CellularAutomaton::invn: Value x of key \"Neighborhood\" should be an array of non-negative machine integers, \"Moore\", \"VonNeumann\" or a size of a \"Moore\" or \"VonNeumann\" neighborhood.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \"Neighborhood\" -> {1, 2}|>, {{{1}}, 0}, 2]), InputForm]",
+      "CellularAutomaton[<|\"Dimension\" -> 2, \"GrowthCases\" -> {1}, \"Neighborhood\" -> {1, 2}|>, {{{1}}, 0}, 2]",
+      &[
+        "CellularAutomaton::invn: Value {1, 2} of key \"Neighborhood\" should be an array of non-negative machine integers, \"Moore\", \"VonNeumann\" or a size of a \"Moore\" or \"VonNeumann\" neighborhood.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[<|\"Dimension\" -> 5, \"GrowthCases\" -> {1}, \"Neighborhood\" -> 5|>, {{{7}}, 0}, 2]), InputForm]",
+      "CellularAutomaton[<|\"Dimension\" -> 5, \"GrowthCases\" -> {1}, \"Neighborhood\" -> 5|>, {{{7}}, 0}, 2]",
+      &[
+        "CellularAutomaton::invn: Value 5 of key \"Neighborhood\" should be an array of non-negative machine integers, \"Moore\", \"VonNeumann\" or a size of a \"Moore\" or \"VonNeumann\" neighborhood.",
+      ],
+    );
+    reports(
+      "ToString[(CompleteGraph[{2, {1.5, 2.5}}]), InputForm]",
+      "CompleteGraph[{2, {1.5, 2.5}}]",
+      &[
+        "CompleteGraph::ilsmp: Single or list of positive machine-sized integers expected at position 1 of CompleteGraph[{2, {1.5, 2.5}}].",
+      ],
+    );
+    reports(
+      "ToString[(ContinuousWaveletTransform[{1, 2, 3, 4}, DaubechiesWavelet[2]]), InputForm]",
+      "ContinuousWaveletTransform[{1, 2, 3, 4}, DaubechiesWavelet[2]]",
+      &[
+        "ContinuousWaveletTransform::bdwave: The wavelet specification DaubechiesWavelet[2] cannot be used to perform ContinuousWaveletTransform.",
+      ],
+    );
+    reports(
+      "ToString[(ContinuousWaveletTransform[{1, 2, 3, 4}, HaarWavelet[]]), InputForm]",
+      "ContinuousWaveletTransform[{1, 2, 3, 4}, HaarWavelet[]]",
+      &[
+        "ContinuousWaveletTransform::bdwave: The wavelet specification HaarWavelet[] cannot be used to perform ContinuousWaveletTransform.",
+      ],
+    );
+    reports(
+      "ToString[(DSolve[a'[n] == 2, x + y, n]), InputForm]",
+      "DSolve[Derivative[1][a][n] == 2, x + y, n]",
+      &["DSolve::dsfun: x + y cannot be used as a function."],
+    );
+    reports(
+      "ToString[(DSolve[a'[n] == 2, {a[n] == 2}, n]), InputForm]",
+      "DSolve[Derivative[1][a][n] == 2, {a[n] == 2}, n]",
+      &["DSolve::dsfun: a[n] == 2 cannot be used as a function."],
+    );
+    reports(
+      "ToString[(DSolve[n, {a[n] == 2}, n]), InputForm]",
+      "DSolve[n, {a[n] == 2}, n]",
+      &["DSolve::dsfun: a[n] == 2 cannot be used as a function."],
+    );
+    reports(
+      "ToString[(DSolve[y'[x] == 2, 2 y[x], x]), InputForm]",
+      "DSolve[Derivative[1][y][x] == 2, 2*y[x], x]",
+      &["DSolve::dsfun: 2 y[x] cannot be used as a function."],
+    );
+    reports(
+      "ToString[(DSolve[y'[x] == 2, y[x] + 1, x]), InputForm]",
+      "DSolve[Derivative[1][y][x] == 2, 1 + y[x], x]",
+      &["DSolve::dsfun: 1 + y[x] cannot be used as a function."],
+    );
+    reports(
+      "ToString[(Dilation[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "Dilation[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "Dilation::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletTransform[{1, 2, 3, 4}, FooWavelet[2]]), InputForm]",
+      "DiscreteWaveletTransform[{1, 2, 3, 4}, FooWavelet[2]]",
+      &[
+        "DiscreteWaveletTransform::bbdwave: The specification FooWavelet[2] is not a valid wavelet specification recognized by the system.",
+        "DiscreteWaveletTransform::bdwave: The wavelet specification FooWavelet[2] cannot be used to perform DiscreteWaveletTransform.",
+      ],
+    );
+    reports(
+      "ToString[(DiscreteWaveletTransform[{1, 2, 3, 4}, f[2]]), InputForm]",
+      "DiscreteWaveletTransform[{1, 2, 3, 4}, f[2]]",
+      &[
+        "DiscreteWaveletTransform::bbdwave: The specification f[2] is not a valid wavelet specification recognized by the system.",
+        "DiscreteWaveletTransform::bdwave: The wavelet specification f[2] cannot be used to perform DiscreteWaveletTransform.",
+      ],
+    );
+    reports(
+      "ToString[(Do[x, {2, 1, dn2}, {x, 0, {2, 1}[[dn1]]}]), InputForm]",
+      "Do[x, {2, 1, dn2}, {x, 0, {2, 1}[[dn1]]}]",
+      &["Do::itraw: Raw object 2 cannot be used as an iterator."],
+    );
+    reports(
+      "ToString[(EdgeList[CompleteGraph[{2, 3}]]; VertexCount[CompleteGraph[{2, 3}, {2, 3}]]; BipartiteGraphQ[CompleteGraph[{2, Take[{1.5, 2.5, 3.5, 4.5}, 2]}]]), InputForm]",
+      "False",
+      &[
+        "CompleteGraph::nonopt: Options expected (instead of {2, 3}) beyond position 1 in CompleteGraph[{2, 3}, {2, 3}]. An option must be a rule or a list of rules.",
+        "VertexCount::graph: A graph object is expected at position 1 in VertexCount[CompleteGraph[{2, 3}, {2, 3}]].",
+        "CompleteGraph::ilsmp: Single or list of positive machine-sized integers expected at position 1 of CompleteGraph[{2, {1.5, 2.5}}].",
+      ],
+    );
+    reports(
+      "ToString[(Erosion[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "Erosion[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "Erosion::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(ExpressionGraph[]), InputForm]",
+      "ExpressionGraph[]",
+      &[
+        "ExpressionGraph::argb: ExpressionGraph called with 0 arguments; between 1 and 3 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(ExpressionGraph[f[x, g[y, h[z]]], -1]), InputForm]",
+      "ExpressionGraph[f[x, g[y, h[z]]], -1]",
+      &[
+        "ExpressionGraph::intnm: Non-negative machine-sized integer expected at position 2 in ExpressionGraph[f[x, g[y, h[z]]], -1].",
+      ],
+    );
+    reports(
+      "ToString[(GaussianFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "GaussianFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "GaussianFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(GradientFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "GradientFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "GradientFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(LaplacianFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "LaplacianFilter[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "LaplacianFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(Last[CellularAutomaton[<|\"Dimension\" -> 5, \"GrowthCases\" -> {1}, \"Neighborhood\" -> 5|>, {{{7}}, 0}, 2]]), InputForm]",
+      "2",
+      &[
+        "CellularAutomaton::invn: Value 5 of key \"Neighborhood\" should be an array of non-negative machine integers, \"Moore\", \"VonNeumann\" or a size of a \"Moore\" or \"VonNeumann\" neighborhood.",
+      ],
+    );
+    reports(
+      "ToString[(NumericArray[x, y]), InputForm]",
+      "NumericArray[x, y]",
+      &[
+        "NumericArray::natype: Type y is not one of the supported array types {Integer8, UnsignedInteger8, Integer16, UnsignedInteger16, Integer32, UnsignedInteger32, Integer64, UnsignedInteger64, Real32, Real64, ComplexReal32, ComplexReal64, Real16, Automatic}.",
+      ],
+    );
+    reports(
+      "ToString[(NumericArray[{3, 6, 3}, x]), InputForm]",
+      "NumericArray[{3, 6, 3}, x]",
+      &[
+        "NumericArray::natype: Type x is not one of the supported array types {Integer8, UnsignedInteger8, Integer16, UnsignedInteger16, Integer32, UnsignedInteger32, Integer64, UnsignedInteger64, Real32, Real64, ComplexReal32, ComplexReal64, Real16, Automatic}.",
+      ],
+    );
+    reports(
+      "ToString[(NumericArray[{3, 6, 3}, {3, 6, 3}]), InputForm]",
+      "NumericArray[{3, 6, 3}, {3, 6, 3}]",
+      &[
+        "NumericArray::natype: Type {3, 6, 3} is not one of the supported array types {Integer8, UnsignedInteger8, Integer16, UnsignedInteger16, Integer32, UnsignedInteger32, Integer64, UnsignedInteger64, Real32, Real64, ComplexReal32, ComplexReal64, Real16, Automatic}.",
+      ],
+    );
+    reports(
+      "ToString[(Opening[{{1, 2, 1, 3}, {4, 5, 6}}, 1]), InputForm]",
+      "Opening[{{1, 2, 1, 3}, {4, 5, 6}}, 1]",
+      &[
+        "Opening::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}} should be a rectangular array, image or video.",
+      ],
+    );
+    reports(
+      "ToString[(RSolve[a[n] == 2 a[n - 1], \"a\", n]), InputForm]",
+      "RSolve[a[n] == 2*a[-1 + n], \"a\", n]",
+      &["RSolve::dsfun: a cannot be used as a function."],
+    );
+    reports(
+      "ToString[(RSolve[a[n] == 2 a[n - 1], a[n] == 3, n]), InputForm]",
+      "RSolve[a[n] == 2*a[-1 + n], a[n] == 3, n]",
+      &["RSolve::dsfun: a[n] == 3 cannot be used as a function."],
+    );
+    reports(
+      "ToString[(RSolve[a[n] == 2 a[n - 1], x + y, n]), InputForm]",
+      "RSolve[a[n] == 2*a[-1 + n], x + y, n]",
+      &["RSolve::dsfun: x + y cannot be used as a function."],
+    );
+    reports(
+      "ToString[(RSolve[a[n] == 2 a[n - 1], {5}, n]), InputForm]",
+      "RSolve[a[n] == 2*a[-1 + n], {5}, n]",
+      &["RSolve::dsfun: 5 cannot be used as a function."],
+    );
+    reports(
+      "ToString[(RSolve[a[n] == 2 a[n - 1], {a[n] == 3}, n]), InputForm]",
+      "RSolve[a[n] == 2*a[-1 + n], {a[n] == 3}, n]",
+      &["RSolve::dsfun: a[n] == 3 cannot be used as a function."],
+    );
+    reports(
+      "ToString[(RSolve[n, {a[n] == 2 a[n-1] - a[n-2], a[0] == 1, a[1] == 3}, a[100], n]), InputForm]",
+      "RSolve[n, {a[n] == -a[-2 + n] + 2*a[-1 + n], a[0] == 1, a[1] == 3}, a[100], n]",
+      &[
+        "RSolve::dsfun: a[n] == -a[-2 + n] + 2 a[-1 + n] cannot be used as a function.",
+      ],
+    );
+    reports(
+      "ToString[(RSolve[n, {a[n] == 2 a[n-1]}, a[100], n]), InputForm]",
+      "RSolve[n, {a[n] == 2*a[-1 + n]}, a[100], n]",
+      &["RSolve::dsfun: a[n] == 2 a[-1 + n] cannot be used as a function."],
+    );
+    reports(
+      "ToString[(RSolve[n, {a[n] == 2 a[n-1]}, n]), InputForm]",
+      "RSolve[n, {a[n] == 2*a[-1 + n]}, n]",
+      &["RSolve::dsfun: a[n] == 2 a[-1 + n] cannot be used as a function."],
+    );
+    reports(
+      "ToString[(Reduce[MeanFilter[{{1, 2, 1, 3}, {4, 5, 6}, {7, 8, 9}}, 1]]; Reduce[False]; Reduce[x == x]), InputForm]",
+      "True",
+      &[
+        "MeanFilter::arg1: The first argument {{1, 2, 1, 3}, {4, 5, 6}, {7, 8, 9}} should be a rectangular array, image or video.",
+        "Reduce::naqs: MeanFilter[{{1, 2, 1, 3}, {4, 5, 6}, {7, 8, 9}}, 1] is not a quantified system of equations and inequalities.",
+      ],
+    );
+    reports(
+      "ToString[(StationaryWaveletTransform[{1, 2, 3, 4, 5, 6, 7, 8}, BellB[CapsuleShape[{{0, 0, 0}, {0, 0, 3}}, 2]], 2][{0, 0}, \"Values\"]), InputForm]",
+      "StationaryWaveletTransform[{1, 2, 3, 4, 5, 6, 7, 8}, BellB[CapsuleShape[{{0, 0, 0}, {0, 0, 3}}, 2]], 2][{0, 0}, \"Values\"]",
+      &[
+        "StationaryWaveletTransform::bbdwave: The specification BellB[CapsuleShape[{{0, 0, 0}, {0, 0, 3}}, 2]] is not a valid wavelet specification recognized by the system.",
+        "StationaryWaveletTransform::bdwave: The wavelet specification BellB[CapsuleShape[{{0, 0, 0}, {0, 0, 3}}, 2]] cannot be used to perform StationaryWaveletTransform.",
+      ],
+    );
+    reports(
+      "ToString[(Table[{x, y}, {k, 1, dn2}, {x, 0, {2, 1}[[dn1]]}]), InputForm]",
+      "Table[{x, y}, {k, 1, dn2}, {x, 0, {2, 1}[[dn1]]}]",
+      &["Table::iterb: Iterator {k, 1, dn2} does not have appropriate bounds."],
+    );
+    reports(
+      "ToString[(nl = {2, 1}; ml = {10, 2}; Table[{x, y}, {Length[ml], 1, dn2}, {x, 0, nl[[dn1]] - 1}, {y, 0, ml[[dn2]] - 1}]), InputForm]",
+      "Table[{x, y}, {Length[ml], 1, dn2}, {x, 0, nl[[dn1]] - 1}, {y, 0, ml[[dn2]] - 1}]",
+      &[
+        "Table::iterb: Iterator {Length[ml], 1, dn2} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(Table[x, {x, 0, {1,2}[[a]]}, {y, 2}]), InputForm]",
+      "Table[x, {x, 0, {1, 2}[[a]]}, {y, 2}]",
+      &[
+        "Part::pkspec1: The expression a cannot be used as a part specification.",
+        "Table::iterb: Iterator {x, 0, {1, 2}[[a]]} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(Table[x, {x, 0, {2, 1}[[dn1]]}]), InputForm]",
+      "Table[x, {x, 0, {2, 1}[[dn1]]}]",
+      &[
+        "Part::pkspec1: The expression dn1 cannot be used as a part specification.",
+        "Table::iterb: Iterator {x, 0, {2, 1}[[dn1]]} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30, {{1, 1}, 0}, (-4)]), InputForm]",
+      "CellularAutomaton[30, {{1, 1}, 0}, -4]",
+      &[
+        "CellularAutomaton::offts: The number of steps 0 requested by temporal offset specification -4 must be a positive machine integer.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30, {{1, 1}, 0}, -4]), InputForm]",
+      "CellularAutomaton[30, {{1, 1}, 0}, -4]",
+      &[
+        "CellularAutomaton::offts: The number of steps 0 requested by temporal offset specification -4 must be a positive machine integer.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30, {{1, 1}, 0}, {-2, 3}]), InputForm]",
+      "CellularAutomaton[30, {{1, 1}, 0}, {-2, 3}]",
+      &[
+        "CellularAutomaton::offts: The number of steps 0 requested by temporal offset specification -2 must be a positive machine integer.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30, {{1, 1}, 0}, {-4}]), InputForm]",
+      "CellularAutomaton[30, {{1, 1}, 0}, {-4}]",
+      &[
+        "CellularAutomaton::offts: The number of steps 0 requested by temporal offset specification -4 must be a positive machine integer.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30, {{1, 1}, 0}, {{2, -3}}]), InputForm]",
+      "CellularAutomaton[30, {{1, 1}, 0}, {{2, -3}}]",
+      &[
+        "CellularAutomaton::offts: The number of steps 0 requested by temporal offset specification {2, -3} must be a positive machine integer.",
       ],
     );
   }

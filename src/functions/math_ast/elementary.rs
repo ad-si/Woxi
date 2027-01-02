@@ -3691,6 +3691,15 @@ pub fn quotient_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return result;
   }
+  // Any finite distance is nothing in an infinite step.
+  if args.len() == 3
+    && is_infinite_expr(&args[1])
+    && !is_infinite_expr(&args[0])
+    && !is_infinite_expr(&args[2])
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+  {
+    return Ok(Expr::Integer(0));
+  }
 
   // Zero divisor (args[1] == 0). Matches wolframscript:
   //   Quotient[n, 0]    -> ComplexInfinity   (Quotient[0, 0] -> Indeterminate)

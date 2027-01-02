@@ -18751,8 +18751,6 @@ Found with seed 2009:
 - `PDF` and `CDF` of a `ProbabilityDistribution` whose range names no
   symbol exclude the ends of the range.
 - `Simplify[Sqrt[3/8 + Sqrt[2]/8]]` stays.
-- `StringTake[{"abcde", "ab"}, {10, 2, 3, 4}]` reports its failures string
-  by string, twice over and without `General::stop`.
 - `StringInsert` of a `BioSequence` with an invalid position reports only
   `strse`.
 - `LogLogisticDistribution` with a `SparseArray` as a parameter reports
@@ -18767,6 +18765,38 @@ Found with seed 2009:
   one (`(8*(-6/x + 5*x + x^2/2 - 12*Log[x]))/3`).
 - Invalid calls inside `Limit`, `Outer`, `Series`, `AsymptoticIntegrate` and
   `Tally` report their messages once more when the result is put together.
+
+Found with seed 2010:
+
+- Any held `Rational[a, b]` or `Complex[a, b]` is shown as written
+  (`Hold[Rational[3, 6] x]`, `Hold[(Complex[1, 2])/y]`).
+- `ExpressionGraph` also keeps every subexpression under `AnnotationRules`.
+- Arithmetic with the diagonal matrix of `LDLDecomposition` gives a
+  structured matrix (`2 d`, `x d`) or a `SparseArray` (`x + d`).
+- `DifferenceDelta[i^2, {i, h}, i^2]` is `0`.
+- `ZTransform[0^n, n, z]` reports the infinite terms too, and
+  `ZTransform[0^(n - 1), n, z]` stays.
+- `TimeSeries` with a machine number among its times has all of them so.
+- `EventSeries[{2, 1, 6}, {{5, 1, 5}}]` pairs values and times.
+- `TrigFactor[Tan[x] + y]` is `Sec[x]*(y*Cos[x] + Sin[x])`.
+- `Reduce[y/(x - 1) == 3, {m, y}]` keeps the product and the condition
+  (`y == 3*(-1 + x) && -1 + x != 0`); `Reduce[a x == b, {a, x}]` names `b`
+  first; `Reduce[a y == 3 && y > 1, {m, y}]` has a complex `a`.
+- `Sum[(-1)^k Binomial[n, k]^2, {k, 0, n}]` has a form in `Gamma`, and
+  `Sum[Binomial[n + 1, k]^3, {k, 0, n + 1}]` a hypergeometric one.
+- `Together` of strings, patterns and held terms orders them otherwise.
+- Invalid distributions in `CDF` report their parameters two or three
+  times, and so do some invalid calls in `TrigToExp`, `PadRight` and
+  `Integrate`.
+- `NIntegrate[x, {x, 0, a, 1}]` reports `nlim` seven times, even in `Quiet`.
+- `Dendrogram[data, {rules}]` reports `clusorient`.
+- `Factor[x^100 + 2. x + 1.]` keeps the cofactor of degree 99.
+- `Solve[{x + y + z == 6, x^2 + y^2 + z^(-2) == 14, x - y == 1}, {x, y, z}]`
+  writes `x` and `y` in terms of the root for `z`.
+- `FindMinimum` with a symbolic residual reports `nrlnum`.
+- `LaplacianGaussianFilter`, `DerivativeFilter`, `BilateralFilter`,
+  `MeanShiftFilter`, `CurvatureFlowFilter`, `PeronaMalikFilter` and
+  `LocalAdaptiveBinarize` are not implemented.
 
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for

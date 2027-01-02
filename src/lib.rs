@@ -1329,18 +1329,6 @@ pub fn emit_message(msg: &str) {
   let _ = emit_message_core(msg);
 }
 
-/// Like [`emit_message`], for a message that `General::stop` does not count.
-pub(crate) fn emit_uncounted_message(msg: &str) {
-  let Some(name) = message_name(msg) else {
-    return emit_message(msg);
-  };
-  let counted = MESSAGE_STOP_COUNTS
-    .with(|m| m.borrow_mut().remove(&name))
-    .unwrap_or(0);
-  emit_message(msg);
-  MESSAGE_STOP_COUNTS.with(|m| m.borrow_mut().insert(name, counted));
-}
-
 /// Like [`emit_message`], but renders the text only when the message still
 /// has somewhere to go.
 ///

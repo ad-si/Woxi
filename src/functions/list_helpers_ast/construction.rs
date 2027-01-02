@@ -185,9 +185,23 @@ pub fn table_evaluate_iterators(iters: &[Expr]) -> Vec<Expr> {
     crate::evaluator::evaluate_expr_to_expr(e).unwrap_or_else(|_| e.clone())
   };
   let mut bound_vars: Vec<String> = Vec::new();
-  iters
-    .iter()
-    .map(|iter| match iter {
+  let mut evaluated: Vec<Expr> = Vec::with_capacity(iters.len());
+  for iter in iters {
+    // What follows an iterator that fails or has no values is not reached.
+    // (One that depends on an earlier variable is not known yet.)
+    let reached = evaluated.last().is_none_or(|last| {
+      expr_references_any(last, &bound_vars[..bound_vars.len().max(1) - 1])
+        || numeric_iterator_count(last).is_none_or(|n| n >= 1.0)
+          && crate::quietly(|| {
+            table_iterator_failure("Table", std::slice::from_ref(last))
+          })
+          .is_none()
+    });
+    if !reached {
+      evaluated.extend(iters[evaluated.len()..].iter().cloned());
+      break;
+    }
+    evaluated.push(match iter {
       Expr::List(items) if items.len() >= 2 => {
         let earlier = bound_vars.clone();
         let mut out = Vec::with_capacity(items.len());
@@ -205,15 +219,15 @@ pub fn table_evaluate_iterators(iters: &[Expr]) -> Vec<Expr> {
         if !out[1..].iter().any(|b| expr_references_any(b, &earlier))
           && let Some((single, _)) = single_value_iterator(&out)
         {
-          return single;
-        }
-        // A range of quantities visits the values Range gives.
-        if out.len() >= 3
+          single
+        } else if out.len() >= 3
           && let Ok(Some(values)) = quantity_range(&out[1..])
         {
-          return Expr::List(vec![out[0].clone(), values].into());
+          // A range of quantities visits the values Range gives.
+          Expr::List(vec![out[0].clone(), values].into())
+        } else {
+          Expr::List(out.into())
         }
-        Expr::List(out.into())
       }
       Expr::List(items) if items.len() == 1 => {
         if expr_references_any(&items[0], &bound_vars) {
@@ -240,8 +254,9 @@ pub fn table_evaluate_iterators(iters: &[Expr]) -> Vec<Expr> {
         }
         value => value,
       },
-    })
-    .collect()
+    });
+  }
+  evaluated
 }
 
 /// Whether `e` asks to be evaluated where it stands (`Evaluate[…]`).

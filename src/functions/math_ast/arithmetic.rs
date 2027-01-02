@@ -4716,6 +4716,79 @@ fn mentions_infinity(e: &Expr) -> bool {
 }
 
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // A power of a number comes before a string: `3^y + "a"`.
+  {
+    fn base(e: &Expr) -> &Expr {
+      match e {
+        Expr::FunctionCall { name, args }
+          if name == "Times" && !args.is_empty() =>
+        {
+          base(&args[args.len() - 1])
+        }
+        Expr::FunctionCall { name, args }
+          if name == "Power" && args.len() == 2 =>
+        {
+          &args[0]
+        }
+        Expr::BinaryOp {
+          op: BinaryOperator::Times,
+          right,
+          ..
+        } => base(right),
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          ..
+        } => left,
+        _ => e,
+      }
+    }
+    let string = |e: &Expr| matches!(base(e), Expr::String(_));
+    let number_power = |e: &Expr| {
+      !std::ptr::eq(base(e), e)
+        && !crate::functions::predicate_ast::is_numeric_q(e)
+        && (matches!(
+          base(e),
+          Expr::Integer(_)
+            | Expr::BigInteger(_)
+            | Expr::Real(_)
+            | Expr::BigFloat(..)
+        ) || matches!(base(e), Expr::FunctionCall { name, .. }
+          if name == "Rational")
+          || crate::functions::predicate_ast::is_complex_number(base(e)))
+    };
+    // (Strings among other factors do not count.)
+    let without_strings = |e: &Expr| match e {
+      Expr::FunctionCall { name, args }
+        if name == "Times" && args.iter().any(string) && !string(e) =>
+      {
+        let mut rest: Vec<Expr> =
+          args.iter().filter(|f| !string(f)).cloned().collect();
+        Some(if rest.len() == 1 {
+          rest.remove(0)
+        } else {
+          times(rest)
+        })
+      }
+      _ => None,
+    };
+    if number_power(b)
+      && let Some(rest) = without_strings(a)
+    {
+      return compare_plus_terms(&rest, b);
+    }
+    if number_power(a)
+      && let Some(rest) = without_strings(b)
+    {
+      return compare_plus_terms(a, &rest);
+    }
+    if string(a) && number_power(b) {
+      return std::cmp::Ordering::Greater;
+    }
+    if string(b) && number_power(a) {
+      return std::cmp::Ordering::Less;
+    }
+  }
   // `#n` orders as the call `Slot[n]` it is: `-#1 + x*#1^3`.
   if has_slot_factor(a) || has_slot_factor(b) {
     return compare_plus_terms(&as_calls(a), &as_calls(b));

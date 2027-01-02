@@ -1935,6 +1935,22 @@ pub fn dispatch_math_functions(
           ],
         )));
       }
+      if let (Expr::Integer(n), Expr::Integer(0)) = (&args[0], &args[1]) {
+        if *n >= 0 && matches!(&args[2], Expr::Integer(0)) {
+          return Some(Ok(id_expr("Infinity")));
+        }
+        // (-Log[1 - z])^0 and its derivatives.
+        if *n <= 0 && !matches!(&args[2], Expr::Integer(1)) {
+          return Some(Ok(
+            match (*n, crate::syntax::contains_inexact(&args[2])) {
+              (0, true) => Expr::Real(1.0),
+              (0, false) => Expr::Integer(1),
+              (_, true) => Expr::Real(0.0),
+              (_, false) => Expr::Integer(0),
+            },
+          ));
+        }
+      }
       if let (Expr::Integer(0), Expr::Integer(p)) = (&args[0], &args[1])
         && *p > 0
       {
@@ -5231,9 +5247,22 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         let dim = flat_points[0].len();
         let mut mins: Vec<Expr> = flat_points[0].clone();
         let mut maxs: Vec<Expr> = flat_points[0].clone();
+        let unordered = |column: &[Expr]| {
+          column.iter().any(|x| {
+            crate::evaluator::has_free_symbols(x)
+              || crate::functions::predicate_ast::is_complex_number(x)
+          })
+        };
+        let ordered: Vec<bool> = (0..dim)
+          .map(|d| {
+            !unordered(
+              &flat_points.iter().map(|p| p[d].clone()).collect::<Vec<_>>(),
+            )
+          })
+          .collect();
         for coords in &flat_points[1..] {
           if coords.len() == dim {
-            for d in 0..dim {
+            for d in (0..dim).filter(|&d| ordered[d]) {
               let less_than_min = evaluate_expr_to_expr(&call(
                 "Less",
                 vec![coords[d].clone(), mins[d].clone()],
@@ -5256,16 +5285,32 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           }
         }
         // What has no order stays inside `Min` and `Max`.
+        let mut settled = Vec::new();
         for d in 0..dim {
           let column: Vec<Expr> =
             flat_points.iter().map(|p| p[d].clone()).collect();
-          if column.iter().any(crate::evaluator::has_free_symbols) {
-            for (bound, head) in [(&mut mins, "Min"), (&mut maxs, "Max")] {
-              if let Ok(value) =
-                evaluate_expr_to_expr(&call(head, column.clone()))
+          if unordered(&column) {
+            // Numbers are compared first.
+            let (real, other): (Vec<Expr>, Vec<Expr>) =
+              column.into_iter().partition(|x| {
+                crate::functions::math_ast::try_eval_to_f64(x).is_some()
+              });
+            for (bound, head) in [(&mut maxs, "Max"), (&mut mins, "Min")] {
+              let mut parts = other.clone();
+              if !real.is_empty()
+                && let Ok(value) =
+                  evaluate_expr_to_expr(&call(head, real.clone()))
               {
+                parts.push(value);
+              }
+              let shown = crate::shown_message_count();
+              if let Ok(value) = evaluate_expr_to_expr(&call(head, parts)) {
                 bound[d] = value;
               }
+              settled.push(crate::SettledMessages::since(
+                shown,
+                std::slice::from_ref(&bound[d]),
+              ));
             }
           }
         }
@@ -5604,6 +5649,25 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         "MaxFilter",
         crate::functions::image_ast::NeighborhoodRange::RoundedUp,
       ));
+    }
+    // The spread of each neighborhood.
+    "RangeFilter"
+      if args.len() == 2
+        && matches!(&args[0], Expr::List(_) | Expr::Image { .. }) =>
+    {
+      let extreme = |filter: &str| evaluate_function_call_ast(filter, args);
+      let (high, low) = match (extreme("MaxFilter"), extreme("MinFilter")) {
+        (Ok(high), Ok(low)) => (high, low),
+        (Err(e), _) | (_, Err(e)) => return Some(Err(e)),
+      };
+      if matches!(&high, Expr::FunctionCall { .. }) {
+        return Some(Ok(unevaluated(name, args)));
+      }
+      return Some(if matches!(&high, Expr::Image { .. }) {
+        evaluate_function_call_ast("ImageSubtract", &[high, low])
+      } else {
+        evaluate_expr_to_expr(&minus2(high, low))
+      });
     }
     "MinFilter" if args.len() == 2 => {
       if let Some(out) = image_min_max_filter(&args[0], &args[1], true) {

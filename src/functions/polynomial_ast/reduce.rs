@@ -368,6 +368,31 @@ pub fn reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(bool_expr(false));
   }
+  // A variable an equation does not mention leaves it as it is.
+  if let [
+    equation @ Expr::Comparison { operators, .. },
+    Expr::List(vars),
+  ] = args
+    && matches!(operators[..], [ComparisonOp::Equal])
+    && vars.iter().all(|v| matches!(v, Expr::Identifier(_)))
+  {
+    let present: Vec<Expr> = vars
+      .iter()
+      .filter(|v| {
+        matches!(v, Expr::Identifier(v)
+          if !crate::functions::calculus_ast::is_constant_wrt(equation, v))
+      })
+      .cloned()
+      .collect();
+    if !present.is_empty() && present.len() < vars.len() {
+      let reduced =
+        reduce_ast(&[equation.clone(), Expr::List(present.into())])?;
+      if !matches!(&reduced, Expr::FunctionCall { name, .. } if name == "Reduce")
+      {
+        return Ok(reduced);
+      }
+    }
+  }
   let reduced = reduce_over_domain(args)?;
   // Integers that solve more than one polynomial equation are searched for
   // in the exact system.
@@ -3646,62 +3671,173 @@ fn try_reduce_linear_parametric(
     return Ok(Some(solution));
   }
   // Parametric constant: keep both branches.
-  let degenerate = and_results(
-    &make_equality(&strip_leading_minus(&c0), &Expr::Integer(0)),
-    &make_equality(&cond_var, &Expr::Integer(0)),
-  );
+  let mut own = Vec::new();
+  constraint_variables(&c0, &mut own);
+  let here = make_equality(&strip_leading_minus(&c0), &Expr::Integer(0));
+  let there = make_equality(&cond_var, &Expr::Integer(0));
+  let degenerate = if let ([own], Expr::Identifier(slope)) =
+    (&own[..], &cond_var)
+    && own != slope
+  {
+    let here = match reduce_expr(&here, std::slice::from_ref(own), None)? {
+      solved if holds_unreduced(&solved) || is_or_expr(&solved) => here,
+      solved => solved,
+    };
+    in_parameter_order((own, here), (slope, there))
+  } else {
+    and_results(&here, &there)
+  };
   Ok(Some(or_results(&degenerate, &solution)))
 }
 
-/// `c1 var + c0 == 0` with a sum `c1` of the other symbols: the solution
-/// where `c1` does not vanish, and the condition for any `var` where it does.
+/// `c1 var + c0 == 0` with an expression `c1` in the other symbols: the
+/// solution where `c1` does not vanish, and the condition for any `var`
+/// where it does.
 fn reduce_linear_with_composite_slope(
   c1: &Expr,
   c0: &Expr,
   var: &Expr,
 ) -> Result<Option<Expr>, InterpreterError> {
   let zero = Expr::Integer(0);
-  let slope = simplify(crate::evaluator::evaluate_expr_to_expr(c1)?);
-  if crate::functions::polynomial_ast::collect_additive_terms(&slope).len() < 2
-  {
+  let Some(slope) = SeparatedSlope::of(c1)? else {
     return Ok(None);
-  }
+  };
   let zeros_of = |e: &Expr| -> Result<Option<Expr>, InterpreterError> {
     let mut symbols = Vec::new();
     constraint_variables(e, &mut symbols);
-    if symbols.len() != 1 {
+    symbols.truncate(1);
+    if symbols.is_empty() {
       return Ok(None);
     }
-    reduce_expr(&make_equality(e, &zero), &symbols, None).map(Some)
+    let zeros = reduce_expr(&make_equality(e, &zero), &symbols, None)?;
+    Ok((!holds_unreduced(&zeros)).then_some(zeros))
   };
   let value = crate::evaluator::evaluate_expr_to_expr(&call1(
     "Together",
-    div2(negate_expr(c0), slope.clone()),
+    div2(negate_expr(c0), c1.clone()),
   ))?;
   if is_reduce_number(&value) {
-    let Some(anywhere) = zeros_of(&slope)? else {
-      return Ok(None);
-    };
-    return Ok(Some(or_results(&anywhere, &make_equality(var, &value))));
+    let mut all = make_equality(var, &value);
+    for base in slope.bases.iter().rev() {
+      let Some(anywhere) = zeros_of(base)? else {
+        return Ok(None);
+      };
+      all = or_results(&anywhere, &all);
+    }
+    return Ok(Some(all));
   }
+  let value = if slope.bases.len() > 1 {
+    crate::evaluator::evaluate_expr_to_expr(&div2(
+      negate_expr(c0),
+      slope.product.clone(),
+    ))?
+  } else {
+    value
+  };
   let solution = and_results(
-    &make_comparison(&slope, &zero, CompOp::NotEqual),
+    &make_comparison(
+      &crate::evaluator::evaluate_expr_to_expr(&times(slope.bases.clone()))?,
+      &zero,
+      CompOp::NotEqual,
+    ),
     &make_equality(var, &value),
   );
   if is_reduce_number(c0) {
     return Ok(Some(solution));
   }
-  let (Some(at), Some(anywhere)) = (zeros_of(c0)?, zeros_of(&slope)?) else {
+  let mut own = Vec::new();
+  constraint_variables(c0, &mut own);
+  let mut others = Vec::new();
+  constraint_variables(c1, &mut others);
+  let ([own], [other], [base]) = (&own[..], &others[..], &slope.bases[..])
+  else {
     return Ok(None);
   };
-  if holds_unreduced(&at)
-    || holds_unreduced(&anywhere)
-    || is_or_expr(&at)
-    || is_or_expr(&anywhere)
-  {
+  let (Some(at), Some(anywhere)) = (zeros_of(c0)?, zeros_of(base)?) else {
+    return Ok(None);
+  };
+  if own == other || is_or_expr(&at) {
     return Ok(None);
   }
-  Ok(Some(or_results(&and_results(&at, &anywhere), &solution)))
+  Ok(Some(or_results(
+    &in_parameter_order((own, at), (other, anywhere)),
+    &solution,
+  )))
+}
+
+/// Conditions on two parameters, the last one (by name) first.
+fn in_parameter_order(a: (&str, Expr), b: (&str, Expr)) -> Expr {
+  if a.0 > b.0 {
+    and2(a.1, b.1)
+  } else {
+    and2(b.1, a.1)
+  }
+}
+
+/// A coefficient in symbols, as a product of factors that share none.
+struct SeparatedSlope {
+  /// The factors without their powers.
+  bases: Vec<Expr>,
+  /// The whole coefficient.
+  product: Expr,
+}
+
+impl SeparatedSlope {
+  fn of(slope: &Expr) -> Result<Option<Self>, InterpreterError> {
+    let factored = crate::evaluator::evaluate_function_call_ast(
+      "Factor",
+      std::slice::from_ref(slope),
+    )?;
+    let mut numbers = Vec::new();
+    // (Symbols, factor, power.)
+    let mut groups: Vec<(Vec<String>, Expr, Expr)> = Vec::new();
+    for factor in
+      crate::functions::polynomial_ast::collect_multiplicative_factors(
+        &factored,
+      )
+    {
+      if crate::functions::predicate_ast::is_numeric_q(&factor) {
+        numbers.push(factor);
+        continue;
+      }
+      let (mut base, mut power) =
+        match crate::functions::symbolic_sums::as_power(&factor) {
+          Some((base, n @ Expr::Integer(1..))) => (base, n),
+          Some((_, Expr::Integer(_))) => return Ok(None),
+          _ => (factor, Expr::Integer(1)),
+        };
+      let mut symbols = Vec::new();
+      constraint_variables(&base, &mut symbols);
+      if symbols.is_empty() {
+        return Ok(None);
+      }
+      while let Some(i) = groups
+        .iter()
+        .position(|(s, _, _)| s.iter().any(|s| symbols.contains(s)))
+      {
+        let (more, with, its_power) = groups.remove(i);
+        if !crate::evaluator::expr_equal(&its_power, &power) {
+          return Ok(None);
+        }
+        symbols.extend(more);
+        base = crate::evaluator::evaluate_function_call_ast(
+          "Expand",
+          &[times2(with, base)],
+        )?;
+        power = its_power;
+      }
+      groups.push((symbols, base, power));
+    }
+    if groups.is_empty() {
+      return Ok(None);
+    }
+    let mut product = numbers;
+    product.extend(groups.iter().map(|(_, b, n)| pow(b.clone(), n.clone())));
+    Ok(Some(Self {
+      product: crate::evaluator::evaluate_expr_to_expr(&times(product))?,
+      bases: groups.into_iter().map(|(_, base, _)| base).collect(),
+    }))
+  }
 }
 
 /// The solution `var == value` of `c1 var + c0 == 0` with a number `c1`

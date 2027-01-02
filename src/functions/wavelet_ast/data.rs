@@ -647,7 +647,7 @@ pub fn wavelet_transform_ast(
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
     report_wavelet_order(&wavelet_expr);
-    if matches!(wavelet_expr, Expr::List(_)) {
+    if !names_a_wavelet(&wavelet_expr) {
       crate::emit_message(&crate::syntax::format_message_slots(
         &format!(
           "{fname}::bbdwave: The specification {{}} is not a valid wavelet \
@@ -800,7 +800,7 @@ pub fn inverse_wavelet_transform_ast(
   };
   let Some(spec) = parse_discrete_wavelet(&wavelet_expr) else {
     report_wavelet_order(&wavelet_expr);
-    if matches!(wavelet_expr, Expr::List(_)) {
+    if !names_a_wavelet(&wavelet_expr) {
       crate::emit_message(&crate::syntax::format_message_slots(
         &format!(
           "{fname}::bbdwave: The specification {{}} is not a valid wavelet \
@@ -1949,6 +1949,19 @@ fn pos_real(e: &Expr) -> Option<f64> {
 
 /// Recognize (and validate) a discrete wavelet family expression,
 /// filling in the documented default parameters.
+/// Whether `e` is a symbol, which may become a wavelet, or a call of one of
+/// the wavelets.
+pub(super) fn names_a_wavelet(e: &Expr) -> bool {
+  match e {
+    Expr::List(_) => false,
+    Expr::FunctionCall { name, .. } => {
+      name.ends_with("Wavelet")
+        && crate::evaluator::pattern_matching::is_symbol_protected(name)
+    }
+    _ => true,
+  }
+}
+
 pub fn parse_discrete_wavelet(e: &Expr) -> Option<WaveletSpec> {
   let Expr::FunctionCall { name, args } = e else {
     return None;

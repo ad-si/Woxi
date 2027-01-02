@@ -1753,7 +1753,7 @@ ParallelDo,"Parallel version of Do (evaluated sequentially)",✅,pure,7.0,1725
 BarnesG,"Barnes G-function (double gamma function)",✅,pure,7.0,1727
 URL,"URL wrapper (stays symbolic)",✅,unevaluated,11.0,1727
 Between,"Tests if a value is between bounds",✅,pure,10.3,1728
-Deployed,"Deployed option",,unevaluated,6.0,1730
+Deployed,"Deployed option",✅,unevaluated,6.0,1730
 FindGeometricTransform,"Best translation or rigid or similarity or affine or perspective map of one point set onto another with its mean residual",✅,pure,8.0,1730
 DirichletDistribution,"Dirichlet distribution over the probability simplex (Mean/Variance/Covariance/StandardDeviation/PDF)",✅,pure,8.0,1733
 StringDelete,"Deletes all occurrences of a substring or string pattern; supports the one-argument operator form",✅,pure,10.1,1733
@@ -3036,7 +3036,7 @@ JulianDate,"Julian date of a date list or the current instant",✅,impure,10.2,3
 ListSliceDensityPlot3D,"Density of a 3D array of samples on slice surfaces through its box",✅,pure,10.2,3048
 LongestCommonSubsequence,"Returns the longest contiguous subsequence common to two strings or lists",✅,pure,7.0,3048
 NotebookDynamicExpression,"",🚫,,8.0,3048
-RangeFilter,"",🚫,,8.0,3048
+RangeFilter,"Difference between the largest and the smallest value in each neighborhood of a list or image",✅,pure,8.0,3048
 SectorChart3D,"Creates a 3D sector chart with angle/radius/height driven by data",✅,pure,7.0,3048
 SlideView,"Slide view control (interactive in notebooks; stays symbolic in script mode)",✅,unevaluated,6.0,3048
 SpanMaxSize,"",,,3.0,3048
@@ -4117,7 +4117,7 @@ FileTemplate,"Reads a template file from disk and yields a TemplateObject",✅,e
 FractionalGaussianNoiseProcess,"",🚫,,10.0,4204
 GeoHemisphereBoundary,"",🚫,,10.1,4204
 GeoStylingImageFunction,"",🚫,,10.0,4204
-HarmonicMeanFilter,"",,,7.0,4204
+HarmonicMeanFilter,"Harmonic mean over each neighborhood of a list or image",✅,pure,7.0,4204
 InnerPolygon,"",,,12.0,4204
 LeftTeeArrow,"Operator without built-in meaning displayed infix",✅,pure,3.0,4204
 ListFitPlot,"Plots data together with a fitted model curve",✅,pure,14.0,4204

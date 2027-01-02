@@ -23116,6 +23116,37 @@ fn extremal_limit_ast(
   args: &[Expr],
   fn_name: &str,
 ) -> Result<Expr, InterpreterError> {
+  // A call in the place of the variable stands for a symbol of its own.
+  let spec = match &args[1] {
+    Expr::List(rules) if rules.len() == 1 => &rules[0],
+    rule => rule,
+  };
+  if let Expr::Rule {
+    pattern,
+    replacement,
+  } = spec
+    && matches!(
+      pattern.as_ref(),
+      Expr::FunctionCall { .. } | Expr::CurriedCall { .. }
+    )
+  {
+    let symbol = id_expr("Woxi`LimitVariable");
+    let mut of_symbol = args.to_vec();
+    of_symbol[0] = crate::functions::polynomial_ast::solve::substitute_expr(
+      &args[0], pattern, &symbol,
+    );
+    of_symbol[1] = rule_expr(symbol.clone(), replacement.as_ref().clone());
+    let value = extremal_limit_ast(&of_symbol, fn_name)?;
+    return Ok(
+      if crate::functions::dsolve_tools::mentions_head(&value, fn_name) {
+        unevaluated(fn_name, args)
+      } else {
+        crate::functions::polynomial_ast::solve::substitute_expr(
+          &value, &symbol, pattern,
+        )
+      },
+    );
+  }
   limit_under_options(fn_name, args, |effective, conditional| {
     if let Expr::List(items) = &effective[0] {
       let limits = items
@@ -39227,7 +39258,7 @@ pub fn laplacian_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Rank (nesting depth) and dimensions of a rectangular array expression.
 /// A non-list is rank 0 with no dimensions; dimensions are taken from the
 /// first element at each level.
-fn tensor_shape(expr: &Expr) -> (usize, Vec<usize>) {
+pub(crate) fn tensor_shape(expr: &Expr) -> (usize, Vec<usize>) {
   match expr {
     Expr::List(items) if !items.is_empty() => {
       let (sub_rank, sub_dims) = tensor_shape(&items[0]);

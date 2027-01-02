@@ -492,7 +492,10 @@ pub fn is_atomic_object(expr: &Expr) -> bool {
       || name == "SparseArray")
     // (Without a type it holds no valid data.)
     || matches!(expr, Expr::FunctionCall { name, args }
-      if name == "NumericArray" && args.len() == 2)
+      if name == "NumericArray" && args.len() == 2
+        && matches!(&args[1], Expr::String(t)
+          if crate::evaluator::dispatch::evaluation_control::NUMERIC_ARRAY_TYPES
+            .contains(&t.as_str())))
     || crate::functions::linear_algebra_ast::is_structured_matrix(expr)
     || is_fully_atomic_object(expr)
 }

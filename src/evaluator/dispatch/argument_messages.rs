@@ -1413,25 +1413,30 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[dimension],
       ))
     }
-    ("DSolve" | "RSolve", [_, function, _, ..])
-      if name == "DSolve"
-        && matches!(function, Expr::Comparison { .. } | Expr::String(_))
-        || crate::functions::predicate_ast::is_numeric_q(function) =>
-    {
-      Some(format_message_slots(
-        &format!("{name}::dsfun: {{}} cannot be used as a function."),
-        &[function],
-      ))
-    }
-    ("DSolve", [_, Expr::List(functions), _, ..])
-      if let Some(bad) = functions.iter().find(|f| {
-        matches!(f, Expr::String(_))
+    ("DSolve" | "RSolve", [_, functions, _, ..])
+      if let Some(function) = match functions {
+        Expr::List(functions) => functions.iter().collect::<Vec<_>>(),
+        one => vec![one],
+      }
+      .into_iter()
+      .find(|f| {
+        matches!(
+          f,
+          Expr::Comparison { .. }
+            | Expr::BinaryOp {
+              op: crate::syntax::BinaryOperator::Plus
+                | crate::syntax::BinaryOperator::Minus,
+              ..
+            }
+        ) || matches!(f, Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Plus" | "Times"))
+          || matches!(f, Expr::String(_))
           || crate::functions::predicate_ast::is_numeric_q(f)
       }) =>
     {
       Some(format_message_slots(
-        "DSolve::dsfun: {} cannot be used as a function.",
-        &[bad],
+        &format!("{name}::dsfun: {{}} cannot be used as a function."),
+        &[function],
       ))
     }
     (
@@ -3933,13 +3938,13 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     ("CellularAutomaton", [_, _, Expr::List(times)])
       if let [Expr::List(range)] = &times[..]
-        && let [Expr::Integer(from), Expr::Integer(to)] = &range[..]
+        && let [Expr::Integer(from @ 0..), Expr::Integer(to)] = &range[..]
         && to < from =>
     {
       Some(format_message_slots(
         "CellularAutomaton::offts: The number of steps {} requested by \
          temporal offset specification {} must be a positive machine integer.",
-        &[&Expr::Integer(to - from + 1), &times[0]],
+        &[&Expr::Integer((to - from + 1).max(0)), &times[0]],
       ))
     }
     ("InterpolatingPolynomial", [data @ Expr::List(points), _])

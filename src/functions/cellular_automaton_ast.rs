@@ -872,10 +872,31 @@ fn steps_message(spec: &Expr, dimension: usize) -> Option<String> {
         "CellularAutomaton::offts: The number of steps {} requested by \
          temporal offset specification {{}} must be a positive machine \
          integer.",
-        t + 1
+        (t + 1).max(0)
       ),
       time,
     );
+  }
+  // No step comes before the first one.
+  {
+    fn earliest(e: &Expr) -> Option<i128> {
+      match e {
+        Expr::Integer(n) => Some(*n),
+        Expr::List(items) => items.first().and_then(earliest),
+        _ => None,
+      }
+    }
+    if matches!(time, Expr::List(_))
+      && let Some(step @ ..=-1) = earliest(time)
+    {
+      return say(
+        &format!(
+          "CellularAutomaton::offtm: Temporal offset specification {{}} \
+           requests step {step} but the lowest step is 0."
+        ),
+        time,
+      );
+    }
   }
   if parse_tspec(time).is_none()
     && matches!(time, Expr::List(items) if matches!(&items[..], [Expr::List(inner)] if inner.len() != 1)
@@ -1218,7 +1239,8 @@ fn parse_rule(expr: &Expr) -> Result<RuleSpec, String> {
           }
         });
       }
-      return growth_rule(pairs).ok_or_else(nspecnl);
+      return growth_rule(pairs)
+        .ok_or_else(|| growth_rule_message(pairs).unwrap_or_else(nspecnl));
     }
     _ => return Err(nspecnl()),
   };
@@ -1387,6 +1409,55 @@ fn coded_rule(
 /// It becomes an outer-totalistic rule: the center cell weighs 1 and each
 /// neighbor 2, so the weighted sum `s` encodes the center as `s mod 2` and
 /// the neighbor count as `s div 2`.
+/// The message about a value in the association of a growth rule.
+fn growth_rule_message(pairs: &[(Expr, Expr)]) -> Option<String> {
+  let value = |name: &str| {
+    pairs
+      .iter()
+      .find(|(k, _)| matches!(k, Expr::String(k) if k == name))
+      .map(|(_, v)| v)
+  };
+  if let Some(cases) = value("GrowthCases")
+    && !matches!(cases, Expr::List(items)
+      if items.iter().all(|c| as_nonneg_int(c).is_some()))
+  {
+    return Some(crate::syntax::format_message_slots(
+      "CellularAutomaton::invgc: Value {} of key GrowthCases should be an \
+       empty list or a list of distinct non-negative integers.",
+      &[cases],
+    ));
+  }
+  let dimension = match value("Dimension") {
+    None => 1,
+    Some(d) => as_nonneg_int(d).filter(|d| *d > 0)?,
+  };
+  let neighborhood = value("Neighborhood")?;
+  // The cells of a von Neumann and of a Moore neighborhood of range 1.
+  let known = match neighborhood {
+    Expr::String(s) => matches!(s.as_str(), "Moore" | "VonNeumann"),
+    Expr::List(_) => {
+      nonnegative_weights(neighborhood)
+        && crate::functions::calculus_ast::tensor_shape(neighborhood).0
+          == usize::try_from(dimension).ok()?
+    }
+    _ => as_nonneg_int(neighborhood).is_some_and(|n| {
+      n == 2 * dimension + 1
+        || u32::try_from(dimension)
+          .ok()
+          .and_then(|d| 3u128.checked_pow(d))
+          == Some(n)
+    }),
+  };
+  (!known).then(|| {
+    crate::syntax::format_message_slots(
+      "CellularAutomaton::invn: Value {} of key \"Neighborhood\" should be \
+       an array of non-negative machine integers, \"Moore\", \"VonNeumann\" \
+       or a size of a \"Moore\" or \"VonNeumann\" neighborhood.",
+      &[neighborhood],
+    )
+  })
+}
+
 fn growth_rule(pairs: &[(Expr, Expr)]) -> Option<RuleSpec> {
   let int_list = |e: &Expr| -> Option<Vec<u128>> {
     match e {

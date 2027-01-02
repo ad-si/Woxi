@@ -711,8 +711,89 @@ fn time_series(mut pairs: Vec<Expr>) -> Expr {
         .unwrap_or(f64::NAN)
         .total_cmp(&key(b).unwrap_or(f64::NAN))
     });
+    pairs = one_value_each(pairs, |p| key(p), mean_pair);
   }
   call1("TimeSeries", Expr::List(pairs.into()))
+}
+
+/// The entries of a path, those of the same time made one by `join`.
+fn one_value_each<T>(
+  entries: Vec<T>,
+  time: impl Fn(&T) -> Option<f64>,
+  join: impl Fn(&[T]) -> T,
+) -> Vec<T> {
+  if !entries.windows(2).any(|w| time(&w[0]) == time(&w[1])) {
+    return entries;
+  }
+  entries
+    .chunk_by(|a, b| time(a) == time(b))
+    .map(join)
+    .collect()
+}
+
+/// The mean of the values given for one time; the first where they have none.
+fn mean_value(values: &[Expr]) -> Expr {
+  fn averages(e: &Expr) -> bool {
+    match e {
+      Expr::List(items) => items.iter().all(averages),
+      _ => crate::functions::predicate_ast::is_numeric_q(e),
+    }
+  }
+  // (Associations by key.)
+  if let Expr::Association(first) = &values[0] {
+    let of_key = |key: &Expr| -> Option<Vec<Expr>> {
+      values
+        .iter()
+        .map(|v| match v {
+          Expr::Association(pairs) => pairs
+            .iter()
+            .find(|(k, _)| crate::evaluator::expr_equal(k, key))
+            .map(|(_, v)| v.clone()),
+          _ => None,
+        })
+        .collect()
+    };
+    if let Some(columns) = first
+      .iter()
+      .map(|(key, _)| Some((key.clone(), of_key(key)?)))
+      .collect::<Option<Vec<_>>>()
+    {
+      return Expr::Association(
+        columns
+          .into_iter()
+          .map(|(key, column)| (key, mean_value(&column)))
+          .collect(),
+      );
+    }
+  }
+  if values.len() > 1
+    && values.iter().all(averages)
+    && let Ok(mean) = crate::evaluator::evaluate_function_call_ast(
+      "Mean",
+      &[Expr::List(values.to_vec().into())],
+    )
+    && averages(&mean)
+  {
+    return mean;
+  }
+  values[0].clone()
+}
+
+/// [`mean_value`] for `{time, value}` lists.
+fn mean_pair(pairs: &[Expr]) -> Expr {
+  let values: Vec<Expr> = pairs
+    .iter()
+    .filter_map(|p| match p {
+      Expr::List(kv) => kv.get(1).cloned(),
+      _ => None,
+    })
+    .collect();
+  match &pairs[0] {
+    Expr::List(kv) if pairs.len() > 1 && values.len() == pairs.len() => {
+      Expr::List(vec![kv[0].clone(), mean_value(&values)].into())
+    }
+    only => only.clone(),
+  }
 }
 
 /// One realization of `DiscreteMarkovProcess[i0 | p0, m]` over the integer
@@ -1487,13 +1568,23 @@ pub fn temporal_paths(expr: &Expr) -> Option<Vec<Vec<(Expr, Expr)>>> {
   let mut out = Vec::with_capacity(paths.len());
   for p in paths {
     let Expr::List(vals) = p else { return None };
-    out.push(
-      times
-        .iter()
-        .cloned()
-        .zip(vals.iter().cloned())
-        .collect::<Vec<_>>(),
-    );
+    let mut path: Vec<(Expr, Expr)> =
+      times.iter().cloned().zip(vals.iter().cloned()).collect();
+    if path.iter().all(|(t, _)| to_time(t).is_some()) {
+      let time = |p: &(Expr, Expr)| to_time(&p.0);
+      path.sort_by(|a, b| {
+        time(a)
+          .unwrap_or(f64::NAN)
+          .total_cmp(&time(b).unwrap_or(f64::NAN))
+      });
+      path = one_value_each(path, time, |same| {
+        (
+          same[0].0.clone(),
+          mean_value(&same.iter().map(|(_, v)| v.clone()).collect::<Vec<_>>()),
+        )
+      });
+    }
+    out.push(path);
   }
   Some(out)
 }
@@ -1513,19 +1604,12 @@ pub fn time_series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if is_pairs {
         // A series runs in time order however its points were written, so
         // out-of-order stamps are sorted here rather than left as given.
-        let mut pairs: Vec<Expr> = elems.iter().map(|e| (*e).clone()).collect();
+        let pairs: Vec<Expr> = elems.iter().map(|e| (*e).clone()).collect();
         let ordered = pairs
           .iter()
           .all(|p| matches!(p, Expr::List(kv) if to_time(&kv[0]).is_some()));
         if ordered {
-          pairs.sort_by(|a, b| {
-            let key = |e: &Expr| match e {
-              Expr::List(kv) => to_time(&kv[0]).unwrap_or(f64::NAN),
-              _ => f64::NAN,
-            };
-            key(a).total_cmp(&key(b))
-          });
-          return Ok(call1("TimeSeries", Expr::List(pairs.into())));
+          return Ok(time_series(pairs));
         }
         return Ok(echo());
       }

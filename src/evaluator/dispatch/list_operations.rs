@@ -3884,8 +3884,10 @@ pub fn dispatch_list_operations(
     }
     "Table" | "ParallelTable" if args.len() >= 2 => {
       // Bounds are evaluated once and shared by the check and the iteration.
+      let shown = crate::shown_message_count();
       let mut evaluated =
         list_helpers_ast::table_evaluate_iterators(&args[1..]);
+      let _settled = crate::SettledMessages::since(shown, &evaluated);
       // A count too large to run fails the call, which comes back with
       // every iterator evaluated and each bare count `n` as `{n}`.
       let count_too_large = evaluated.iter().any(|it| {
@@ -3912,11 +3914,18 @@ pub fn dispatch_list_operations(
       let iters = list_helpers_ast::table_counted_iterators(evaluated.clone());
       // An iterator with non-numeric bounds leaves the whole call unevaluated
       // (matching wolframscript's ::iterb / ::nliter) rather than erroring.
-      let failure = list_helpers_ast::table_iterator_failure(name, &iters)
-        .and_then(|(msg, idx)| {
-          list_helpers_ast::iterator_failure_reports(&iters, idx, &msg)
-            .map(|reports| (msg, idx, reports))
-        });
+      // (The bounds have reported what they had to, but for the number of
+      // infinite steps.)
+      let fails = || list_helpers_ast::table_iterator_failure(name, &iters);
+      let failure = if iters.iter().any(list_helpers_ast::is_endless_range) {
+        fails()
+      } else {
+        crate::quietly(fails)
+      }
+      .and_then(|(msg, idx)| {
+        list_helpers_ast::iterator_failure_reports(&iters, idx, &msg)
+          .map(|reports| (msg, idx, reports))
+      });
       if let Some((msg, idx, reports)) = failure {
         // An inner iterator fails inside the loop: ParallelTable, having
         // handed the loop to Table, reports it as Table's and fails.
@@ -8205,7 +8214,9 @@ pub fn dispatch_list_operations(
     "Do" | "ParallelDo" if args.len() >= 2 => {
       // An iterator that counts past the machine integers is reported (twice,
       // as by Table) with its bounds evaluated, a bare count as `{n}`.
+      let before = crate::shown_message_count();
       let mut shown = list_helpers_ast::table_preevaluate_iterators(&args[1..]);
+      let _settled = crate::SettledMessages::since(before, &shown);
       let too_large = |it: &Expr| {
         list_helpers_ast::numeric_iterator_count(it)
           .is_some_and(|c| c >= i64::MAX as f64)

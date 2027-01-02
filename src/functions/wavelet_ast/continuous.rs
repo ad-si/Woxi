@@ -362,7 +362,15 @@ pub fn continuous_wavelet_transform_ast(
     Some(w @ Expr::FunctionCall { .. })
       if parse_continuous_wavelet(w).is_none() =>
     {
-      if !super::data::report_wavelet_order(w) {
+      if super::data::parse_discrete_wavelet(w).is_some() {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          &format!(
+            "{fname}::bdwave: The wavelet specification {{}} cannot be used \
+             to perform {fname}."
+          ),
+          &[w],
+        ));
+      } else if !super::data::report_wavelet_order(w) {
         crate::emit_message(&crate::syntax::format_message_with_expr(
           &format!("{fname}::bbdwave: The specification "),
           w,

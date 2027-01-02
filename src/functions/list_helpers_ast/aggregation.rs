@@ -1046,6 +1046,28 @@ pub fn min_max_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Complex numbers have no order.
+  fn without_order(list: &Expr) -> Option<&Expr> {
+    let Expr::List(items) = list else {
+      return None;
+    };
+    if items.len() > 1
+      && items
+        .iter()
+        .any(crate::functions::predicate_ast::is_complex_number)
+    {
+      return Some(list);
+    }
+    items.iter().find_map(without_order)
+  }
+  if let Some(bad) = without_order(list) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "MinMax::nord: Invalid comparison with {} attempted.",
+      &[bad],
+    ));
+    return Ok(unevaluated("MinMax", args));
+  }
+
   // Evaluate Min and Max through the normal evaluator so the result keeps
   // exact integer / rational arithmetic.
   let min_expr =

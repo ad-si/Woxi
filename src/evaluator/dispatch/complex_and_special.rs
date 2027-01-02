@@ -19539,6 +19539,14 @@ fn compute_arc_length_curve(
       if !dims_ok {
         return unevaluated();
       }
+      if crate::functions::linear_algebra_ast::is_outside_chart(chart, comps) {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "ArcLength::bdpt: Evaluation point {} is incompatible with the \
+           coordinate assumptions of the specified coordinate chart.",
+          &[curve],
+        ));
+        return unevaluated();
+      }
       let r = comps[0].clone();
       let mut terms = Vec::with_capacity(comps.len());
       for (i, c) in comps.iter().enumerate() {

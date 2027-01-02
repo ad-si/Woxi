@@ -1933,7 +1933,7 @@ pub fn dispatch_calculus_functions(
                 &[other],
               );
               for _ in 0..times * terms {
-                crate::emit_uncounted_message(&message);
+                crate::emit_message(&message);
               }
             }
           }
