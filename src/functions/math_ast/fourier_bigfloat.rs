@@ -2,10 +2,11 @@
 //!
 //! The transform runs along every axis at the working precision of the
 //! lowest-precision entry, with twiddle factors `e^(2πik/n)` tabulated once
-//! per length; the result carries that precision. Parts below it (the
-//! imaginary parts of the transform of a symmetric list, say) are zeros of
-//! the matching accuracy.
+//! per length. Every part of the result has the precision that its error
+//! leaves (see `fourier_errors`), and a part below its error is a zero of the
+//! matching accuracy.
 
+use super::fourier_errors::{Inexact, transform};
 use super::numerical::{expr_to_bigfloat, with_astro_consts};
 use super::{bigfloat_to_f64_approx, bigfloat_to_string, wl_fraction_digits};
 use crate::syntax::Expr;
@@ -45,11 +46,16 @@ fn array_precision(e: &Expr) -> Option<(f64, Vec<usize>)> {
         args.iter().all(|a| matches!(a, Expr::Integer(_)))
       }
       // Complex numbers: `re + im I`, `im I` or `Complex[re, im]`.
-      Expr::FunctionCall { name, args } if name == "Complex" => args
-        .iter()
-        .all(|a| scalar_part(a).is_some_and(|p| record(p, lowest))),
-      _ => complex_parts(e)
-        .is_some_and(|(re, im)| record(&re, lowest) && record(&im, lowest)),
+      Expr::FunctionCall { name, args }
+        if name == "Complex" && args.len() == 2 =>
+      {
+        *lowest = lowest.min(complex_precision(&args[0], &args[1]));
+        args.iter().all(|a| scalar_part(a).is_some())
+      }
+      _ => complex_parts(e).is_some_and(|(re, im)| {
+        *lowest = lowest.min(complex_precision(&re, &im));
+        true
+      }),
     }
   }
   fn record(e: &Expr, lowest: &mut f64) -> bool {
@@ -83,6 +89,24 @@ fn scalar_part(e: &Expr) -> Option<&Expr> {
     }
     _ => None,
   }
+}
+
+/// The precision of `re + im I`: its size over the size of its error.
+fn complex_precision(re: &Expr, im: &Expr) -> f64 {
+  let size_and_error = |e: &Expr| -> (f64, f64) {
+    let size = crate::functions::math_ast::try_eval_to_f64(e)
+      .unwrap_or_default()
+      .abs();
+    match e {
+      Expr::BigFloat(digits, accuracy) if digits == "0" => {
+        (0.0, 10f64.powf(-accuracy))
+      }
+      Expr::BigFloat(_, precision) => (size, size * 10f64.powf(-precision)),
+      _ => (size, 0.0),
+    }
+  };
+  let ((a, a_err), (b, b_err)) = (size_and_error(re), size_and_error(im));
+  a.hypot(b).log10() - a_err.hypot(b_err).log10()
 }
 
 /// The real and imaginary parts of a complex number with exact or
@@ -124,7 +148,7 @@ pub(crate) fn fourier_bigfloat(
   }
   let (precision, shape) = array_precision(array)?;
   let bits = (precision * std::f64::consts::LOG2_10).ceil() as usize + 96;
-  let (data, transformed) = with_astro_consts(|cc| -> Option<_> {
+  let (data, errors, real) = with_astro_consts(|cc| -> Option<_> {
     let mut data: Vec<Complex> = Vec::new();
     fn flatten(
       e: &Expr,
@@ -143,33 +167,73 @@ pub(crate) fn fourier_bigfloat(
       }
     }
     flatten(array, bits, cc, &mut data)?;
-    let total = data.len();
-    let mut stride = total;
+    let real = data.iter().all(|(_, im)| im.is_zero());
+    let mut errors: Vec<(f64, f64)> = data
+      .iter()
+      .map(|(re, im)| {
+        let u = Inexact::of_data(approx(re), approx(im));
+        (u.re_err, u.im_err)
+      })
+      .collect();
+    let mut stride = data.len();
     for &n in &shape {
       stride /= n;
-      transform_axis(&mut data, n, stride, param_a, param_b, inverse, bits, cc);
+      transform_axis(
+        &mut data,
+        &mut errors,
+        n,
+        stride,
+        param_a,
+        param_b,
+        inverse,
+        bits,
+        cc,
+      );
     }
-    Some((data, total))
+    // The normalization is one factor with an error of its own.
+    let power = if inverse {
+      param_a + 1.0
+    } else {
+      param_a - 1.0
+    };
+    if power != 0.0 && data.len() > 1 {
+      for ((re, im), (re_err, im_err)) in data.iter().zip(&mut errors) {
+        *re_err += approx(re).abs();
+        if *im_err > 0.0 {
+          *im_err += approx(im).abs();
+        }
+      }
+    }
+    Some((data, errors, real))
   })
   .ok()??;
-  let _ = transformed;
 
-  // Parts below the precision of the result are zeros of that accuracy.
+  // A part below its error is a zero of that accuracy. Rounding leaves tiny
+  // numbers in place of parts that are zero without an error.
+  let unit = 10f64.powf(-precision);
   let largest = data
     .iter()
-    .flat_map(|(re, im)| [re, im])
-    .filter_map(bigfloat_to_f64_approx)
-    .fold(0.0f64, |m, x| m.max(x.abs()));
-  let accuracy = precision - largest.max(f64::MIN_POSITIVE).log10();
-  let threshold = 10f64.powf(-accuracy);
-  let negligible = |x: &BigFloat| {
-    bigfloat_to_f64_approx(x).is_none_or(|v| v.abs() < threshold)
-  };
-  let any_complex = data.iter().any(|(_, im)| !negligible(im));
-  let to_expr = |x: &BigFloat| -> Option<Expr> {
-    if negligible(x) {
+    .flat_map(|(re, im)| [approx(re).abs(), approx(im).abs()])
+    .fold(0.0f64, f64::max);
+  let rounding = largest * unit * 1e-9;
+  let negligible =
+    |x: &BigFloat, err: f64| approx(x).abs() <= (err * unit).max(rounding);
+  // Complex data whose transform is real has no imaginary parts at all.
+  let any_complex = real
+    || data
+      .iter()
+      .zip(&errors)
+      .any(|((_, im), (_, err))| !negligible(im, *err));
+  let to_expr = |x: &BigFloat, err: f64| -> Option<Expr> {
+    if negligible(x, err) {
+      let accuracy = -(err * unit).max(rounding).max(f64::MIN_POSITIVE).log10();
       return Some(Expr::BigFloat("0".into(), accuracy));
     }
+    let precision = if err == 0.0 {
+      precision
+    } else {
+      precision + (approx(x).abs() / err).log10()
+    };
     let digits = wl_fraction_digits(x, precision);
     let s = with_astro_consts(|cc| bigfloat_to_string(x, Some(digits), RM, cc))
       .ok()?
@@ -177,12 +241,12 @@ pub(crate) fn fourier_bigfloat(
     Some(Expr::BigFloat(s, precision))
   };
   let mut values = Vec::with_capacity(data.len());
-  for (re, im) in &data {
-    let re = to_expr(re)?;
-    values.push(if any_complex {
+  for ((re, im), (re_err, im_err)) in data.iter().zip(&errors) {
+    let re = to_expr(re, *re_err)?;
+    values.push(if any_complex && *im_err > 0.0 {
       crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
         name: "Complex".to_string(),
-        args: vec![re, to_expr(im)?].into(),
+        args: vec![re, to_expr(im, *im_err)?].into(),
       })
       .ok()?
     } else {
@@ -205,12 +269,17 @@ pub(crate) fn fourier_bigfloat(
   Some(build(&values, &shape))
 }
 
+fn approx(x: &BigFloat) -> f64 {
+  bigfloat_to_f64_approx(x).unwrap_or_default()
+}
+
 /// Transforms every line of length `n` and spacing `stride` of `data` in
 /// place: `v_s = n^((a−1)/2) Σ_r u_r e^(2πi b r s/n)` (`n^((−1−a)/2)` and
-/// `−b` for the inverse).
+/// `−b` for the inverse). `errors` holds the errors of the parts.
 #[allow(clippy::too_many_arguments)]
 fn transform_axis(
   data: &mut [Complex],
+  errors: &mut [(f64, f64)],
   n: usize,
   stride: usize,
   param_a: f64,
@@ -253,6 +322,24 @@ fn transform_axis(
       let line: Vec<Complex> = (0..n)
         .map(|k| data[base + off + k * stride].clone())
         .collect();
+      let inexact: Vec<Inexact> = line
+        .iter()
+        .enumerate()
+        .map(|(k, (re, im))| {
+          let (re_err, im_err) = errors[base + off + k * stride];
+          Inexact {
+            re: approx(re),
+            im: approx(im),
+            re_err,
+            im_err,
+          }
+        })
+        .collect();
+      let factor = approx(&scaling);
+      for (s, v) in transform(&inexact, b).iter().enumerate() {
+        errors[base + off + s * stride] =
+          (v.re_err * factor, v.im_err * factor);
+      }
       for s in 0..n {
         let (mut re, mut im) = (zero.clone(), zero.clone());
         for (r, (ur, ui)) in line.iter().enumerate() {
