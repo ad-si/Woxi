@@ -101970,18 +101970,23 @@ fn grid_cell_magnify_is_drawn_not_printed() {
 /// styled this way, and used to print as the source text of the call.
 #[test]
 fn styled_magnify_is_drawn_not_printed() {
-  for content in ["Grid[{{\"p\", \"q\"}, {\"r\", \"s\"}}]", "Column[{7, 8}]", "\"pq\""] {
-    let cell =
-      export_svg(&format!("Grid[{{{{1, Pane[Magnify[{content}, 2], {{90, 95}}]}}}}]"));
+  for content in [
+    "Grid[{{\"p\", \"q\"}, {\"r\", \"s\"}}]",
+    "Column[{7, 8}]",
+    "\"pq\"",
+  ] {
+    let cell = export_svg(&format!(
+      "Grid[{{{{1, Pane[Magnify[{content}, 2], {{90, 95}}]}}}}]"
+    ));
     assert!(!cell.contains("Magnify"), "{cell}");
     assert!(!cell.contains("Grid["), "{cell}");
   }
-  let styled =
-    export_svg("Style[Magnify[Grid[{{\"p\", \"q\"}}], 2], Red, 20]");
+  let styled = export_svg("Style[Magnify[Grid[{{\"p\", \"q\"}}], 2], Red, 20]");
   assert!(!styled.contains("Magnify"), "{styled}");
   assert!(styled.contains("fill=\"rgb(255,0,0)\""), "{styled}");
   assert!(styled.contains("font-size=\"20\""), "{styled}");
-  let plain = root_svg_size(&export_svg("Style[Grid[{{\"p\", \"q\"}}], Red, 20]"));
+  let plain =
+    root_svg_size(&export_svg("Style[Grid[{{\"p\", \"q\"}}], Red, 20]"));
   assert_eq!(root_svg_size(&styled), (2.0 * plain.0, 2.0 * plain.1));
 }
 
@@ -102017,7 +102022,9 @@ fn grid_rows_of_small_text_are_lower() {
     root_svg_size(&export_svg(&format!("Grid[{{{row}, {row}}}]"))).1
   };
   let small = |size: u32| {
-    format!("{{Style[\"p\", FontSize -> {size}], Style[\"q\", FontSize -> {size}]}}")
+    format!(
+      "{{Style[\"p\", FontSize -> {size}], Style[\"q\", FontSize -> {size}]}}"
+    )
   };
   assert_eq!(height("{\"p\", \"q\"}"), 32.0);
   assert_eq!(height(&small(12)), 28.0);
