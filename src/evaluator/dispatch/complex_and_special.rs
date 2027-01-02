@@ -5577,7 +5577,7 @@ fn tooltip_box(content: Expr, label: &Expr) -> Expr {
 }
 
 /// The `ButtonBox` that `Button[label, action, opts…]` boxes as.
-fn button_box(label: Expr, action: &Expr, opts: &[Expr]) -> Expr {
+fn button_box(label: Expr, action: Option<&Expr>, opts: &[Expr]) -> Expr {
   let option_name = |o: &Expr| match o {
     Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
       match pattern.as_ref() {
@@ -5587,23 +5587,31 @@ fn button_box(label: Expr, action: &Expr, opts: &[Expr]) -> Expr {
     }
     _ => String::new(),
   };
-  let mut options: Vec<Expr> = opts.to_vec();
-  let defaults = [
+  // The action comes first, then the options as given, then the defaults of
+  // those that are missing.
+  let (action, evaluator) = match action {
+    Some(action) => (action.clone(), None),
+    None => (
+      Expr::List(vec![].into()),
+      Some(rule_expr(id_expr("Evaluator"), id_expr("None"))),
+    ),
+  };
+  let mut options = vec![Expr::RuleDelayed {
+    pattern: Box::new(id_expr("ButtonFunction")),
+    replacement: Box::new(action),
+  }];
+  options.extend(evaluator);
+  options.extend(opts.iter().cloned());
+  for default in [
     rule_expr(id_expr("Appearance"), id_expr("Automatic")),
-    Expr::RuleDelayed {
-      pattern: Box::new(id_expr("ButtonFunction")),
-      replacement: Box::new(action.clone()),
-    },
     rule_expr(id_expr("Evaluator"), id_expr("Automatic")),
     rule_expr(id_expr("Method"), str_expr("Preemptive")),
-  ];
-  for default in defaults {
+  ] {
     let key = option_name(&default);
     if !options.iter().any(|o| option_name(o) == key) {
       options.push(default);
     }
   }
-  options.sort_by_key(|o| option_name(o));
   let mut box_args = vec![label];
   box_args.extend(options);
   call("ButtonBox", box_args)
@@ -6633,38 +6641,44 @@ fn default_box_form(expr: &Expr) -> Expr {
     }
     // `Mouseover[expr, over]` shows `expr`, and `over` while the pointer is
     // over it: a `PaneSelectorBox` keyed by the front end's mouse-over state.
+    // Its options come before the defaults, which are always written.
     Expr::FunctionCall { name, args }
-      if name == "Mouseover" && args.len() == 2 =>
-    {
-      call(
-        "PaneSelectorBox",
-        vec![
-          Expr::List(
-            vec![
-              rule_expr(id_expr("False"), expr_to_box_form(&args[0])),
-              rule_expr(id_expr("True"), expr_to_box_form(&args[1])),
-            ]
-            .into(),
-          ),
-          call(
-            "Dynamic",
-            vec![call("CurrentValue", vec![str_expr("MouseOver")])],
-          ),
-          rule_expr(id_expr("ImageSize"), id_expr("All")),
-        ],
-      )
-    }
-    // `Button[label, action, opts…]` → `ButtonBox[label-box, opts…]`, the
-    // action held in `ButtonFunction :> action`, with the options sorted
-    // by name as wolframscript writes them: `ToBoxes[Button[x, r = 1]]` is
-    // `ButtonBox["x", Appearance -> Automatic, ButtonFunction :> (r = 1),
-    // Evaluator -> Automatic, Method -> "Preemptive"]`.
-    Expr::FunctionCall { name, args }
-      if name == "Button"
+      if name == "Mouseover"
         && args.len() >= 2
         && args[2..].iter().all(crate::syntax::is_rule_expr) =>
     {
-      button_box(expr_to_box_form(&args[0]), &args[1], &args[2..])
+      let mut parts = vec![
+        Expr::List(
+          vec![
+            rule_expr(id_expr("False"), expr_to_box_form(&args[0])),
+            rule_expr(id_expr("True"), expr_to_box_form(&args[1])),
+          ]
+          .into(),
+        ),
+        call(
+          "Dynamic",
+          vec![call("CurrentValue", vec![str_expr("MouseOver")])],
+        ),
+      ];
+      parts.extend(args[2..].iter().cloned());
+      parts.push(rule_expr(id_expr("ImageSize"), id_expr("Automatic")));
+      parts.push(rule_expr(id_expr("FrameMargins"), Expr::Integer(0)));
+      call("PaneSelectorBox", parts)
+    }
+    // `Button[label, action, opts…]` → `ButtonBox[label-box, opts…]`, the
+    // action held in `ButtonFunction :> action`: `ToBoxes[Button[x, r = 1]]`
+    // is `ButtonBox["x", ButtonFunction :> (r = 1), Appearance -> Automatic,
+    // Evaluator -> Automatic, Method -> "Preemptive"]`.
+    Expr::FunctionCall { name, args }
+      if name == "Button"
+        && !args.is_empty()
+        && args.iter().skip(2).all(crate::syntax::is_rule_expr) =>
+    {
+      button_box(
+        expr_to_box_form(&args[0]),
+        args.get(1),
+        args.as_slice().get(2..).unwrap_or(&[]),
+      )
     }
     // `Invisible[expr]` keeps the room `expr` takes but draws nothing: its
     // box is the content's, with `ShowContents -> False`.

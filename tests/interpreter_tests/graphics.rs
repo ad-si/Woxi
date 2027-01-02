@@ -109089,13 +109089,24 @@ mod interactive_wrapper_boxes {
   fn button_boxes_with_its_action_held() {
     assert_eq!(
       interpret("ToBoxes[Button[x, r = 1]]").unwrap(),
-      "ButtonBox[x, Appearance -> Automatic, ButtonFunction :> (r = 1), \
+      "ButtonBox[x, ButtonFunction :> (r = 1), Appearance -> Automatic, \
        Evaluator -> Automatic, Method -> Preemptive]"
     );
     assert_eq!(
       interpret("ToBoxes[Button[x, f[1], ImageSize -> Medium]]").unwrap(),
-      "ButtonBox[x, Appearance -> Automatic, ButtonFunction :> f[1], \
-       Evaluator -> Automatic, ImageSize -> Medium, Method -> Preemptive]"
+      "ButtonBox[x, ButtonFunction :> f[1], ImageSize -> Medium, \
+       Appearance -> Automatic, Evaluator -> Automatic, \
+       Method -> Preemptive]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Button[x, f[1], Method -> \"Queued\"]]").unwrap(),
+      "ButtonBox[x, ButtonFunction :> f[1], Method -> Queued, \
+       Appearance -> Automatic, Evaluator -> Automatic]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Button[x]]").unwrap(),
+      "ButtonBox[x, ButtonFunction :> {}, Evaluator -> None, \
+       Appearance -> Automatic, Method -> Preemptive]"
     );
   }
 
@@ -109104,7 +109115,14 @@ mod interactive_wrapper_boxes {
     assert_eq!(
       interpret("ToBoxes[Mouseover[x, y]]").unwrap(),
       "PaneSelectorBox[{False -> x, True -> y}, \
-       Dynamic[CurrentValue[MouseOver]], ImageSize -> All]"
+       Dynamic[CurrentValue[MouseOver]], ImageSize -> Automatic, \
+       FrameMargins -> 0]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Mouseover[x, y, ImageSize -> All]]").unwrap(),
+      "PaneSelectorBox[{False -> x, True -> y}, \
+       Dynamic[CurrentValue[MouseOver]], ImageSize -> All, \
+       ImageSize -> Automatic, FrameMargins -> 0]"
     );
   }
 

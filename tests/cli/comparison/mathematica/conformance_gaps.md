@@ -15302,11 +15302,7 @@ gets arguments from the front end (its `ButtonSource`, which seems to be
 the label's boxes). Which arguments those are is not yet verified, so
 Woxi does not emulate the call.
 
-The box forms Woxi now gives `Button` (`ButtonBox[…, ButtonFunction :> …]`)
-and `Mouseover` (`PaneSelectorBox[{False -> …, True -> …},
-Dynamic[CurrentValue["MouseOver"]], ImageSize -> All]`) follow the front
-end's documented structure. Their exact option lists have not been checked
-against `wolframscript`. In a kernel without a front end, `MouseAnnotation[]`
+In a kernel without a front end, `MouseAnnotation[]`
 answers like `MousePosition` (`FrontEndObject::notavail`, `$Failed`), which
 is not yet verified either.
 
