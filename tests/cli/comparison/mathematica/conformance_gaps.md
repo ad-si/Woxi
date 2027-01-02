@@ -18631,6 +18631,37 @@ Found with seed 2005:
   `HistogramDistribution` keeps exact numbers.
 - `PadeApproximant[Abs[x], {x, 0, {1, 1}}]` reports `nser`.
 
+Found with seed 2006:
+
+- `:` after anything but a symbol or a pattern is a syntax error
+  (`Hold[1:z]`, `Hold[f[x]:z]`, `Hold[(a):z]`); Woxi reads an `Optional`.
+- A missing part specification is `Null` with a warning (`f[[1, ]]`).
+- `TorusGraph[{3, a}]` has `3*a` vertices and `6*a` edges.
+- The tag of an edge is kept by `GraphUnion`, `UndirectedGraph` and
+  `NeighborhoodGraph`, and set over the arrow by `TeXForm` and `StandardForm`.
+- `RomanNumeral` writes numbers from 5000 on with overscripts.
+- `HypergeometricU[2, a, x]` and the integrals of `InverseGudermannian` have
+  closed forms; `HarmonicNumber[n, n, -4]` is an `AlternatingHarmonicNumber`.
+- `TrigExpand[Cos[3]^3 + x]` expands the cosine of a number beside a symbol.
+- `Roots[(x - 2)^5 == 1, x]` solves the shifted power by radicals and lists
+  the roots in the order of the arguments; `Solve[(x - Pi)^6 == 2, x]` nests
+  the `Root` of the cubic in a square root.
+- The conjugate roots of `Solve[y^3 == 0.3 a b, y]` come the other way round
+  than with one parameter.
+- `ToString[Hold[a <> b^c]]` needs no parentheses.
+- `(2*I) = 3` names `I 2` in `Set::write`.
+- `RandomVariate[UniformDistribution[{4}]]` is a number.
+- `PDF` of a product at a machine number outside the support is `0.`.
+- `AsymptoticIntegrate[Tan[x], x, {2 y, 0, 7}]` leaves an `Apart`.
+- `ParallelTable` shows a later iterator as it is written.
+- `Resolve[ForAll[{x, y}, x^2 + y^(5/2) + 1 > 0], Reals]` is `False`.
+- `Rest[LinearGradientFilling[{Red, Green}]]` shows its defaults.
+- `NIntegrate` of an integrand that stays symbolic reports `inumr` for
+  several variables, too; `LinearProgramming` with a cost vector of another
+  length reports `lpdim`.
+- `DiscreteAsymptotic[Inactive[Product][Binomial[n, k]^2, {k, 0, n}],
+  n -> Infinity]` has a closed form with `Glaisher`; Woxi does not finish.
+
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for
 `Sqrt[4/(3 (1 + Sqrt[5]))]` (`2/Sqrt[3*(1 + Sqrt[5])]`). The collection of a

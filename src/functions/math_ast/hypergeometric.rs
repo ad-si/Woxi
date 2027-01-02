@@ -2470,15 +2470,16 @@ pub fn hypergeometric_u_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // U[1, b, z] = z^{1-b} · E^z · Gamma[b-1, z] for integer b ≥ 2.
   // Combined with the integer-a Gamma closed form this collapses cases
-  // like `HypergeometricU[1, 4, 8] → 41/256` exactly.
+  // like `HypergeometricU[1, 4, 8] → 41/256` exactly. Any other b but 1
+  // has the same form with an incomplete Gamma function.
   if matches!(&args[0], Expr::Integer(1))
-    && let Expr::Integer(b) = &args[1]
-    && *b >= 2
+    && !matches!(&args[1], Expr::Integer(1))
   {
-    let z = &args[2];
-    let pow_z = pow(z.clone(), Expr::Integer(1 - *b));
+    let (b, z) = (&args[1], &args[2]);
+    let pow_z = pow(z.clone(), minus2(Expr::Integer(1), b.clone()));
     let exp_z = pow(id_expr("E"), z.clone());
-    let gamma = call("Gamma", vec![Expr::Integer(*b - 1), z.clone()]);
+    let order = minus2(b.clone(), Expr::Integer(1));
+    let gamma = call("Gamma", vec![order, z.clone()]);
     return crate::evaluator::evaluate_expr_to_expr(&times(vec![
       pow_z, exp_z, gamma,
     ]));

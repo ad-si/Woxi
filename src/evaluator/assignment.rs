@@ -3200,9 +3200,19 @@ pub(crate) fn evaluated_arithmetic_lhs(lhs: &Expr) -> Expr {
     if head == "Times" && args.len() > 1 {
       args.retain(|a| !matches!(a, Expr::Integer(1)));
     }
+    // (`I` orders among the numbers by its real part 0.)
+    let imaginary = |e: &Expr| matches!(e, Expr::Identifier(s) | Expr::Constant(s) if s == "I");
     crate::functions::list_helpers_ast::sort_by_tolerant(
       &mut args,
-      crate::functions::list_helpers_ast::sorting::canonical_cmp,
+      |a: &Expr, b: &Expr| {
+        let value = crate::functions::math_ast::try_eval_to_f64;
+        let zero = std::cmp::Ordering::Equal;
+        match (imaginary(a), imaginary(b), value(a), value(b)) {
+          (true, false, _, Some(v)) => 0.0.partial_cmp(&v).unwrap_or(zero),
+          (false, true, Some(v), _) => v.partial_cmp(&0.0).unwrap_or(zero),
+          _ => crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b),
+        }
+      },
     );
   }
   match <[Expr; 1]>::try_from(args) {
@@ -5343,7 +5353,19 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
   // idiom for a family of point-transform functions) actually fire on
   // later calls instead of leaving them unevaluated.
   if let Expr::CurriedCall { .. } = lhs {
-    let evaluated_lhs = evaluate_curried_lhs_non_pattern_parts(lhs)?;
+    let evaluated_lhs = evaluated_curried_lhs(lhs)?;
+    if matches!(evaluated_lhs, Expr::FunctionCall { .. }) {
+      return set_ast(&evaluated_lhs, rhs);
+    }
+    if has_pattern_head(&evaluated_lhs) {
+      let rhs_value = evaluate_expr_to_expr(rhs)?;
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Set::nosym: ",
+        &evaluated_lhs,
+        " does not contain a symbol to attach a rule to.",
+      ));
+      return Ok(rhs_value);
+    }
     let outer_head = if let Expr::CurriedCall { func, .. } = &evaluated_lhs {
       let mut inner = func.as_ref();
       loop {
@@ -5522,6 +5544,53 @@ fn evaluate_curried_lhs_non_pattern_parts(
     }
     other => Ok(other.clone()),
   }
+}
+
+/// What the left-hand side `f[a][b]` of an assignment names once its head is
+/// evaluated: after `f[x_] := g[x]` the definition `f[x_][y_] := …` belongs
+/// to `g[x_][y_]`. Only heads of symbols that are not built in can have such
+/// values.
+pub(crate) fn evaluated_curried_lhs(
+  lhs: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let parts = evaluate_curried_lhs_non_pattern_parts(lhs)?;
+  let mut inner = &parts;
+  while let Expr::CurriedCall { func, .. } = inner {
+    inner = func;
+  }
+  match inner {
+    Expr::FunctionCall { name, .. }
+      if !crate::evaluator::functions::is_builtin_symbol(name) => {}
+    _ => return Ok(parts),
+  }
+  let Expr::CurriedCall { func, args } = &parts else {
+    return Ok(parts);
+  };
+  let head = evaluate_expr_to_expr(func)?;
+  Ok(match &head {
+    Expr::Identifier(symbol) | Expr::Constant(symbol) => {
+      call(symbol, args.clone())
+    }
+    _ => Expr::CurriedCall {
+      func: Box::new(head),
+      args: args.clone(),
+    },
+  })
+}
+
+/// The pattern at the bottom of a curried left-hand side: `(x_)[y_]` has no
+/// symbol a rule could be attached to.
+fn has_pattern_head(lhs: &Expr) -> bool {
+  let mut inner = lhs;
+  while let Expr::CurriedCall { func, .. } = inner {
+    inner = func;
+  }
+  !matches!(inner, Expr::FunctionCall { name, .. } if name != "Pattern" && name != "Blank")
+    && crate::evaluator::pattern_matching::contains_pattern(inner)
+    && matches!(
+      crate::evaluator::pattern_matching::get_expr_head(inner).as_str(),
+      "Pattern" | "Blank"
+    )
 }
 
 /// The body stored for a delayed definition `lhs := Evaluate[inner]`: the
@@ -6154,7 +6223,24 @@ fn store_definition(
   // idiom for building an indexed family of functions), rather than storing
   // a rule keyed on the literal symbol `n`, which could never fire.
   if let Expr::CurriedCall { .. } = lhs {
-    let evaluated_lhs = evaluate_curried_lhs_non_pattern_parts(lhs)?;
+    let evaluated_lhs = evaluated_curried_lhs(lhs)?;
+    if matches!(evaluated_lhs, Expr::FunctionCall { .. }) {
+      let conditional = match body_condition {
+        Some(cond) => {
+          call("Condition", vec![evaluated_lhs.clone(), cond.clone()])
+        }
+        None => evaluated_lhs.clone(),
+      };
+      return store_definition(&conditional, body, delayed);
+    }
+    if has_pattern_head(&evaluated_lhs) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "SetDelayed::nosym: ",
+        &evaluated_lhs,
+        " does not contain a symbol to attach a rule to.",
+      ));
+      return Ok(fail_expr());
+    }
     let outer_head = if let Expr::CurriedCall { func, .. } = &evaluated_lhs {
       let mut inner = func.as_ref();
       loop {

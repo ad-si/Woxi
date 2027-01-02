@@ -424,7 +424,7 @@ mod table_symbolic_bounds {
     );
     assert_eq!(
       woxi::get_captured_messages_raw(),
-      ["Table::iterb: Iterator {i, x, 3} does not have appropriate bounds."]
+      ["Table::iterb: Iterator {i, x, 3} does not have appropriate bounds."; 2]
     );
   }
 

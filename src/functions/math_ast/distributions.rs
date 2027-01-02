@@ -821,6 +821,9 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "NormalDistribution" => pdf_normal(dargs, x),
     "MultinormalDistribution" => pdf_multinormal(dargs, &x),
     "ProductDistribution" => {
+      if let Some(density) = product_density_at_reals(dargs, &x)? {
+        return Ok(density);
+      }
       let density = pdf_product_distribution(dargs, &x);
       // At a point with numbers in it the pieces fold.
       let at_numbers = matches!(&x, Expr::List(vs)
@@ -3207,13 +3210,15 @@ fn pdf_uniform(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
         if bounds.len() == 2 {
           (bounds[0].clone(), bounds[1].clone())
         } else {
-          return Err(InterpreterError::EvaluationError(
-            "UniformDistribution: expected {min, max}".into(),
+          return Ok(call(
+            "PDF",
+            vec![unevaluated("UniformDistribution", dargs), x],
           ));
         }
       } else {
-        return Err(InterpreterError::EvaluationError(
-          "UniformDistribution: expected a list {min, max}".into(),
+        return Ok(call(
+          "PDF",
+          vec![unevaluated("UniformDistribution", dargs), x],
         ));
       }
     }
@@ -4726,13 +4731,15 @@ fn cdf_uniform(dargs: &[Expr], x: Expr) -> Result<Expr, InterpreterError> {
         if bounds.len() == 2 {
           (bounds[0].clone(), bounds[1].clone())
         } else {
-          return Err(InterpreterError::EvaluationError(
-            "UniformDistribution: expected {min, max}".into(),
+          return Ok(call(
+            "CDF",
+            vec![unevaluated("UniformDistribution", dargs), x],
           ));
         }
       } else {
-        return Err(InterpreterError::EvaluationError(
-          "UniformDistribution: expected a list {min, max}".into(),
+        return Ok(call(
+          "CDF",
+          vec![unevaluated("UniformDistribution", dargs), x],
         ));
       }
     }
@@ -17047,6 +17054,66 @@ fn pdf_product_general(dargs: &[Expr], x: &Expr) -> Expr {
     int(0),
   ))
   .unwrap_or_else(|_| unevaluated_call())
+}
+
+/// The density of a product of two distributions where one coordinate is a
+/// machine number: its factor is a number `c` times the density of the other
+/// one, whose support `y >= 0` then becomes the exception,
+/// `Piecewise[{{0., y < 0}}, c*2/E^(2*y)]`.
+fn product_density_at_reals(
+  dargs: &[Expr],
+  x: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let (Expr::List(point), [_, _]) = (x, dargs) else {
+    return Ok(None);
+  };
+  let [a, b] = &point[..] else {
+    return Ok(None);
+  };
+  let (number, other) = match (a, b) {
+    (Expr::Real(_), b) if try_eval_to_f64(b).is_none() => (0, 1),
+    (a, Expr::Real(_)) if try_eval_to_f64(a).is_none() => (1, 0),
+    _ => return Ok(None),
+  };
+  let density = |i: usize| pdf_ast(&[dargs[i].clone(), point[i].clone()]);
+  let factor = density(number)?;
+  if !matches!(factor, Expr::Real(_)) {
+    return Ok(None);
+  }
+  let rest = density(other)?;
+  let Expr::FunctionCall { name, args } = &rest else {
+    return eval(&times2(factor, rest)).map(Some);
+  };
+  if name != "Piecewise" {
+    return eval(&times2(factor, rest.clone())).map(Some);
+  }
+  let [Expr::List(cases), Expr::Integer(0)] = args.as_slice() else {
+    return Ok(None);
+  };
+  let [Expr::List(case)] = &cases[..] else {
+    return Ok(None);
+  };
+  let [
+    value,
+    Expr::Comparison {
+      operands,
+      operators,
+    },
+  ] = &case[..]
+  else {
+    return Ok(None);
+  };
+  let outside = match operators[..] {
+    [ComparisonOp::GreaterEqual] => ComparisonOp::Less,
+    [ComparisonOp::Greater] => ComparisonOp::LessEqual,
+    _ => return Ok(None),
+  };
+  let outside = Expr::Comparison {
+    operands: operands.clone(),
+    operators: vec![outside],
+  };
+  let inside = eval(&times2(factor, value.clone()))?;
+  Ok(Some(piecewise(vec![(Expr::Real(0.0), outside)], inside)))
 }
 
 /// PDF[ProductDistribution[d1, d2], {x, y}] for pairs of standard

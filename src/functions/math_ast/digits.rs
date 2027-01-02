@@ -995,8 +995,13 @@ pub fn continued_fraction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !matches!(count, Expr::Integer(n) if *n > 0)
     && !matches!(count, Expr::Identifier(s) if s == "Infinity")
   {
-    if matches!(count, Expr::Integer(_) | Expr::Real(_))
-      || matches!(count, Expr::FunctionCall { name, .. } if name == "Rational")
+    if matches!(
+      count,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    ) || matches!(count, Expr::FunctionCall { name, .. } if name == "Rational")
     {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "ContinuedFraction::intpm: Positive machine-sized integer expected at \

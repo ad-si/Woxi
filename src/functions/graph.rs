@@ -31,7 +31,7 @@ pub(crate) fn build_digraph(
       Expr::FunctionCall {
         name: ename,
         args: eargs,
-      } if eargs.len() == 2 => {
+      } if matches!(eargs.len(), 2 | 3) => {
         let directed = ename == "DirectedEdge";
         let src_key = expr_to_string(unwrap_vertex_style(&eargs[0]).0);
         let dst_key = expr_to_string(unwrap_vertex_style(&eargs[1]).0);
@@ -80,7 +80,7 @@ pub(crate) fn build_ungraph(
   for edge in edges {
     let (edge_expr, _, _) = unwrap_edge_wrappers(edge);
     if let Expr::FunctionCall { args: eargs, .. } = edge_expr
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
     {
       let from_str = expr_to_string(unwrap_vertex_style(&eargs[0]).0);
       let to_str = expr_to_string(unwrap_vertex_style(&eargs[1]).0);
@@ -134,7 +134,7 @@ fn build_render_graph(
       name: ename,
       args: eargs,
     } = edge_expr
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
     {
       let directed = ename == "DirectedEdge";
       let src_key = vertex_key(unwrap_vertex_style(&eargs[0]).0);
@@ -6229,7 +6229,11 @@ fn fc_unwrap_edge(e: &Expr) -> &Expr {
 /// wrapped in `Labeled`). Returns `(u, v, directed)`.
 pub fn edge_endpoints(e: &Expr) -> Option<(Expr, Expr, bool)> {
   match fc_unwrap_edge(e) {
-    Expr::FunctionCall { name, args } if args.len() == 2 => {
+    Expr::FunctionCall { name, args }
+      if args.len() == 2
+        || args.len() == 3
+          && matches!(name.as_str(), "DirectedEdge" | "UndirectedEdge") =>
+    {
       let directed = name != "UndirectedEdge" && name != "TwoWayRule";
       Some((args[0].clone(), args[1].clone(), directed))
     }
@@ -6820,7 +6824,7 @@ pub fn contract_vertices_in_graph(
       _ => e,
     };
     match inner {
-      Expr::FunctionCall { name, args } if args.len() == 2 => {
+      Expr::FunctionCall { name, args } if matches!(args.len(), 2 | 3) => {
         Some((name.clone(), args[0].clone(), args[1].clone()))
       }
       Expr::Rule {
@@ -6942,7 +6946,9 @@ pub(crate) fn fc_parse_input(arg: &Expr) -> Option<(Vec<Expr>, Vec<Expr>)> {
   for e in &raw_edges {
     let inner = fc_unwrap_edge(e);
     match inner {
-      Expr::FunctionCall { args: eargs, .. } if eargs.len() == 2 => {
+      Expr::FunctionCall { args: eargs, .. }
+        if matches!(eargs.len(), 2 | 3) =>
+      {
         push(&eargs[0], &mut seen, &mut verts);
         push(&eargs[1], &mut seen, &mut verts);
       }
@@ -7046,7 +7052,9 @@ pub fn find_cycle_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for e in &raw_edges {
     let inner = fc_unwrap_edge(e);
     let (src, dst, directed) = match inner {
-      Expr::FunctionCall { name, args: eargs } if eargs.len() == 2 => {
+      Expr::FunctionCall { name, args: eargs }
+        if matches!(eargs.len(), 2 | 3) =>
+      {
         let d = name != "UndirectedEdge" && name != "TwoWayRule";
         (&eargs[0], &eargs[1], d)
       }
@@ -7277,7 +7285,9 @@ pub fn find_hamiltonian_path_ast(
   for e in &raw_edges {
     let inner = fc_unwrap_edge(e);
     let (src, dst, directed) = match inner {
-      Expr::FunctionCall { name, args: eargs } if eargs.len() == 2 => {
+      Expr::FunctionCall { name, args: eargs }
+        if matches!(eargs.len(), 2 | 3) =>
+      {
         let d = name != "UndirectedEdge" && name != "TwoWayRule";
         (&eargs[0], &eargs[1], d)
       }
@@ -7404,7 +7414,9 @@ pub fn undirected_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for e in &raw_edges {
     let inner = fc_unwrap_edge(e);
     let (a, b, directed) = match inner {
-      Expr::FunctionCall { name, args: eargs } if eargs.len() == 2 => {
+      Expr::FunctionCall { name, args: eargs }
+        if matches!(eargs.len(), 2 | 3) =>
+      {
         (&eargs[0], &eargs[1], name != "UndirectedEdge")
       }
       Expr::Rule {
@@ -7522,7 +7534,7 @@ pub fn canonical_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut directed = None;
   for e in &raw_edges {
     let (a, b, d) = match fc_unwrap_edge(e) {
-      Expr::FunctionCall { name, args: ea } if ea.len() == 2 => {
+      Expr::FunctionCall { name, args: ea } if matches!(ea.len(), 2 | 3) => {
         (&ea[0], &ea[1], name == "DirectedEdge")
       }
       Expr::Rule {
@@ -7755,7 +7767,9 @@ pub fn simple_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for e in &raw_edges {
     let inner = fc_unwrap_edge(e);
     let (a, b, directed) = match inner {
-      Expr::FunctionCall { name, args: eargs } if eargs.len() == 2 => {
+      Expr::FunctionCall { name, args: eargs }
+        if matches!(eargs.len(), 2 | 3) =>
+      {
         (&eargs[0], &eargs[1], name == "DirectedEdge")
       }
       Expr::Rule {
@@ -7840,7 +7854,9 @@ pub fn find_hamiltonian_cycle_ast(
   for e in &raw_edges {
     let inner = fc_unwrap_edge(e);
     let (src, dst, directed) = match inner {
-      Expr::FunctionCall { name, args: eargs } if eargs.len() == 2 => {
+      Expr::FunctionCall { name, args: eargs }
+        if matches!(eargs.len(), 2 | 3) =>
+      {
         let d = name != "UndirectedEdge" && name != "TwoWayRule";
         (&eargs[0], &eargs[1], d)
       }
@@ -8156,7 +8172,9 @@ pub fn find_eulerian_cycle_ast(
   for e in &raw_edges {
     let inner = fc_unwrap_edge(e);
     let (src, dst, directed) = match inner {
-      Expr::FunctionCall { name, args: eargs } if eargs.len() == 2 => {
+      Expr::FunctionCall { name, args: eargs }
+        if matches!(eargs.len(), 2 | 3) =>
+      {
         let d = name != "UndirectedEdge" && name != "TwoWayRule";
         (&eargs[0], &eargs[1], d)
       }
@@ -8303,7 +8321,9 @@ pub fn find_postman_tour_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for e in &raw_edges {
     let inner = fc_unwrap_edge(e);
     let (src, dst) = match inner {
-      Expr::FunctionCall { name, args: eargs } if eargs.len() == 2 => {
+      Expr::FunctionCall { name, args: eargs }
+        if matches!(eargs.len(), 2 | 3) =>
+      {
         if name != "UndirectedEdge" && name != "TwoWayRule" {
           return unevaluated();
         }
@@ -8565,7 +8585,9 @@ pub fn mean_neighbor_degree_ast(
   for e in &raw_edges {
     let inner = fc_unwrap_edge(e);
     let (src, dst) = match inner {
-      Expr::FunctionCall { args: ea, .. } if ea.len() == 2 => (&ea[0], &ea[1]),
+      Expr::FunctionCall { args: ea, .. } if matches!(ea.len(), 2 | 3) => {
+        (&ea[0], &ea[1])
+      }
       Expr::Rule {
         pattern,
         replacement,
@@ -8804,7 +8826,9 @@ pub fn find_fundamental_cycles_ast(
   for e in &raw_edges {
     let inner = fc_unwrap_edge(e);
     let (src, dst, directed) = match inner {
-      Expr::FunctionCall { name, args: eargs } if eargs.len() == 2 => {
+      Expr::FunctionCall { name, args: eargs }
+        if matches!(eargs.len(), 2 | 3) =>
+      {
         let d = name != "UndirectedEdge" && name != "TwoWayRule";
         (&eargs[0], &eargs[1], d)
       }
@@ -9067,7 +9091,8 @@ pub fn find_shortest_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let is_edge = |e: &Expr| {
     let (inner, _, _) = unwrap_edge_wrappers(e);
     matches!(inner, Expr::FunctionCall { name, args }
-      if (name == "DirectedEdge" || name == "UndirectedEdge") && args.len() == 2)
+      if (name == "DirectedEdge" || name == "UndirectedEdge")
+        && matches!(args.len(), 2 | 3))
       || matches!(e, Expr::Rule { .. })
   };
   let edges: &[Expr] = match graph_args.iter().find_map(|a| match a {
@@ -9108,7 +9133,7 @@ pub fn find_shortest_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for (i, e) in edges.iter().enumerate() {
     let (inner, _, _) = unwrap_edge_wrappers(e);
     let (s, d, directed) = match inner {
-      Expr::FunctionCall { name, args } if args.len() == 2 => {
+      Expr::FunctionCall { name, args } if matches!(args.len(), 2 | 3) => {
         (args[0].clone(), args[1].clone(), name == "DirectedEdge")
       }
       _ => match e {
@@ -9323,7 +9348,7 @@ pub fn transitive_closure_graph_ast(
   let mut any_directed = false;
   for edge in &edges {
     if let Expr::FunctionCall { name, args: eargs } = edge
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
       && let (Some(&u), Some(&v)) =
         (index.get(&key(&eargs[0])), index.get(&key(&eargs[1])))
     {
@@ -9429,7 +9454,7 @@ pub fn transitive_reduction_graph_ast(
   let mut adjacency = vec![vec![false; n]; n];
   for edge in &edges {
     if let Expr::FunctionCall { name, args: eargs } = edge
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
       && let (Some(&u), Some(&v)) =
         (index.get(&key(&eargs[0])), index.get(&key(&eargs[1])))
     {
@@ -9547,20 +9572,27 @@ pub fn reverse_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for edge in &edges {
     // `a -> b` edges may still be raw Rule nodes in the explicit
     // Graph[vertices, edges] form.
-    let (head, from, to) = match edge {
-      Expr::FunctionCall { name, args: eargs } if eargs.len() == 2 => {
-        (name.as_str(), &eargs[0], &eargs[1])
+    let (head, from, to, tag) = match edge {
+      Expr::FunctionCall { name, args: eargs }
+        if matches!(eargs.len(), 2 | 3) =>
+      {
+        (name.as_str(), &eargs[0], &eargs[1], eargs.get(2))
       }
       Expr::Rule {
         pattern,
         replacement,
-      } => ("Rule", pattern.as_ref(), replacement.as_ref()),
+      } => ("Rule", pattern.as_ref(), replacement.as_ref(), None),
       _ => return not_a_graph(),
     };
     let flipped = match head {
-      "DirectedEdge" | "Rule" => {
-        call("DirectedEdge", vec![to.clone(), from.clone()])
-      }
+      "DirectedEdge" | "Rule" => call(
+        "DirectedEdge",
+        [to, from]
+          .into_iter()
+          .chain(tag)
+          .cloned()
+          .collect::<Vec<_>>(),
+      ),
       "UndirectedEdge" => edge.clone(),
       _ => return not_a_graph(),
     };
@@ -9626,14 +9658,16 @@ pub fn directed_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // endpoints (matching ReverseGraph's ordering convention).
   let mut out: Vec<(usize, usize, Expr)> = Vec::with_capacity(edges.len() * 2);
   for edge in &edges {
-    let (head, a, b) = match edge {
-      Expr::FunctionCall { name, args: eargs } if eargs.len() == 2 => {
-        (name.as_str(), &eargs[0], &eargs[1])
+    let (head, a, b, tag) = match edge {
+      Expr::FunctionCall { name, args: eargs }
+        if matches!(eargs.len(), 2 | 3) =>
+      {
+        (name.as_str(), &eargs[0], &eargs[1], eargs.get(2))
       }
       Expr::Rule {
         pattern,
         replacement,
-      } => ("Rule", pattern.as_ref(), replacement.as_ref()),
+      } => ("Rule", pattern.as_ref(), replacement.as_ref(), None),
       _ => return not_a_graph(),
     };
     // The directed orientations contributed by this edge: directed edges keep
@@ -9651,7 +9685,14 @@ pub fn directed_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           out.push((
             s,
             d,
-            call("DirectedEdge", vec![from.clone(), to.clone()]),
+            call(
+              "DirectedEdge",
+              [from, to]
+                .into_iter()
+                .chain(tag)
+                .cloned()
+                .collect::<Vec<_>>(),
+            ),
           ));
         }
         _ => return not_a_graph(),
@@ -9714,7 +9755,7 @@ pub fn find_independent_vertex_set_ast(
   for edge in &edges {
     if let Expr::FunctionCall { name, args: eargs } = edge
       && (name == "DirectedEdge" || name == "UndirectedEdge")
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
       && let (Some(&u), Some(&v)) =
         (index.get(&key(&eargs[0])), index.get(&key(&eargs[1])))
     {
@@ -10177,7 +10218,7 @@ pub fn vertex_component_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   for edge in &edges {
     if let Expr::FunctionCall { name, args: eargs } = edge
       && (name == "DirectedEdge" || name == "UndirectedEdge")
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
       && let (Some(&u), Some(&v)) =
         (index.get(&key(&eargs[0])), index.get(&key(&eargs[1])))
     {
@@ -10313,7 +10354,7 @@ pub fn vertex_reach_component_ast(
       args: eargs,
     } = edge
       && (en == "DirectedEdge" || en == "UndirectedEdge")
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
       && let (Some(&u), Some(&v)) =
         (index.get(&key(&eargs[0])), index.get(&key(&eargs[1])))
     {
@@ -10738,7 +10779,7 @@ pub fn find_minimum_cost_flow_ast(
     for edge in edges {
       match edge {
         Expr::FunctionCall { name, args: ea }
-          if name == "DirectedEdge" && ea.len() == 2 =>
+          if name == "DirectedEdge" && matches!(ea.len(), 2 | 3) =>
         {
           let (Some(a), Some(b)) = (pos(&ea[0]), pos(&ea[1])) else {
             return Ok(unevaluated(args));
@@ -11239,7 +11280,7 @@ pub fn connectivity_ast(
         name: ename,
         args: eargs,
       } if (ename == "UndirectedEdge" || ename == "DirectedEdge")
-        && eargs.len() == 2 =>
+        && matches!(eargs.len(), 2 | 3) =>
       {
         let a = vkeys.iter().position(|k| *k == expr_to_string(&eargs[0]));
         let b = vkeys.iter().position(|k| *k == expr_to_string(&eargs[1]));
@@ -11671,7 +11712,7 @@ pub fn find_clique_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       args: eargs,
     } = e
       && ename == "UndirectedEdge"
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
     {
       let vkey = |x: &Expr| {
         vertices
@@ -11966,7 +12007,7 @@ pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       matches!(e, Expr::Rule { .. })
         || matches!(e, Expr::FunctionCall { name, args }
           if (name == "DirectedEdge" || name == "UndirectedEdge")
-            && args.len() == 2)
+            && matches!(args.len(), 2 | 3))
     })
   {
     let g = crate::evaluator::evaluate_expr_to_expr(&call1(
@@ -12016,7 +12057,7 @@ pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       args: eargs,
     } = e
       && ename == "UndirectedEdge"
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
       && let (Some(pa), Some(pb)) = (pos_of(&eargs[0]), pos_of(&eargs[1]))
     {
       let (first, second) = if pa <= pb {
@@ -12026,14 +12067,20 @@ pub fn subgraph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       edges.push((
         (pa.max(pb), pa.min(pb)),
-        call("UndirectedEdge", vec![first, second]),
+        call(
+          "UndirectedEdge",
+          [first, second]
+            .into_iter()
+            .chain(eargs.get(2).cloned())
+            .collect::<Vec<_>>(),
+        ),
       ));
     } else if let Expr::FunctionCall {
       name: ename,
       args: eargs,
     } = e
       && ename == "DirectedEdge"
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
       && pos_of(&eargs[0]).is_some()
       && pos_of(&eargs[1]).is_some()
     {
@@ -12369,7 +12416,7 @@ pub fn line_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       args: eargs,
     } = e
       && ename == "UndirectedEdge"
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
     {
       endpoints.push((expr_to_string(&eargs[0]), expr_to_string(&eargs[1])));
     } else {
@@ -12629,7 +12676,7 @@ pub(crate) fn parse_graph_pairs(
       args: eargs,
     } = fc_unwrap_edge(e)
       && (ename == "UndirectedEdge" || ename == "DirectedEdge")
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
     {
       let a = vkeys.iter().position(|k| *k == expr_to_string(&eargs[0]))?;
       let b = vkeys.iter().position(|k| *k == expr_to_string(&eargs[1]))?;
@@ -13913,7 +13960,7 @@ pub fn graph_accessor_ast(
       args: eargs,
     } = e
       && (ename == "UndirectedEdge" || ename == "DirectedEdge")
-      && eargs.len() == 2
+      && matches!(eargs.len(), 2 | 3)
     {
       let a = vkeys.iter().position(|k| *k == expr_to_string(&eargs[0]));
       let b = vkeys.iter().position(|k| *k == expr_to_string(&eargs[1]));
@@ -14013,7 +14060,7 @@ pub fn graph_accessor_ast(
         } if (ename == "UndirectedEdge"
           || ename == "TwoWayRule"
           || ename == "DirectedEdge")
-          && eargs.len() == 2 =>
+          && matches!(eargs.len(), 2 | 3) =>
         {
           Some((
             expr_to_string(&eargs[0]),

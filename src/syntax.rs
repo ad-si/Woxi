@@ -12541,11 +12541,14 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // `a <-> b <-> c` for a right-nested one. The edges use their Wolfram
       // private-use glyphs, as `wolframscript -code` prints them, and a
       // `TwoWayRule` of more than two operands prints with its glyph U+F120.
+      // (In the text of `ToString` and of messages an edge with a tag is a
+      // call, `DirectedEdge[a, b, t]`.)
+      let infix_edge = args.len() == 2 || !AS_TEXT.with(std::cell::Cell::get);
       if let Some((precedence, glyph)) = match name.as_str() {
         "TwoWayRule" if args.len() == 2 => Some((125, "<->")),
         "TwoWayRule" => Some((125, "\u{F120}")),
-        "DirectedEdge" => Some((295, "\u{F3D5}")),
-        "UndirectedEdge" => Some((295, "\u{F3D4}")),
+        "DirectedEdge" if infix_edge => Some((295, "\u{F3D5}")),
+        "UndirectedEdge" if infix_edge => Some((295, "\u{F3D4}")),
         _ => None,
       } && args.len() >= 2
       {
@@ -23662,6 +23665,7 @@ pub(crate) fn lay_out_pieces(pieces: &[MessagePiece]) -> String {
 }
 
 fn format_message_pieces_plain(pieces: &[MessagePiece]) -> String {
+  let _text = AsText::new();
   // (`!x` has no space before it, as in the text ToString makes.)
   rendering_to_string_output(|| lay_out_message_pieces(pieces))
 }

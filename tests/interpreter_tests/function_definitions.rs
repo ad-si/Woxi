@@ -2193,7 +2193,7 @@ mod subvalues {
          {f[1][2], f[1][2][3], q[1][2], q[1][2][3], q[1][2][4], q[1][2][3][4]}"
       )
       .unwrap(),
-      "{two[1, 2], two[1, 2][3], q[1][2], lit, q3[1, 2, 4], lit[4]}"
+      "{two[1, 2], three[1, 2, 3], q[1][2], lit, q3[1, 2, 4], lit[4]}"
     );
   }
 
@@ -6076,8 +6076,8 @@ mod extended_full_definition {
     clear_state();
     assert_eq!(
       interpret(
-        r#"f[x_] := x^2;
-           f[a][b] := a - b;
+        r#"f[a][b] := a - b;
+           f[x_] := x^2;
            Default[f] = 0;
            Options[f] = {"o" -> 1};
            f::u = "d";

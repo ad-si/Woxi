@@ -61,6 +61,7 @@ mod resultant;
 mod root_sum;
 mod rounding_conditions;
 pub(crate) mod simplify;
+pub(crate) mod solve_integer_parameters;
 mod written_products;
 pub(crate) use simplify::collect_variables;
 pub mod solve;

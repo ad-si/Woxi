@@ -1383,6 +1383,24 @@ pub fn dispatch_calculus_functions(
               Expr::Integer(0)
             }));
           }
+          // A function without other singularities than at infinity (and 0)
+          // has one Laurent series, in powers of x: that of `E^x` is the one
+          // around 0.
+          Ok(_)
+            if matches!(&spec[1], Expr::Identifier(p) | Expr::Constant(p)
+              if p == "Infinity")
+              && let Expr::Identifier(x) = &spec[0]
+              && is_entire_up_to_powers(&args[0], x) =>
+          {
+            let around_zero = Expr::List(
+              vec![spec[0].clone(), Expr::Integer(0), Expr::Integer(-n)]
+                .into(),
+            );
+            return Some(crate::evaluator::evaluate_function_call_ast(
+              "SeriesCoefficient",
+              &[args[0].clone(), around_zero],
+            ));
+          }
           Ok(_) => {}
           Err(e) => return Some(Err(e)),
         }
@@ -5997,6 +6015,36 @@ fn mellin_transform(
 
 /// InverseMellinTransform[F, s, x] — the reverse of the MellinTransform
 /// table, matching wolframscript's (sometimes unsimplified) result forms.
+/// Whether `f` is made of integer powers of `x` and of `E^p`, `Sin[p]`, …
+/// for polynomials `p` in `x`.
+fn is_entire_up_to_powers(f: &Expr, x: &str) -> bool {
+  let polynomial =
+    |e: &Expr| crate::functions::polynomial_ast::is_polynomial(e, x);
+  if polynomial(f) {
+    return true;
+  }
+  if let Some((base, exponent)) = &crate::functions::symbolic_sums::as_power(f)
+  {
+    return match exponent {
+      Expr::Integer(n) => {
+        matches!(base, Expr::Identifier(s) if s == x)
+          || *n > 0 && is_entire_up_to_powers(base, x)
+      }
+      _ => !depends_on(base, x) && polynomial(exponent),
+    };
+  }
+  match as_func_args(f) {
+    Some((head, parts)) => match head {
+      "Plus" | "Times" => parts.iter().all(|p| is_entire_up_to_powers(p, x)),
+      "Sin" | "Cos" | "Sinh" | "Cosh" | "Exp" => {
+        parts.len() == 1 && polynomial(parts[0])
+      }
+      _ => false,
+    },
+    None => false,
+  }
+}
+
 fn inverse_mellin_transform(
   expr: &Expr,
   s_expr: &Expr,
@@ -6147,6 +6195,17 @@ fn inverse_mellin_inner(
   // Single s-dependent factor cases.
   if sparts.len() == 1 {
     let f = &sparts[0];
+    // Gamma[s, a] → E^(-x) for x > a.
+    if let Expr::FunctionCall { name, args } = f
+      && name == "Gamma"
+      && let [order, from] = &args[..]
+      && is_s(order)
+      && !depends_on(from, sv)
+    {
+      let step = call1("HeavisideTheta", minus2(x.clone(), from.clone()));
+      let result = make_times(vec![step, e_pow(neg(x.clone()))]);
+      return Some(with_consts(result, &consts));
+    }
     // Gamma[s] → E^(-x); Gamma[s + p] → x^p E^(-x); Gamma[s/n] (with a
     // 1/n constant) → E^(-x^n).
     if let Some(garg) = gamma_arg(f) {

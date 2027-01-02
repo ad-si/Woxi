@@ -14424,11 +14424,12 @@ pub fn string_replace_part_ast(
 
   // Determine ranges and replacements
   match &args[2] {
-    // A bare index `n` stands for the span `{1, n}`, so
-    // StringReplacePart["abc", "x", 2] is "xc".
+    // A bare index `n` stands for the span `{1, n}`, or `{n, -1}` counted from
+    // the end: StringReplacePart["abc", "x", 2] is "xc".
     other if !matches!(other, Expr::List(_)) && expr_to_int(other).is_ok() => {
       let n = expr_to_int(other)?;
-      let span = Expr::List(vec![Expr::Integer(1), Expr::Integer(n)].into());
+      let span = if n < 0 { [n, -1] } else { [1, n] };
+      let span = Expr::List(span.map(Expr::Integer).to_vec().into());
       let mut rewritten = args.to_vec();
       rewritten[2] = span;
       let value = string_replace_part_ast(&rewritten)?;
@@ -14447,7 +14448,10 @@ pub fn string_replace_part_ast(
       let Some((start, end)) = parse_range(elems) else {
         return Ok(unevaluated("StringReplacePart", args));
       };
-      let replacement = expr_to_str(&args[1]);
+      let replacement = match &args[1] {
+        Expr::List(strings) if strings.len() == 1 => expr_to_str(&strings[0]),
+        one => expr_to_str(one),
+      };
       let mut result = String::new();
       result.extend(&chars[..start]);
       result.push_str(&replacement);
@@ -14464,18 +14468,14 @@ pub fn string_replace_part_ast(
           };
           range_vec.push(span);
         } else {
-          return Err(InterpreterError::EvaluationError(
-            "StringReplacePart: expected list of ranges".into(),
-          ));
+          return Ok(unevaluated("StringReplacePart", args));
         }
       }
 
       // Get replacements (single string or list of strings)
       let replacements: Vec<String> = if let Expr::List(repls) = &args[1] {
         if repls.len() != range_vec.len() {
-          return Err(InterpreterError::EvaluationError(
-            "StringReplacePart: number of replacements must match number of ranges".into(),
-          ));
+          return Ok(unevaluated("StringReplacePart", args));
         }
         repls.iter().map(expr_to_str).collect::<Vec<_>>()
       } else {

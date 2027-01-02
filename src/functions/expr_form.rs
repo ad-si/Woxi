@@ -217,7 +217,42 @@ pub fn evaluate_with_head_of(
         args: children,
       })
     }
-    _ => crate::evaluator::evaluate_function_call_ast(head, &children),
+    _ => evaluate_rebuilt_call(head, children),
+  }
+}
+
+/// Evaluate the new call `expr` if it has a wrong number of arguments, which
+/// is reported for it once more.
+pub fn report_arg_count(expr: Expr) -> Result<Expr, crate::InterpreterError> {
+  match &expr {
+    Expr::FunctionCall { name, args }
+      if !crate::evaluator::dispatch::arg_count::takes_arg_count(
+        name,
+        args.len(),
+      ) =>
+    {
+      let _unsettled = crate::UnsettledMessages::new();
+      crate::evaluator::evaluate_expr_to_expr(&expr)
+    }
+    _ => Ok(expr),
+  }
+}
+
+/// `head[children…]` put together from evaluated parts. A wrong number of
+/// arguments is reported for the new call as for any other.
+pub fn evaluate_rebuilt_call(
+  head: &str,
+  children: Vec<Expr>,
+) -> Result<Expr, crate::InterpreterError> {
+  if crate::evaluator::dispatch::arg_count::takes_arg_count(
+    head,
+    children.len(),
+  ) {
+    crate::evaluator::evaluate_function_call_ast(head, &children)
+  } else {
+    crate::evaluator::evaluate_expr_to_expr(&crate::helpers::call(
+      head, children,
+    ))
   }
 }
 

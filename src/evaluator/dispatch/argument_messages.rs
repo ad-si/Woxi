@@ -3241,6 +3241,48 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[x],
       ))
     }
+    (
+      "NullSpace" | "RowReduce" | "MatrixRank" | "Inverse" | "Det"
+      | "LinearSolve",
+      [_, .., option],
+    ) if let Some((Expr::Identifier(o), modulus, _)) =
+      crate::functions::expr_form::rule_parts(option)
+      && o == "Modulus"
+      && !matches!(modulus, Expr::Integer(_) | Expr::BigInteger(_)) =>
+    {
+      Some(format_message_slots(
+        &format!(
+          "{name}::modn: The value of the option {{}} should be an integer."
+        ),
+        &[option],
+      ))
+    }
+    ("Asymptotic", [_, spec @ Expr::List(items)]) if items.len() != 3 => {
+      Some(format_message_slots(
+        "Asymptotic::vspec: Variable specification {} is not a list with \
+         three elements.",
+        &[spec],
+      ))
+    }
+    ("AsymptoticIntegrate", [_, _, Expr::List(items)])
+      if items.len() == 3
+        && crate::functions::predicate_ast::is_numeric_q(&items[0]) =>
+    {
+      Some(format_message_slots(
+        "AsymptoticIntegrate::aspar: {} is not a valid parameter.",
+        &[&items[0]],
+      ))
+    }
+    ("Spectrogram", [data @ Expr::List(items), ..])
+      if items
+        .iter()
+        .any(|e| crate::functions::math_ast::try_eval_to_f64(e).is_none()) =>
+    {
+      Some(format_message_slots(
+        "Spectrogram::data: {} is not a real-valued vector.",
+        &[data],
+      ))
+    }
     ("IntegerString", [Expr::Integer(_), base, ..])
       if matches!(base, Expr::FunctionCall { name, .. }
         if name == "Rational") =>
@@ -5281,16 +5323,60 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
     }
     ("StringReplacePart", [_, _, spec @ Expr::List(items)])
       if items.len() == 2
-        && items.iter().any(|e| {
-          crate::functions::predicate_ast::is_numeric_q(e)
-            && !matches!(e, Expr::Integer(_))
-        }) =>
+        && !items.iter().any(|e| matches!(e, Expr::List(_)))
+        && items.iter().any(|e| !matches!(e, Expr::Integer(_))) =>
     {
       Some(format_message_slots(
         "StringReplacePart::psl: Position specification {} in {} is not a \
          machine-sized integer or a list of machine-sized integers.",
         &[spec, &Expr::List(vec![spec.clone()].into())],
       ))
+    }
+    // Each position is a span `{m, n}`, and there is one of the strings for
+    // each.
+    (
+      "StringReplacePart",
+      [
+        Expr::String(_),
+        new,
+        spec @ (Expr::List(_) | Expr::Integer(_)),
+      ],
+    ) if let spans = match spec {
+      Expr::List(items)
+        if items.is_empty()
+          || items.iter().any(|e| matches!(e, Expr::List(_))) =>
+      {
+        items.to_vec()
+      }
+      Expr::Integer(n) => {
+        let span = if *n < 0 { [*n, -1] } else { [1, *n] };
+        vec![Expr::List(span.map(Expr::Integer).to_vec().into())]
+      }
+      _ => vec![spec.clone()],
+    } && (spans
+      .iter()
+      .any(|s| !matches!(s, Expr::List(ends) if ends.len() == 2))
+      || matches!(new, Expr::List(strings)
+          if strings.len() != spans.len())) =>
+    {
+      let bad = spans
+        .iter()
+        .position(|s| !matches!(s, Expr::List(ends) if ends.len() == 2));
+      let spans = Expr::List(spans.into());
+      Some(match bad {
+        Some(i) => format_message_slots(
+          &format!(
+            "StringReplacePart::spos: Position specification {{m, n}} is \
+             expected at position {} in {{}}.",
+            i + 1
+          ),
+          &[&spans],
+        ),
+        None => format_message_slots(
+          "StringReplacePart::plen: {} and {} should have the same length.",
+          &[new, &spans],
+        ),
+      })
     }
     ("Correlation" | "Covariance", [Expr::List(items)])
       if items.len() > 1

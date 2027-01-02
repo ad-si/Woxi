@@ -611,6 +611,27 @@ fn warn_zero_start_gradient(name: &str, args: &[Expr]) {
       call1("N", call("ReplaceAll", vec![gradient, at_start])),
     ],
   );
+  // A tiny gradient over a curvature just as tiny still leads somewhere.
+  let moves = || {
+    let [(variable, start)] = &specs[..] else {
+      return false;
+    };
+    let second = Expr::List(vec![variable.clone(), Expr::Integer(2)].into());
+    let step = div2(
+      call("D", vec![positional[0].clone(), variable.clone()]),
+      call("D", vec![positional[0].clone(), second]),
+    );
+    let step = call(
+      "ReplaceAll",
+      vec![step, rule_expr(variable.clone(), start.clone())],
+    );
+    crate::quietly(|| {
+      crate::evaluator::evaluate_expr_to_expr(&call1("N", step))
+    })
+    .ok()
+    .and_then(|s| crate::functions::math_ast::try_eval_to_f64(&s))
+    .is_some_and(|s| s.is_finite() && s.abs() > 1e-8)
+  };
   let zero = crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&probe))
     .is_ok_and(|g| match &g {
       Expr::List(items) => {
@@ -627,7 +648,7 @@ fn warn_zero_start_gradient(name: &str, args: &[Expr]) {
       }
       _ => false,
     });
-  if zero {
+  if zero && !moves() {
     let (is, other) =
       if matches!(name, "FindMaximum" | "FindMaxValue" | "FindArgMax") {
         ("maximum", "minimum")
@@ -2508,9 +2529,16 @@ pub fn dispatch_polynomial_functions(
           d,
           Expr::Identifier(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. }
         ) && !crate::functions::predicate_ast::is_numeric_q(d)
-      }) && eliminates_invalid_variable(&args[2]) =>
+      }) && eliminates_invalid_variable(args) =>
     {
       return Some(Ok(unevaluated("Solve", args)));
+    }
+    "Solve"
+      if args.len() == 3
+        && let Some(solutions) =
+          crate::functions::polynomial_ast::solve_integer_parameters::solve_with_integer_parameters(args) =>
+    {
+      return Some(Ok(solutions));
     }
     "NSolve"
       if args.len() == 3
@@ -2559,7 +2587,7 @@ pub fn dispatch_polynomial_functions(
         && !crate::functions::predicate_ast::is_numeric_q(&args[2])
         && !matches!(&args[2], Expr::List(items)
           if items.iter().any(crate::syntax::is_rule_expr))
-        && reports_invalid_elimination("NSolve", &args[2]) =>
+        && reports_invalid_elimination("NSolve", &args[2], has_domain(args)) =>
     {
       return Some(Ok(unevaluated("NSolve", args)));
     }
@@ -5781,9 +5809,14 @@ fn radical_borders_as_roots(args: &[Expr], reduced: Expr) -> Expr {
 
 /// Reports `Solve::bdomv` for a third argument that is no list, and
 /// `Solve::ivar` for the first item that is no variable. Is there one?
-fn eliminates_invalid_variable(eliminated: &Expr) -> bool {
+fn eliminates_invalid_variable(args: &[Expr]) -> bool {
   let head = crate::functions::polynomial_ast::solve::solver_head();
-  reports_invalid_elimination(head, eliminated)
+  reports_invalid_elimination(head, &args[2], has_domain(args))
+}
+
+/// Whether a domain follows the variables to eliminate.
+fn has_domain(args: &[Expr]) -> bool {
+  matches!(args.get(3), Some(Expr::Identifier(d)) if solve_domain_name(d))
 }
 
 /// Whether `e` consists of numbers, symbols and arithmetic.
@@ -5888,9 +5921,15 @@ fn wanted_back(list: &Expr) -> Expr {
   }
 }
 
-fn reports_invalid_elimination(head: &str, eliminated: &Expr) -> bool {
+/// `has_domain`: a domain follows, so `eliminated` can only be variables.
+fn reports_invalid_elimination(
+  head: &str,
+  eliminated: &Expr,
+  has_domain: bool,
+) -> bool {
   let items = match eliminated {
     Expr::List(items) => &items[..],
+    other if has_domain => std::slice::from_ref(other),
     other => {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         &format!("{head}::bdomv: Warning: "),

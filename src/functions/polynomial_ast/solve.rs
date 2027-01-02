@@ -7489,6 +7489,49 @@ pub(crate) fn solve_inexact_rational(
   numericize_exact_solutions(solved).map(Some)
 }
 
+/// Solutions that are numbers times the same symbolic factor, the roots of
+/// `y^n == c a`, in the order of these numbers.
+fn by_coefficient(solved: Expr) -> Expr {
+  let coefficient = |solution: &Expr| -> Option<((f64, f64), String)> {
+    let Expr::List(rules) = solution else {
+      return None;
+    };
+    let [Expr::Rule { replacement, .. }] = &rules[..] else {
+      return None;
+    };
+    let factors =
+      crate::functions::polynomial_ast::collect_multiplicative_factors(
+        replacement,
+      );
+    let (numbers, rest): (Vec<&Expr>, Vec<&Expr>) =
+      factors.iter().partition(|f| {
+        crate::functions::math_ast::try_extract_complex_float(f).is_some()
+      });
+    match &numbers[..] {
+      [number] if !rest.is_empty() => Some((
+        crate::functions::math_ast::try_extract_complex_float(number)?,
+        rest.iter().map(|f| expr_to_string(f)).collect(),
+      )),
+      _ => None,
+    }
+  };
+  let Expr::List(solutions) = &solved else {
+    return solved;
+  };
+  let Some(mut keyed) = solutions
+    .iter()
+    .map(|s| coefficient(s).map(|k| (k, s.clone())))
+    .collect::<Option<Vec<_>>>()
+  else {
+    return solved;
+  };
+  if keyed.windows(2).any(|w| w[0].0.1 != w[1].0.1) {
+    return solved;
+  }
+  keyed.sort_by(|a, b| machine_root_order(&a.0.0, &b.0.0));
+  Expr::List(keyed.into_iter().map(|(_, s)| s).collect())
+}
+
 /// A polynomial equation of higher degree with machine numbers and symbols
 /// among its coefficients is solved with rationals, cleared of their
 /// denominators, and the solutions are numericized (`Solve::ratnz`).
@@ -7562,7 +7605,7 @@ pub(crate) fn solve_inexact_parametric_polynomial(
   }
   // (Rounded once, from more digits.)
   let precise = ev("N", &[solved, Expr::Integer(40)])?;
-  ev("N", &[precise]).map(Some)
+  ev("N", &[precise]).map(|s| Some(by_coefficient(s)))
 }
 
 fn solution_count(result: &Expr) -> usize {
@@ -13635,6 +13678,11 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Some(rs) = make_root_solutions(&coeffs, var) {
         return Ok(rs);
       }
+      if has_transcendental_coefficient(&coeffs)
+        && let Some(roots) = make_root_objects(&coeffs, var, true)
+      {
+        return Ok(roots);
+      }
       Ok(unevaluated("Solve", args))
     }
   }
@@ -15035,6 +15083,53 @@ fn numeric_polynomial_solutions(coeffs: &[Expr], var: &str) -> Option<Expr> {
 /// to leaving the call unevaluated).
 fn make_root_solutions(coeffs: &[Expr], var: &str) -> Option<Expr> {
   make_root_objects(coeffs, var, false)
+}
+
+/// Whether the coefficients are exact real numbers with a transcendental one
+/// (`Pi`, `Log[2]`) and no radical among them: the roots of such a polynomial
+/// are numbered like those of one with integer coefficients.
+pub(super) fn has_transcendental_coefficient(coeffs: &[Expr]) -> bool {
+  fn walk(e: &Expr, transcendental: &mut bool) -> bool {
+    match e {
+      Expr::Integer(_) | Expr::BigInteger(_) => true,
+      Expr::Constant(_) | Expr::Identifier(_) => {
+        *transcendental = true;
+        true
+      }
+      _ => match &crate::functions::symbolic_sums::as_power(e) {
+        Some((base, Expr::Integer(_))) => walk(base, transcendental),
+        Some((Expr::Identifier(b) | Expr::Constant(b), _)) if b == "E" => {
+          *transcendental = true;
+          true
+        }
+        Some(_) => false,
+        None => match e {
+          Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => {
+            crate::syntax::expr_children(e)
+              .into_iter()
+              .all(|c| walk(c, transcendental))
+          }
+          Expr::FunctionCall { name, args } => {
+            match name.as_str() {
+              "Rational" => {}
+              "Plus" | "Times" => {
+                return args.iter().all(|c| walk(c, transcendental));
+              }
+              _ => *transcendental = true,
+            }
+            true
+          }
+          _ => false,
+        },
+      },
+    }
+  }
+  let mut transcendental = false;
+  coeffs.iter().all(|c| {
+    !contains_inexact_real(c)
+      && try_eval_to_f64(c).is_some()
+      && walk(c, &mut transcendental)
+  }) && transcendental
 }
 
 /// Like `make_root_solutions`, but with `symbolic` any coefficients free of
@@ -20071,7 +20166,18 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
     super::simplify::collect_variables(&expanded_poly, &mut vars);
     vars.remove(var_name);
     vars.remove("I");
-    if !vars.is_empty()
+    let numbers = || {
+      crate::quietly(|| {
+        crate::evaluator::evaluate_function_call_ast(
+          "CoefficientList",
+          &[expanded_poly.clone(), id_expr(var_name)],
+        )
+      })
+      .is_ok_and(
+        |c| matches!(&c, Expr::List(c) if has_transcendental_coefficient(c)),
+      )
+    };
+    if (!vars.is_empty() || numbers())
       && matches!(max_power_int(&expanded_poly, var_name), Some(d) if d >= 3)
     {
       let primitive = primitive_symbolic_polynomial(&expanded_poly, var_name)?

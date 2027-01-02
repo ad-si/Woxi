@@ -2659,14 +2659,10 @@ pub fn random_variate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               }
             }
           } else {
-            Err(InterpreterError::EvaluationError(
-              "UniformDistribution: expected {min, max}".into(),
-            ))
+            Ok(unevaluated("RandomVariate", args))
           }
         } else {
-          Err(InterpreterError::EvaluationError(
-            "UniformDistribution: expected a list {min, max}".into(),
-          ))
+          Ok(unevaluated("RandomVariate", args))
         }
       } else {
         Err(InterpreterError::EvaluationError(

@@ -2596,12 +2596,30 @@ pub fn apply_curried_call(
       crate::functions::string_ast::emit_operator_options(name, func_args);
       return Ok(curried_call(func, args));
     }
-    if matches!(name.as_str(), "Append" | "Prepend" | "Delete") {
+    if matches!(
+      name.as_str(),
+      "Append" | "Prepend" | "Delete" | "KeyTake" | "KeyDrop" | "KeySelect"
+    ) {
       crate::emit_message(&format!(
         "{name}::argx: {name} called with 2 arguments; 1 argument is expected."
       ));
       return Ok(curried_call(func, args));
     }
+  }
+  if let Expr::FunctionCall {
+    name,
+    args: func_args,
+  } = func
+    && name == "Lookup"
+    && func_args.len() > 1
+  {
+    let whole = curried_call(func, args);
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "Lookup::luarg: ",
+      &whole,
+      " has an incorrect number of arguments.",
+    ));
+    return Ok(whole);
   }
   if let Some(result) = try_apply_curry(func, args) {
     return result;
@@ -3771,11 +3789,22 @@ body,
       && func_args.len() == 1
       && args.len() == 1 =>
     {
-      // CellularAutomaton[rule][init] — the operator form is one step.
-      crate::functions::cellular_automaton_ast::cellular_automaton_ast(&[
-        func_args[0].clone(),
-        args[0].clone(),
-      ])
+      // CellularAutomaton[rule][init] — the operator form is one step. (A
+      // call that stays as it is gets evaluated once more.)
+      let whole = [func_args[0].clone(), args[0].clone()];
+      let value =
+        crate::functions::cellular_automaton_ast::cellular_automaton_ast(
+          &whole,
+        )?;
+      if matches!(&value, Expr::FunctionCall { name, .. }
+        if name == "CellularAutomaton")
+      {
+        return crate::evaluator::evaluate_function_call_ast(
+          "CellularAutomaton",
+          &whole,
+        );
+      }
+      Ok(value)
     }
     Expr::FunctionCall {
       name,

@@ -1796,6 +1796,15 @@ pub fn music_property_access(
     return None;
   };
   let [Expr::String(key)] = prop_args else {
+    // (Chords alone look at properties that are no names.)
+    if let ("MusicChord", [bad @ Expr::List(_)]) = (head, prop_args) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "MusicChord::invprp: The argument ",
+        bad,
+        " is not a valid property. Specify \"Properties\" to obtain a list \
+         of valid properties.",
+      ));
+    }
     return None;
   };
   // Stored keys (Pitch, Duration, Name, Root, …) take precedence.

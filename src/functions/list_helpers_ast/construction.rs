@@ -272,7 +272,11 @@ pub fn iterator_failure_reports(
   {
     return None;
   }
-  let repeated = message.contains("::iterb:") || message.contains("::write:");
+  // (Earlier iterators that only count, `{2}`, are no attempts.)
+  let repeated = (message.contains("::iterb:") || message.contains("::write:"))
+    && iters[..idx]
+      .iter()
+      .any(|it| matches!(it, Expr::List(items) if items.len() > 1));
   Some(if repeated { 4 } else { 1 })
 }
 

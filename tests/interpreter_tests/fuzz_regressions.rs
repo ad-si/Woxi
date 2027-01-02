@@ -125392,3 +125392,1099 @@ mod nsolve_periodic {
     ]);
   }
 }
+
+mod fuzz_seed_2006 {
+  use super::*;
+
+  #[test]
+  fn seed_2006() {
+    same(&[
+      ("(0.39 - 0.68 I)*Sqrt[a]", "(0.39 - 0.68*I)*Sqrt[a]"),
+      ("(0.39 - 0.68 I)*a", "(0.39 - 0.68*I)*a"),
+      ("(0.39 - 0.68 I)*a^(1/3)", "(0.39 - 0.68*I)*a^(1/3)"),
+      ("(0.39 - 0.68 I)*a^2", "(0.39 - 0.68*I)*a^2"),
+      ("(1. - 2 I)*Sqrt[a]*Sin[x]", "(1. - 2.*I)*Sqrt[a]*Sin[x]"),
+      ("(1. - 2 I)*a*Sin[x]", "(1. - 2.*I)*a*Sin[x]"),
+      ("(1. - 2 I)*a^(1/3)*b", "(1. - 2.*I)*a^(1/3)*b"),
+      ("(1. - 2 I)*a^1.5", "(1. - 2.*I)*a^1.5"),
+      ("(1. - 2 I)*a^n", "(1. - 2.*I)*a^n"),
+      (
+        "(1.5 - 2 I)*Sqrt[2]*Sqrt[a]",
+        "(2.121320343559643 - 2.8284271247461903*I)*Sqrt[a]",
+      ),
+      ("(1.5 - 2 I)*Sqrt[a] + b", "(1.5 - 2.*I)*Sqrt[a] + b"),
+      (
+        "AdjacencyList[{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}, b]",
+        "{a, c}",
+      ),
+      (
+        "AdjacencyMatrix[{DirectedEdge[a, b, t], DirectedEdge[c, a]}] // Normal",
+        "{{0, 1, 0}, {0, 0, 0}, {1, 0, 0}}",
+      ),
+      (
+        "BetweennessCentrality[{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}]",
+        "{0., 1., 0.}",
+      ),
+      (
+        "CDF[CensoredDistribution[{0, 3}, UniformDistribution[{4}]], 1]",
+        "CDF[CensoredDistribution[{0, 3}, UniformDistribution[{4}]], 1]",
+      ),
+      (
+        "CanonicalGraph[{DirectedEdge[a, b, t], DirectedEdge[b, c]}] // EdgeList",
+        "{DirectedEdge[2, 3], DirectedEdge[3, 1]}",
+      ),
+      (
+        "ConnectedComponents[{DirectedEdge[a, b, t], DirectedEdge[b, c]}]",
+        "{{c}, {b}, {a}}",
+      ),
+      (
+        "DirectedGraph[{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}] // EdgeList",
+        "{DirectedEdge[a, b, t], DirectedEdge[b, a, t], DirectedEdge[b, c], DirectedEdge[c, b]}",
+      ),
+      (
+        "EdgeAdd[{DirectedEdge[a, b, t]}, DirectedEdge[b, c, s]] // EdgeList",
+        "{DirectedEdge[a, b, t], DirectedEdge[b, c, s]}",
+      ),
+      (
+        "EdgeAdd[{DirectedEdge[a, b, t]}, UndirectedEdge[b, c, s]] // EdgeList",
+        "{DirectedEdge[a, b, t], UndirectedEdge[b, c, s]}",
+      ),
+      (
+        "EdgeCount[Graph[{DirectedEdge[a, b, t], DirectedEdge[a, b, s]}]]",
+        "2",
+      ),
+      (
+        "EdgeCount[{DirectedEdge[a, b, t], DirectedEdge[c, a]}]",
+        "2",
+      ),
+      (
+        "EdgeDelete[{DirectedEdge[a, b, t], DirectedEdge[b, c]}, DirectedEdge[a, b, t]] // EdgeList",
+        "{DirectedEdge[b, c]}",
+      ),
+      (
+        "EdgeDelete[{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}, UndirectedEdge[b, a, t]] // EdgeList",
+        "{UndirectedEdge[b, c]}",
+      ),
+      (
+        "EdgeList[Graph[{DirectedEdge[a, b, t], DirectedEdge[c, a]}]]",
+        "{DirectedEdge[a, b, t], DirectedEdge[c, a]}",
+      ),
+      (
+        "EdgeTags[Graph[{DirectedEdge[a, b, t], DirectedEdge[a, b, s]}]]",
+        "{t, s}",
+      ),
+      (
+        "EdgeTags[{DirectedEdge[a, b, t], UndirectedEdge[a, b, s]}]",
+        "{t, s}",
+      ),
+      (
+        "FindShortestPath[{DirectedEdge[a, b, t], DirectedEdge[b, c]}, a, c]",
+        "{a, b, c}",
+      ),
+      (
+        "FullForm[Solve[x^2 - y^2 == 0, {y}, Integers]][[-1]]",
+        "{{y -> ConditionalExpression[-C[1], Element[C[1], Integers] && x == C[1]]}, {y -> ConditionalExpression[C[1], Element[C[1], Integers] && x == C[1]]}}",
+      ),
+      (
+        "GraphDensity[{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}]",
+        "2/3",
+      ),
+      (
+        "GraphDistance[{DirectedEdge[a, b, t], DirectedEdge[b, c]}, a, c]",
+        "2",
+      ),
+      ("HypergeometricU[1, -2, x]", "E^x*x^3*Gamma[-3, x]"),
+      ("HypergeometricU[1, 1 + I, x]", "(E^x*Gamma[I, x])/x^I"),
+      ("HypergeometricU[1, 1.5, x]", "(E^x*Gamma[0.5, x])/x^0.5"),
+      ("HypergeometricU[1, 1/2, x]", "E^x*Sqrt[x]*Gamma[-1/2, x]"),
+      (
+        "HypergeometricU[1, 5/2, 3]",
+        "(E^3*Gamma[3/2, 3])/(3*Sqrt[3])",
+      ),
+      ("HypergeometricU[1, a, 2]", "2^(1 - a)*E^2*Gamma[-1 + a, 2]"),
+      (
+        "HypergeometricU[1, a, b x]",
+        "E^(b*x)*(b*x)^(1 - a)*Gamma[-1 + a, b*x]",
+      ),
+      ("HypergeometricU[1, a, x]", "E^x*x^(1 - a)*Gamma[-1 + a, x]"),
+      (
+        "IncidenceList[{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}, b]",
+        "{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}",
+      ),
+      (
+        "IncidenceMatrix[Graph[{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}]] // Normal",
+        "{{1, 0}, {1, 1}, {0, 1}}",
+      ),
+      (
+        "InverseMellinTransform[2 Gamma[s, a], s, x]",
+        "(2*HeavisideTheta[-a + x])/E^x",
+      ),
+      (
+        "InverseMellinTransform[Gamma[s, 2], s, x]",
+        "HeavisideTheta[-2 + x]/E^x",
+      ),
+      (
+        "InverseMellinTransform[Gamma[s, a], s, x]",
+        "HeavisideTheta[-a + x]/E^x",
+      ),
+      (
+        "KirchhoffMatrix[Graph[{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}]] // Normal",
+        "{{1, -1, 0}, {-1, 2, -1}, {0, -1, 1}}",
+      ),
+      (
+        "LineGraph[{DirectedEdge[a, b, t], DirectedEdge[b, c]}] // EdgeList",
+        "{DirectedEdge[1, 2]}",
+      ),
+      (
+        "Mean[CensoredDistribution[{0, 3}, UniformDistribution[{4}]]]",
+        "Mean[CensoredDistribution[{0, 3}, UniformDistribution[{4}]]]",
+      ),
+      ("N[Root[1 + Pi #1 + #1^5 &, 1]]", "-0.31728634102307357"),
+      (
+        "PDF[ProductDistribution[ExponentialDistribution[1], ExponentialDistribution[2]], {0.5, y}]",
+        "Piecewise[{{0., y < 0}}, 1.2130613194252668/E^(2*y)]",
+      ),
+      (
+        "PDF[ProductDistribution[GammaDistribution[2, 1], NormalDistribution[]], {y, 0.5}]",
+        "Piecewise[{{0., y <= 0}}, (0.3520653267642995*y)/E^y]",
+      ),
+      (
+        "PDF[ProductDistribution[NormalDistribution[], ExponentialDistribution[2]], {(0.5), y}]",
+        "Piecewise[{{0., y < 0}}, 0.704130653528599/E^(2*y)]",
+      ),
+      (
+        "PDF[ProductDistribution[NormalDistribution[], ExponentialDistribution[2]], {0., y}]",
+        "Piecewise[{{0., y < 0}}, 0.7978845608028654/E^(2*y)]",
+      ),
+      (
+        "PDF[ProductDistribution[NormalDistribution[], ExponentialDistribution[2]], {0.5, y}]",
+        "Piecewise[{{0., y < 0}}, 0.704130653528599/E^(2*y)]",
+      ),
+      (
+        "PDF[ProductDistribution[NormalDistribution[], ExponentialDistribution[2]], {x, 0.5}]",
+        "0.29352532634747985/E^(x^2/2)",
+      ),
+      (
+        "PDF[ProductDistribution[NormalDistribution[], ExponentialDistribution[2]], {y, 0.5}]",
+        "0.29352532634747985/E^(y^2/2)",
+      ),
+      (
+        "PDF[ProductDistribution[NormalDistribution[], NormalDistribution[]], {0.5, y}]",
+        "0.1404537443096252/E^(y^2/2)",
+      ),
+      (
+        "Reduce[x^5 + Pi x + 1 == 0, x]",
+        "x == Root[1 + Pi*#1 + #1^5 & , 1] || x == Root[1 + Pi*#1 + #1^5 & , 2] || x == Root[1 + Pi*#1 + #1^5 & , 3] || x == Root[1 + Pi*#1 + #1^5 & , 4] || x == Root[1 + Pi*#1 + #1^5 & , 5]",
+      ),
+      (
+        "ReverseGraph[{DirectedEdge[a, b, t], DirectedEdge[b, c]}] // EdgeList",
+        "{DirectedEdge[b, a, t], DirectedEdge[c, b]}",
+      ),
+      (
+        "ReverseGraph[{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}] // EdgeList",
+        "{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}",
+      ),
+      ("Root[1 + Pi #1 + #1^5 &, 1] > 0", "False"),
+      (
+        "Root[1 + Pi #1 + #1^5 &, 2]",
+        "Root[1 + Pi*#1 + #1^5 & , 2]",
+      ),
+      ("Roots[(x - Pi)^70 == 1, x] // Length", "70"),
+      (
+        "Roots[x^5 + Pi x + 1 == 0, x]",
+        "x == Root[1 + Pi*#1 + #1^5 & , 1] || x == Root[1 + Pi*#1 + #1^5 & , 2] || x == Root[1 + Pi*#1 + #1^5 & , 3] || x == Root[1 + Pi*#1 + #1^5 & , 4] || x == Root[1 + Pi*#1 + #1^5 & , 5]",
+      ),
+      ("SeriesCoefficient[Cos[x], {x, Infinity, 0}]", "1"),
+      ("SeriesCoefficient[Cosh[2 x], {x, Infinity, -4}]", "2/3"),
+      ("SeriesCoefficient[E^x, {x, Infinity, 2}]", "0"),
+      ("SeriesCoefficient[E^x/x, {x, Infinity, 1}]", "1"),
+      ("SeriesCoefficient[Sin[x], {x, Infinity, 4}]", "0"),
+      ("SeriesCoefficient[Sin[x]/x, {x, Infinity, 1}]", "0"),
+      ("SeriesCoefficient[Sin[x^2], {x, Infinity, 0}]", "0"),
+      ("SeriesCoefficient[x^2 Sin[x], {x, Infinity, -2}]", "0"),
+      ("SeriesCoefficient[x^2 Sin[x], {x, Infinity, -3}]", "1"),
+      (
+        "SimpleGraph[{DirectedEdge[a, b, t], DirectedEdge[a, b, s]}] // EdgeList",
+        "{DirectedEdge[a, b, t]}",
+      ),
+      ("Solve[(x - Pi)^10 == 1, x] // Length", "10"),
+      (
+        "Solve[(x - Pi)^5 == 1, x]",
+        "{{x -> 1 + Pi}, {x -> Root[1 - Pi + Pi^2 - Pi^3 + Pi^4 + (1 - 2*Pi + 3*Pi^2 - 4*Pi^3)*#1 + (1 - 3*Pi + 6*Pi^2)*#1^2 + (1 - 4*Pi)*#1^3 + #1^4 & , 1]}, {x -> Root[1 - Pi + Pi^2 - Pi^3 + Pi^4 + (1 - 2*Pi + 3*Pi^2 - 4*Pi^3)*#1 + (1 - 3*Pi + 6*Pi^2)*#1^2 + (1 - 4*Pi)*#1^3 + #1^4 & , 2]}, {x -> Root[1 - Pi + Pi^2 - Pi^3 + Pi^4 + (1 - 2*Pi + 3*Pi^2 - 4*Pi^3)*#1 + (1 - 3*Pi + 6*Pi^2)*#1^2 + (1 - 4*Pi)*#1^3 + #1^4 & , 3]}, {x -> Root[1 - Pi + Pi^2 - Pi^3 + Pi^4 + (1 - 2*Pi + 3*Pi^2 - 4*Pi^3)*#1 + (1 - 3*Pi + 6*Pi^2)*#1^2 + (1 - 4*Pi)*#1^3 + #1^4 & , 4]}}",
+      ),
+      ("Solve[(x - Pi)^70 == 1, x] // Length", "70"),
+      (
+        "Solve[(x^5 + Pi x + 1) (x - 1) == 0, x]",
+        "{{x -> 1}, {x -> Root[1 + Pi*#1 + #1^5 & , 1]}, {x -> Root[1 + Pi*#1 + #1^5 & , 2]}, {x -> Root[1 + Pi*#1 + #1^5 & , 3]}, {x -> Root[1 + Pi*#1 + #1^5 & , 4]}, {x -> Root[1 + Pi*#1 + #1^5 & , 5]}}",
+      ),
+      (
+        "Solve[-Pi x^3 + x + 1 == 0, x]",
+        "{{x -> Root[-1 - #1 + Pi*#1^3 & , 1]}, {x -> Root[-1 - #1 + Pi*#1^3 & , 2]}, {x -> Root[-1 - #1 + Pi*#1^3 & , 3]}}",
+      ),
+      ("Solve[2 x + 4 y == 3, y, Integers]", "{}"),
+      (
+        "Solve[2 x == 3 y, y, Integers]",
+        "{{y -> ConditionalExpression[2*C[1], Element[C[1], Integers] && x == 3*C[1]]}}",
+      ),
+      (
+        "Solve[2 x == y, y, Integers]",
+        "{{y -> ConditionalExpression[2*C[1], Element[C[1], Integers] && x == C[1]]}}",
+      ),
+      (
+        "Solve[Pi x^5 + x + 1 == 0, x]",
+        "{{x -> Root[1 + #1 + Pi*#1^5 & , 1]}, {x -> Root[1 + #1 + Pi*#1^5 & , 2]}, {x -> Root[1 + #1 + Pi*#1^5 & , 3]}, {x -> Root[1 + #1 + Pi*#1^5 & , 4]}, {x -> Root[1 + #1 + Pi*#1^5 & , 5]}}",
+      ),
+      (
+        "Solve[x + y == 3, y, Integers]",
+        "{{y -> ConditionalExpression[3 - C[1], Element[C[1], Integers] && x == C[1]]}}",
+      ),
+      (
+        "Solve[x == 2 y, y, Integers]",
+        "{{y -> ConditionalExpression[C[1], Element[C[1], Integers] && x == 2*C[1]]}}",
+      ),
+      (
+        "Solve[x == 3 y + 1, y, Integers]",
+        "{{y -> ConditionalExpression[C[1], Element[C[1], Integers] && x == 1 + 3*C[1]]}}",
+      ),
+      (
+        "Solve[x == y, y, Integers]",
+        "{{y -> ConditionalExpression[C[1], Element[C[1], Integers] && x == C[1]]}}",
+      ),
+      (
+        "Solve[x y == 4, y, Integers]",
+        "{{y -> ConditionalExpression[-4, x == -1]}, {y -> ConditionalExpression[-2, x == -2]}, {y -> ConditionalExpression[-1, x == -4]}, {y -> ConditionalExpression[1, x == 4]}, {y -> ConditionalExpression[2, x == 2]}, {y -> ConditionalExpression[4, x == 1]}}",
+      ),
+      ("Solve[x^10 + Pi x^2 + 1 == 0, x] // Length", "10"),
+      (
+        "Solve[x^2 + y^2 == 25, y, Integers]",
+        "{{y -> ConditionalExpression[-5, x == 0]}, {y -> ConditionalExpression[-4, x == -3 || x == 3]}, {y -> ConditionalExpression[-3, x == -4 || x == 4]}, {y -> ConditionalExpression[0, x == -5 || x == 5]}, {y -> ConditionalExpression[3, x == -4 || x == 4]}, {y -> ConditionalExpression[4, x == -3 || x == 3]}, {y -> ConditionalExpression[5, x == 0]}}",
+      ),
+      (
+        "Solve[x^2 - y^2 == 0, {y}, Integers]",
+        "{{y -> ConditionalExpression[-C[1], Element[C[1], Integers] && x == C[1]]}, {y -> ConditionalExpression[C[1], Element[C[1], Integers] && x == C[1]]}}",
+      ),
+      (
+        "Solve[x^2 == y^2, y, Integers]",
+        "{{y -> ConditionalExpression[-C[1], Element[C[1], Integers] && x == C[1]]}, {y -> ConditionalExpression[C[1], Element[C[1], Integers] && x == C[1]]}}",
+      ),
+      (
+        "Solve[x^3 + Pi x + 1 == 0, x]",
+        "{{x -> Root[1 + Pi*#1 + #1^3 & , 1]}, {x -> Root[1 + Pi*#1 + #1^3 & , 2]}, {x -> Root[1 + Pi*#1 + #1^3 & , 3]}}",
+      ),
+      (
+        "Solve[x^5 + E x + 1 == 0, x]",
+        "{{x -> Root[1 + E*#1 + #1^5 & , 1]}, {x -> Root[1 + E*#1 + #1^5 & , 2]}, {x -> Root[1 + E*#1 + #1^5 & , 3]}, {x -> Root[1 + E*#1 + #1^5 & , 4]}, {x -> Root[1 + E*#1 + #1^5 & , 5]}}",
+      ),
+      (
+        "Solve[x^5 + Log[2] x + 1 == 0, x]",
+        "{{x -> Root[1 + Log[2]*#1 + #1^5 & , 1]}, {x -> Root[1 + Log[2]*#1 + #1^5 & , 2]}, {x -> Root[1 + Log[2]*#1 + #1^5 & , 3]}, {x -> Root[1 + Log[2]*#1 + #1^5 & , 4]}, {x -> Root[1 + Log[2]*#1 + #1^5 & , 5]}}",
+      ),
+      (
+        "Solve[x^5 + Pi x + 1 == 0, x] // N",
+        "{{x -> -0.31728634102307357}, {x -> -0.8542977744744632 - 0.9531266310947947*I}, {x -> -0.8542977744744632 + 0.9531266310947947*I}, {x -> 1.012940944986 - 0.9475014415286891*I}, {x -> 1.012940944986 + 0.9475014415286891*I}}",
+      ),
+      (
+        "Solve[x^5 - E^2 x + 1 == 0, x]",
+        "{{x -> Root[1 - E^2*#1 + #1^5 & , 1]}, {x -> Root[1 - E^2*#1 + #1^5 & , 2]}, {x -> Root[1 - E^2*#1 + #1^5 & , 3]}, {x -> Root[1 - E^2*#1 + #1^5 & , 4]}, {x -> Root[1 - E^2*#1 + #1^5 & , 5]}}",
+      ),
+      (
+        "Solve[x^5/3 + Pi x + 1/2 == 0, x]",
+        "{{x -> Root[3 + 6*Pi*#1 + 2*#1^5 & , 1]}, {x -> Root[3 + 6*Pi*#1 + 2*#1^5 & , 2]}, {x -> Root[3 + 6*Pi*#1 + 2*#1^5 & , 3]}, {x -> Root[3 + 6*Pi*#1 + 2*#1^5 & , 4]}, {x -> Root[3 + 6*Pi*#1 + 2*#1^5 & , 5]}}",
+      ),
+      ("Solve[x^6 + Pi x^2 + 1 == 0, x] // Length", "6"),
+      (
+        "Solve[y == x + z, y, Integers]",
+        "{{y -> ConditionalExpression[C[1] + C[2], Element[C[1] | C[2], Integers] && x == C[1] && z == C[2]]}}",
+      ),
+      (
+        "Solve[y == x^2 + 1, y, Integers]",
+        "{{y -> ConditionalExpression[1 + C[1]^2, Element[C[1], Integers] && x == C[1]]}}",
+      ),
+      (
+        "Solve[y^2 == x, y, Integers]",
+        "{{y -> ConditionalExpression[-C[1], Element[C[1], Integers] && x == C[1]^2]}}",
+      ),
+      (
+        "Solve[y^3 == x, y, Integers]",
+        "{{y -> ConditionalExpression[C[1], Element[C[1], Integers] && x == C[1]^3]}}",
+      ),
+      ("StringReplacePart[\"abc\", \"x\", (-1)]", "\"abx\""),
+      ("StringReplacePart[\"abc\", \"x\", -1]", "\"abx\""),
+      ("StringReplacePart[\"abcdef\", \"x\", -2]", "\"abcdx\""),
+      (
+        "StringReplacePart[\"abcdef\", {\"x\"}, {1, 2}]",
+        "\"xcdef\"",
+      ),
+      (
+        "SubgraphList = 1; EdgeList[Subgraph[Graph[{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}], {a, b}]]",
+        "{UndirectedEdge[a, b, t]}",
+      ),
+      (
+        "Subgraph[{DirectedEdge[a, b, t], DirectedEdge[b, c]}, {a, b}] // EdgeList",
+        "{DirectedEdge[a, b, t]}",
+      ),
+      (
+        "ToString[(0.5 - 0.6 I)*Sqrt[a]]",
+        "\"(0.5 - 0.6 I) Sqrt[a]\"",
+      ),
+      (
+        "ToString[DirectedEdge[a, b, t]]",
+        "\"DirectedEdge[a, b, t]\"",
+      ),
+      (
+        "ToString[{DirectedEdge[a, b], UndirectedEdge[a, b, t], DirectedEdge[a, b, c, d]}]",
+        "\"{a  b, UndirectedEdge[a, b, t], DirectedEdge[a, b, c, d]}\"",
+      ),
+      (
+        "VertexDegree[{DirectedEdge[a, a], DirectedEdge[c, a]}]",
+        "{3, 1}",
+      ),
+      (
+        "VertexDegree[{UndirectedEdge[a, a], UndirectedEdge[c, a]}]",
+        "{3, 1}",
+      ),
+      (
+        "VertexDegree[{UndirectedEdge[a, b, t], UndirectedEdge[c, a]}]",
+        "{2, 1, 1}",
+      ),
+      (
+        "VertexInDegree[{DirectedEdge[a, b, t], DirectedEdge[c, a]}]",
+        "{1, 1, 0}",
+      ),
+      (
+        "VertexInDegree[{DirectedEdge[a, b], UndirectedEdge[b, c], DirectedEdge[c, a, {a,b,c}]}]",
+        "{1, 1, 0}",
+      ),
+      (
+        "VertexInDegree[{UndirectedEdge[a, b, t], UndirectedEdge[c, a]}]",
+        "{2, 1, 1}",
+      ),
+      (
+        "VertexList[Graph[{DirectedEdge[a, b, t], DirectedEdge[c, a]}]]",
+        "{a, b, c}",
+      ),
+      (
+        "VertexList[{DirectedEdge[a, b, t], DirectedEdge[c, a]}]",
+        "{a, b, c}",
+      ),
+      (
+        "VertexOutDegree[{DirectedEdge[a, b, t], DirectedEdge[c, a]}]",
+        "{1, 0, 1}",
+      ),
+      (
+        "VertexReplace[{DirectedEdge[a, b, t], DirectedEdge[b, c]}, {a -> x}] // EdgeList",
+        "{DirectedEdge[x, b, t], DirectedEdge[b, c]}",
+      ),
+      (
+        "WeightedAdjacencyMatrix[Graph[{UndirectedEdge[a, b, t], UndirectedEdge[b, c]}]] // Normal",
+        "{{0, 1, 0}, {1, 0, 1}, {0, 1, 0}}",
+      ),
+      (
+        "f[a_][b_] := two[a, b]; f[a_][b_][c_] := three[a, b, c]; {SubValues[f], DownValues[two], SubValues[two]}",
+        "{{HoldPattern[f[a_][b_]] :> two[a, b]}, {}, {HoldPattern[two[a_, b_][c_]] :> three[a, b, c]}}",
+      ),
+      (
+        "f[a_][b_] := two[a, b]; f[a_][b_][c_] := three[a, b, c]; {f[1][2], f[1][2][3]}",
+        "{two[1, 2], three[1, 2, 3]}",
+      ),
+      (
+        "f[x_][y_] := two[x, y]; f[x_][y_][z_] := three[x, y, z]; q[x_][y_][z_] := q3[x, y, z]; q[1][2][3] = lit; {f[1][0], f[1][2][3], q[1][2], q[1][2][3], q[1][2][4], q[1][2][3][4]}",
+        "{two[1, 0], three[1, 2, 3], q[1][2], lit, q3[1, 2, 4], lit[4]}",
+      ),
+      (
+        "f[x_][y_] := two[x, y]; f[x_][y_][z_] := three[x, y, z]; q[x_][y_][z_] := q3[x, y, z]; q[1][2][3] = lit; {f[1][2], f[1][2][3], q[1][2], q[1][2][3], q[1][2][4], q[1][2][3][4]}",
+        "{two[1, 2], three[1, 2, 3], q[1][2], lit, q3[1, 2, 4], lit[4]}",
+      ),
+      (
+        "f[x_][y_] := two[x, y]; f[x_][y_][z_] := three[x, y, z]; {f[1][0], f[1][2][3], f[1][2][3][4]}",
+        "{two[1, 0], three[1, 2, 3], three[1, 2, 3][4]}",
+      ),
+      (
+        "h[x_] := one[x]; h[x_][y_] /; y > 2 := two[x, y]; {h[1][2], h[1][3]}",
+        "{one[1][2], two[1, 3]}",
+      ),
+      (
+        "h[x_] := one[x]; h[x_][y_] := two[x, y]; Map[h[1], {1, 2}]",
+        "{two[1, 1], two[1, 2]}",
+      ),
+      (
+        "h[x_] := one[x]; h[x_][y_] := two[x, y]; SubValues[one]",
+        "{HoldPattern[one[x_][y_]] :> two[x, y]}",
+      ),
+      (
+        "h[x_] := one[x]; h[x_][y_] := two[x, y]; {h[1], h[1][2], h[1][2][3]}",
+        "{one[1], two[1, 2], two[1, 2][3]}",
+      ),
+      (
+        "h[x_] := one[x]; h[x_][y_] := two[x, y]; {h[1], h[1][2]}",
+        "{one[1], two[1, 2]}",
+      ),
+      (
+        "h[x_] := z; h[x_][y_] /; y > 2 := two[y]; {h[1][2], h[1][3]}",
+        "{z[2], two[3]}",
+      ),
+      (
+        "h[x_] := z; h[x_][y_] := two[x, y]; {h[1][2], z[4]}",
+        "{two[x, 2], two[x, 4]}",
+      ),
+      (
+        "h[x_] := z[x, 1 + 1]; h[x_][y_] = 7; {h[1][2], z[4, 2][3]}",
+        "{7, 7}",
+      ),
+      (
+        "q = h; h[x_] := one[x]; h[x_][y_] := two[x, y]; q[1][2]",
+        "two[1, 2]",
+      ),
+      ("q = h; q[1][2] = 7; h[1][2]", "7"),
+      ("q = h; q[x_][y_] := two[x, y]; h[1][2]", "two[1, 2]"),
+      ("q[1][2] = 7; q[1][2] =.; q[1][2]", "q[1][2]"),
+      (
+        "q[1][2] = 7; q[1][3] = 8; q[1][2] =.; {q[1][2], q[1][3]}",
+        "{q[1][2], 8}",
+      ),
+      ("q[x_][y_] := 7; q[x_][y_] =.; q[1][2]", "q[1][2]"),
+      (
+        "FindMaximum[-10*^-30 (x - 3)^2 + 2., {x, 1}]",
+        "{2., {x -> 3.}}",
+      ),
+      (
+        "FindMinimum[10*^-30 (x - 3)^2 + 2., {x, 1}]",
+        "{2., {x -> 3.}}",
+      ),
+      ("FindMinimum[10.^-17 x^2, {x, 1}]", "{0., {x -> 0.}}"),
+      ("FindMinimum[10^-20 (x - 3)^2, {x, 1}]", "{0., {x -> 3.}}"),
+      ("TorusGraph[{3, \"a\"}]", "TorusGraph[{3, \"a\"}]"),
+      ("TorusGraph[{3, a}]", "TorusGraph[{3, a}]"),
+      (
+        "x*(FindMaximum[-10*^-30 *(x-3)^2+2., {x, 1}])",
+        "{2.*x, {x*(x -> 3.)}}",
+      ),
+    ]);
+  }
+
+  #[test]
+  fn seed_2006_messages() {
+    reports(
+      "ToString[(AsymptoticIntegrate[Tan[x], x, {8, 0, 7}]), InputForm]",
+      "AsymptoticIntegrate[Tan[x], x, {8, 0, 7}]",
+      &["AsymptoticIntegrate::aspar: 8 is not a valid parameter."],
+    );
+    reports(
+      "ToString[(LinearSolve[{{1, 2}, {2, 5}}, {1, 2}, Modulus -> n]), InputForm]",
+      "LinearSolve[{{1, 2}, {2, 5}}, {1, 2}, Modulus -> n]",
+      &[
+        "LinearSolve::modn: The value of the option Modulus -> n should be an integer.",
+      ],
+    );
+    reports(
+      "ToString[(Mean[TruncatedDistribution[{0, 3}, UniformDistribution[{4}]]]), InputForm]",
+      "Mean[TruncatedDistribution[{0, 3}, UniformDistribution[{4}]]]",
+      &[
+        "TruncatedDistribution::invarg1: The first argument of TruncatedDistribution[{0, 3}, UniformDistribution[{4}]] is expected to be a valid truncation specification for the distribution UniformDistribution[{4}].",
+      ],
+    );
+    reports(
+      "ToString[(Solve[y^2 + 0.5 a == 0, y]), InputForm]",
+      "{{y -> (0. - 0.7071067811865476*I)*Sqrt[a]}, {y -> (0. + 0.7071067811865476*I)*Sqrt[a]}}",
+      &[
+        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[y^3 + 0.5 a == 0, y]), InputForm]",
+      "{{y -> -0.7937005259840998*a^(1/3)}, {y -> (0.3968502629920499 - 0.6873648184993013*I)*a^(1/3)}, {y -> (0.3968502629920499 + 0.6873648184993013*I)*a^(1/3)}}",
+      &[
+        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[y^3 + a == 0, y]; Solve[y^3 == -a]; Solve[y^5 + a == 0, y]; Solve[y^3 + a (0.5) == 0, y]), InputForm]",
+      "{{y -> -0.7937005259840998*a^(1/3)}, {y -> (0.3968502629920499 - 0.6873648184993013*I)*a^(1/3)}, {y -> (0.3968502629920499 + 0.6873648184993013*I)*a^(1/3)}}",
+      &[
+        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[y^3 == 0.5 a, y]), InputForm]",
+      "{{y -> (-0.3968502629920499 - 0.6873648184993013*I)*a^(1/3)}, {y -> (-0.3968502629920499 + 0.6873648184993013*I)*a^(1/3)}, {y -> 0.7937005259840998*a^(1/3)}}",
+      &[
+        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[y^4 + 0.5 a == 0, y]), InputForm]",
+      "{{y -> (-0.5946035575013605 - 0.5946035575013605*I)*a^(1/4)}, {y -> (-0.5946035575013605 + 0.5946035575013605*I)*a^(1/4)}, {y -> (0.5946035575013605 - 0.5946035575013605*I)*a^(1/4)}, {y -> (0.5946035575013605 + 0.5946035575013605*I)*a^(1/4)}}",
+      &[
+        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[y^5 == 0.5 a, y] // First), InputForm]",
+      "{y -> (-0.7042902001692478 - 0.5116967824803669*I)*a^(1/5)}",
+      &[
+        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+      ],
+    );
+    reports(
+      "ToString[(StringReplacePart[\"abc\", \"x\", {2}]), InputForm]",
+      "StringReplacePart[\"abc\", \"x\", {2}]",
+      &[
+        "StringReplacePart::spos: Position specification {m, n} is expected at position 1 in {{2}}.",
+      ],
+    );
+    reports(
+      "ToString[(StringReplacePart[\"abc\", {\"x\", \"y\"}, {1, 3}]), InputForm]",
+      "StringReplacePart[\"abc\", {\"x\", \"y\"}, {1, 3}]",
+      &[
+        "StringReplacePart::plen: {x, y} and {{1, 3}} should have the same length.",
+      ],
+    );
+    reports(
+      "ToString[(StringReplacePart[\"abcdef\", \"x\", -7]), InputForm]",
+      "StringReplacePart[\"abcdef\", \"x\", -7]",
+      &[
+        "StringReplacePart::repart: Cannot replace positions -7 through -1 in \"abcdef\".",
+      ],
+    );
+    reports(
+      "ToString[(StringReplacePart[\"abcdef\", \"x\", {1, 2, 3}]), InputForm]",
+      "StringReplacePart[\"abcdef\", \"x\", {1, 2, 3}]",
+      &[
+        "StringReplacePart::spos: Position specification {m, n} is expected at position 1 in {{1, 2, 3}}.",
+      ],
+    );
+    reports(
+      "ToString[(StringReplacePart[\"abcdef\", \"x\", {{1, 2}, 3}]), InputForm]",
+      "StringReplacePart[\"abcdef\", \"x\", {{1, 2}, 3}]",
+      &[
+        "StringReplacePart::spos: Position specification {m, n} is expected at position 2 in {{1, 2}, 3}.",
+      ],
+    );
+    reports(
+      "ToString[(StringReplacePart[\"abcdef\", {\"x\", \"y\"}, 2]), InputForm]",
+      "StringReplacePart[\"abcdef\", {\"x\", \"y\"}, 2]",
+      &[
+        "StringReplacePart::plen: {x, y} and {{1, 2}} should have the same length.",
+      ],
+    );
+    reports(
+      "ToString[(StringReplacePart[\"abcdef\", {\"x\", \"y\"}, {{1, 2}}]), InputForm]",
+      "StringReplacePart[\"abcdef\", {\"x\", \"y\"}, {{1, 2}}]",
+      &[
+        "StringReplacePart::plen: {x, y} and {{1, 2}} should have the same length.",
+      ],
+    );
+    reports(
+      "ToString[(f[x_] := x^2; f[a][b] := a - b; {f[a][b], SubValues[f], DownValues[f]}), InputForm]",
+      "{(a^2)[b], {}, {HoldPattern[f[x_]] :> x^2}}",
+      &[
+        "                                  2\nSetDelayed::write: Tag Power in (a )[b] is Protected.",
+      ],
+    );
+    reports(
+      "ToString[(q[1][2] =.), InputForm]",
+      "$Failed",
+      &["Unset::norep: Assignment on q for q[1][2] not found."],
+    );
+    reports(
+      "ToString[(q[x_][y_] =.), InputForm]",
+      "$Failed",
+      &["Unset::norep: Assignment on q for q[x_][y_] not found."],
+    );
+    reports(
+      "ToString[(1/((NullSpace[{{1, 2}, {2, 4}}, Modulus -> n]))), InputForm]",
+      "NullSpace[{{1, 2}, {2, 4}}, Modulus -> n]^(-1)",
+      &[
+        "NullSpace::modn: The value of the option Modulus -> n should be an integer.",
+      ],
+    );
+    reports(
+      "ToString[(Append[NormalDistribution[1, 2], 3]), InputForm]",
+      "NormalDistribution[1, 2, 3]",
+      &[
+        "NormalDistribution::argrx: NormalDistribution called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(Asymptotic[Sin[x], {x, 0, 5, 1}]), InputForm]",
+      "Asymptotic[Sin[x], {x, 0, 5, 1}]",
+      &[
+        "Asymptotic::vspec: Variable specification {x, 0, 5, 1} is not a list with three elements.",
+      ],
+    );
+    reports(
+      "ToString[(Asymptotic[Sin[x], {x, 0, 5, 1}]; Asymptotic[Log[1 + x], {x, 0, 3}]), InputForm]",
+      "x - x^2/2 + x^3/3",
+      &[
+        "Asymptotic::vspec: Variable specification {x, 0, 5, 1} is not a list with three elements.",
+      ],
+    );
+    reports(
+      "ToString[(Asymptotic[Sin[x], {x, 0}]), InputForm]",
+      "Asymptotic[Sin[x], {x, 0}]",
+      &[
+        "Asymptotic::vspec: Variable specification {x, 0} is not a list with three elements.",
+      ],
+    );
+    reports(
+      "ToString[(Asymptotic[Sin[x], {x}]), InputForm]",
+      "Asymptotic[Sin[x], {x}]",
+      &[
+        "Asymptotic::vspec: Variable specification {x} is not a list with three elements.",
+      ],
+    );
+    reports(
+      "ToString[(Det[{{1, 2}, {2, 5}}, Modulus -> n]), InputForm]",
+      "Det[{{1, 2}, {2, 5}}, Modulus -> n]",
+      &[
+        "Det::modn: The value of the option Modulus -> n should be an integer.",
+      ],
+    );
+    reports(
+      "ToString[(Inverse[{{1, 2}, {2, 5}}, Modulus -> n]), InputForm]",
+      "Inverse[{{1, 2}, {2, 5}}, Modulus -> n]",
+      &[
+        "Inverse::modn: The value of the option Modulus -> n should be an integer.",
+      ],
+    );
+    reports(
+      "ToString[(KeyDrop[b, b][<|a -> 1|>]), InputForm]",
+      "KeyDrop[b, b][<|a -> 1|>]",
+      &[
+        "KeyDrop::invrl: The argument b is not a valid Association or a list of rules.",
+        "KeyDrop::argx: KeyDrop called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(KeyDrop[{b}][<|a -> 1, b -> 1, c -> 3|>]; KeyTake[b, b][<|a -> 1, b -> 2, c -> 3|>]), InputForm]",
+      "KeyTake[b, b][<|a -> 1, b -> 2, c -> 3|>]",
+      &[
+        "KeyTake::invrl: The argument b is not a valid Association or a list of rules.",
+        "KeyTake::argx: KeyTake called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(KeySelect[b, b][1]), InputForm]",
+      "KeySelect[b, b][1]",
+      &[
+        "KeySelect::invru: The argument b is not a valid Association or a list of rules.",
+        "KeySelect::argx: KeySelect called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(KeyTake[b, b][<|a -> 1|>]), InputForm]",
+      "KeyTake[b, b][<|a -> 1|>]",
+      &[
+        "KeyTake::invrl: The argument b is not a valid Association or a list of rules.",
+        "KeyTake::argx: KeyTake called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(Lookup[a, b, c][1]), InputForm]",
+      "Lookup[a, b, c][1]",
+      &[
+        "Lookup::invrl: The argument a is not a valid Association or a list of rules.",
+        "Lookup::luarg: Lookup[a, b, c][1] has an incorrect number of arguments.",
+      ],
+    );
+    reports(
+      "ToString[(Lookup[b, b][1]), InputForm]",
+      "Lookup[b, b][1]",
+      &[
+        "Lookup::invrl: The argument b is not a valid Association or a list of rules.",
+        "Lookup::luarg: Lookup[b, b][1] has an incorrect number of arguments.",
+      ],
+    );
+    reports(
+      "ToString[(MatrixRank[{{1, 2}, {2, 4}}, Modulus -> n]), InputForm]",
+      "MatrixRank[{{1, 2}, {2, 4}}, Modulus -> n]",
+      &[
+        "MatrixRank::modn: The value of the option Modulus -> n should be an integer.",
+      ],
+    );
+    reports(
+      "ToString[(MusicChord[\"Csus4\"][FromPolarCoordinates[{r, t, p, q}]]), InputForm]",
+      "MusicChord[<|\"Name\" -> \"Suspended Fourth\", \"Root\" -> MusicPitch[<|\"Key\" -> \"C\", \"Accidental\" -> 0|>]|>][{r*Cos[t], r*Cos[p]*Sin[t], r*Cos[q]*Sin[p]*Sin[t], r*Sin[p]*Sin[q]*Sin[t]}]",
+      &[
+        "MusicChord::invprp: The argument {r Cos[t], r Cos[p] Sin[t], r Cos[q] Sin[p] Sin[t], r Sin[p] Sin[q] Sin[t]} is not a valid property. Specify \"Properties\" to obtain a list of valid properties.",
+      ],
+    );
+    reports(
+      "ToString[(MusicChord[\"Csus4\"][{1, 2}]), InputForm]",
+      "MusicChord[<|\"Name\" -> \"Suspended Fourth\", \"Root\" -> MusicPitch[<|\"Key\" -> \"C\", \"Accidental\" -> 0|>]|>][{1, 2}]",
+      &[
+        "MusicChord::invprp: The argument {1, 2} is not a valid property. Specify \"Properties\" to obtain a list of valid properties.",
+      ],
+    );
+    reports(
+      "ToString[(NullSpace[{{1, 2}, {2, 4}}, Modulus -> 1.5]), InputForm]",
+      "NullSpace[{{1, 2}, {2, 4}}, Modulus -> 1.5]",
+      &[
+        "NullSpace::modn: The value of the option Modulus -> 1.5 should be an integer.",
+      ],
+    );
+    reports(
+      "ToString[(NullSpace[{{1, 2}, {2, 4}}, Modulus -> n]), InputForm]",
+      "NullSpace[{{1, 2}, {2, 4}}, Modulus -> n]",
+      &[
+        "NullSpace::modn: The value of the option Modulus -> n should be an integer.",
+      ],
+    );
+    reports(
+      "ToString[(RowReduce[{{1, 2}, {2, 4}}, Modulus -> n]), InputForm]",
+      "RowReduce[{{1, 2}, {2, 4}}, Modulus -> n]",
+      &[
+        "RowReduce::modn: The value of the option Modulus -> n should be an integer.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[2^x == 10, x, x == 2, Reals]), InputForm]",
+      "Solve[2^x == 10, x, x == 2, Reals]",
+      &["Solve::ivar: x == 2 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Solve[2^x == 10, x, y > 1, Reals]), InputForm]",
+      "Solve[2^x == 10, x, y > 1, Reals]",
+      &["Solve::ivar: y > 1 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Solve[x == 1, x, x == 2, Reals]), InputForm]",
+      "Solve[x == 1, x, x == 2, Reals]",
+      &["Solve::ivar: x == 2 is not a valid variable."],
+    );
+    reports(
+      "ToString[(Spectrogram[Table[Cot[n/5.], {I, 500}]]), InputForm]",
+      "Spectrogram[{Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n], Cot[0.2*n]}]",
+      &[
+        "Spectrogram::data: {Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n], Cot[0.2 n]} is not a real-valued vector.",
+      ],
+    );
+    reports(
+      "ToString[(Spectrogram[{1, 2, x}]), InputForm]",
+      "Spectrogram[{1, 2, x}]",
+      &["Spectrogram::data: {1, 2, x} is not a real-valued vector."],
+    );
+    reports(
+      "ToString[(Spectrogram[{a, b, c}]), InputForm]",
+      "Spectrogram[{a, b, c}]",
+      &["Spectrogram::data: {a, b, c} is not a real-valued vector."],
+    );
+    reports(
+      "ToString[(StringReplacePart[\"abcdef\", \"x\", {a, 2}]), InputForm]",
+      "StringReplacePart[\"abcdef\", \"x\", {a, 2}]",
+      &[
+        "StringReplacePart::psl: Position specification {a, 2} in {{a, 2}} is not a machine-sized integer or a list of machine-sized integers.",
+      ],
+    );
+    reports(
+      "ToString[(VertexCount[TorusGraph[{3, 3}]]; EdgeCount[TorusGraph[{3, a}], TorusGraph[{3, a}]]; VertexCount[TorusGraph[{2, 2, 2}]]), InputForm]",
+      "8",
+      &[
+        "EdgeCount::graph: A graph object is expected at position 1 in EdgeCount[TorusGraph[{3, a}], TorusGraph[{3, a}]].",
+      ],
+    );
+    reports(
+      "ToString[(h[x_] := \"s\"; h[x_][y_] := two[x, y]; h[1][2]), InputForm]",
+      "\"s\"[2]",
+      &["SetDelayed::write: Tag String in s[y_] is Protected."],
+    );
+    reports(
+      "ToString[(h[x_] := Sin; h[x_][y_] := two[x, y]; h[1][2]), InputForm]",
+      "Sin[2]",
+      &["SetDelayed::write: Tag Sin in Sin[y_] is Protected."],
+    );
+    reports(
+      "ToString[(h[x_] := one[x]; h[x_][y_] =.; h[1][2]), InputForm]",
+      "one[1][2]",
+      &["Unset::norep: Assignment on one for one[x_][y_] not found."],
+    );
+    reports(
+      "ToString[(h[x_] := x; h[x_][y_] := two[x, y]; h[1][2]), InputForm]",
+      "1[2]",
+      &[
+        "SetDelayed::nosym: (x_)[y_] does not contain a symbol to attach a rule to.",
+      ],
+    );
+    reports(
+      "ToString[(h[x_] := {x}; h[x_][y_] := two[x, y]; h[1][2]), InputForm]",
+      "{1}[2]",
+      &["SetDelayed::write: Tag List in {x_}[y_] is Protected."],
+    );
+    reports(
+      "ToString[(h[x_] = 5; h[x_][y_] := two[x, y]; h[1][2]), InputForm]",
+      "5[2]",
+      &["SetDelayed::write: Tag Integer in 5[y_] is Protected."],
+    );
+    reports(
+      "ToString[(h[x_] = 5; h[x_][y_] = 7; h[1][2]), InputForm]",
+      "5[2]",
+      &["Set::write: Tag Integer in 5[y_] is Protected."],
+    );
+    reports(
+      "ToString[(Append[Sin[1, 2], 3]), InputForm]",
+      "Sin[1, 2, 3]",
+      &[
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+        "Sin::argx: Sin called with 3 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30][{5, 0, 1, 0, 0}]; CellularAutomaton[30][{{1}, 0}]), InputForm]",
+      "{{1, 1, 1}, {0}}",
+      &[
+        "CellularAutomaton::initn: The initial condition specification {5, 0, 1, 0, 0} should be of the form aspec, {aspec, bspec} or {{{aspec1, off1}, {aspec2, off2},... {aspecn, offn}}, bspec} (n > 0). Each aspec must be a nonempty rank 1 array whose elements at level 1 are integers i in the range 0 <= i <= 1.",
+        "CellularAutomaton::initn: The initial condition specification {5, 0, 1, 0, 0} should be of the form aspec, {aspec, bspec} or {{{aspec1, off1}, {aspec2, off2},... {aspecn, offn}}, bspec} (n > 0). Each aspec must be a nonempty rank 1 array whose elements at level 1 are integers i in the range 0 <= i <= 1.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30][{5, 0, 1}]), InputForm]",
+      "CellularAutomaton[30, {5, 0, 1}]",
+      &[
+        "CellularAutomaton::initn: The initial condition specification {5, 0, 1} should be of the form aspec, {aspec, bspec} or {{{aspec1, off1}, {aspec2, off2},... {aspecn, offn}}, bspec} (n > 0). Each aspec must be a nonempty rank 1 array whose elements at level 1 are integers i in the range 0 <= i <= 1.",
+        "CellularAutomaton::initn: The initial condition specification {5, 0, 1} should be of the form aspec, {aspec, bspec} or {{{aspec1, off1}, {aspec2, off2},... {aspecn, offn}}, bspec} (n > 0). Each aspec must be a nonempty rank 1 array whose elements at level 1 are integers i in the range 0 <= i <= 1.",
+      ],
+    );
+    reports(
+      "ToString[(CellularAutomaton[30][{x, 0, 1}]), InputForm]",
+      "CellularAutomaton[30, {x, 0, 1}]",
+      &[
+        "CellularAutomaton::initn: The initial condition specification {x, 0, 1} should be of the form aspec, {aspec, bspec} or {{{aspec1, off1}, {aspec2, off2},... {aspecn, offn}}, bspec} (n > 0). Each aspec must be a nonempty rank 1 array whose elements at level 1 are integers i in the range 0 <= i <= 1.",
+        "CellularAutomaton::initn: The initial condition specification {x, 0, 1} should be of the form aspec, {aspec, bspec} or {{{aspec1, off1}, {aspec2, off2},... {aspecn, offn}}, bspec} (n > 0). Each aspec must be a nonempty rank 1 array whose elements at level 1 are integers i in the range 0 <= i <= 1.",
+      ],
+    );
+    reports(
+      "ToString[(Do[x, {2}, {i, 1, a + 1 - 1}]), InputForm]",
+      "Do[x, {2}, {i, 1, a + 1 - 1}]",
+      &[
+        "Do::iterb: Iterator {i, 1, a + 1 - 1} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(Map[f, AbsArg[1, 2]]), InputForm]",
+      "AbsArg[f[1], f[2]]",
+      &[
+        "AbsArg::argx: AbsArg called with 2 arguments; 1 argument is expected.",
+        "AbsArg::argx: AbsArg called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(Map[f, NormalDistribution[1, 2, 3]]), InputForm]",
+      "NormalDistribution[f[1], f[2], f[3]]",
+      &[
+        "NormalDistribution::argrx: NormalDistribution called with 3 arguments; 2 arguments are expected.",
+        "NormalDistribution::argrx: NormalDistribution called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(Map[f, Re[1, 2]]), InputForm]",
+      "Re[f[1], f[2]]",
+      &[
+        "Re::argx: Re called with 2 arguments; 1 argument is expected.",
+        "Re::argx: Re called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(Map[f, Sin[1, 2]]), InputForm]",
+      "Sin[f[1], f[2]]",
+      &[
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(Map[f,AbsArg[1 + I, 1 + I]]), InputForm]",
+      "AbsArg[f[1 + I], f[1 + I]]",
+      &[
+        "AbsArg::argx: AbsArg called with 2 arguments; 1 argument is expected.",
+        "AbsArg::argx: AbsArg called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(N[PDF[SkewNormalDistribution[0, 1, 2, 1], 1/2]]), InputForm]",
+      "PDF[SkewNormalDistribution[0., 1., 2., 1.], 0.5]",
+      &[
+        "SkewNormalDistribution::argrx: SkewNormalDistribution called with 4 arguments; 3 arguments are expected.",
+        "SkewNormalDistribution::argrx: SkewNormalDistribution called with 4 arguments; 3 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(N[f[1, NormalDistribution[1, 2, 3]]]), InputForm]",
+      "f[1., NormalDistribution[1., 2., 3.]]",
+      &[
+        "NormalDistribution::argrx: NormalDistribution called with 3 arguments; 2 arguments are expected.",
+        "NormalDistribution::argrx: NormalDistribution called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(N[g[1, 2, Sin[1, 2]]]), InputForm]",
+      "g[1., 2., Sin[1., 2.]]",
+      &[
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(N[g[Sin[1, 2]]]), InputForm]",
+      "g[Sin[1., 2.]]",
+      &[
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(Prepend[Sin[1, 2], 3]), InputForm]",
+      "Sin[3, 1, 2]",
+      &[
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+        "Sin::argx: Sin called with 3 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(Round[N[CDF[SkewNormalDistribution[1, 2, 3], 3/2]], 10^-6]; Round[N[PDF[SkewNormalDistribution[0, 1, 2, 1], 1/2]], 10^-6]), InputForm]",
+      "Round[PDF[SkewNormalDistribution[0., 1., 2., 1.], 0.5], 1/1000000]",
+      &[
+        "SkewNormalDistribution::argrx: SkewNormalDistribution called with 4 arguments; 3 arguments are expected.",
+        "SkewNormalDistribution::argrx: SkewNormalDistribution called with 4 arguments; 3 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(Table[i, {i, x, 1 + 2}]), InputForm]",
+      "Table[i, {i, x, 3}]",
+      &[
+        "Table::iterb: Iterator {i, x, 3} does not have appropriate bounds.",
+        "Table::iterb: Iterator {i, x, 3} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(Table[x, {2}, {i, 1, a + 1 - 1}]), InputForm]",
+      "Table[x, {2}, {i, 1, a + 1 - 1}]",
+      &[
+        "Table::iterb: Iterator {i, 1, a + 1 - 1} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(Table[x, {2}, {i, 1, a}]), InputForm]",
+      "Table[x, {2}, {i, 1, a}]",
+      &["Table::iterb: Iterator {i, 1, a} does not have appropriate bounds."],
+    );
+    reports(
+      "ToString[(Table[x, {3}, {i, 1, a + 1}]), InputForm]",
+      "Table[x, {3}, {i, 1, a + 1}]",
+      &[
+        "Table::iterb: Iterator {i, 1, a + 1} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(Table[x, {i, 1, Plus[b, a]}]), InputForm]",
+      "Table[x, {i, 1, a + b}]",
+      &[
+        "Table::iterb: Iterator {i, 1, a + b} does not have appropriate bounds.",
+        "Table::iterb: Iterator {i, 1, a + b} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(Table[x, {i, 1, a + 1 - 1}, {2}]), InputForm]",
+      "Table[x, {i, 1, a}, {2}]",
+      &[
+        "Table::iterb: Iterator {i, 1, a} does not have appropriate bounds.",
+        "Table::iterb: Iterator {i, 1, a} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(Table[x, {i, 1, a + 1 - 1}]), InputForm]",
+      "Table[x, {i, 1, a}]",
+      &[
+        "Table::iterb: Iterator {i, 1, a} does not have appropriate bounds.",
+        "Table::iterb: Iterator {i, 1, a} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(Table[x, {i, 1, a + 1}]), InputForm]",
+      "Table[x, {i, 1, 1 + a}]",
+      &[
+        "Table::iterb: Iterator {i, 1, 1 + a} does not have appropriate bounds.",
+        "Table::iterb: Iterator {i, 1, 1 + a} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(Table[x, {i, 1, a, 1 + 1}]), InputForm]",
+      "Table[x, {i, 1, a, 2}]",
+      &[
+        "Table::iterb: Iterator {i, 1, a, 2} does not have appropriate bounds.",
+        "Table::iterb: Iterator {i, 1, a, 2} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(Union[Complement[5, {1, 5}]]), InputForm]",
+      "Complement[5, {1, 5}]",
+      &[
+        "Complement::normal: Nonatomic expression expected at position 1 in Complement[5, {1, 5}].",
+        "Complement::normal: Nonatomic expression expected at position 1 in Complement[5, {1, 5}].",
+      ],
+    );
+    reports(
+      "ToString[(Union[Intersection[5, {1, 5}]]), InputForm]",
+      "Intersection[5, {1, 5}]",
+      &[
+        "Intersection::normal: Nonatomic expression expected at position 1 in Intersection[5, {1, 5}].",
+        "Intersection::normal: Nonatomic expression expected at position 1 in Intersection[5, {1, 5}].",
+      ],
+    );
+    reports(
+      "ToString[(Union[Intersection[Total[5, {0}], {1, 5, 10, 2}]]), InputForm]",
+      "Intersection[5, {1, 5, 10, 2}]",
+      &[
+        "Intersection::normal: Nonatomic expression expected at position 1 in Intersection[5, {1, 5, 10, 2}].",
+        "Intersection::normal: Nonatomic expression expected at position 1 in Intersection[5, {1, 5, 10, 2}].",
+      ],
+    );
+    reports(
+      "ToString[(Union[NormalDistribution[1, 2, 3]]), InputForm]",
+      "NormalDistribution[1, 2, 3]",
+      &[
+        "NormalDistribution::argrx: NormalDistribution called with 3 arguments; 2 arguments are expected.",
+        "NormalDistribution::argrx: NormalDistribution called with 3 arguments; 2 arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(Union[Sin[1, 2]]), InputForm]",
+      "Sin[1, 2]",
+      &[
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+        "Sin::argx: Sin called with 2 arguments; 1 argument is expected.",
+      ],
+    );
+    reports(
+      "ToString[(a = \"x\"; Table[1, {i, a, 3}]), InputForm]",
+      "Table[1, {i, \"x\", 3}]",
+      &[
+        "Table::iterb: Iterator {i, x, 3} does not have appropriate bounds.",
+        "Table::iterb: Iterator {i, x, 3} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(a = 1 + b; Table[x, {i, a}]), InputForm]",
+      "Table[x, {i, 1 + b}]",
+      &[
+        "Table::iterb: Iterator {i, 1 + b} does not have appropriate bounds.",
+        "Table::iterb: Iterator {i, 1 + b} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(a = x; Table[i, {i, a, 3}, {j, 2}]), InputForm]",
+      "Table[i, {i, x, 3}, {j, 2}]",
+      &[
+        "Table::iterb: Iterator {i, x, 3} does not have appropriate bounds.",
+        "Table::iterb: Iterator {i, x, 3} does not have appropriate bounds.",
+      ],
+    );
+    reports(
+      "ToString[(a = x; Table[i, {i, a, 3}]), InputForm]",
+      "Table[i, {i, x, 3}]",
+      &[
+        "Table::iterb: Iterator {i, x, 3} does not have appropriate bounds.",
+        "Table::iterb: Iterator {i, x, 3} does not have appropriate bounds.",
+      ],
+    );
+  }
+}

@@ -3661,12 +3661,13 @@ pub fn dispatch_list_operations(
         Ok(Expr::FunctionCall { name: ref n, .. }) if n == name => {
           Ok(unevaluated(name, args))
         }
-        Ok(r) => Ok(
+        // (A call put together anew that looks the same is reported, too.)
+        Ok(r) => list_helpers_ast::report_again(r).map(|r| {
           normal
             .iter()
             .position(|a| crate::evaluator::pattern_matching::expr_equal(a, &r))
-            .map_or(r, |i| args[i].clone()),
-        ),
+            .map_or(r, |i| args[i].clone())
+        }),
         other => other,
       });
     }
@@ -3925,6 +3926,15 @@ pub fn dispatch_list_operations(
           } else {
             msg
           };
+          // (It shows the iterator as it is written.)
+          let msg = match msg.split_once("::iterb: ") {
+            Some((head, _)) => crate::syntax::format_message_with_expr(
+              &format!("{head}::iterb: Iterator "),
+              &args[idx + 1],
+              " does not have appropriate bounds.",
+            ),
+            None => msg,
+          };
           for _ in 0..reports {
             crate::emit_message(&msg);
           }
@@ -3945,7 +3955,12 @@ pub fn dispatch_list_operations(
         // Like Wolfram, the message quotes the iterator with its bounds
         // evaluated (`a = "x"` shows `{i, x, 3}`). A complex or infinite
         // bound is reported twice.
-        let twice = list_helpers_ast::iterator_reported_twice(&iters[idx]);
+        // So is one that looks different once evaluated, as the call is
+        // then a new one: `Table[x, {i, 1, a + 1}]`.
+        let twice = list_helpers_ast::iterator_reported_twice(&iters[idx])
+          || (name == "Table"
+            && msg.contains("::iterb:")
+            && !crate::evaluator::expr_equal(&evaluated[0], &args[1]));
         // ParallelTable falls back to Table, which reports the iterator:
         // a symbolic bound once for each, a non-real number by Table alone
         // (and only once).

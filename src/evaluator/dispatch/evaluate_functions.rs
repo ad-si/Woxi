@@ -102,11 +102,12 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
     }
   }
   // TorusGraph[{n1, n2, …}]: a list of positive integers, checked before
-  // the argument count.
+  // the argument count. Symbols may still become some.
   if name == "TorusGraph"
     && let Some(first) = args.first()
     && !matches!(first, Expr::List(items) if !items.is_empty()
-      && items.iter().all(|e| matches!(e, Expr::Integer(n) if *n >= 1)))
+      && items.iter().all(|e| matches!(e, Expr::Integer(n) if *n >= 1)
+        || !crate::functions::predicate_ast::is_numeric_q(e)))
   {
     return Some(format!(
       "TorusGraph::vrposint: The value {} at position 1 in {} is expected \
@@ -1258,6 +1259,14 @@ fn edge_endpoints_dir(edge: &Expr) -> Option<(Expr, Expr, bool)> {
       }
       _ => None,
     },
+    // (The third argument of an edge is its tag.)
+    Expr::FunctionCall { name, args }
+      if args.len() == 3
+        && matches!(name.as_str(), "DirectedEdge" | "UndirectedEdge") =>
+    {
+      let directed = name == "DirectedEdge";
+      Some((args[0].clone(), args[1].clone(), directed))
+    }
     _ => None,
   }
 }
@@ -8302,7 +8311,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         _ => e,
       };
       matches!(inner, Expr::FunctionCall { name, args }
-        if (name == "UndirectedEdge" || name == "DirectedEdge") && args.len() == 2)
+        if (name == "UndirectedEdge" || name == "DirectedEdge")
+          && matches!(args.len(), 2 | 3))
     }
 
     // Helper: extract vertices from an edge (possibly Labeled)
@@ -8316,7 +8326,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         _ => e,
       };
       if let Expr::FunctionCall { args: eargs, .. } = inner
-        && eargs.len() == 2
+        && matches!(eargs.len(), 2 | 3)
       {
         Some((&eargs[0], &eargs[1]))
       } else {
@@ -9099,7 +9109,9 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           _ => e,
         };
         match inner {
-          Expr::FunctionCall { args: eargs, .. } if eargs.len() == 2 => {
+          Expr::FunctionCall { args: eargs, .. }
+            if matches!(eargs.len(), 2 | 3) =>
+          {
             Some((&eargs[0], &eargs[1]))
           }
           Expr::Rule {
@@ -9361,7 +9373,8 @@ crate::syntax::MessagePiece::Text(".".to_string()),
             (**replacement).clone(),
           )),
           Expr::FunctionCall { name, args }
-            if name == "DirectedEdge" && args.len() == 2 =>
+            if name == "DirectedEdge" && matches!(args.len(), 2 | 3)
+              || name == "UndirectedEdge" && args.len() == 3 =>
           {
             Some((e.clone(), args[0].clone(), args[1].clone()))
           }
@@ -9448,20 +9461,34 @@ crate::syntax::MessagePiece::Text(".".to_string()),
             replacement,
           } => Some((true, (**pattern).clone(), (**replacement).clone())),
           Expr::FunctionCall { name, args }
-            if name == "DirectedEdge" && args.len() == 2 =>
+            if name == "DirectedEdge" && matches!(args.len(), 2 | 3) =>
           {
             Some((true, args[0].clone(), args[1].clone()))
           }
           Expr::FunctionCall { name, args }
             if (name == "UndirectedEdge" || name == "TwoWayRule")
-              && args.len() == 2 =>
+              && matches!(args.len(), 2 | 3) =>
           {
             Some((false, args[0].clone(), args[1].clone()))
           }
           _ => None,
         }
       }
+      // An edge with a tag is another one than that without.
+      fn edge_tag(e: &Expr) -> Option<&Expr> {
+        match e {
+          Expr::FunctionCall { args, .. } => args.get(2),
+          _ => None,
+        }
+      }
       fn edge_matches(a: &Expr, b: &Expr) -> bool {
+        let same_tag = match (edge_tag(a), edge_tag(b)) {
+          (Some(a), Some(b)) => expr_equal(a, b),
+          (a, b) => a.is_none() && b.is_none(),
+        };
+        if !same_tag {
+          return false;
+        }
         match (edge_key(a), edge_key(b)) {
           (Some((da, a1, a2)), Some((db, b1, b2))) => {
             if da != db {
@@ -9601,7 +9628,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           name: ename,
           args: eargs,
         } = e
-          && eargs.len() == 2
+          && matches!(eargs.len(), 2 | 3)
         {
           let new_args: Vec<Expr> = eargs
             .iter()
@@ -9759,7 +9786,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         let (from, to) = match edge {
           Expr::FunctionCall { name, args: eargs }
             if (name == "DirectedEdge" || name == "UndirectedEdge")
-              && eargs.len() == 2 =>
+              && matches!(eargs.len(), 2 | 3) =>
           {
             (eargs[0].clone(), eargs[1].clone())
           }
@@ -10077,7 +10104,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
         let mut out_deg = vec![0usize; n];
         for edge in edges {
           if let Expr::FunctionCall { args: eargs, .. } = edge
-            && eargs.len() == 2
+            && matches!(eargs.len(), 2 | 3)
           {
             let from_str = expr_to_string(&eargs[0]);
             let to_str = expr_to_string(&eargs[1]);
@@ -10329,7 +10356,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let mut edge_set = std::collections::HashSet::new();
     for edge in edges {
       if let Expr::FunctionCall { args: eargs, .. } = edge
-        && eargs.len() == 2
+        && matches!(eargs.len(), 2 | 3)
       {
         let a = expr_to_string(&eargs[0]);
         let b = expr_to_string(&eargs[1]);
@@ -10459,7 +10486,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
     for edge in edges {
       if let Expr::FunctionCall { args: eargs, .. } = edge
-        && eargs.len() == 2
+        && matches!(eargs.len(), 2 | 3)
         && let (Some(a), Some(b)) = (
           vertex_strs
             .iter()
@@ -10880,7 +10907,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     let mut edge_pairs: Vec<(usize, usize)> = Vec::new();
     for edge in edges {
       if let Expr::FunctionCall { args: eargs, .. } = edge
-        && eargs.len() == 2
+        && matches!(eargs.len(), 2 | 3)
       {
         let from_str = expr_to_string(&eargs[0]);
         let to_str = expr_to_string(&eargs[1]);
@@ -11044,7 +11071,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           name: ename,
           args: eargs,
         } = edge
-          && eargs.len() == 2
+          && matches!(eargs.len(), 2 | 3)
         {
           let from_str = expr_to_string(&eargs[0]);
           let to_str = expr_to_string(&eargs[1]);
@@ -11105,7 +11132,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           Expr::FunctionCall {
             name: ename,
             args: eargs,
-          } if eargs.len() == 2 => Some((
+          } if matches!(eargs.len(), 2 | 3) => Some((
             expr_to_string(&eargs[0]),
             expr_to_string(&eargs[1]),
             ename == "DirectedEdge",
@@ -11181,7 +11208,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           Expr::FunctionCall {
             name: ename,
             args: eargs,
-          } if eargs.len() == 2 => Some((
+          } if matches!(eargs.len(), 2 | 3) => Some((
             expr_to_string(&eargs[0]),
             expr_to_string(&eargs[1]),
             ename == "DirectedEdge",
@@ -11254,7 +11281,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
           Expr::FunctionCall {
             name: ename,
             args: eargs,
-          } if eargs.len() == 2 => Some((
+          } if matches!(eargs.len(), 2 | 3) => Some((
             expr_to_string(&eargs[0]),
             expr_to_string(&eargs[1]),
             ename == "DirectedEdge",
@@ -11590,7 +11617,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
               .iter()
               .filter(|e| {
                 if let Expr::FunctionCall { args: eargs, .. } = e
-                  && eargs.len() == 2
+                  && matches!(eargs.len(), 2 | 3)
                 {
                   let from = expr_to_string(&eargs[0]);
                   let to = expr_to_string(&eargs[1]);
@@ -11846,18 +11873,12 @@ crate::syntax::MessagePiece::Text(".".to_string()),
     // Count degree for each vertex
     let mut degrees = vec![0i128; verts.len()];
     for edge in edges {
-      if let Expr::FunctionCall {
-        name: _ename,
-        args: eargs,
-      } = edge
-        && eargs.len() == 2
-      {
+      // (A loop ends at its vertex twice.)
+      if let Some((from, to)) = edge_endpoints(edge) {
         for (idx, v) in verts.iter().enumerate() {
-          if expr_to_string(&eargs[0]) == expr_to_string(v)
-            || expr_to_string(&eargs[1]) == expr_to_string(v)
-          {
-            degrees[idx] += 1;
-          }
+          let v = expr_to_string(v);
+          degrees[idx] += i128::from(expr_to_string(&from) == v)
+            + i128::from(expr_to_string(&to) == v);
         }
       }
     }
@@ -12494,7 +12515,7 @@ crate::syntax::MessagePiece::Text(".".to_string()),
       .iter()
       .filter_map(|e| {
         if let Expr::FunctionCall { args: eargs, .. } = e
-          && eargs.len() == 2
+          && matches!(eargs.len(), 2 | 3)
         {
           let a_str = expr_to_string(&eargs[0]);
           let b_str = expr_to_string(&eargs[1]);

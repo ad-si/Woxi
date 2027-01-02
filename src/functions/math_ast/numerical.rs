@@ -501,6 +501,16 @@ fn n_exp_of_real(
   Some(crate::evaluator::evaluate_function_call_ast("Exp", &[x]))
 }
 
+/// Whether `e` or one of its arguments is a call with too few or too many
+/// arguments.
+fn has_wrong_arg_count(e: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = e else {
+    return false;
+  };
+  !crate::evaluator::dispatch::arg_count::takes_arg_count(name, args.len())
+    || args.iter().any(has_wrong_arg_count)
+}
+
 fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
   match expr {
     Expr::Integer(n) => Ok(Expr::Real(*n as f64)),
@@ -687,7 +697,16 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
         name: name.clone(),
         args: new_args.into(),
       };
-      match crate::evaluator::evaluate_expr_to_expr(&new_expr) {
+      // An argument that was just reported is not evaluated again.
+      let evaluated = match &new_expr {
+        Expr::FunctionCall { args, .. }
+          if args.iter().any(has_wrong_arg_count) =>
+        {
+          crate::evaluator::evaluate_function_call_ast(name, args)
+        }
+        _ => crate::evaluator::evaluate_expr_to_expr(&new_expr),
+      };
+      match evaluated {
         Ok(result) => Ok(result),
         Err(_) => Ok(new_expr),
       }
@@ -3813,7 +3832,12 @@ fn n_eval_arbitrary_partial(
       } else {
         n_eval_arbitrary_partial(right, precision, bits, rm, cc)?
       };
-      Ok(binop(*op, l, r))
+      let result = binop(*op, l, r);
+      // (A numeric denominator is divided by.)
+      if *op == BinaryOperator::Divide {
+        return crate::evaluator::evaluate_expr_to_expr(&result);
+      }
+      Ok(result)
     }
     // Comparison chains: N maps over the operands (`N[x == 1/3, 5]` →
     // `x == 0.33333`).
@@ -12872,6 +12896,59 @@ pub(crate) fn root_sum_n_eval(poly_arg: &Expr, fn_arg: &Expr) -> Option<Expr> {
 /// caller ultimately wants. Both evaluators therefore agree on which root
 /// `k` names — refining the same seed to more digits, not risking a
 /// different root at high precision.
+/// A coefficient of the polynomial of a `Root`: an integer, or any other
+/// exact real number (`Pi`).
+enum RootCoefficient {
+  Integer(num_bigint::BigInt),
+  Real(Expr),
+}
+
+impl RootCoefficient {
+  fn to_bigfloat(
+    &self,
+    bits: usize,
+    rm: astro_float::RoundingMode,
+  ) -> astro_float::BigFloat {
+    match self {
+      RootCoefficient::Integer(c) => bigint_to_bigfloat(c, bits, rm),
+      RootCoefficient::Real(c) => astro_consts()
+        .ok()
+        .and_then(|mut cc| expr_to_bigfloat(c, bits, rm, &mut cc).ok())
+        .unwrap_or_else(|| astro_float::BigFloat::nan(None)),
+    }
+  }
+}
+
+/// The coefficients of the polynomial `f` of `Root[f, k]`, lowest power
+/// first, whether the root is real, and its machine value.
+fn numbered_root(
+  poly_arg: &Expr,
+  k_arg: &Expr,
+) -> Option<(Vec<RootCoefficient>, bool, f64, f64)> {
+  if let Some((coeffs, real, re, im)) = root_coeffs_and_seed(poly_arg, k_arg) {
+    let coeffs = coeffs.into_iter().map(RootCoefficient::Integer).collect();
+    return Some((coeffs, real, re, im));
+  }
+  let Expr::Function { body } = poly_arg else {
+    return None;
+  };
+  let var = "__root_x__";
+  let poly = crate::syntax::substitute_slots(body, &[id_expr(var)]);
+  let listed = crate::evaluator::evaluate_function_call_ast(
+    "CoefficientList",
+    &[poly, id_expr(var)],
+  )
+  .ok()?;
+  let Expr::List(coeffs) = &listed else {
+    return None;
+  };
+  let machine: Vec<f64> =
+    coeffs.iter().map(try_eval_to_f64).collect::<Option<_>>()?;
+  let (re, im, real) = kth_ordered_root(&machine, expr_to_i128(k_arg)?)?;
+  let coeffs = coeffs.iter().cloned().map(RootCoefficient::Real).collect();
+  Some((coeffs, real, re, im))
+}
+
 fn root_coeffs_and_seed(
   poly_arg: &Expr,
   k_arg: &Expr,
@@ -13134,7 +13211,7 @@ pub(crate) fn root_n_eval(poly_arg: &Expr, k_arg: &Expr) -> Option<Expr> {
 }
 
 fn root_n_eval_uncached(poly_arg: &Expr, k_arg: &Expr) -> Option<Expr> {
-  let (coeffs, is_real, re, im) = root_coeffs_and_seed(poly_arg, k_arg)?;
+  let (coeffs, is_real, re, im) = numbered_root(poly_arg, k_arg)?;
   if is_real {
     // The machine seed can be an ulp off; Wolfram's is correctly rounded.
     let refined = bigfloat_to_f64_approx(&refine_real_root(
@@ -13165,17 +13242,17 @@ pub(crate) fn root_n_eval_arbitrary(
   bits: usize,
   rm: astro_float::RoundingMode,
 ) -> Option<astro_float::BigFloat> {
-  let (coeffs_i, is_real, re0, _im0) = root_coeffs_and_seed(poly_arg, k_arg)?;
+  let (coeffs, is_real, re0, _im0) = numbered_root(poly_arg, k_arg)?;
   if !is_real {
     return None;
   }
-  Some(refine_real_root(&coeffs_i, re0, bits, rm))
+  Some(refine_real_root(&coeffs, re0, bits, rm))
 }
 
 /// Newton-refine the real root seed `re0` of the integer polynomial
 /// `coeffs_i` to `bits` of working precision.
 fn refine_real_root(
-  coeffs_i: &[num_bigint::BigInt],
+  coeffs: &[RootCoefficient],
   re0: f64,
   bits: usize,
   rm: astro_float::RoundingMode,
@@ -13186,10 +13263,8 @@ fn refine_real_root(
   // the last few bits to rounding before the final result is rounded down
   // to `bits`.
   let wbits = bits + 64;
-  let coeffs_bf: Vec<BigFloat> = coeffs_i
-    .iter()
-    .map(|c| bigint_to_bigfloat(c, wbits, rm))
-    .collect();
+  let coeffs_bf: Vec<BigFloat> =
+    coeffs.iter().map(|c| c.to_bigfloat(wbits, rm)).collect();
   let n = coeffs_bf.len() - 1;
   let eval = |x: &BigFloat| -> (BigFloat, BigFloat) {
     // Horner's method for p(x) and, alongside it, p'(x) via the standard
@@ -13230,12 +13305,10 @@ pub(crate) fn root_n_eval_arbitrary_complex(
   rm: astro_float::RoundingMode,
 ) -> Option<(astro_float::BigFloat, astro_float::BigFloat)> {
   use astro_float::BigFloat;
-  let (coeffs_i, _, re0, im0) = root_coeffs_and_seed(poly_arg, k_arg)?;
+  let (coeffs, _, re0, im0) = numbered_root(poly_arg, k_arg)?;
   let wbits = bits + 64;
-  let coeffs: Vec<BigFloat> = coeffs_i
-    .iter()
-    .map(|c| bigint_to_bigfloat(c, wbits, rm))
-    .collect();
+  let coeffs: Vec<BigFloat> =
+    coeffs.iter().map(|c| c.to_bigfloat(wbits, rm)).collect();
   let n = coeffs.len() - 1;
   let zero = || BigFloat::from_i32(0, wbits);
   let mul = |(a, b): (&BigFloat, &BigFloat), (c, d): (&BigFloat, &BigFloat)| {

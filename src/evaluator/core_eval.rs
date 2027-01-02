@@ -3606,6 +3606,37 @@ fn evaluate_expr_to_expr_uncached(
             let _ = lhs_args;
             return Ok(null_expr());
           }
+          // `f[a][b] =.` removes the rule stored for that left-hand side.
+          if matches!(&args[0], Expr::CurriedCall { .. }) {
+            let lhs =
+              crate::evaluator::assignment::evaluated_curried_lhs(&args[0])?;
+            if matches!(lhs, Expr::FunctionCall { .. }) {
+              return crate::evaluator::evaluate_expr_to_expr(&call1(
+                "Unset", lhs,
+              ));
+            }
+            let mut inner = &lhs;
+            while let Expr::CurriedCall { func, .. } = inner {
+              inner = func;
+            }
+            if let Expr::FunctionCall { name: head, .. } = inner {
+              let written = expr_to_string(&lhs);
+              let removed =
+                crate::evaluator::assignment::SUB_VALUES.with(|m| {
+                  m.borrow_mut().get_mut(head).is_some_and(|rules| {
+                    let before = rules.len();
+                    rules.retain(|(rule, ..)| expr_to_string(rule) != written);
+                    rules.len() < before
+                  })
+                });
+              if !removed {
+                crate::emit_message(&format!(
+                  "Unset::norep: Assignment on {head} for {written} not found."
+                ));
+                return Ok(fail_expr());
+              }
+            }
+          }
           return Ok(null_expr());
         }
         // Definition and FullDefinition have HoldAll in Wolfram, so their

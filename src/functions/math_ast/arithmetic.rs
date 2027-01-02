@@ -9472,7 +9472,27 @@ fn symbolic_exponent(e: &Expr) -> bool {
   !crate::functions::predicate_ast::is_numeric_q(exponent.as_ref())
 }
 
+/// Whether `e` is a complex number with an inexact part.
+fn is_inexact_complex(e: &Expr) -> bool {
+  let sum = match e {
+    Expr::FunctionCall { name, .. } => name == "Plus" || name == "Complex",
+    Expr::BinaryOp { op, .. } => {
+      matches!(op, BinaryOperator::Plus | BinaryOperator::Minus)
+    }
+    _ => false,
+  };
+  sum
+    && crate::functions::predicate_ast::is_complex_number(e)
+    && super::numeric_utils::contains_inexact_real(e)
+}
+
 pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // An inexact complex number is the coefficient: `(0.5 - 0.6*I)*a`.
+  match (is_inexact_complex(a), is_inexact_complex(b)) {
+    (true, false) => return std::cmp::Ordering::Less,
+    (false, true) => return std::cmp::Ordering::Greater,
+    _ => {}
+  }
   // Strings and their powers order as Sort orders them: the rules below
   // are for algebraic factors, and mixing them with the string order made
   // the comparison intransitive (and the factor sort panic).
@@ -14099,7 +14119,13 @@ fn fold_complex_coefficient(
   };
   let is_nonreal_complex =
     |e: &Expr| is_nonreal_complex(e) || complex_valued(e);
-  let is_number = |e: &Expr| is_number(e) || complex_valued(e);
+  // (So is an exact real one beside an inexact complex number.)
+  let inexact_complex = factors.iter().any(|f| is_inexact_complex(f));
+  let is_number = |e: &Expr| {
+    is_number(e)
+      || complex_valued(e)
+      || (inexact_complex && crate::functions::predicate_ast::is_numeric_q(e))
+  };
   let numbers: Vec<Expr> = factors
     .iter()
     .filter(|f| is_number(f))

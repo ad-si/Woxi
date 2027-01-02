@@ -445,6 +445,20 @@ fn pairs_contain(pairs: &[(Expr, Expr)], k: &Expr, v: &Expr) -> bool {
     .any(|(k2, v2)| expr_to_string(k2) == ks && expr_to_string(v2) == vs)
 }
 
+/// A call with a wrong number of arguments is reported once more when it is
+/// put together anew.
+pub fn report_again(result: Expr) -> Result<Expr, InterpreterError> {
+  match &result {
+    Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Intersection" | "Complement") =>
+    {
+      let _unsettled = crate::UnsettledMessages::new();
+      crate::evaluator::evaluate_expr_to_expr(&result)
+    }
+    _ => crate::functions::expr_form::report_arg_count(result),
+  }
+}
+
 pub fn union_ast(lists: &[Expr]) -> Result<Expr, InterpreterError> {
   use std::collections::HashSet;
 

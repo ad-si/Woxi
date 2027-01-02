@@ -941,9 +941,14 @@ pub(crate) fn reject_bad_distribution_params(dist: &Expr) -> bool {
   let parts: &[Expr] = match (name.as_str(), args.as_slice()) {
     ("CompoundPoissonDistribution", [_, jumps]) => std::slice::from_ref(jumps),
     ("ProductDistribution", factors) => factors,
+    ("CensoredDistribution", [_, inner]) => std::slice::from_ref(inner),
     _ => &[],
   };
   if parts.iter().any(reject_bad_distribution_params) {
+    return true;
+  }
+  // A uniform distribution on a list that is neither a range nor a box.
+  if is_uniform_on_other_list(name, args) {
     return true;
   }
   if name == "TruncatedDistribution"
@@ -1173,11 +1178,21 @@ pub(crate) fn distribution_parameter_q(dist: &Expr) -> Option<bool> {
   {
     return None;
   }
+  if is_uniform_on_other_list(name, args) {
+    return None;
+  }
   if reject_bad_distribution_params(dist) {
     return Some(false);
   }
   (!matches!(lookup(name, args), Lookup::Mismatch) || is_box(args))
     .then_some(true)
+}
+
+/// `UniformDistribution[{4}]`: neither a range nor a box.
+fn is_uniform_on_other_list(name: &str, args: &[Expr]) -> bool {
+  name == "UniformDistribution"
+    && matches!(args, [Expr::List(bounds)] if bounds.len() != 2)
+    && !is_box(args)
 }
 
 /// The arguments of a uniform distribution on a box or a dimension count.
