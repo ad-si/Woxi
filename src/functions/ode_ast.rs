@@ -16959,6 +16959,20 @@ fn solve_first_order_linear(
 
   let mu = with_joined_sums(pow2(const_expr("E"), p_integral.clone()), x_name);
 
+  // Exponentials of the forcing term, two or more, with no constant.
+  let forced_by_exponentials = {
+    let terms =
+      crate::functions::polynomial_ast::collect_additive_terms(&q_expr);
+    terms.len() > 1
+      && terms.iter().all(|t| {
+        let rate = div2(call("D", vec![t.clone(), id_expr(x_name)]), t.clone());
+        crate::evaluator::evaluate_expr_to_expr(&call1("Simplify", rate))
+          .is_ok_and(|rate| {
+            is_constant_wrt(&rate, x_name) && !matches!(rate, Expr::Integer(0))
+          })
+      })
+  };
+
   // Evaluated before simplifying, so `x/x^2` is `1/x` and its primitive
   // `Log[x]`, not `Log[x^2]/2`.
   let mu_q = {
@@ -16989,9 +17003,13 @@ fn solve_first_order_linear(
     // `(p^2/2 - p^3/3)/(-1 + p)^2`, as in wolframscript.
     Expr::FunctionCall { name, args } if name == "Plus" => {
       let factor = crate::evaluator::evaluate_expr_to_expr(&inv_mu)?;
-      if !crate::functions::polynomial_ast::solve_periodic::has_exponential(
-        &factor, x_name,
-      ) {
+      // So does any factor if the sum is one of exponentials:
+      // `(E^(3*x)/3 + E^(5*x)/5)/E^(2*x)`.
+      if forced_by_exponentials
+        || !crate::functions::polynomial_ast::solve_periodic::has_exponential(
+          &factor, x_name,
+        )
+      {
         return Ok(plus2(
           crate::evaluator::evaluate_expr_to_expr(&times2(
             factor.clone(),

@@ -10724,12 +10724,21 @@ mod dsolve {
     );
   }
 
-  /// An exponential integrating factor still cancels term by term.
+  /// The antiderivative of a sum of exponentials is divided by the
+  /// integrating factor as a whole.
   #[test]
   fn first_order_linear_exponential_integrating_factor() {
     assert_eq!(
       interpret("DSolve[y'[x] + 2 y[x] == E^x + E^(3 x), y[x], x]").unwrap(),
-      "{{y[x] -> E^x/3 + E^(3*x)/5 + C[1]/E^(2*x)}}"
+      "{{y[x] -> (E^(3*x)/3 + E^(5*x)/5)/E^(2*x) + C[1]/E^(2*x)}}"
+    );
+    assert_eq!(
+      interpret("DSolve[y'[x] + 2 y[x] == 2 E^x - E^(3 x), y[x], x]").unwrap(),
+      "{{y[x] -> ((2*E^(3*x))/3 - E^(5*x)/5)/E^(2*x) + C[1]/E^(2*x)}}"
+    );
+    assert_eq!(
+      interpret("DSolve[y'[x] + 2 y[x] == E^x, y[x], x]").unwrap(),
+      "{{y[x] -> E^x/3 + C[1]/E^(2*x)}}"
     );
   }
 
