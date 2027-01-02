@@ -1095,7 +1095,8 @@ pub fn select_winds(dwd: &Dwd, spec: &Expr) -> Option<Vec<Vec<u8>>> {
   // Single explicit wind.
   if let Some(w) = expr_to_wind(spec) {
     if !w.is_empty() {
-      return Some(vec![w]);
+      // (An index without coefficients is none.)
+      return dwd.coef(&w).is_some().then(|| vec![w]);
     }
     return Some(vec![]);
   }

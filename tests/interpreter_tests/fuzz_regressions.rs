@@ -124675,3 +124675,720 @@ mod fuzz_seed_2004 {
     );
   }
 }
+
+mod fuzz_seed_2005 {
+  use super::*;
+
+  #[test]
+  fn seed_2005() {
+    same(&[
+      (
+        "AssessmentFunction[{3 -> False, 755 -> True}][755, -3]",
+        "Failure[\"ansargs\", <|\"MessageTemplate\" -> \"The AssessmentFunction expects a single value, `1` values were given.\", \"MessageParameters\" -> {2}|>]",
+      ),
+      (
+        "AssessmentFunction[{3 -> False, 755 -> True}][755][\"Foo\"]",
+        "Missing[\"NotAvailable\"]",
+      ),
+      (
+        "AssessmentFunction[{3 -> True}][1, 2, 3]",
+        "Failure[\"ansargs\", <|\"MessageTemplate\" -> \"The AssessmentFunction expects a single value, `1` values were given.\", \"MessageParameters\" -> {3}|>]",
+      ),
+      (
+        "AssessmentFunction[{3 -> True}][3][a]",
+        "Missing[\"NotAvailable\"]",
+      ),
+      ("AsymptoticLess[2, 0, x -> Infinity, 2]", "False"),
+      (
+        "BioSequence[\"DNA\", \"CTTC\", \"(())\"]",
+        "BioSequence[\"DNA\", \"CTTC\", {Bond[{2, 3}], Bond[{1, 4}]}]",
+      ),
+      (
+        "BioSequence[\"DNA\", \"CTTCAA\", \"(()())\"]",
+        "BioSequence[\"DNA\", \"CTTCAA\", {Bond[{2, 3}], Bond[{4, 5}], Bond[{1, 6}]}]",
+      ),
+      (
+        "BioSequence[\"Peptide\", \"CTTC\", \"(())\"]",
+        "BioSequence[\"Peptide\", \"CTTC\", {Bond[{2, 3}], Bond[{1, 4}]}]",
+      ),
+      (
+        "BioSequence[\"RNA\", \"CUUC\", \"....\"]",
+        "BioSequence[\"RNA\", \"CUUC\", {}]",
+      ),
+      (
+        "CDF[EmpiricalDistribution[{1, 2, 2, 3}]]",
+        "Function[{$}, CDF[DataDistribution[\"Empirical\", {{1/4, 1/2, 1/4}, {1, 2, 3}, False}, 1, 4], $], {Listable}]",
+      ),
+      (
+        "CircleThrough[{{0, 0}, {1, 0}, {0, 1}}, {x, 1/2}]",
+        "Circle[{x, 1/2}, 0]",
+      ),
+      (
+        "CircleThrough[{{0, 0}, {1, 0}}, {x, y}]",
+        "Circle[{x, y}, 0]",
+      ),
+      (
+        "FourierTransform[2 (t + Sin[t]), t, s]",
+        "I*Sqrt[2*Pi]*DiracDelta[-1 + s] - I*Sqrt[2*Pi]*DiracDelta[1 + s] - (2*I)*Sqrt[2*Pi]*Derivative[1][DiracDelta][s]",
+      ),
+      (
+        "FourierTransform[2 Sin[t], t, s]",
+        "I*Sqrt[2*Pi]*DiracDelta[-1 + s] - I*Sqrt[2*Pi]*DiracDelta[1 + s]",
+      ),
+      (
+        "FourierTransform[3 Cos[2 t] + t, t, s]",
+        "3*Sqrt[Pi/2]*DiracDelta[-2 + s] + 3*Sqrt[Pi/2]*DiracDelta[2 + s] - I*Sqrt[2*Pi]*Derivative[1][DiracDelta][s]",
+      ),
+      (
+        "FourierTransform[3 t^2 + 2 Sin[t], t, s]",
+        "I*Sqrt[2*Pi]*DiracDelta[-1 + s] - I*Sqrt[2*Pi]*DiracDelta[1 + s] - 3*Sqrt[2*Pi]*Derivative[2][DiracDelta][s]",
+      ),
+      (
+        "FourierTransform[a Sin[t], t, s]",
+        "I*a*Sqrt[Pi/2]*DiracDelta[-1 + s] - I*a*Sqrt[Pi/2]*DiracDelta[1 + s]",
+      ),
+      ("GradientFilter[{1, 5, 2, 9}, 0.3]", "{0., 0., 0., 0.}"),
+      ("GradientFilter[{2, 5, 5, 5}, -1]", "{0., 0., 0., 0.}"),
+      ("GradientFilter[{2, 5, 5, 5}, 0]", "{0., 0., 0., 0.}"),
+      (
+        "GradientFilter[{{1, 2, 7}, {3, 4, 1}}, -1]",
+        "{{0., 0., 0.}, {0., 0., 0.}}",
+      ),
+      (
+        "GradientFilter[{{1, 2}, {3, 4}}, 0]",
+        "{{0., 0.}, {0., 0.}}",
+      ),
+      (
+        "GroebnerBasis[{1/x + 1/y - 1}, {x, y}]",
+        "{-x - y + x*y, 1 - x + x/y, -1 + x^(-1) + y^(-1)}",
+      ),
+      ("GroebnerBasis[{1/x - 2}, {x}]", "{-1 + 2*x, -2 + x^(-1)}"),
+      ("GroebnerBasis[{1/x - y}, {x, y}]", "{-1 + x*y, x^(-1) - y}"),
+      (
+        "GroebnerBasis[{1/x^2 - y, x - y}, {x, y}]",
+        "{-1 + y^3, x - y, x^(-1) - y^2}",
+      ),
+      ("GroebnerBasis[{a/x - 1}, {x}]", "{-a + x, -1 + a/x}"),
+      (
+        "GroebnerBasis[{x^(-3) - 1}, {x}]",
+        "{-1 + x^3, x^(-1) - x^2}",
+      ),
+      (
+        "HazardFunction[EmpiricalDistribution[{1, 2}]]",
+        "Function[{$}, HazardFunction[DataDistribution[\"Empirical\", {{1/2, 1/2}, {1, 2}, False}, 1, 2], $], Listable]",
+      ),
+      (
+        "MatrixMinimalPolynomial[{{1, 2}, {3, -1}}] // FullForm",
+        "FullForm[-7 + #1^2 & ]",
+      ),
+      (
+        "MatrixMinimalPolynomial[{{1, 2}, {3, 4}}]",
+        "-2 - 5*#1 + #1^2 & ",
+      ),
+      (
+        "MatrixMinimalPolynomial[{{1, 2}, {3, 4}}] // FullForm",
+        "FullForm[-2 - 5*#1 + #1^2 & ]",
+      ),
+      (
+        "MatrixMinimalPolynomial[{{2, 0}, {0, 2}}] // FullForm",
+        "FullForm[-2 + #1 & ]",
+      ),
+      (
+        "MellinTransform[(1 + x)^(-a), s, x]",
+        "MellinTransform[(1 + x)^(-a), s, x]",
+      ),
+      (
+        "MellinTransform[Sin[x], s, x]",
+        "MellinTransform[Sin[x], s, x]",
+      ),
+      (
+        "MellinTransform[x + 1, s, x]",
+        "2*Pi*DiracDelta[I*x] + MellinTransform[x, s, x]",
+      ),
+      ("MellinTransform[x y, s, x]", "y*MellinTransform[x, s, x]"),
+      ("MellinTransform[x^2, s, x]", "MellinTransform[x^2, s, x]"),
+      (
+        "NSolve[Cos[x] == 1/2, x, Reals]",
+        "{{x -> ConditionalExpression[1.*(-1.0471975511965976 + 6.283185307179586*C[1]), Element[C[1], Integers]]}, {x -> ConditionalExpression[1.*(1.0471975511965976 + 6.283185307179586*C[1]), Element[C[1], Integers]]}}",
+      ),
+      (
+        "NSolve[Cot[x] == 2, x]",
+        "{{x -> ConditionalExpression[1.*(0.46364760900080615 + 3.141592653589793*C[1]), Element[C[1], Integers]]}}",
+      ),
+      (
+        "NSolve[Csc[x] == 2, x]",
+        "{{x -> ConditionalExpression[1.*(0.5235987755982988 + 6.283185307179586*C[1]), Element[C[1], Integers]]}, {x -> ConditionalExpression[1.*(2.6179938779914944 + 6.283185307179586*C[1]), Element[C[1], Integers]]}}",
+      ),
+      ("NSolve[Sin[x] == -1, x]", "{{x -> -1.5707963267948966}}"),
+      (
+        "NSolve[Sin[x] == 0, x]",
+        "{{x -> 0.}, {x -> 3.141592653589793}, {x -> -3.141592653589793}, {x -> 6.283185307179586}, {x -> -6.283185307179586}, {x -> 9.42477796076938}, {x -> -9.42477796076938}, {x -> 12.566370614359172}, {x -> -12.566370614359172}, {x -> 15.707963267948966}, {x -> -15.707963267948966}, {x -> 18.84955592153876}, {x -> -18.84955592153876}, {x -> 21.991148575128552}, {x -> -21.991148575128552}, {x -> 25.132741228718345}}",
+      ),
+      (
+        "NSolve[Sinh[x] == 0, x]",
+        "{{x -> 0.}, {x -> 0. + 3.141592653589793*I}, {x -> 0. - 3.141592653589793*I}, {x -> 0. + 6.283185307179586*I}, {x -> 0. - 6.283185307179586*I}, {x -> 0. + 9.42477796076938*I}, {x -> 0. - 9.42477796076938*I}, {x -> 0. + 12.566370614359172*I}, {x -> 0. - 12.566370614359172*I}, {x -> 0. + 15.707963267948966*I}, {x -> 0. - 15.707963267948966*I}, {x -> 0. + 18.84955592153876*I}, {x -> 0. - 18.84955592153876*I}, {x -> 0. + 21.991148575128552*I}, {x -> 0. - 21.991148575128552*I}, {x -> 0. + 25.132741228718345*I}}",
+      ),
+      (
+        "NSolve[Tan[x] == 1, x]",
+        "{{x -> ConditionalExpression[1.*(0.7853981633974483 + 3.141592653589793*C[1]), Element[C[1], Integers]]}}",
+      ),
+      (
+        "NSolve[Tanh[x] == 1/2, x]",
+        "{{x -> ConditionalExpression[1.*(0.5493061443340549 + (0. + 3.141592653589793*I)*C[1]), Element[C[1], Integers]]}}",
+      ),
+      (
+        "PDF[EmpiricalDistribution[{1, 2, 2, 3}]]",
+        "Function[{$}, PDF[DataDistribution[\"Empirical\", {{1/4, 1/2, 1/4}, {1, 2, 3}, False}, 1, 4], $], {Listable}]",
+      ),
+      (
+        "PDF[NoncentralChiSquareDistribution[1, 2], 2]",
+        "BesselI[-1/2, 2]/(2*E^2)",
+      ),
+      (
+        "PDF[NoncentralChiSquareDistribution[3, 1/2], 1/3]",
+        "BesselI[1/2, 1/Sqrt[6]]/(2^(3/4)*3^(1/4)*E^(5/12))",
+      ),
+      (
+        "PDF[NoncentralChiSquareDistribution[3, 2], 2.]",
+        "0.13846402271767755",
+      ),
+      (
+        "PDF[NoncentralChiSquareDistribution[3, 2], 2]",
+        "BesselI[1/2, 2]/(2*E^2)",
+      ),
+      (
+        "PDF[NoncentralChiSquareDistribution[3, 2], 3]",
+        "((3/2)^(1/4)*BesselI[1/2, Sqrt[6]])/(2*E^(5/2))",
+      ),
+      (
+        "PDF[NoncentralChiSquareDistribution[5, 2], 2]",
+        "BesselI[3/2, 2]/(2*E^2)",
+      ),
+      (
+        "PDF[NoncentralChiSquareDistribution[5, 2], 3]",
+        "((3/2)^(3/4)*BesselI[3/2, Sqrt[6]])/(2*E^(5/2))",
+      ),
+      ("Solve[x == 1, {{}}]", "{{x -> 1}}"),
+      ("Solve[x == 1, {}]", "{{x -> 1}}"),
+      ("Solve[{}, {{}}]", "{{}}"),
+      (
+        "SparseArray[{{1, -1} -> 2., {2, 2} -> 3.}]",
+        "SparseArray[Automatic, {2, 2}, 0, {1, {{0, 1, 2}, {{2}, {2}}}, {2., 3.}}]",
+      ),
+      (
+        "Upsample[{1, 2, 3}, 3, 2, 1.5]",
+        "{1.5, 1., 1.5, 1.5, 2., 1.5, 1.5, 3., 1.5}",
+      ),
+      ("Upsample[{1, 2}, 2, 1, 0.]", "{1., 0., 2., 0.}"),
+      ("Upsample[{1.5, 2}, 2, 1, 3]", "{1.5, 3., 2., 3.}"),
+      ("Upsample[{1.5, 2}, 2]", "{1.5, 0., 2., 0.}"),
+    ]);
+  }
+
+  #[test]
+  fn seed_2005_messages() {
+    reports(
+      "ToString[(ArcLength[FindShortestCurve[Circle[], {-1, 1/2}, {0, 1}]]), InputForm]",
+      "ArcLength[FindShortestCurve[Circle[{0, 0}], {-1, 1/2}, {0, 1}]]",
+      &[
+        "                                                       1\nArcLength::reg: FindShortestCurve[Circle[{0, 0}], {-1, -}, {0, 1}] is not a correctly specified region.\n                                                       2",
+      ],
+    );
+    reports(
+      "ToString[(BioSequence[\"DNA\", \"CTTC\", \"((.\"]), InputForm]",
+      "BioSequence[\"DNA\", \"CTTC\", \"((.\"]",
+      &[
+        "BioSequence::IncompatibleBondSpecificationLength: The given sequence and the bond specification do not have equal lengths (4 versus 3, respectively).",
+        "BioSequence::InvalidBondAndOptionSpecification: The bond and option arguments provided are not valid for BioSequence.",
+      ],
+    );
+    reports(
+      "ToString[(BioSequence[\"DNA\", \"CTTC\", \"()\"]), InputForm]",
+      "BioSequence[\"DNA\", \"CTTC\", \"()\"]",
+      &[
+        "BioSequence::IncompatibleBondSpecificationLength: The given sequence and the bond specification do not have equal lengths (4 versus 2, respectively).",
+        "BioSequence::InvalidBondAndOptionSpecification: The bond and option arguments provided are not valid for BioSequence.",
+      ],
+    );
+    reports(
+      "ToString[(BioSequence[\"DNA\", \"CTTC\", \"(.)..\"]), InputForm]",
+      "BioSequence[\"DNA\", \"CTTC\", \"(.)..\"]",
+      &[
+        "BioSequence::IncompatibleBondSpecificationLength: The given sequence and the bond specification do not have equal lengths (4 versus 5, respectively).",
+        "BioSequence::InvalidBondAndOptionSpecification: The bond and option arguments provided are not valid for BioSequence.",
+      ],
+    );
+    reports(
+      "ToString[(BioSequence[\"DNA\", \"CTTC\", \"([)]\"]), InputForm]",
+      "BioSequence[\"DNA\", \"CTTC\", \"([)]\"]",
+      &[
+        "BioSequence::UnsupportedDotBracketBondCharacter: An unsupported dot-bracket character [ has been found at position 2 in the given bond string.",
+        "BioSequence::InvalidBondAndOptionSpecification: The bond and option arguments provided are not valid for BioSequence.",
+      ],
+    );
+    reports(
+      "ToString[(BioSequence[\"DNA\", \"CTTC\", \"-,_:\"]), InputForm]",
+      "BioSequence[\"DNA\", \"CTTC\", \"-,_:\"]",
+      &[
+        "BioSequence::UnsupportedDotBracketBondCharacter: An unsupported dot-bracket character - has been found at position 1 in the given bond string.",
+        "BioSequence::InvalidBondAndOptionSpecification: The bond and option arguments provided are not valid for BioSequence.",
+      ],
+    );
+    reports(
+      "ToString[(BioSequence[\"DNA\", \"CTTC\", \"..A.\"]), InputForm]",
+      "BioSequence[\"DNA\", \"CTTC\", \"..A.\"]",
+      &[
+        "BioSequence::UnsupportedDotBracketBondCharacter: An unsupported dot-bracket character A has been found at position 3 in the given bond string.",
+        "BioSequence::InvalidBondAndOptionSpecification: The bond and option arguments provided are not valid for BioSequence.",
+      ],
+    );
+    reports(
+      "ToString[(BioSequence[\"DNA\", \"CTTC\", \"Aa..\"]), InputForm]",
+      "BioSequence[\"DNA\", \"CTTC\", \"Aa..\"]",
+      &[
+        "BioSequence::UnsupportedDotBracketBondCharacter: An unsupported dot-bracket character A has been found at position 1 in the given bond string.",
+        "BioSequence::InvalidBondAndOptionSpecification: The bond and option arguments provided are not valid for BioSequence.",
+      ],
+    );
+    reports(
+      "ToString[(BioSequence[\"DNA\", \"CTTC\", \"CTTC\"]), InputForm]",
+      "BioSequence[\"DNA\", \"CTTC\", \"CTTC\"]",
+      &[
+        "BioSequence::UnsupportedDotBracketBondCharacter: An unsupported dot-bracket character C has been found at position 1 in the given bond string.",
+        "BioSequence::InvalidBondAndOptionSpecification: The bond and option arguments provided are not valid for BioSequence.",
+      ],
+    );
+    reports(
+      "ToString[(BioSequence[\"DNA\", \"CTTC\", \"[[]]\"]), InputForm]",
+      "BioSequence[\"DNA\", \"CTTC\", \"[[]]\"]",
+      &[
+        "BioSequence::UnsupportedDotBracketBondCharacter: An unsupported dot-bracket character [ has been found at position 1 in the given bond string.",
+        "BioSequence::InvalidBondAndOptionSpecification: The bond and option arguments provided are not valid for BioSequence.",
+      ],
+    );
+    reports(
+      "ToString[(BioSequence[\"DNA\", \"CTTC\", \"{<>}\"]), InputForm]",
+      "BioSequence[\"DNA\", \"CTTC\", \"{<>}\"]",
+      &[
+        "BioSequence::UnsupportedDotBracketBondCharacter: An unsupported dot-bracket character { has been found at position 1 in the given bond string.",
+        "BioSequence::InvalidBondAndOptionSpecification: The bond and option arguments provided are not valid for BioSequence.",
+      ],
+    );
+    reports(
+      "ToString[(CDF[TruncatedDistribution[{1, 3}, UniformDistribution[{0, -3}]], 5]), InputForm]",
+      "CDF[TruncatedDistribution[{1, 3}, UniformDistribution[{0, -3}]], 5]",
+      &[
+        "UniformDistribution::lss: Parameter 0 at position {1, 1} in UniformDistribution[{0, -3}] is expected to be less than -3.",
+        "TruncatedDistribution::invarg1: The first argument of TruncatedDistribution[{1, 3}, UniformDistribution[{0, -3}]] is expected to be a valid truncation specification for the distribution UniformDistribution[{0, -3}].",
+      ],
+    );
+    reports(
+      "ToString[(Integrate[{x, 1}, Sin[x]]), InputForm]",
+      "{Integrate[x, Sin[x]], Integrate[1, Sin[x]]}",
+      &[
+        "Integrate::ivar: Sin[x] is not a valid variable.",
+        "Integrate::ivar: Sin[x] is not a valid variable.",
+      ],
+    );
+    reports(
+      "ToString[(Normal[Series[Gamma[a]]]), InputForm]",
+      "Gamma[a]",
+      &[
+        "Series::argmu: Series called with 1 argument; 2 or more arguments are expected.",
+      ],
+    );
+    reports(
+      "ToString[(PadeApproximant[E^(1/x), {x, 0, {1, 1}}]), InputForm]",
+      "PadeApproximant[E^x^(-1), {x, 0, {1, 1}}]",
+      &[
+        "                                                      1/x\nPadeApproximant::nser: A simple series expansion for E    could not be found.",
+      ],
+    );
+    reports(
+      "ToString[(PadeApproximant[Sin[1/x], {x, 0, {1, 1}}]), InputForm]",
+      "PadeApproximant[Sin[x^(-1)], {x, 0, {1, 1}}]",
+      &[
+        "                                                         1\nPadeApproximant::nser: A simple series expansion for Sin[-] could not be found.\n                                                         x",
+      ],
+    );
+    reports(
+      "ToString[(PadeApproximant[f[1/x], {x, 0, {1, 1}}]), InputForm]",
+      "PadeApproximant[f[x^(-1)], {x, 0, {1, 1}}]",
+      &[
+        "                                                       1\nPadeApproximant::nser: A simple series expansion for f[-] could not be found.\n                                                       x",
+      ],
+    );
+    reports(
+      "ToString[(Solve[0.5/(1 - x) == x/10, x]), InputForm]",
+      "{{x -> 0.5 - 2.179449471770337*I}, {x -> 0.5 + 2.179449471770337*I}}",
+      &[
+        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[GammaRegularized[2, 0, x] == 1/2, x]), InputForm]",
+      "{{x -> InverseGammaRegularized[2, 0, 1/2]}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[GammaRegularized[2, 1, x] == 1/2, x]), InputForm]",
+      "{{x -> InverseGammaRegularized[2, 1, 1/2]}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[GammaRegularized[a, 0, x] == y, x]), InputForm]",
+      "{{x -> InverseGammaRegularized[a, 0, y]}}",
+      &[
+        "Solve::ifun: Inverse functions are being used by Solve, so some solutions may not be found; use Reduce for complete solution information.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[x == 1, {x, {y}}]), InputForm]",
+      "Solve[x == 1, {x, {y}}]",
+      &["Solve::ivar: {y} is not a valid variable."],
+    );
+    reports(
+      "ToString[(Solve[x == 1, {x, {}}]), InputForm]",
+      "Solve[x == 1, {x, {}}]",
+      &["Solve::ivar: {} is not a valid variable."],
+    );
+    reports(
+      "ToString[(Solve[x == 1, {{x}}]), InputForm]",
+      "Solve[x == 1, {{x}}]",
+      &["Solve::ivar: {x} is not a valid variable."],
+    );
+    reports(
+      "ToString[(Solve[x == 1, {{}, x}]), InputForm]",
+      "Solve[x == 1, {{}, x}]",
+      &["Solve::ivar: {} is not a valid variable."],
+    );
+    reports(
+      "ToString[(Solve[x == y, {{y}, x}]), InputForm]",
+      "Solve[x == y, {{y}, x}]",
+      &["Solve::ivar: {y} is not a valid variable."],
+    );
+    reports(
+      "ToString[(Solve[x/(1 - 0.5 x) == 3, x]), InputForm]",
+      "{{x -> 1.2}}",
+      &[
+        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+      ],
+    );
+    reports(
+      "ToString[(Upsample[{1, 2}, 2, 1, x]), InputForm]",
+      "Upsample[{1, 2}, 2, 1, x]",
+      &["Upsample::valarr: x is not a machine-sized real number."],
+    );
+    reports(
+      "ToString[(ArcLength[FindShortestCurve[a, b]]), InputForm]",
+      "ArcLength[FindShortestCurve[a, b]]",
+      &[
+        "FindShortestCurve::argrx: FindShortestCurve called with 2 arguments; 3 arguments are expected.",
+        "ArcLength::reg: FindShortestCurve[a, b] is not a correctly specified region.",
+      ],
+    );
+    reports(
+      "ToString[(BinCounts[{1, x}, 1, 1]), InputForm]",
+      "BinCounts[{1, x}, 1, 1]",
+      &[
+        "BinCounts::dims: The dimension 1 of the first argument is not the same as the number of binning specifications 2.",
+      ],
+    );
+    reports(
+      "ToString[(BinCounts[{{1, 2}, {3, 4}}, 1, 1, 1]), InputForm]",
+      "BinCounts[{{1, 2}, {3, 4}}, 1, 1, 1]",
+      &[
+        "BinCounts::dims: The dimension 2 of the first argument is not the same as the number of binning specifications 3.",
+      ],
+    );
+    reports(
+      "ToString[(BinCounts[{{1, 2}, {3, 4}}, 1]), InputForm]",
+      "BinCounts[{{1, 2}, {3, 4}}, 1]",
+      &[
+        "BinCounts::dims: The dimension 2 of the first argument is not the same as the number of binning specifications 1.",
+      ],
+    );
+    reports(
+      "ToString[(BinCounts[{{1, 2}, {3}}, 1, 1]), InputForm]",
+      "BinCounts[{{1, 2}, {3}}, 1, 1]",
+      &[
+        "BinCounts::vectmat: The first argument is expected to be a unit-compatible vector or a matrix with unit-compatible columns.",
+      ],
+    );
+    reports(
+      "ToString[(BinLists[{1, 2, 3}, 1, 1]), InputForm]",
+      "BinLists[{1, 2, 3}, 1, 1]",
+      &[
+        "BinLists::dims: The dimension 1 of the first argument is not the same as the number of binning specifications 2.",
+      ],
+    );
+    reports(
+      "ToString[(BinLists[{{1, 2}, {3, 4}}, 1]), InputForm]",
+      "BinLists[{{1, 2}, {3, 4}}, 1]",
+      &[
+        "BinLists::dims: The dimension 2 of the first argument is not the same as the number of binning specifications 1.",
+      ],
+    );
+    reports(
+      "ToString[(BinLists[{{1, 2}, {3}}, 1, 1]), InputForm]",
+      "BinLists[{{1, 2}, {3}}, 1, 1]",
+      &[
+        "BinLists::vectmat: The first argument is expected to be a unit-compatible vector or a matrix with unit-compatible columns.",
+      ],
+    );
+    reports(
+      "ToString[(ContinuousWaveletTransform[\"a\"]), InputForm]",
+      "ContinuousWaveletTransform[\"a\"]",
+      &[
+        "ContinuousWaveletTransform::nvec: Argument a is not a nonempty list or vector of numeric quantities, sound or sampled sound list.",
+      ],
+    );
+    reports(
+      "ToString[(ContinuousWaveletTransform[f[x]]), InputForm]",
+      "ContinuousWaveletTransform[f[x]]",
+      &[
+        "ContinuousWaveletTransform::nvec: Argument f[x] is not a nonempty list or vector of numeric quantities, sound or sampled sound list.",
+      ],
+    );
+    reports(
+      "ToString[(ContinuousWaveletTransform[x]), InputForm]",
+      "ContinuousWaveletTransform[x]",
+      &[
+        "ContinuousWaveletTransform::nvec: Argument x is not a nonempty list or vector of numeric quantities, sound or sampled sound list.",
+      ],
+    );
+    reports(
+      "ToString[(ContinuousWaveletTransform[{1, x}]), InputForm]",
+      "ContinuousWaveletTransform[{1, x}]",
+      &[
+        "ContinuousWaveletTransform::nvec: Argument {1, x} is not a nonempty list or vector of numeric quantities, sound or sampled sound list.",
+      ],
+    );
+    reports(
+      "ToString[(ContinuousWaveletTransform[{{1, 2}, {3, 4}}]), InputForm]",
+      "ContinuousWaveletTransform[{{1, 2}, {3, 4}}]",
+      &[
+        "ContinuousWaveletTransform::nvec: Argument {{1, 2}, {3, 4}} is not a nonempty list or vector of numeric quantities, sound or sampled sound list.",
+      ],
+    );
+    reports(
+      "ToString[(FindClique[Graph[{1 <-> 2}], 3, 2, Pi, 3]), InputForm]",
+      "FindClique[Graph[{1, 2}, {UndirectedEdge[1, 2]}], 3, 2, Pi, 3]",
+      &[
+        "FindClique::nonopt: Options expected (instead of 3) beyond position 3 in FindClique[Graph[<2>, <1>], 3, 2, Pi, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(FindClique[Graph[{1 <-> 2}], 3, 2, Pi]), InputForm]",
+      "FindClique[Graph[{1, 2}, {UndirectedEdge[1, 2]}], 3, 2, Pi]",
+      &[
+        "FindClique::nonopt: Options expected (instead of Pi) beyond position 3 in FindClique[Graph[<2>, <1>], 3, 2, Pi]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(FindMinimum[x^2, {{0}, {y, 0}}]), InputForm]",
+      "FindMinimum[x^2, {{0}, {y, 0}}]",
+      &["FindMinimum::ivar: 0 is not a valid variable."],
+    );
+    reports(
+      "ToString[(MatrixForm[{{1, 2}}, 3] // ToString), InputForm]",
+      "\"MatrixForm[{{1, 2}}, 3]\"",
+      &[
+        "MatrixForm::nonopt: Options expected (instead of 3) beyond position 1 in MatrixForm[{{1, 2}}, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+    reports(
+      "ToString[(Molecule[{\"C\", \"O\"}, {Bond[\"Single\"]}]), InputForm]",
+      "Molecule[{\"C\", \"O\"}, {Bond[\"Single\"]}]",
+      &["Molecule::bond: Bond[Single] is not a valid bond specification."],
+    );
+    reports(
+      "ToString[(Molecule[{\"C\", \"O\"}, {Bond[{1, 2}, \"Foo\"]}]), InputForm]",
+      "Molecule[{\"C\", \"O\"}, {Bond[{1, 2}, \"Foo\"]}]",
+      &["Molecule::bond: Bond[{1, 2}, Foo] is not a valid bond specification."],
+    );
+    reports(
+      "ToString[(Molecule[{\"C\", \"O\"}, {Bond[{1, 2}, 3]}]), InputForm]",
+      "Molecule[{\"C\", \"O\"}, {Bond[{1, 2}, 3]}]",
+      &["Molecule::bond: Bond[{1, 2}, 3] is not a valid bond specification."],
+    );
+    reports(
+      "ToString[(Molecule[{\"C\", \"O\"}, {x}]), InputForm]",
+      "Molecule[{\"C\", \"O\"}, {x}]",
+      &["Molecule::bond: x is not a valid bond specification."],
+    );
+    reports(
+      "ToString[(Molecule[{\"C\"}, {Bond[\"Single\", {1, 5}]}]), InputForm]",
+      "Molecule[{\"C\"}, {Bond[\"Single\", {1, 5}]}]",
+      &[
+        "Molecule::bond: Bond[Single, {1, 5}] is not a valid bond specification.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[(0.5/(1 - x/3))^3 == x/10, x] // Length), InputForm]",
+      "4",
+      &[
+        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[1/(x - 0.5) + x == 3, x]), InputForm]",
+      "{{x -> 1.}, {x -> 2.5}}",
+      &[
+        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+      ],
+    );
+    reports(
+      "ToString[(Solve[1/x == 0.3, x]), InputForm]",
+      "{{x -> 3.3333333333333335}}",
+      &[
+        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+      ],
+    );
+    reports(
+      "ToString[(TableForm[{{1, 2}}, 3] // ToString), InputForm]",
+      "\"TableForm[{{1, 2}}, 3]\"",
+      &[
+        "TableForm::nonopt: Options expected (instead of 3) beyond position 1 in TableForm[{{1, 2}}, 3]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+}
+
+mod nsolve_periodic {
+  use super::*;
+
+  #[test]
+  fn periodic_equations_list_sixteen_solutions() {
+    same(&[
+      (
+        "Round[10^5 ReIm[x /. NSolve[Sin[x] == 1/2, x]]]",
+        "{{52360, 0}, {261799, 0}, {-366519, 0}, {680678, 0}, {-575959, 0}, {890118, 0}, {-994838, 0}, {1308997, 0}, {-1204277, 0}, {1518436, 0}, {-1623156, 0}, {1937315, 0}, {-1832596, 0}, {2146755, 0}, {-2251475, 0}, {2565634, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Cos[x] == 1/2, x]]]",
+        "{{104720, 0}, {-104720, 0}, {523599, 0}, {-523599, 0}, {733038, 0}, {-733038, 0}, {1151917, 0}, {-1151917, 0}, {1361357, 0}, {-1361357, 0}, {1780236, 0}, {-1780236, 0}, {1989675, 0}, {-1989675, 0}, {2408554, 0}, {-2408554, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Cos[x] == 0, x]]]",
+        "{{157080, 0}, {-157080, 0}, {471239, 0}, {-471239, 0}, {785398, 0}, {-785398, 0}, {1099557, 0}, {-1099557, 0}, {1413717, 0}, {-1413717, 0}, {1727876, 0}, {-1727876, 0}, {2042035, 0}, {-2042035, 0}, {2356194, 0}, {-2356194, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Sin[2 x] == -1/3, x]]]",
+        "{{-16992, 0}, {174071, 0}, {-140088, 0}, {297167, 0}, {-331151, 0}, {488231, 0}, {-454247, 0}, {611327, 0}, {-645310, 0}, {802390, 0}, {-768406, 0}, {925486, 0}, {-959470, 0}, {1116549, 0}, {-1082566, 0}, {1239645, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Sin[x + 1] == 1/3, x]]]",
+        "{{-66016, 0}, {180176, 0}, {-448143, 0}, {562302, 0}, {-694335, 0}, {808494, 0}, {-1076461, 0}, {1190621, 0}, {-1322653, 0}, {1436813, 0}, {-1704780, 0}, {1818939, 0}, {-1950972, 0}, {2065131, 0}, {-2333099, 0}, {2447258, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Cos[3 - x] == 1/3, x]]]",
+        "{{176904, 0}, {423096, 0}, {-205223, 0}, {805223, 0}, {-451414, 0}, {1051414, 0}, {-833541, 0}, {1433541, 0}, {-1079733, 0}, {1679733, 0}, {-1461860, 0}, {2061860, 0}, {-1708052, 0}, {2308052, 0}, {-2090178, 0}, {2690178, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Cos[Pi x] == 1/3, x]]]",
+        "{{39183, 0}, {-39183, 0}, {160817, 0}, {-160817, 0}, {239183, 0}, {-239183, 0}, {360817, 0}, {-360817, 0}, {439183, 0}, {-439183, 0}, {560817, 0}, {-560817, 0}, {639183, 0}, {-639183, 0}, {760817, 0}, {-760817, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[-Sin[x] == 1/3, x]]]",
+        "{{-33984, 0}, {-280176, 0}, {348143, 0}, {-662302, 0}, {594335, 0}, {-908494, 0}, {976461, 0}, {-1290621, 0}, {1222653, 0}, {-1536813, 0}, {1604780, 0}, {-1918939, 0}, {1850972, 0}, {-2165131, 0}, {2233099, 0}, {-2547258, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[-Cos[x] == 1/3, x]]]",
+        "{{191063, 0}, {437255, 0}, {-191063, 0}, {819382, 0}, {-437255, 0}, {1065574, 0}, {-819382, 0}, {1447700, 0}, {-1065574, 0}, {1693892, 0}, {-1447700, 0}, {2076019, 0}, {-1693892, 0}, {2322211, 0}, {-2076019, 0}, {2704337, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[1/3 == Sin[x], x]]]",
+        "{{33984, 0}, {-348143, 0}, {280176, 0}, {-594335, 0}, {662302, 0}, {-976461, 0}, {908494, 0}, {-1222653, 0}, {1290621, 0}, {-1604780, 0}, {1536813, 0}, {-1850972, 0}, {1918939, 0}, {-2233099, 0}, {2165131, 0}, {-2479290, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Sin[x] == Cos[x], x]]]",
+        "{{78540, 0}, {392699, 0}, {-235619, 0}, {706858, 0}, {-549779, 0}, {1021018, 0}, {-863938, 0}, {1335177, 0}, {-1178097, 0}, {1649336, 0}, {-1492257, 0}, {1963495, 0}, {-1806416, 0}, {2277655, 0}, {-2120575, 0}, {2591814, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[2 Cos[x] + 3 Sin[x] == 1, x]]]",
+        "{{-30697, 0}, {227256, 0}, {-401063, 0}, {597622, 0}, {-659015, 0}, {855574, 0}, {-1029382, 0}, {1225940, 0}, {-1287334, 0}, {1483893, 0}, {-1657700, 0}, {1854259, 0}, {-1915652, 0}, {2112211, 0}, {-2286019, 0}, {2482577, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Sin[x] Cos[x] == 1/4, x]]]",
+        "{{26180, 0}, {130900, 0}, {-183260, 0}, {340339, 0}, {-287979, 0}, {445059, 0}, {-497419, 0}, {654498, 0}, {-602139, 0}, {759218, 0}, {-811578, 0}, {968658, 0}, {-916298, 0}, {1073377, 0}, {-1125737, 0}, {1282817, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Sin[x]^2 == 1/2, x]]]",
+        "{{78540, 0}, {235619, 0}, {-78540, 0}, {392699, 0}, {-235619, 0}, {549779, 0}, {-392699, 0}, {706858, 0}, {-549779, 0}, {863938, 0}, {-706858, 0}, {1021018, 0}, {-863938, 0}, {1178097, 0}, {-1021018, 0}, {1335177, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Cos[x]^2 - Cos[x]/4 == 1/8, x]]]",
+        "{{104720, 0}, {-104720, 0}, {182348, 0}, {-182348, 0}, {445971, 0}, {-445971, 0}, {523599, 0}, {-523599, 0}, {733038, 0}, {-733038, 0}, {810666, 0}, {-810666, 0}, {1074289, 0}, {-1074289, 0}, {1151917, 0}, {-1151917, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Sin[x] == I, x]]]",
+        "{{0, 88137}, {314159, -88137}, {-314159, -88137}, {628319, 88137}, {-628319, 88137}, {942478, -88137}, {-942478, -88137}, {1256637, 88137}, {-1256637, 88137}, {1570796, -88137}, {-1570796, -88137}, {1884956, 88137}, {-1884956, 88137}, {2199115, -88137}, {-2199115, -88137}, {2513274, 88137}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Cos[x] == I, x]]]",
+        "{{157080, -88137}, {-157080, 88137}, {471239, 88137}, {-471239, -88137}, {785398, -88137}, {-785398, 88137}, {1099557, 88137}, {-1099557, -88137}, {1413717, -88137}, {-1413717, 88137}, {1727876, 88137}, {-1727876, -88137}, {2042035, -88137}, {-2042035, 88137}, {2356194, 88137}, {-2356194, -88137}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Sin[x] == 2, x]]]",
+        "{{157080, 131696}, {-471239, 131696}, {-1099557, 131696}, {-1727876, 131696}, {-2356194, 131696}, {-2984513, 131696}, {-3612832, 131696}, {-4241150, 131696}, {-4869469, 131696}, {-5497787, 131696}, {-6126106, 131696}, {-6754424, 131696}, {-7382743, 131696}, {-8011061, 131696}, {-8639380, 131696}, {-9267698, 131696}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Sin[x] == -2, x]]]",
+        "{{-157080, -131696}, {471239, -131696}, {1099557, -131696}, {1727876, -131696}, {2356194, -131696}, {2984513, -131696}, {3612832, -131696}, {4241150, -131696}, {4869469, -131696}, {5497787, -131696}, {6126106, -131696}, {6754424, -131696}, {7382743, -131696}, {8011061, -131696}, {8639380, -131696}, {9267698, -131696}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Cos[x] == 2.5, x]]]",
+        "{{0, 156680}, {-628319, 156680}, {-1256637, 156680}, {-1884956, 156680}, {-2513274, 156680}, {-3141593, 156680}, {-3769911, 156680}, {-4398230, 156680}, {-5026548, 156680}, {-5654867, 156680}, {-6283185, 156680}, {-6911504, 156680}, {-7539822, 156680}, {-8168141, 156680}, {-8796459, 156680}, {-9424778, 156680}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Cos[x] == -2, x]]]",
+        "{{314159, -131696}, {942478, -131696}, {1570796, -131696}, {2199115, -131696}, {2827433, -131696}, {3455752, -131696}, {4084070, -131696}, {4712389, -131696}, {5340708, -131696}, {5969026, -131696}, {6597345, -131696}, {7225663, -131696}, {7853982, -131696}, {8482300, -131696}, {9110619, -131696}, {9738937, -131696}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[E^x == 3.5, x]]]",
+        "{{125276, 0}, {125276, 628319}, {125276, 1256637}, {125276, 1884956}, {125276, 2513274}, {125276, 3141593}, {125276, 3769911}, {125276, 4398230}, {125276, 5026548}, {125276, 5654867}, {125276, 6283185}, {125276, 6911504}, {125276, 7539822}, {125276, 8168141}, {125276, 8796459}, {125276, 9424778}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[E^x == -2, x]]]",
+        "{{69315, 314159}, {69315, 942478}, {69315, 1570796}, {69315, 2199115}, {69315, 2827433}, {69315, 3455752}, {69315, 4084070}, {69315, 4712389}, {69315, 5340708}, {69315, 5969026}, {69315, 6597345}, {69315, 7225663}, {69315, 7853982}, {69315, 8482300}, {69315, 9110619}, {69315, 9738937}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[E^(-x) == 2, x]]]",
+        "{{-69315, 0}, {-69315, -628319}, {-69315, -1256637}, {-69315, -1884956}, {-69315, -2513274}, {-69315, -3141593}, {-69315, -3769911}, {-69315, -4398230}, {-69315, -5026548}, {-69315, -5654867}, {-69315, -6283185}, {-69315, -6911504}, {-69315, -7539822}, {-69315, -8168141}, {-69315, -8796459}, {-69315, -9424778}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[E^(I x) == 1, x]]]",
+        "{{0, 0}, {628319, 0}, {1256637, 0}, {1884956, 0}, {2513274, 0}, {3141593, 0}, {3769911, 0}, {4398230, 0}, {5026548, 0}, {5654867, 0}, {6283185, 0}, {6911504, 0}, {7539822, 0}, {8168141, 0}, {8796459, 0}, {9424778, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[3^x == 9, x]]]",
+        "{{200000, 0}, {200000, 571920}, {200000, 1143840}, {200000, 1715761}, {200000, 2287681}, {200000, 2859601}, {200000, 3431521}, {200000, 4003441}, {200000, 4575361}, {200000, 5147282}, {200000, 5719202}, {200000, 6291122}, {200000, 6863042}, {200000, 7434962}, {200000, 8006882}, {200000, 8578803}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Cosh[x] == 2, x]]]",
+        "{{131696, 0}, {131696, 628319}, {131696, 1256637}, {131696, 1884956}, {131696, 2513274}, {131696, 3141593}, {131696, 3769911}, {131696, 4398230}, {131696, 5026548}, {131696, 5654867}, {131696, 6283185}, {131696, 6911504}, {131696, 7539822}, {131696, 8168141}, {131696, 8796459}, {131696, 9424778}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Cosh[2 x] == 1/3, x]]]",
+        "{{0, 61548}, {0, -61548}, {0, 252611}, {0, -252611}, {0, 375707}, {0, -375707}, {0, 566771}, {0, -566771}, {0, 689867}, {0, -689867}, {0, 880930}, {0, -880930}, {0, 1004026}, {0, -1004026}, {0, 1195089}, {0, -1195089}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Sinh[x] == 1/2, x]]]",
+        "{{48121, 0}, {48121, 628319}, {48121, 1256637}, {48121, 1884956}, {48121, 2513274}, {48121, 3141593}, {48121, 3769911}, {48121, 4398230}, {48121, 5026548}, {48121, 5654867}, {48121, 6283185}, {48121, 6911504}, {48121, 7539822}, {48121, 8168141}, {48121, 8796459}, {48121, 9424778}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Sin[x] == 1, x]]]",
+        "{{157080, 0}}",
+      ),
+      (
+        "Round[10^5 ReIm[x /. NSolve[Cos[x] == -1, x]]]",
+        "{{314159, 0}}",
+      ),
+    ]);
+  }
+}

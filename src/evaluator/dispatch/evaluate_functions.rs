@@ -20362,7 +20362,14 @@ pub(crate) fn non_region_argument<'a>(
     Expr::FunctionCall { name, .. } => {
       matches!(
         name.as_str(),
-        "Plus" | "Times" | "Power" | "Rational" | "Missing" | "Text" | "Deploy"
+        "Plus"
+          | "Times"
+          | "Power"
+          | "Rational"
+          | "Missing"
+          | "Text"
+          | "Deploy"
+          | "FindShortestCurve"
       ) || crate::functions::predicate_ast::is_numeric_function(name)
         || !crate::evaluator::functions::is_builtin_symbol(name)
     }

@@ -5179,7 +5179,13 @@ pub fn dispatch_list_operations(
       // A series that could not be expanded is its function.
       if let Expr::FunctionCall { name, args: series } = &args[0]
         && name == "Series"
-        && series.len() >= 2
+        && match series.as_slice() {
+          // (An atom alone is no function.)
+          [only] => {
+            !crate::functions::list_helpers_ast::sorting::is_atomic_arg(only)
+          }
+          all => !all.is_empty(),
+        }
       {
         return Some(Ok(series[0].clone()));
       }

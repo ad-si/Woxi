@@ -3747,6 +3747,18 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .then_some(variable)
     })
   {
+    // (A list is taken apart first.)
+    if let [Expr::List(integrands), _] = args {
+      return Ok(Expr::List(
+        integrands
+          .iter()
+          .map(|integrand| {
+            emit_invalid_variable("Integrate", call);
+            unevaluated("Integrate", &[integrand.clone(), args[1].clone()])
+          })
+          .collect(),
+      ));
+    }
     emit_invalid_variable("Integrate", call);
     return Ok(unevaluated("Integrate", args));
   }
@@ -29451,6 +29463,14 @@ pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
   let order = (m + n) as usize;
+  let without_series = || {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "PadeApproximant::nser: A simple series expansion for {} could not be \
+       found.",
+      &[&args[0]],
+    ));
+    Ok(crate::helpers::unevaluated("PadeApproximant", args))
+  };
 
   // Taylor coefficients c_0 .. c_{m+n} (of (x - x0)) via Series.
   let series = series_ast(&[
@@ -29487,7 +29507,7 @@ pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ if is_constant_wrt(&args[0], &var) => return Ok(args[0].clone()),
     // Series returned a bare value (f free of the variable): constant function.
     other if is_constant_wrt(other, &var) => c[0] = other.clone(),
-    _ => return unevaluated(),
+    _ => return without_series(),
   }
 
   let base = if matches!(&x0, Expr::Integer(0)) {
@@ -29513,7 +29533,7 @@ pub fn pade_approximant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if !is_constant_wrt(&in_log, &var)
       || crate::functions::series_structural::is_singular(&in_log)
     {
-      return unevaluated();
+      return without_series();
     }
     let powers = if is_constant_wrt(&in_log, LOG) {
       vec![in_log]
@@ -44074,6 +44094,10 @@ pub fn asymptotic_comparison_ast(
       &args[3],
       Expr::Rule { .. } | Expr::List(_) | Expr::Identifier(_)
     )
+    // (Constants are compared before the options are looked at.)
+    && !args[..2]
+      .iter()
+      .all(crate::functions::predicate_ast::is_numeric_q)
   {
     return Ok(original());
   }

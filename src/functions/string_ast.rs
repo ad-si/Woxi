@@ -6119,8 +6119,9 @@ fn report_form_arguments(e: &Expr, as_input: bool) {
   if let Expr::FunctionCall { name, args } = e {
     match name.as_str() {
       // (Input form shows these two as they are.)
-      "InputForm" | "FullForm" if as_input => {}
-      "InputForm" | "FullForm" => {
+      "InputForm" | "FullForm" | "TableForm" | "MatrixForm" if as_input => {}
+      "TableForm" | "MatrixForm" if args.is_empty() => {}
+      "InputForm" | "FullForm" | "TableForm" | "MatrixForm" => {
         let is_options = |a: &Expr| match a {
           Expr::List(items) => items.iter().all(crate::syntax::is_rule_expr),
           one => crate::syntax::is_rule_expr(one),

@@ -7777,6 +7777,29 @@ pub fn gradient_filter_ast(
     return Ok(Expr::List(out.into()));
   }
 
+  // Without a neighborhood there is no change.
+  if matches!(&args[1], Expr::Integer(0))
+    || matches!(&args[1], Expr::Integer(-1))
+    || matches!(&args[1], Expr::Real(r) if (0.0..0.5).contains(r))
+  {
+    fn zeros(e: &Expr) -> Option<Expr> {
+      match e {
+        Expr::List(items) => items
+          .iter()
+          .map(zeros)
+          .collect::<Option<Vec<_>>>()
+          .map(|items| Expr::List(items.into())),
+        other => crate::functions::math_ast::try_eval_to_f64(other)
+          .map(|_| Expr::Real(0.0)),
+      }
+    }
+    if matches!(&args[0], Expr::List(_))
+      && let Some(flat) = zeros(&args[0])
+    {
+      return Ok(flat);
+    }
+  }
+
   // Image input (and any other radius spec): use the Bessel-based
   // discrete-Gaussian gradient. Parse radius / sigma.
   // The range `r` reaches `Round[r]` pixels (halves upward), with a scale

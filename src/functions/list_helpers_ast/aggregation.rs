@@ -1622,6 +1622,9 @@ fn bin_points_nd(
     return None;
   };
   let specs = &args[1..];
+  if report_bin_dimensions(head, data, specs.len()) {
+    return None;
+  }
   let mut points: Vec<(Vec<f64>, &Expr)> = Vec::with_capacity(data.len());
   for e in data {
     let Expr::List(coords) = e else {
@@ -1726,6 +1729,31 @@ pub fn bin_lists_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   })
 }
 
+/// The message about data with another number of coordinates than `specs`,
+/// or with different numbers of them; whether there is one.
+fn report_bin_dimensions(head: &str, data: &[Expr], specs: usize) -> bool {
+  let coordinates = |e: &Expr| match e {
+    Expr::List(items) => items.len(),
+    _ => 0,
+  };
+  let Some(first) = data.first().map(coordinates) else {
+    return false;
+  };
+  if data.iter().any(|e| coordinates(e) != first) {
+    vectmat_message(head);
+    return true;
+  }
+  let dimension = first.max(1);
+  if dimension == specs {
+    return false;
+  }
+  crate::emit_message(&format!(
+    "{head}::dims: The dimension {dimension} of the first argument is not the \
+     same as the number of binning specifications {specs}."
+  ));
+  true
+}
+
 fn vectmat_message(head: &str) {
   crate::emit_message(&format!(
     "{head}::vectmat: The first argument is expected to be a unit-compatible vector or a matrix with unit-compatible columns."
@@ -1744,6 +1772,13 @@ fn bin_lists_1d(
     .iter()
     .filter_map(|e| numeric_expr_to_f64(e).map(|v| (v, e)))
     .collect();
+  if data
+    .iter()
+    .all(|e| matches!(e, Expr::List(items) if items.len() > 1))
+    && report_bin_dimensions(head, data, 1)
+  {
+    return None;
+  }
   if values.is_empty() {
     vectmat_message(head);
     return None;

@@ -123,6 +123,31 @@ pub fn apply_assessment_function(
   Ok(result_object(score, correct))
 }
 
+/// What an assessment function gives for `count` answers at once.
+pub fn too_many_answers(count: usize) -> Expr {
+  let str_expr = |s: &str| Expr::String(s.to_string());
+  Expr::FunctionCall {
+    name: "Failure".to_string(),
+    args: vec![
+      str_expr("ansargs"),
+      Expr::Association(vec![
+        (
+          str_expr("MessageTemplate"),
+          str_expr(
+            "The AssessmentFunction expects a single value, `1` values were \
+             given.",
+          ),
+        ),
+        (
+          str_expr("MessageParameters"),
+          Expr::List(vec![Expr::Integer(count as i128)].into()),
+        ),
+      ]),
+    ]
+    .into(),
+  }
+}
+
 /// Apply `QuestionObject[q, assess]` (or `QuestionObject[assess]`) to `answer`.
 /// The embedded assessment does the grading; a `QuestionObject` whose
 /// assessment is an `AssessmentFunction` is graded through it.
@@ -165,6 +190,12 @@ pub fn apply_result_object(
           return Ok(v.clone());
         }
       }
+    }
+    if matches!(key, Expr::String(_) | Expr::Identifier(_)) {
+      return Ok(crate::helpers::call1(
+        "Missing",
+        Expr::String("NotAvailable".to_string()),
+      ));
     }
   }
   Ok(keep_curried("AssessmentResultObject", func_args, key))

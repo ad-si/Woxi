@@ -1225,6 +1225,20 @@ fn find_search_spec_message(
         " is not a valid variable.",
       ));
     }
+    // A starting value alone among several is in a variable's place.
+    if !root
+      && let [Expr::List(several)] = specs
+      && several.len() > 1
+      && let [only] = items
+      && numeric(only)
+    {
+      *repeats = 1;
+      return Some(crate::syntax::format_message_with_expr(
+        &format!("{name}::ivar: "),
+        only,
+        " is not a valid variable.",
+      ));
+    }
     // The bounds of `{x, x0, x1, low, high}` are checked with the search.
     let starts = if !root && items.len() == 5 {
       &starts[..2]
@@ -2563,6 +2577,25 @@ pub fn dispatch_polynomial_functions(
       };
       return Some(Ok(Expr::List(solutions.into())));
     }
+    // No variables are all variables.
+    "Solve"
+      if let [equations, Expr::List(variables)] = args
+        && (variables.is_empty()
+          || matches!(variables.as_slice(), [Expr::List(none)]
+            if none.is_empty())) =>
+    {
+      if matches!(equations, Expr::Identifier(t) if t == "True")
+        || matches!(equations, Expr::List(none) if none.is_empty())
+      {
+        return Some(Ok(Expr::List(
+          vec![Expr::List(vec![].into())].into(),
+        )));
+      }
+      return Some(crate::evaluator::evaluate_function_call_ast(
+        name,
+        std::slice::from_ref(equations),
+      ));
+    }
     // Before a domain comes another domain, which says nothing, or a variable
     // to eliminate, which need not occur.
     "Solve"
@@ -2772,7 +2805,11 @@ pub fn dispatch_polynomial_functions(
       }
       let solved = match crate::functions::polynomial_ast::solve::solve_inexact_parametric_polynomial(args) {
         Ok(Some(solved)) => Ok(solved),
-        Ok(None) => crate::functions::polynomial_ast::solve_ast(args),
+        Ok(None) => match crate::functions::polynomial_ast::solve::solve_inexact_rational(args) {
+          Ok(Some(solved)) => Ok(solved),
+          Ok(None) => crate::functions::polynomial_ast::solve_ast(args),
+          Err(e) => Err(e),
+        },
         Err(e) => Err(e),
       };
       return Some(solved.map(|s| {

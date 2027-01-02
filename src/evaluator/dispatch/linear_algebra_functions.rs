@@ -2411,7 +2411,7 @@ pub fn dispatch_linear_algebra_functions(
         }
       }
     }
-    "MatrixMinimalPolynomial" if args.len() == 2 => {
+    "MatrixMinimalPolynomial" if args.len() == 1 || args.len() == 2 => {
       // A non-(square matrix) first argument is a matsq error in wolframscript
       // (returns unevaluated). A square matrix that we cannot reduce — e.g. one
       // with symbolic entries — simply stays unevaluated without a message.
@@ -2427,8 +2427,17 @@ pub fn dispatch_linear_algebra_functions(
         ));
         return Some(Ok(unevaluated("MatrixMinimalPolynomial", args)));
       }
-      if let Some(result) = matrix_minimal_polynomial(&args[0], &args[1]) {
-        return Some(result);
+      // Without a variable the polynomial is a pure function.
+      let slot = Expr::Slot(1);
+      let variable = args.get(1).unwrap_or(&slot);
+      if let Some(result) = matrix_minimal_polynomial(&args[0], variable) {
+        return Some(if args.len() == 1 {
+          result.map(|body| Expr::Function {
+            body: Box::new(body),
+          })
+        } else {
+          result
+        });
       }
     }
     "DrazinInverse" if args.len() == 1 => {

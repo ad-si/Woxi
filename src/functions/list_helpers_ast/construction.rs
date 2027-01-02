@@ -3746,6 +3746,33 @@ fn is_index_arithmetic(cond: &Expr, vars: &[&str]) -> bool {
 
 /// The dimensions a rule list's explicit integer positions span, when the
 /// list also holds pattern rules (which say nothing about the size).
+fn infer_dims_with_negative_positions(rules: &[Expr]) -> Option<Expr> {
+  let mut dims: Vec<i128> = Vec::new();
+  let mut negative = false;
+  for rule in rules {
+    let Expr::Rule { pattern, .. } = rule else {
+      return None;
+    };
+    let Expr::List(position) = pattern.as_ref() else {
+      return None;
+    };
+    let position: Vec<i128> =
+      position.iter().map(expr_to_i128).collect::<Option<_>>()?;
+    if position.contains(&0) || !dims.is_empty() && dims.len() != position.len()
+    {
+      return None;
+    }
+    negative |= position.iter().any(|&n| n < 0);
+    dims.resize(position.len(), 0);
+    for (dim, n) in dims.iter_mut().zip(&position) {
+      *dim = (*dim).max(n.checked_abs()?);
+    }
+  }
+  (negative && !dims.is_empty())
+    .then(|| Expr::List(dims.into_iter().map(Expr::Integer).collect()))
+}
+
+/// The dimensions explicit positions imply for the patterns among `data`.
 fn infer_dims_from_explicit_positions(data: &Expr) -> Option<Vec<usize>> {
   let Expr::List(items) = data else {
     return None;
@@ -4148,6 +4175,14 @@ pub fn sparse_array_normalize_ast(
     let mut rewritten = args.to_vec();
     rewritten[1] = Expr::List(vec![args[1].clone(); rank].into());
     return sparse_array_normalize_ast(&rewritten);
+  }
+
+  // Positions counted from the end, without dimensions: the largest position
+  // of either kind is the dimension.
+  if let [Expr::List(rules)] = args
+    && let Some(dims) = infer_dims_with_negative_positions(rules)
+  {
+    return sparse_array_normalize_ast(&[args[0].clone(), dims]);
   }
 
   // `SparseArray[{pos1, pos2, …} -> {val1, val2, …}]` pairs positions with

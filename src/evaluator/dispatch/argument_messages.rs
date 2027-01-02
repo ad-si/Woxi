@@ -965,6 +965,16 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[domain],
       ))
     }
+    ("Solve", [_, Expr::List(variables), ..])
+      if !matches!(variables.as_slice(), [Expr::List(none)] if none.is_empty())
+        && let Some(list) =
+          variables.iter().find(|v| matches!(v, Expr::List(_))) =>
+    {
+      Some(format_message_slots(
+        "Solve::ivar: {} is not a valid variable.",
+        &[list],
+      ))
+    }
     ("Solve", [_, variables, eliminated @ Expr::Identifier(domain), ..])
       if let Some(variable) = elements(variables)
         .iter()

@@ -304,6 +304,58 @@ fn known_type(kind: &str) -> bool {
   )
 }
 
+/// The bonds a dot-bracket string (`"(())"`) describes between the `length`
+/// letters of a sequence; `None`, after the messages, when it is none.
+fn dot_bracket_bonds(text: &str, length: usize) -> Option<Expr> {
+  let invalid = || {
+    crate::emit_message(
+      "BioSequence::InvalidBondAndOptionSpecification: The bond and option \
+       arguments provided are not valid for BioSequence.",
+    );
+    None
+  };
+  let unsupported = text
+    .chars()
+    .enumerate()
+    .find(|(_, c)| !matches!(c, '(' | ')' | '.'));
+  if let Some((at, c)) = unsupported {
+    crate::emit_message(&format!(
+      "BioSequence::UnsupportedDotBracketBondCharacter: An unsupported \
+       dot-bracket character {c} has been found at position {} in the given \
+       bond string.",
+      at + 1
+    ));
+    return invalid();
+  }
+  let count = text.chars().count();
+  if count != length {
+    crate::emit_message(&format!(
+      "BioSequence::IncompatibleBondSpecificationLength: The given sequence \
+       and the bond specification do not have equal lengths ({length} versus \
+       {count}, respectively)."
+    ));
+    return invalid();
+  }
+  let mut open: Vec<usize> = Vec::new();
+  let mut bonds: Vec<Expr> = Vec::new();
+  for (at, c) in text.chars().enumerate() {
+    match c {
+      '(' => open.push(at + 1),
+      ')' => {
+        let ends = [open.pop()?, at + 1]
+          .map(|end| Expr::Integer(end as i128))
+          .to_vec();
+        bonds.push(Expr::FunctionCall {
+          name: "Bond".to_string(),
+          args: vec![Expr::List(ends.into())].into(),
+        });
+      }
+      _ => {}
+    }
+  }
+  open.is_empty().then(|| Expr::List(bonds.into()))
+}
+
 /// Evaluate the `BioSequence` constructor. A sequence of a known type is
 /// canonicalized to `BioSequence[type, "LETTERS", {}]`: the letters are
 /// upper-cased, the nucleotide wildcard `X` becomes `N` and the peptide
@@ -311,6 +363,26 @@ fn known_type(kind: &str) -> bool {
 /// bare letter string is a DNA sequence (RNA when it has a `U` and no `T`).
 /// `None` leaves the call as it is (the canonical form included).
 fn construct(args: &[Expr]) -> Option<Expr> {
+  if let [kind @ Expr::String(k), body, Expr::String(bonds)] = args
+    && known_type(k)
+  {
+    let sequence = construct(&[kind.clone(), body.clone()])?;
+    let length = match &sequence {
+      Expr::FunctionCall { args, .. } => match args.get(1) {
+        Some(Expr::String(letters)) => letters.chars().count(),
+        _ => return None,
+      },
+      _ => return None,
+    };
+    let bonds = dot_bracket_bonds(bonds, length)?;
+    return match sequence {
+      Expr::FunctionCall { ref name, ref args } => Some(Expr::FunctionCall {
+        name: name.clone(),
+        args: vec![args[0].clone(), args[1].clone(), bonds].into(),
+      }),
+      _ => None,
+    };
+  }
   let (kind, body) = match args {
     [Expr::String(s)] => {
       let upper = s.to_uppercase();

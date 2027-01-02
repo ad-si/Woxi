@@ -3055,6 +3055,16 @@ body,
         func_args, &args[0],
       )
     }
+    // One answer is graded at a time.
+    Expr::FunctionCall {
+      name,
+      args: func_args,
+    } if name == "AssessmentFunction"
+      && func_args.len() == 1
+      && args.len() > 1 =>
+    {
+      Ok(crate::functions::assessment_ast::too_many_answers(args.len()))
+    }
     // QuestionObject[q, assess][answer] — grade the answer through the
     // embedded assessment.
     Expr::FunctionCall {

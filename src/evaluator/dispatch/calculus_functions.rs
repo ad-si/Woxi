@@ -6374,6 +6374,34 @@ fn mellin_inner(expr: &Expr, x: &str, s: &Expr) -> Option<Expr> {
 
   // Constants: M[c] = c 2 Pi DiracDelta[I s].
   if !contains_variable(expr, x) {
+    // (What depends on the new variable is no constant.)
+    if let Expr::Identifier(name) = s
+      && contains_variable(expr, name)
+    {
+      let kept =
+        |e: Expr| call("MellinTransform", vec![e, id_expr(x), s.clone()]);
+      let split = |parts: Vec<Expr>| -> (Vec<Expr>, Vec<Expr>) {
+        parts.into_iter().partition(|p| !contains_variable(p, name))
+      };
+      let terms =
+        crate::functions::polynomial_ast::collect_additive_terms(expr);
+      if terms.len() > 1 {
+        return Some(make_plus(
+          terms
+            .into_iter()
+            .map(|t| mellin_inner(&t, x, s).unwrap_or_else(|| kept(t)))
+            .collect(),
+        ));
+      }
+      let (mut constants, rest) = split(
+        crate::functions::polynomial_ast::collect_multiplicative_factors(expr),
+      );
+      if constants.is_empty() {
+        return None;
+      }
+      constants.push(kept(make_times(rest)));
+      return Some(make_times(constants));
+    }
     return Some(make_times(vec![expr.clone(), two_pi_delta(s.clone())]));
   }
 
@@ -7515,6 +7543,26 @@ fn fourier_transform_inner(expr: &Expr, t: &str, w: &Expr) -> Option<Expr> {
           times(t_dependent)
         };
         if let Some(ft) = fourier_transform_inner(&t_part, t, w) {
+          // A sum of impulses takes the factor into each of its terms.
+          let terms =
+            crate::functions::polynomial_ast::collect_additive_terms(&ft);
+          if terms.len() > 1
+            && terms.iter().all(|term| {
+              has_dirac_delta(term)
+                || crate::syntax::mentions_symbol(term, "DiracDelta")
+            })
+          {
+            return Some(make_plus(
+              terms
+                .into_iter()
+                .map(|term| {
+                  let mut factors = constants.clone();
+                  factors.push(term);
+                  make_times(factors)
+                })
+                .collect(),
+            ));
+          }
           constants.push(ft);
           return Some(make_times(constants));
         }

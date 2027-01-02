@@ -604,9 +604,13 @@ pub fn nsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("NSolve", args));
     }
   }
+  if let Some(listed) = super::nsolve_periodic::periodic_solutions(args) {
+    return Ok(listed);
+  }
   let solved = crate::with_messages_dropped(&["Solve::ratnz"], || {
     nsolve_ast_unpolished(args)
   })?;
+  let solved = super::nsolve_periodic::with_unit_factor(&solved);
   let solved = match (&solved, args.first()) {
     (Expr::List(_), Some(eqns @ Expr::List(eqs)))
       if eqs.len() >= 2
@@ -7421,6 +7425,68 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return numericize_exact_solutions(exact_result);
   }
   Ok(result)
+}
+
+/// A rational equation in one unknown with machine numbers is solved with
+/// rationals and the solutions are numericized (`Solve::ratnz`). `None` for
+/// any other equation.
+pub(crate) fn solve_inexact_rational(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let [
+    eq @ Expr::Comparison {
+      operands,
+      operators,
+    },
+    var @ Expr::Identifier(x),
+  ] = args
+  else {
+    return Ok(None);
+  };
+  let [lhs, rhs] = &operands[..] else {
+    return Ok(None);
+  };
+  let mut symbols = Vec::new();
+  constraint_variables(eq, &mut symbols);
+  if in_nsolve()
+    || !matches!(operators[..], [ComparisonOp::Equal])
+    || !crate::functions::math_ast::contains_inexact_real(eq)
+    || has_inexact_exponent(eq)
+    || symbols.iter().any(|s| s != x)
+  {
+    return Ok(None);
+  }
+  let ev = crate::evaluator::evaluate_function_call_ast;
+  let difference = minus2(lhs.clone(), rhs.clone());
+  let exact = ev("Rationalize", &[difference, Expr::Integer(0)])?;
+  if crate::functions::math_ast::contains_inexact_real(&exact) {
+    return Ok(None);
+  }
+  let whole = ev("Together", &[exact])?;
+  let (numerator, denominator) = super::together::extract_num_den(&whole);
+  let is_polynomial = |e: &Expr| -> Result<bool, InterpreterError> {
+    Ok(matches!(
+      &ev("PolynomialQ", &[e.clone(), var.clone()])?,
+      Expr::Identifier(t) if t == "True"
+    ))
+  };
+  if is_constant_wrt(&denominator, x)
+    || is_constant_wrt(&numerator, x)
+    || !is_polynomial(&numerator)?
+    || !is_polynomial(&denominator)?
+  {
+    return Ok(None);
+  }
+  let equation = Expr::Comparison {
+    operands: vec![whole.clone(), Expr::Integer(0)],
+    operators: vec![ComparisonOp::Equal],
+  };
+  let solved = solve_ast_any(&[equation, var.clone()])?;
+  if solution_count(&solved) == 0 {
+    return Ok(None);
+  }
+  crate::emit_message(SOLVE_RATNZ);
+  numericize_exact_solutions(solved).map(Some)
 }
 
 /// A polynomial equation of higher degree with machine numbers and symbols
@@ -16860,6 +16926,19 @@ fn special_function_inverse(
       u.clone(),
       call("InverseGammaRegularized", vec![a.clone(), value]),
     )),
+    ("GammaRegularized", [a, from, u])
+      if !in_nsolve()
+        && is_constant_wrt(a, var)
+        && is_constant_wrt(from, var) =>
+    {
+      Some((
+        u.clone(),
+        call(
+          "InverseGammaRegularized",
+          vec![a.clone(), from.clone(), value],
+        ),
+      ))
+    }
     _ => None,
   }
 }

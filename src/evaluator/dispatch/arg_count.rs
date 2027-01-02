@@ -2487,6 +2487,7 @@ static FUNCTIONS_WITH_OPTIONS: std::sync::LazyLock<
 /// Functions without options that still read a surplus argument as a
 /// malformed option (`nonopt`), as wolframscript does.
 const NONOPT_WITHOUT_OPTIONS: &[&str] = &[
+  "FindClique",
   "MovingMap",
   "SmoothHistogram3D",
   "SubsetPosition",

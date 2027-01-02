@@ -37,6 +37,7 @@ pub(crate) mod machine_fractions;
 mod mfactor;
 mod minimal_polynomial;
 mod nonlinear_program;
+mod nsolve_periodic;
 mod nsolve_trig;
 mod numeric_kernels;
 mod optimization_domain;

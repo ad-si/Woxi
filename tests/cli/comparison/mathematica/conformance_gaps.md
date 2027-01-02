@@ -3520,23 +3520,25 @@ for `c = 0, …, 7`. No rule that covers other systems was found:
 The unit tests compare the cosines and sines of the angles found, which
 both systems agree on.
 
-### `NSolve` of one periodic equation: 16 instances instead of a parametrization
+### `NSolve` of periodic equations: cases beyond one function of `a x + b`
 
-```sh
-wolframscript -code 'NSolve[Sin[x] == 0.3, x]'
-# {{x -> 0.304693}, {x -> 2.8369}, {x -> -3.44629}, {x -> 6.58788}, {x -> -5.97849}, … 16 in all}
-woxi eval 'NSolve[Sin[x] == 0.3, x]'
-# {{x -> ConditionalExpression[0.304… + 6.283… C[1], Element[C[1], Integers]]}, {x -> ConditionalExpression[2.836… + 6.283… C[1], …]}}
-```
+`NSolve` of one equation in a single sine, cosine, `Sinh`, `Cosh` or power of
+a constant lists the sixteen solutions wolframscript lists. Woxi differs in:
 
-wolframscript 15.0 no longer answers with `N[Solve[…]]` here. For a real
-sine it lists `(-1)^n t + n Pi` (`t` the principal solution) for
-`n = 0, 1, -1, 2, -2, …, 8`; a cosine equation lists `Pi/2` minus those of
-the matching sine; `Sin[x] == 2` lists `Pi/2 - 2 Pi k + 1.317 I` for
-`k = 0, …, 15` (one of the two branches only); `Exp[x] == 2` lists
-`Log[2] + 2 Pi I k` for `k = 0, …, 15`; a double root (`Sin[x] == 1`) is
-listed once; and `Tan[x] == 2` still gives the `ConditionalExpression`.
-Woxi keeps the parametrized form for all of them.
+- `NSolve[Sin[3 x] == 1/3, x]`, `NSolve[Sin[2 x + 1] == 1/3, x]` and
+  `NSolve[Sin[Pi x] == 0, x]`: of two solutions equally far from the point of
+  symmetry wolframscript gives the upper one first here, and the lower one for
+  `Sin[x]`, `Sin[2 x]` and `Sin[x + 1]`.
+- `NSolve[Cos[x/2] == -1/3, x]` lists the solutions about `4 Pi`.
+- `NSolve[Cos[x]^2 == 4, x]`, `NSolve[E^(2 x) - 3 E^x + 2 == 0, x]`,
+  `NSolve[E^(x^2) == 2, x]`, `NSolve[Cos[x^2] == 1/2, x]` and
+  `NSolve[x Cos[x] == 0, x]` are lists as well; Woxi keeps the general
+  solution or finds fewer.
+- Systems (`NSolve[{Cos[x] == 1/2, Sin[y] == 1/2}, {x, y}]`) list 16 by 16
+  solutions; Woxi gives the principal ones.
+- The last digit of some solutions, and `NSolve[Cos[x] == 1, x]`, where
+  wolframscript gives rounding noise (`4.02*^-17`) for zero.
+- `NSolve[Sin[x] == a, x]` with a symbol is written `1.*(ArcSin[1.*a] + …)`.
 
 ### `NSolve` of a polynomial system: multiplicities and order of points
 
@@ -18601,6 +18603,33 @@ Found with seed 2004:
 - `(3 + E^Sin[2]) E^Sin[3]` has the power first in wolframscript.
 - `EdgeList` of a graph from a sparse adjacency matrix is `{}` in
   wolframscript.
+
+Found with seed 2005:
+
+- `NSolve[GammaRegularized[2, 0, 3 x] == 0.5, x]` also lists complex roots.
+- `HazardFunction[WignerSemicircleDistribution[a, r], x]` has a closed form.
+- `Simplify[Pi - ArcTan[(-1 + Pi)/(1 + Pi)]]` is
+  `Pi + ArcTan[(1 - Pi)/(1 + Pi)]`.
+- `GradientFilter` takes a radius below `-1`, as if it were a positive one of
+  another size (`GradientFilter[{1, 5, 2, 9}, -2]` is `{2., 0.5, 2., 3.5}`).
+- `FindMinValue[x^2, {{0}}]` reports `nrlnum1`.
+- `Grid[{{1, 2}}, 3]` is set as a grid by `ToString`.
+- `ToString[Hold[-1/2]]` stacks the fraction.
+- `Series[EllipticE[x], {x, 2, 2}]` and `EllipticK` on the branch cut are
+  written with `Floor` and `Arg` terms; Woxi expands one side, and its
+  coefficients grow so fast that order 12 does not finish.
+- `Solve[Sqrt[x + a] + Sqrt[x - a] == 4, x]` reports `nongen`, and
+  `Solve[Sqrt[x] + Sqrt[x + a] == 4, x]` gives `(-16 + a)^2/64` with it.
+- `Solve[Piecewise[{{x - I, x > 0}}, x + 1] == 3, x]` says nothing about the
+  complex comparison.
+- `Molecule[{"C", "O"}, {Bond[{1, 2}]}]` is a molecule with a single bond.
+- `GroebnerBasis[{1/a - x}, {x}]` takes `1/a` as a coefficient, and the
+  elements with reciprocals of two variables come in another order.
+- `AssessmentFunction` and `QuestionObject` are written out with their
+  defaults (`AssessmentFunction[{3 -> True}][]`).
+- `Quantile[EmpiricalDistribution[{1, 2}]]` is a pure function, and
+  `HistogramDistribution` keeps exact numbers.
+- `PadeApproximant[Abs[x], {x, 0, {1, 1}}]` reports `nser`.
 
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for

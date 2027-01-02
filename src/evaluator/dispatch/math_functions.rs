@@ -290,6 +290,28 @@ pub fn dispatch_math_functions(
     "RankedMax" | "RankedMin" if args.len() == 2 => {
       return Some(ranked_element(name, args));
     }
+    // Without a point the function of a distribution from data is a pure
+    // function.
+    "PDF" | "CDF" | "SurvivalFunction" | "HazardFunction"
+      if let [distribution] = args
+        && matches!(distribution, Expr::FunctionCall { name, .. }
+          if name == "DataDistribution") =>
+    {
+      let point = id_expr("\u{F817}$");
+      let listable = id_expr("Listable");
+      return Some(Ok(call(
+        "Function",
+        vec![
+          Expr::List(vec![point.clone()].into()),
+          call(name, vec![distribution.clone(), point]),
+          if name == "HazardFunction" {
+            listable
+          } else {
+            Expr::List(vec![listable].into())
+          },
+        ],
+      )));
+    }
     "PDF" | "CDF" | "SurvivalFunction" | "HazardFunction" | "InverseCDF"
     | "Quantile"
       if let [distribution, x] = args
@@ -4925,6 +4947,15 @@ crate::syntax::MessagePiece::Text("].".to_string()),
             };
             return Some(Ok(call("Circle", vec![args[1].clone(), radius])));
           }
+          // Around a center that is not known the points are on no circle.
+          if args.len() == 2
+            && !q.iter().all(crate::functions::predicate_ast::is_numeric_q)
+          {
+            return Some(Ok(call(
+              "Circle",
+              vec![args[1].clone(), Expr::Integer(0)],
+            )));
+          }
         }
       }
     }
@@ -5517,6 +5548,16 @@ crate::syntax::MessagePiece::Text("].".to_string()),
       // (1..n) of its block of n; Upsample[list, n, offset, padding] fills
       // the rest with padding instead of 0.
       let padding = args.get(3).cloned().unwrap_or(Expr::Integer(0));
+      if let Some(fill) = args.get(3)
+        && matches!(&args[0], Expr::List(_))
+        && !crate::functions::predicate_ast::is_numeric_q(fill)
+      {
+        crate::emit_message(&crate::syntax::format_message_slots(
+          "Upsample::valarr: {} is not a machine-sized real number.",
+          &[fill],
+        ));
+        return Some(Ok(unevaluated("Upsample", args)));
+      }
       if let (Expr::List(elems), Some(n)) = (&args[0], expr_to_i128(&args[1])) {
         let offset = match args.get(2) {
           None => Some(1),
@@ -5537,7 +5578,20 @@ crate::syntax::MessagePiece::Text("].".to_string()),
               });
             }
           }
-          return Some(Ok(Expr::List(result.into())));
+          // One machine number makes all of them machine numbers.
+          let result = Expr::List(result.into());
+          if let Expr::List(items) = &result
+            && items.iter().any(|e| matches!(e, Expr::Real(_)))
+            && items
+              .iter()
+              .all(crate::functions::predicate_ast::is_numeric_q)
+          {
+            return Some(crate::evaluator::evaluate_function_call_ast(
+              "N",
+              std::slice::from_ref(&result),
+            ));
+          }
+          return Some(Ok(result));
         }
       }
     }

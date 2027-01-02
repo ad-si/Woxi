@@ -329,6 +329,16 @@ impl Cwd {
 // ContinuousWaveletTransform
 // ---------------------------------------------------------------------------
 
+fn report_no_vector(head: &str, data: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_slots(
+    &format!(
+      "{head}::nvec: Argument {{}} is not a nonempty list or vector of \
+       numeric quantities, sound or sampled sound list."
+    ),
+    &[data],
+  ));
+}
+
 pub fn continuous_wavelet_transform_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -367,10 +377,7 @@ pub fn continuous_wavelet_transform_ast(
     match vals {
       Some(v) if v.len() >= 2 => v,
       Some(v) if v.is_empty() => {
-        crate::emit_message(&format!(
-          "{fname}::nvec: Argument {{}} is not a nonempty list or vector of \
-           numeric quantities, sound or sampled sound list."
-        ));
+        report_no_vector(fname, positional[0]);
         return Ok(unevaluated(fname, args));
       }
       Some(_) => {
@@ -391,16 +398,12 @@ pub fn continuous_wavelet_transform_ast(
         return Ok(unevaluated(fname, args));
       }
       _ => {
-        crate::emit_message(&format!(
-          "{fname}::invdata: The data should be a list of at least two real numbers."
-        ));
+        report_no_vector(fname, positional[0]);
         return Ok(unevaluated(fname, args));
       }
     }
   } else {
-    crate::emit_message(&format!(
-      "{fname}::invdata: The data should be a list of at least two real numbers."
-    ));
+    report_no_vector(fname, positional[0]);
     return Ok(unevaluated(fname, args));
   };
   // The default continuous wavelet is reported in its canonical form

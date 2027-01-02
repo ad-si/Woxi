@@ -17959,12 +17959,23 @@ fn pdf_noncentral_chi_square(
     if !positive {
       return Ok(int(0));
     }
-    // Points keep the even-v / l = 0 forms; odd v uses BesselI prints
-    // in Wolfram that are not reproduced here
+    // Points keep the even-v / l = 0 forms; for odd v the density is
+    // E^(-(x + l)/2) (x/l)^(v/4 - 1/2) BesselI[v/2 - 1, Sqrt[l x]]/2.
     let odd_v = matches!(int_of(&nu), Some(v) if v % 2 == 1)
       && !matches!(&lam, Expr::Integer(0));
     if odd_v {
-      return Ok(unevaluated(dargs, x));
+      let quarter = |k: i128, n: i128| {
+        plus2(div2(nu.clone(), int(k)), div2(int(-1), int(n)))
+      };
+      return eval(&times(vec![
+        div2(int(1), int(2)),
+        e_part(&x)?,
+        pow2(div2(x.clone(), lam.clone()), quarter(4, 2)),
+        call(
+          "BesselI",
+          vec![quarter(2, 1), sqrt(times2(lam.clone(), x.clone()))],
+        ),
+      ]));
     }
     return match body_at(&x)? {
       Some(body) => eval(&body),
