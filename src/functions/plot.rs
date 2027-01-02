@@ -13033,6 +13033,7 @@ pub(crate) fn generate_bar_svg(
   frame_label: Option<(&str, &str)>,
   chart_style: &[WoxiColor],
   chart_legends: &[String],
+  chart_legend_styles: &[LegendTextStyle],
   legend_layout: LegendLayout,
   plot_range_x: Option<(f64, f64)>,
   plot_range_y: Option<(f64, f64)>,
@@ -14431,22 +14432,30 @@ pub(crate) fn generate_bar_svg(
       let entry_gap = sf * CHART_LEGEND_ROW_GAP;
       let row_width = chart_legends
         .iter()
-        .map(|l| chart_legend_entry_width(l) * sf)
+        .enumerate()
+        .map(|(i, l)| {
+          chart_legend_entry_width(
+            l,
+            LegendTextStyle::nth(chart_legend_styles, i),
+          ) * sf
+        })
         .sum::<f64>()
         + entry_gap * (chart_legends.len() - 1) as f64;
       let mut row_x = plot_x0 + (plot_w - row_width) / 2.0;
       let row_y = render_height as f64 - sf * 24.0;
       let (_, _, _, _, text_fill) = plot_theme();
       for (i, label) in chart_legends.iter().enumerate() {
+        let style = LegendTextStyle::nth(chart_legend_styles, i);
         labels_svg.push_str(&chart_legend_entry_svg(
           label,
+          style,
           legend_color(i),
           (row_x, row_y),
           sf,
           text_fill,
           label_bold,
         ));
-        row_x += chart_legend_entry_width(label) * sf + entry_gap;
+        row_x += chart_legend_entry_width(label, style) * sf + entry_gap;
       }
     }
 
@@ -14457,6 +14466,7 @@ pub(crate) fn generate_bar_svg(
     buf = crate::functions::chart::with_chart_legend_laid_out(
       buf,
       chart_legends,
+      chart_legend_styles,
       legend_color,
       label_bold,
       legend_layout == LegendLayout::Row,
@@ -14477,20 +14487,100 @@ pub(crate) const CHART_LEGEND_ROW: f64 = 18.6;
 const CHART_LEGEND_LEFT: f64 = 10.45;
 const CHART_LEGEND_RIGHT: f64 = 5.0;
 
+/// The font size, weight, slant and color a legend entry's own `Style`
+/// gives its label (`ChartLegends -> {Style["a", 12, Italic, Black], …}`).
+/// Unset fields keep the legend's defaults.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct LegendTextStyle {
+  pub size: Option<f64>,
+  pub bold: bool,
+  pub italic: bool,
+  /// An SVG color, e.g. `rgb(0,0,0)`.
+  pub color: Option<String>,
+}
+
+impl LegendTextStyle {
+  /// The style the `Style[…]` wrappers around a legend label give it,
+  /// looking through `Text`, `Tooltip` and the like; an inner `Style` wins
+  /// over an outer one.
+  pub(crate) fn of_label(e: &Expr) -> Self {
+    let (size, bold, italic) = crate::functions::chart::label_font_style(e);
+    Self {
+      size,
+      bold,
+      italic,
+      color: legend_label_color(e).map(super::graphics::Color::to_svg_rgb),
+    }
+  }
+
+  /// The entry `i` of `styles`, or the default style past its end.
+  pub(crate) fn nth(styles: &[Self], i: usize) -> &Self {
+    static DEFAULT: LegendTextStyle = LegendTextStyle {
+      size: None,
+      bold: false,
+      italic: false,
+      color: None,
+    };
+    styles.get(i).unwrap_or(&DEFAULT)
+  }
+
+  fn font_size(&self) -> f64 {
+    self.size.unwrap_or(CHART_LEGEND_FONT)
+  }
+}
+
+/// The color of the innermost `Style` around a legend label that sets one.
+fn legend_label_color(e: &Expr) -> Option<crate::functions::graphics::Color> {
+  match e {
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      legend_label_color(&args[0]).or_else(|| {
+        crate::functions::chart::parse_style_directive_args(&args[1..]).2
+      })
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "Text" | "Tooltip" | "Annotation" | "Pane" | "Placed"
+      ) && !args.is_empty() =>
+    {
+      legend_label_color(&args[0])
+    }
+    _ => None,
+  }
+}
+
 /// The width one legend entry (swatch, gap, label) takes, in points.
-pub(crate) fn chart_legend_entry_width(label: &str) -> f64 {
+pub(crate) fn chart_legend_entry_width(
+  label: &str,
+  style: &LegendTextStyle,
+) -> f64 {
   CHART_LEGEND_SWATCH
     + CHART_LEGEND_TEXT_GAP
-    + plot_padding::text_width(label, CHART_LEGEND_FONT)
+    + plot_padding::text_width(label, style.font_size())
+}
+
+/// The widest entry of a legend, in points.
+fn chart_legend_widest_entry(
+  labels: &[String],
+  styles: &[LegendTextStyle],
+) -> f64 {
+  labels
+    .iter()
+    .enumerate()
+    .map(|(i, l)| chart_legend_entry_width(l, LegendTextStyle::nth(styles, i)))
+    .fold(0.0, f64::max)
 }
 
 /// The room a column of chart legend entries takes beside a chart's image
 /// (WL widens the image by it), in units of `sf` per point.
-pub(crate) fn chart_legend_column_width(labels: &[String], sf: f64) -> f64 {
-  let widest = labels
-    .iter()
-    .map(|l| chart_legend_entry_width(l))
-    .fold(0.0, f64::max);
+pub(crate) fn chart_legend_column_width(
+  labels: &[String],
+  styles: &[LegendTextStyle],
+  sf: f64,
+) -> f64 {
+  let widest = chart_legend_widest_entry(labels, styles);
   (CHART_LEGEND_LEFT + widest + CHART_LEGEND_RIGHT) * sf
 }
 
@@ -14499,6 +14589,7 @@ pub(crate) fn chart_legend_column_width(labels: &[String], sf: f64) -> f64 {
 /// middle is `center_y`, as WL places it: a little above the middle.
 pub(crate) fn chart_legend_column_svg(
   labels: &[String],
+  styles: &[LegendTextStyle],
   color: impl Fn(usize) -> (u8, u8, u8),
   x: f64,
   center_y: f64,
@@ -14515,6 +14606,7 @@ pub(crate) fn chart_legend_column_svg(
     .map(|(i, label)| {
       chart_legend_entry_svg(
         label,
+        LegendTextStyle::nth(styles, i),
         color(i),
         (
           x + CHART_LEGEND_LEFT * sf,
@@ -14536,15 +14628,13 @@ const CHART_LEGEND_FRAME_PAD: f64 = 4.0;
 /// `title` and the padding of its frame.
 pub(crate) fn chart_legend_decorated_column_width(
   labels: &[String],
+  styles: &[LegendTextStyle],
   title: Option<&str>,
   framed: bool,
   sf: f64,
 ) -> f64 {
-  let widest = labels
-    .iter()
-    .map(|l| chart_legend_entry_width(l))
-    .chain(title.map(|t| plot_padding::text_width(t, CHART_LEGEND_FONT)))
-    .fold(0.0, f64::max);
+  let widest = chart_legend_widest_entry(labels, styles)
+    .max(title.map_or(0.0, |t| plot_padding::text_width(t, CHART_LEGEND_FONT)));
   let pad = if framed {
     2.0 * CHART_LEGEND_FRAME_PAD
   } else {
@@ -14559,6 +14649,7 @@ pub(crate) fn chart_legend_decorated_column_width(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn chart_legend_column_decorated_svg(
   labels: &[String],
+  styles: &[LegendTextStyle],
   color: impl Fn(usize) -> (u8, u8, u8),
   x: f64,
   center_y: f64,
@@ -14568,7 +14659,9 @@ pub(crate) fn chart_legend_column_decorated_svg(
   framed: bool,
 ) -> String {
   if title.is_none() && !framed {
-    return chart_legend_column_svg(labels, color, x, center_y, sf, bold);
+    return chart_legend_column_svg(
+      labels, styles, color, x, center_y, sf, bold,
+    );
   }
   let pad = if framed { CHART_LEGEND_FRAME_PAD } else { 0.0 };
   let title_rows = if title.is_some() {
@@ -14584,9 +14677,10 @@ pub(crate) fn chart_legend_column_decorated_svg(
   let (_, _, _, _, text_fill) = plot_theme();
   let mut out = String::new();
   if framed {
-    let inner = chart_legend_decorated_column_width(labels, title, false, 1.0)
-      - CHART_LEGEND_LEFT
-      - CHART_LEGEND_RIGHT;
+    let inner =
+      chart_legend_decorated_column_width(labels, styles, title, false, 1.0)
+        - CHART_LEGEND_LEFT
+        - CHART_LEGEND_RIGHT;
     out.push_str(&format!(
       "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" \
        fill=\"none\" stroke=\"rgb(153,153,153)\" stroke-width=\"{:.2}\"/>\n",
@@ -14609,6 +14703,7 @@ pub(crate) fn chart_legend_column_decorated_svg(
   for (i, label) in labels.iter().enumerate() {
     out.push_str(&chart_legend_entry_svg(
       label,
+      LegendTextStyle::nth(styles, i),
       color(i),
       (left, top + (title_rows + i as f64 * CHART_LEGEND_ROW) * sf),
       sf,
@@ -14624,10 +14719,15 @@ pub(crate) const CHART_LEGEND_ROW_GAP: f64 = 14.0;
 
 /// The width a row of chart legend entries takes beside a chart, including
 /// the space before it and the margin after it, in points times `sf`.
-pub(crate) fn chart_legend_row_width(labels: &[String], sf: f64) -> f64 {
+pub(crate) fn chart_legend_row_width(
+  labels: &[String],
+  styles: &[LegendTextStyle],
+  sf: f64,
+) -> f64 {
   let entries = labels
     .iter()
-    .map(|l| chart_legend_entry_width(l))
+    .enumerate()
+    .map(|(i, l)| chart_legend_entry_width(l, LegendTextStyle::nth(styles, i)))
     .sum::<f64>();
   let gaps = CHART_LEGEND_ROW_GAP * labels.len().saturating_sub(1) as f64;
   (CHART_LEGEND_LEFT + entries + gaps + CHART_LEGEND_RIGHT) * sf
@@ -14638,6 +14738,7 @@ pub(crate) fn chart_legend_row_width(labels: &[String], sf: f64) -> f64 {
 /// centered like those of [`chart_legend_column_svg`] on `center_y`.
 pub(crate) fn chart_legend_row_svg(
   labels: &[String],
+  styles: &[LegendTextStyle],
   color: impl Fn(usize) -> (u8, u8, u8),
   x: f64,
   center_y: f64,
@@ -14649,33 +14750,44 @@ pub(crate) fn chart_legend_row_svg(
   let mut entry_x = x + CHART_LEGEND_LEFT * sf;
   let mut out = String::new();
   for (i, label) in labels.iter().enumerate() {
+    let style = LegendTextStyle::nth(styles, i);
     out.push_str(&chart_legend_entry_svg(
       label,
+      style,
       color(i),
       (entry_x, top),
       sf,
       text_fill,
       bold,
     ));
-    entry_x += (chart_legend_entry_width(label) + CHART_LEGEND_ROW_GAP) * sf;
+    entry_x +=
+      (chart_legend_entry_width(label, style) + CHART_LEGEND_ROW_GAP) * sf;
   }
   out
 }
 
 /// One chart legend entry (`ChartLegends` / `PlotLegends`): a color swatch
 /// edged like WL's (half a point of 64% black) with its top-left corner at
-/// `(x, y)`, and the label beside it on the swatch's baseline.
+/// `(x, y)`, and the label beside it on the swatch's baseline, in the
+/// entry's own `style` where it sets one.
 pub(crate) fn chart_legend_entry_svg(
   label: &str,
+  style: &LegendTextStyle,
   (cr, cg, cb): (u8, u8, u8),
   (x, y): (f64, f64),
   sf: f64,
   label_fill: &str,
   bold: bool,
 ) -> String {
-  let legend_font = sf * CHART_LEGEND_FONT;
+  let legend_font = sf * style.font_size();
   let swatch_size = sf * CHART_LEGEND_SWATCH;
-  let weight = if bold { " font-weight=\"bold\"" } else { "" };
+  let label_fill = style.color.as_deref().unwrap_or(label_fill);
+  let weight = match (bold || style.bold, style.italic) {
+    (false, false) => "",
+    (true, false) => " font-weight=\"bold\"",
+    (false, true) => " font-style=\"italic\"",
+    (true, true) => " font-weight=\"bold\" font-style=\"italic\"",
+  };
   format!(
     "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{swatch_size:.1}\" height=\"{swatch_size:.1}\" \
      fill=\"rgb({cr},{cg},{cb})\" stroke=\"black\" stroke-opacity=\"0.637\" \
@@ -14757,6 +14869,7 @@ pub(crate) fn generate_horizontal_bar_svg(
   axes_label: Option<(&str, &str)>,
   chart_style: &[WoxiColor],
   chart_legends: &[String],
+  chart_legend_styles: &[LegendTextStyle],
   value_range: Option<(f64, f64)>,
   bar_labels: &[String],
   aspect_ratio: Option<f64>,
@@ -15267,15 +15380,21 @@ pub(crate) fn generate_horizontal_bar_svg(
     return crate::functions::chart::with_chart_legend_styled(
       svg,
       chart_legends,
+      chart_legend_styles,
       legend_color,
       label_bold,
     );
   }
   let count = chart_legends.len();
   let reversed: Vec<String> = chart_legends.iter().rev().cloned().collect();
+  let reversed_styles: Vec<LegendTextStyle> = (0..count)
+    .rev()
+    .map(|i| LegendTextStyle::nth(chart_legend_styles, i).clone())
+    .collect();
   crate::functions::chart::with_chart_legend_styled(
     svg,
     &reversed,
+    &reversed_styles,
     |i| legend_color(count - 1 - i),
     label_bold,
   )
@@ -15469,6 +15588,7 @@ pub(crate) fn generate_bubble_chart_svg(
   axes_label: Option<(&str, &str)>,
   chart_style: &[WoxiColor],
   chart_legends: &[String],
+  chart_legend_styles: &[LegendTextStyle],
   chart_labels: &[crate::functions::chart::ChartLabel],
   plot_range_x: Option<(f64, f64)>,
   plot_range_y: Option<(f64, f64)>,
@@ -16017,6 +16137,7 @@ pub(crate) fn generate_bubble_chart_svg(
   Ok(crate::functions::chart::with_chart_legend(
     buf,
     chart_legends,
+    chart_legend_styles,
     |i| {
       if chart_style.is_empty() {
         crate::functions::chart::CHART_COLORS
@@ -17706,6 +17827,7 @@ pub(crate) fn generate_histogram_svg(
   Ok(crate::functions::chart::with_chart_legend(
     buf,
     &opts.chart_legends,
+    &opts.chart_legend_styles,
     legend_color,
   ))
 }

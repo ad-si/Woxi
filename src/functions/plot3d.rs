@@ -7645,12 +7645,19 @@ pub(crate) fn with_plot3d_legend(
       crate::functions::chart::with_chart_legend_row_placed(
         svg,
         labels,
+        &[],
         color,
         position == LegendPosition::Top,
       )
     }
     _ => crate::functions::chart::with_chart_legend_decorated(
-      svg, labels, color, false, false, decor,
+      svg,
+      labels,
+      &[],
+      color,
+      false,
+      false,
+      decor,
     ),
   }
 }

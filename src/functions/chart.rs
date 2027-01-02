@@ -1698,6 +1698,8 @@ pub(crate) struct ChartOptions {
   /// gets `ColorData[n][k]`, resolved once the element count is known.
   pub chart_style_indexed: Option<i128>,
   pub chart_legends: Vec<String>,
+  /// The text style each `chart_legends` entry's own `Style` gives it.
+  pub chart_legend_styles: Vec<crate::functions::plot::LegendTextStyle>,
   /// Set when the user passed `ChartLegends -> Automatic`. Callers that know
   /// how to derive default labels from the input (e.g. Association keys)
   /// should populate `chart_legends` themselves when this is true.
@@ -4125,6 +4127,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     chart_style_scheme: None,
     chart_style_indexed: None,
     chart_legends: Vec::new(),
+    chart_legend_styles: Vec::new(),
     chart_legends_auto: false,
     legend_layout: LegendLayout::Column,
     plot_range_x: None,
@@ -4355,12 +4358,18 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
               for item in items {
                 if let Some(s) = expr_to_label(item) {
                   opts.chart_legends.push(s);
+                  opts.chart_legend_styles.push(
+                    crate::functions::plot::LegendTextStyle::of_label(item),
+                  );
                 }
               }
             }
             _ => {
               if let Some(s) = expr_to_label(&val) {
                 opts.chart_legends.push(s);
+                opts.chart_legend_styles.push(
+                  crate::functions::plot::LegendTextStyle::of_label(&val),
+                );
               }
             }
           }
@@ -4986,6 +4995,7 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|(x, y)| (x.as_str(), y.as_str())),
       &opts.chart_style,
       &opts.chart_legends,
+      &opts.chart_legend_styles,
       // The chart is turned on its side, so the value axis runs along the
       // picture's horizontal axis: an explicit `{xrange, yrange}` gives it
       // the `xrange`, and the bare `{min, max}` form — the value range of
@@ -5070,6 +5080,7 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map(|(x, y)| (x.as_str(), y.as_str())),
     &opts.chart_style,
     &opts.chart_legends,
+    &opts.chart_legend_styles,
     opts.legend_layout,
     // PlotRange is in chart coordinates (first bar centered at x = 1).
     opts.plot_range_x.map(|(lo, hi)| (lo - 0.5, hi - 0.5)),
@@ -7012,7 +7023,11 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let legend_width = if opts.chart_legends.is_empty() {
     0.0
   } else {
-    crate::functions::plot::chart_legend_column_width(&opts.chart_legends, 1.0)
+    crate::functions::plot::chart_legend_column_width(
+      &opts.chart_legends,
+      &opts.chart_legend_styles,
+      1.0,
+    )
   };
 
   let w = svg_width as f64;
@@ -7107,6 +7122,7 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut labels_svg = String::new();
   labels_svg.push_str(&crate::functions::plot::chart_legend_column_svg(
     &opts.chart_legends,
+    &opts.chart_legend_styles,
     |i| {
       if opts.chart_style.is_empty() {
         CHART_COLORS[i % CHART_COLORS.len()]
@@ -8000,8 +8016,12 @@ pub fn bar_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg_height,
     full_width,
   );
-  let svg =
-    with_chart_legend(svg, &opts.chart_legends, |i| sector_color(&opts, i));
+  let svg = with_chart_legend(
+    svg,
+    &opts.chart_legends,
+    &opts.chart_legend_styles,
+    |i| sector_color(&opts, i),
+  );
   Ok(crate::graphics3d_result(svg))
 }
 
@@ -8368,12 +8388,17 @@ pub fn pie_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg_height,
     full_width,
   );
-  let svg = with_chart_legend(svg, &opts.chart_legends, |i| {
-    element_colors
-      .get(i)
-      .copied()
-      .unwrap_or_else(|| slice_color(i))
-  });
+  let svg = with_chart_legend(
+    svg,
+    &opts.chart_legends,
+    &opts.chart_legend_styles,
+    |i| {
+      element_colors
+        .get(i)
+        .copied()
+        .unwrap_or_else(|| slice_color(i))
+    },
+  );
   Ok(crate::graphics3d_result(svg))
 }
 
@@ -8531,9 +8556,18 @@ struct Label3D {
 pub(crate) fn with_chart_legend(
   svg: String,
   legends: &[String],
+  styles: &[crate::functions::plot::LegendTextStyle],
   color: impl Fn(usize) -> (u8, u8, u8),
 ) -> String {
-  with_chart_legend_styled(svg, legends, color, false)
+  with_chart_legend_decorated(
+    svg,
+    legends,
+    styles,
+    color,
+    false,
+    false,
+    &LegendDecor::default(),
+  )
 }
 
 /// [`with_chart_legend`] for a legend `Placed` below (`above` unset) or
@@ -8543,13 +8577,15 @@ pub(crate) fn with_chart_legend(
 pub(crate) fn with_chart_legend_row_placed(
   svg: String,
   legends: &[String],
+  styles: &[crate::functions::plot::LegendTextStyle],
   color: impl Fn(usize) -> (u8, u8, u8),
   above: bool,
 ) -> String {
   use crate::functions::plot::{
     CHART_LEGEND_ROW, CHART_LEGEND_ROW_GAP, CHART_LEGEND_SWATCH,
-    chart_legend_entry_svg, chart_legend_entry_width,
+    LegendTextStyle, chart_legend_entry_svg, chart_legend_entry_width,
   };
+  let style = |i: usize| LegendTextStyle::nth(styles, i);
   if legends.is_empty() {
     return svg;
   }
@@ -8588,7 +8624,7 @@ pub(crate) fn with_chart_legend_row_placed(
   let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
   let mut row_w = 0.0;
   for (i, label) in legends.iter().enumerate() {
-    let entry = chart_legend_entry_width(label);
+    let entry = chart_legend_entry_width(label, style(i));
     let needed = if row_w > 0.0 {
       CHART_LEGEND_ROW_GAP + entry
     } else {
@@ -8634,7 +8670,7 @@ pub(crate) fn with_chart_legend_row_placed(
   for (r, row) in rows.iter().enumerate() {
     let row_width = row
       .iter()
-      .map(|&i| chart_legend_entry_width(&legends[i]))
+      .map(|&i| chart_legend_entry_width(&legends[i], style(i)))
       .sum::<f64>()
       + CHART_LEGEND_ROW_GAP * row.len().saturating_sub(1) as f64;
     let mut x = ((w - row_width * scale) / 2.0).max(0.0);
@@ -8642,14 +8678,16 @@ pub(crate) fn with_chart_legend_row_placed(
     for &i in row {
       entries.push_str(&chart_legend_entry_svg(
         &legends[i],
+        style(i),
         color(i),
         (x, y),
         scale,
         text_fill,
         false,
       ));
-      x +=
-        (chart_legend_entry_width(&legends[i]) + CHART_LEGEND_ROW_GAP) * scale;
+      x += (chart_legend_entry_width(&legends[i], style(i))
+        + CHART_LEGEND_ROW_GAP)
+        * scale;
     }
   }
 
@@ -8674,10 +8712,11 @@ pub(crate) fn with_chart_legend_row_placed(
 pub(crate) fn with_chart_legend_styled(
   svg: String,
   legends: &[String],
+  styles: &[crate::functions::plot::LegendTextStyle],
   color: impl Fn(usize) -> (u8, u8, u8),
   bold: bool,
 ) -> String {
-  with_chart_legend_laid_out(svg, legends, color, bold, false)
+  with_chart_legend_laid_out(svg, legends, styles, color, bold, false)
 }
 
 /// [`with_chart_legend_styled`] with the entries set side by side in one
@@ -8686,6 +8725,7 @@ pub(crate) fn with_chart_legend_styled(
 pub(crate) fn with_chart_legend_laid_out(
   svg: String,
   legends: &[String],
+  styles: &[crate::functions::plot::LegendTextStyle],
   color: impl Fn(usize) -> (u8, u8, u8),
   bold: bool,
   row: bool,
@@ -8693,6 +8733,7 @@ pub(crate) fn with_chart_legend_laid_out(
   with_chart_legend_decorated(
     svg,
     legends,
+    styles,
     color,
     bold,
     row,
@@ -8715,6 +8756,7 @@ pub(crate) struct LegendDecor {
 pub(crate) fn with_chart_legend_decorated(
   svg: String,
   legends: &[String],
+  styles: &[crate::functions::plot::LegendTextStyle],
   color: impl Fn(usize) -> (u8, u8, u8),
   bold: bool,
   row: bool,
@@ -8757,18 +8799,25 @@ pub(crate) fn with_chart_legend_decorated(
   let bold_room = if bold {
     legends
       .iter()
-      .map(|l| crate::functions::plot::chart_legend_entry_width(l))
+      .enumerate()
+      .map(|(i, l)| {
+        crate::functions::plot::chart_legend_entry_width(
+          l,
+          crate::functions::plot::LegendTextStyle::nth(styles, i),
+        )
+      })
       .fold(0.0, f64::max)
       * 0.1
   } else {
     0.0
   };
   let legend_width = if row {
-    crate::functions::plot::chart_legend_row_width(legends, 1.0)
+    crate::functions::plot::chart_legend_row_width(legends, styles, 1.0)
       * if bold { 1.1 } else { 1.0 }
   } else {
     crate::functions::plot::chart_legend_decorated_column_width(
       legends,
+      styles,
       decor.title.as_deref(),
       decor.framed,
       1.0,
@@ -8828,6 +8877,7 @@ pub(crate) fn with_chart_legend_decorated(
   entries.push_str(&if row {
     crate::functions::plot::chart_legend_row_svg(
       legends,
+      styles,
       color,
       w,
       h / 2.0,
@@ -8837,6 +8887,7 @@ pub(crate) fn with_chart_legend_decorated(
   } else {
     crate::functions::plot::chart_legend_column_decorated_svg(
       legends,
+      styles,
       color,
       w,
       h / 2.0,
@@ -9526,8 +9577,12 @@ pub fn sector_chart_3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg_height,
     full_width,
   );
-  let svg =
-    with_chart_legend(svg, &opts.chart_legends, |i| sector_color(&opts, i));
+  let svg = with_chart_legend(
+    svg,
+    &opts.chart_legends,
+    &opts.chart_legend_styles,
+    |i| sector_color(&opts, i),
+  );
   Ok(crate::graphics3d_result(svg))
 }
 
@@ -10005,6 +10060,7 @@ pub fn bubble_histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map(|(x, y)| (x.as_str(), y.as_str())),
     &opts.chart_style,
     &opts.chart_legends,
+    &opts.chart_legend_styles,
     &[],
     opts.plot_range_x,
     opts.plot_range_y,
@@ -10226,12 +10282,17 @@ pub fn sector_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   labels_svg.push_str(&pie_plot_label_svg(&opts, cx, top_margin));
   svg.push_str(&labels_svg);
   svg.push_str("</svg>");
-  let svg = with_chart_legend(svg, &opts.chart_legends, |i| {
-    colors
-      .get(i)
-      .copied()
-      .unwrap_or_else(|| sector_color(&opts, i))
-  });
+  let svg = with_chart_legend(
+    svg,
+    &opts.chart_legends,
+    &opts.chart_legend_styles,
+    |i| {
+      colors
+        .get(i)
+        .copied()
+        .unwrap_or_else(|| sector_color(&opts, i))
+    },
+  );
   Ok(crate::graphics_result(svg))
 }
 

@@ -3885,6 +3885,7 @@ fn image_histogram_chart_options() -> crate::functions::chart::ChartOptions {
     chart_style_scheme: None,
     chart_style_indexed: None,
     chart_legends: Vec::new(),
+    chart_legend_styles: Vec::new(),
     chart_legends_auto: false,
     legend_layout: crate::functions::plot::LegendLayout::Column,
     plot_range_x: Some((0.0, 255.0)),

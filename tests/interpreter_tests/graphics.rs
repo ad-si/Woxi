@@ -38911,6 +38911,60 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    /// A `ChartLegends` entry written as `Style[label, size, Italic, color]`
+    /// (possibly inside `Text`) keeps its font size, slant, weight and color
+    /// (regression: every entry was set in the plain 13 pt legend text).
+    #[test]
+    fn chart_legend_entries_keep_their_own_style() {
+      let text_tag = |svg: &str, label: &str| -> String {
+        svg
+          .split("<text ")
+          .find(|t| t.contains(&format!(">{label}</text>")))
+          .unwrap_or_else(|| panic!("no {label} in {svg}"))
+          .split('>')
+          .next()
+          .unwrap()
+          .to_string()
+      };
+      for chart in [
+        "PieChart[{1, 2, 3}",
+        "BarChart[{{1, 2, 3}}",
+        "SectorChart[{{1, 1}, {2, 1}, {3, 1}}",
+      ] {
+        let svg = export_svg(&format!(
+          "{chart}, ChartLegends -> {{Text[Style[\"Aa\", 12, Italic, Black]], \
+           Style[\"Bb\", Bold, Red], \"Cc\"}}]"
+        ));
+        let a = text_tag(&svg, "Aa");
+        assert!(a.contains("font-style=\"italic\""), "{chart}: {a}");
+        assert!(!a.contains("font-weight=\"bold\""), "{chart}: {a}");
+        assert!(a.contains("fill=\"rgb(0,0,0)\""), "{chart}: {a}");
+        let b = text_tag(&svg, "Bb");
+        assert!(b.contains("font-weight=\"bold\""), "{chart}: {b}");
+        assert!(!b.contains("font-style"), "{chart}: {b}");
+        assert!(b.contains("fill=\"rgb(255,0,0)\""), "{chart}: {b}");
+        let c = text_tag(&svg, "Cc");
+        assert!(!c.contains("font-style"), "{chart}: {c}");
+        assert!(!c.contains("font-weight"), "{chart}: {c}");
+        // The styled entry is one point smaller than the plain one.
+        let size = |tag: &str| -> f64 {
+          tag
+            .split("font-size=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+        };
+        assert!(
+          (size(&a) / size(&c) - 12.0 / 13.0).abs() < 1e-3,
+          "{chart}: {a} vs {c}"
+        );
+      }
+    }
+
     /// `PairedBarChart` draws a magnitude axis under each half, labeled
     /// outwards from the gap.
     #[test]
