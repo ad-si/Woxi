@@ -1029,10 +1029,6 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[bad],
       ))
     }
-    ("Dataset", [_, kind @ Expr::List(_)]) => Some(format_message_slots(
-      "Dataset::type: {} is not a valid type.",
-      &[kind],
-    )),
     ("Molecule", [first @ Expr::String(_), second])
       if !crate::syntax::is_rule_expr(second)
         && !matches!(second, Expr::List(_)) =>
@@ -1791,7 +1787,15 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
       ))
     }
     ("MusicPitch" | "MusicInterval", [_, properties])
-      if !matches!(properties, Expr::List(_) | Expr::Association(_)) =>
+      if let Some(text) =
+        crate::functions::music_ast::conflicting_property(name, args) =>
+    {
+      Some(format_message_slots(&text, &[properties]))
+    }
+    ("MusicPitch" | "MusicInterval", [_, properties])
+      if !matches!(properties, Expr::List(_) | Expr::Association(_))
+        && crate::functions::music_ast::with_new_value(name, args)
+          .is_none() =>
     {
       Some(format_message_slots(
         &format!("{name}::passc: {{}} is not a valid property association."),

@@ -18662,6 +18662,34 @@ Found with seed 2006:
 - `DiscreteAsymptotic[Inactive[Product][Binomial[n, k]^2, {k, 0, n}],
   n -> Infinity]` has a closed form with `Glaisher`; Woxi does not finish.
 
+Found with seed 2007:
+
+- `NIntegrate[Sin[x]^2, {x, 0, Infinity}]` diverges with other numbers in
+  `ncvb`.
+- `TimeSeries`, `EventSeriesAccumulate`, `InterpolatingFunction`,
+  `DiscreteWaveletData` and the `InputForm` of `CompleteGraph` show other
+  internals; the matrices of an `LUDecomposition` are structured ones.
+- A call of `D` that fails shows its argument sifted at a `DiracDelta`
+  (`D[4*DiracDelta[-2 + x], {x, -1, 1}]`).
+- `FindMinimum` and `FindMaximum` with a start value outside its range
+  report `nsol`, and the last digits differ with a range.
+- `Maximize[{a x^4 + b x, a < -3}, x]` is a `Root` of a parameter.
+- `NSolve[x^4 - 1 == 0, Reals, x, Reals]` solves for `Reals`.
+- `Sum[x^n/(-1.5)!, {n, 1, Infinity, 2}]` has machine numbers in its
+  denominator.
+- `MusicInterval["M3"]` becomes `MusicInterval[<|"Name" -> "MajorThird"|>]`.
+- `PDF` of a `MultivariatePoissonDistribution` of more than two dimensions.
+- `MinimalPolynomial[2^(1/40) + 2^(1/20), x]` and
+  `MinimalPolynomial[I 2^(1/40), x]`; `RootReduce[2^(1/50)]` is a `Root`.
+- `Solve[Arg[x] == a, x]` is `{}` with `fdimc`; `Solve[x^a Exp[x] == 0, x]`
+  is `{}`; the cube roots in `Solve[x^-3 Exp[x] == 2, x]` are ordered and
+  written otherwise; `Solve[x^Pi == 0, x]` needs no inverse function.
+- `BooleanFunction[7, 3] // OutputForm` is `BooleanFunction[<3>]`.
+- `ToString[2 E^(-3/x^2)]` is a fraction with `E^(3/x^2)` below.
+- `Factor[Sqrt[7*(-1 + 1/f)]]` with a call for `f` has one denominator.
+- The stored positions of a `SparseArray` from a condition come in another
+  order within a row.
+
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for
 `Sqrt[4/(3 (1 + Sqrt[5]))]` (`2/Sqrt[3*(1 + Sqrt[5])]`). The collection of a

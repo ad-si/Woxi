@@ -20653,15 +20653,43 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         shown(v)
       ))
     }
-    ("TrimmedMean", [data])
-      if (is_atomic_arg(data) && !symbol(data))
-        || matches!(data, Expr::FunctionCall { name, .. }
-          if name == "DirectedInfinity") =>
+    ("TrimmedMean" | "TrimmedVariance", [data])
+      if matches!(data, Expr::FunctionCall { name, .. }
+        if name == "DirectedInfinity")
+        || matches!(data, Expr::Identifier(i) if i == "Infinity") =>
     {
       Some(format!(
-        "TrimmedMean::arg1: The first argument {} is expected to be a real \
+        "{name}::arg1: The first argument {} is expected to be a real \
          numeric vector or matrix.",
         shown(data)
+      ))
+    }
+    (
+      "TrimmedMean" | "TrimmedVariance" | "WinsorizedMean"
+      | "WinsorizedVariance",
+      [data, rest @ ..],
+    ) if rest.len() <= 1
+      && !is_atomic_arg(data)
+      && !symbol(data)
+      && !matches!(data, Expr::List(_) | Expr::Association(_))
+      && !matches!(data, Expr::FunctionCall { name, .. } if matches!(
+        name.as_str(),
+        "SparseArray" | "QuantityArray" | "NumericArray" | "Dataset"
+          | "Tabular" | "TimeSeries" | "EventSeries" | "TemporalData"
+          | "WeightedData" | "EventData" | "DirectedInfinity"
+      ))
+      && rest.first().is_none_or(|trim| {
+        matches!(trim, Expr::List(_))
+          || crate::functions::math_ast::try_eval_to_f64(trim)
+            .is_some_and(|t| (0.0..0.5).contains(&t))
+      }) =>
+    {
+      Some(crate::syntax::format_message_slots(
+        &format!(
+          "{name}::arg1: The first argument {{}} is expected to be a real \
+           numeric vector or matrix."
+        ),
+        &[data],
       ))
     }
     ("Uncompress", [data, ..]) if !matches!(data, Expr::String(_)) => {

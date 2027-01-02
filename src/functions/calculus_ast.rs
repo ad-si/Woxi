@@ -649,6 +649,18 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if matches!(&den, Expr::Integer(_) | Expr::BigInteger(_)) {
     return crate::evaluator::evaluate_expr_to_expr(&result);
   }
+  // The reciprocal of a power of a sum keeps that sum: `(2 + 2 x)/(1 + 2 x +
+  // x^2)^2` is not reduced by `1 + x`.
+  let (above, below) =
+    crate::functions::polynomial_ast::together::extract_num_den(&args[0]);
+  let below = crate::functions::symbolic_sums::as_power(&below)
+    .map_or(below, |(base, _)| base);
+  if is_constant_wrt(&above, &var_name)
+    && crate::functions::polynomial_ast::collect_additive_terms(&below).len()
+      > 1
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&result);
+  }
   // A denominator with a fraction nested in a sum (`(r/z + Log[r/z])^2`)
   // is no polynomial: canceling would only clear the inner fraction
   // (`(r + z Log[r/z])^2`), which D does not do either.
@@ -30958,11 +30970,14 @@ pub fn normalize_series_data(args: &[Expr]) -> Option<Expr> {
   let kept = usize::try_from(nmax.saturating_sub(nmin)).unwrap_or(0);
   let mut coeffs: Vec<Expr> = items.iter().take(kept).cloned().collect();
   let mut new_nmin = nmin;
-  while !coeffs.is_empty() && matches!(&coeffs[0], Expr::Integer(0)) {
+  let is_zero = |c: &Expr| {
+    matches!(c, Expr::Integer(0)) || matches!(c, Expr::Real(r) if *r == 0.0)
+  };
+  while coeffs.first().is_some_and(is_zero) {
     coeffs.remove(0);
     new_nmin += 1;
   }
-  while !coeffs.is_empty() && matches!(coeffs.last(), Some(Expr::Integer(0))) {
+  while coeffs.last().is_some_and(is_zero) {
     coeffs.pop();
   }
   // All-zero series collapses to the empty O[(var-x0)^nmax] form (nmin = nmax).
@@ -31307,7 +31322,18 @@ pub fn series_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(series) = series_beside_singular_calls(args)? {
     return Ok(series);
   }
+  if let Some(series) = gamma_series_at_infinity(args)? {
+    return Ok(series);
+  }
   let series = series_of(args)?;
+  // (A machine zero at an end is no coefficient either.)
+  let trimmed = match &series {
+    Expr::FunctionCall { name, args } if name == "SeriesData" => {
+      normalize_series_data(args)
+    }
+    _ => None,
+  };
+  let series = trimmed.unwrap_or(series);
   // A series at infinity up to a negative order that finds nothing to leave
   // out is the expression.
   if let [f, Expr::List(spec)] = args
@@ -43090,7 +43116,6 @@ fn special_asymptotic_series(
   }
   let is_var = |e: &Expr| matches!(e, Expr::Identifier(v) if v == var);
   let which = match (name.as_str(), args.as_slice()) {
-    ("Gamma", [a]) if is_var(a) => "Gamma",
     ("LogGamma", [a]) if is_var(a) => "LogGamma",
     ("PolyGamma", [a]) if is_var(a) => "PolyGamma",
     ("PolyGamma", [Expr::Integer(0), a]) if is_var(a) => "PolyGamma",
@@ -43193,8 +43218,92 @@ fn special_asymptotic_series(
         vec![call("Power", vec![id_expr("E"), ev(format!("-{x}^2"))?]), s],
       )
     }
-    _ => {
-      // Stirling: Gamma[x] ~ E^(x (Log[x] - 1)) Sqrt[2 Pi/x] Σ g_k/x^k.
+    _ => return Ok(None),
+  };
+  Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?))
+}
+
+/// The series at Infinity of `c x^p Gamma[x]` and `c x^p/Gamma[x]` (`x!` is
+/// `x Gamma[x]`) by Stirling's formula: a power of `E` times a series in
+/// half powers of `1/x`. A constant factor belongs to the coefficients.
+fn gamma_series_at_infinity(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let [expr, Expr::List(spec)] = args else {
+    return Ok(None);
+  };
+  let [
+    Expr::Identifier(var),
+    Expr::Identifier(point),
+    Expr::Integer(order),
+  ] = spec.as_slice()
+  else {
+    return Ok(None);
+  };
+  if point != "Infinity" {
+    return Ok(None);
+  }
+  let (x, order) = (var, *order);
+  let is_var = |e: &Expr| matches!(e, Expr::Identifier(v) if v == var);
+  let (mut constants, mut shift) = (Vec::new(), 0i128);
+  // (The sign of the exponent of Gamma, and the order its factor is given to
+  // beyond that of the whole.)
+  let mut gamma: Option<(i128, i128)> = None;
+  for factor in
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr)
+  {
+    if is_constant_wrt(&factor, var) {
+      constants.push(factor);
+      continue;
+    }
+    let (base, exponent) =
+      match crate::functions::symbolic_sums::as_power(&factor) {
+        Some((base, Expr::Integer(n))) => (base, n),
+        Some(_) => return Ok(None),
+        None => (factor.clone(), 1),
+      };
+    match &base {
+      base if is_var(base) => shift += exponent,
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Gamma" | "Factorial")
+          && matches!(&args[..], [a] if is_var(a))
+          && exponent.abs() == 1
+          && gamma.is_none() =>
+      {
+        let own = i128::from(name == "Factorial") * exponent;
+        shift += own;
+        gamma = Some((exponent, own));
+      }
+      _ => return Ok(None),
+    }
+  }
+  let Some((sign, own)) = gamma else {
+    return Ok(None);
+  };
+  let ev = |src: String| crate::interpret_to_expr(&src);
+  let data = |coeffs: Vec<Expr>, nmin: i128, nmax: i128, den: i128| {
+    call(
+      "SeriesData",
+      vec![
+        id_expr(x),
+        id_expr("Infinity"),
+        Expr::List(coeffs.into()),
+        Expr::Integer(nmin),
+        Expr::Integer(nmax),
+        Expr::Integer(den),
+      ],
+    )
+  };
+  if order < -1 {
+    return Ok(Some(data(vec![], order + 1, order + 1, 1)));
+  }
+  // `x^(p - 1/2)` for Gamma, `x^(p + 1/2)` for its reciprocal.
+  let first = sign - 2 * shift;
+  // (A negative power of `x` is a series to the order asked for itself.)
+  let last =
+    (2 * order + 1 + i128::from(shift < own && sign > 0)).max(first + 1);
+  {
+    {
       const STIRLING: [&str; 10] = [
         "1",
         "1/12",
@@ -43207,29 +43316,52 @@ fn special_asymptotic_series(
         "-4483131259/86684309913600",
         "432261921612371/514904800886784000",
       ];
-      if order as usize > STIRLING.len() {
+      let count = (last - first + 1) / 2;
+      if count > STIRLING.len() as i128 {
         return Ok(None);
       }
       let mut c = Vec::new();
-      for k in 0..order.max(1) as usize {
+      for (k, number) in STIRLING.iter().take(count as usize).enumerate() {
         if k > 0 {
           c.push(Expr::Integer(0));
         }
-        c.push(ev(format!("({}) Sqrt[2 Pi]", STIRLING[k]))?);
+        let (number, root) = if sign > 0 {
+          (format!("({number})"), "Sqrt[2 Pi]")
+        } else {
+          (format!("(-1)^{k} ({number})"), "1/Sqrt[2 Pi]")
+        };
+        let mut factors = constants.clone();
+        factors.push(ev(format!("{number} {root}"))?);
+        c.push(crate::evaluator::evaluate_expr_to_expr(&times(factors))?);
       }
-      let exponent =
-        series(vec![ev(format!("-1 + Log[{x}]"))?], -1, order + 1, 1);
-      call(
-        "Times",
-        vec![
-          call("Power", vec![id_expr("E"), exponent]),
-          // At least the leading term, even for order 0.
-          series(c, 1, (2 * order + 1).max(2), 2),
-        ],
-      )
+      // The exponent is given to the order relative to the powers of `x`
+      // beside the function.
+      let order = if constants.is_empty() || shift > own {
+        order
+      } else {
+        order.max(1)
+      };
+      let beside = if sign > 0 {
+        (shift - own).max(0)
+      } else {
+        i128::from(shift >= 0)
+      };
+      let exponent = data(
+        vec![ev(if sign > 0 {
+          format!("-1 + Log[{x}]")
+        } else {
+          format!("1 - Log[{x}]")
+        })?],
+        -1,
+        order + 1 + beside,
+        1,
+      );
+      Ok(Some(crate::evaluator::evaluate_expr_to_expr(&times2(
+        pow(id_expr("E"), exponent),
+        data(c, first, last, 2),
+      ))?))
     }
-  };
-  Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?))
+  }
 }
 
 /// `Series[f, {x, Infinity, n}]` — expand `f` in powers of `1/x`.

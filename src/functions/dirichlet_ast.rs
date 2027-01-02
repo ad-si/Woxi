@@ -911,6 +911,9 @@ pub fn dirichlet_convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if matches!(f, Expr::List(_)) || matches!(g, Expr::List(_)) {
     return Ok(unevaluated());
   }
+  if matches!(f, Expr::Integer(0)) || matches!(g, Expr::Integer(0)) {
+    return Ok(Expr::Integer(0));
+  }
 
   // Numeric m: positive integers expand the divisor sum directly; other
   // numeric values stay unevaluated.

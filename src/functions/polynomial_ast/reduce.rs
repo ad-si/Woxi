@@ -363,6 +363,11 @@ fn reduce_values_of_functions(
 ///
 /// Reduces equations and inequalities to a canonical disjunctive form.
 pub fn reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let [equation, _, ..] = args
+    && super::solve::equates_argument_out_of_range(equation)
+  {
+    return Ok(bool_expr(false));
+  }
   let reduced = reduce_over_domain(args)?;
   // Integers that solve more than one polynomial equation are searched for
   // in the exact system.

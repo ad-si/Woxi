@@ -148,15 +148,21 @@ fn infer_assoc_type(pairs: &[(Expr, Expr)], top_level: bool) -> Expr {
 /// Whether `expr` is a constructed `Dataset[…]`.
 pub fn is_dataset(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, args }
-    if name == "Dataset" && !args.is_empty())
+    if name == "Dataset"
+      && (args.len() == 1 || args.len() > 2 || args.len() == 2 && is_type(&args[1])))
+}
+
+/// Whether `e` is a type of the type system. A dataset given any other stays
+/// a call like one without a meaning.
+fn is_type(e: &Expr) -> bool {
+  matches!(e, Expr::FunctionCall { name, .. } | Expr::Identifier(name)
+    if name.starts_with("TypeSystem`"))
 }
 
 /// The data a Dataset wraps.
 pub fn dataset_contents(expr: &Expr) -> Option<Expr> {
   match expr {
-    Expr::FunctionCall { name, args }
-      if name == "Dataset" && !args.is_empty() =>
-    {
+    Expr::FunctionCall { args, .. } if is_dataset(expr) => {
       Some(args[0].clone())
     }
     _ => None,
@@ -245,15 +251,16 @@ pub fn dataset_query(
 /// Dataset[data] — wraps data with type information.
 /// Dataset[data, type, metadata] — already constructed, return as-is.
 pub fn dataset_ast(args: &[Expr]) -> Expr {
-  if args.len() == 1 {
+  if args.len() == 1
+    || matches!(args, [_, Expr::Identifier(t)] if t == "Automatic")
+  {
     let data = &args[0];
     let type_expr = infer_type(data);
     let metadata = Expr::Association(vec![]);
 
     call("Dataset", vec![data.clone(), type_expr, metadata])
   } else {
-    // A number or a string describes no type.
-    if matches!(&args[1], Expr::String(_) | Expr::Integer(_) | Expr::Real(_)) {
+    if args.len() == 2 && !is_type(&args[1]) {
       crate::emit_message(&crate::syntax::format_message_with_expr(
         "Dataset::type: ",
         &args[1],

@@ -944,6 +944,10 @@ fn pdf_ast_direct(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "DirichletDistribution" => pdf_dirichlet(dargs, x),
     "NegativeBinomialDistribution" => pdf_negative_binomial(dargs, x),
     "MultivariatePoissonDistribution" => pdf_multivariate_poisson(dargs, x),
+    "MultivariateTDistribution" => pdf_multivariate_t(dargs, &x),
+    "MultivariateHypergeometricDistribution" => {
+      pdf_multivariate_hypergeometric(dargs, &x)
+    }
     "HalfNormalDistribution" => pdf_half_normal(dargs, x),
     "ChiDistribution" => pdf_chi(dargs, x),
     "LogisticDistribution" => pdf_logistic(dargs, x),
@@ -1591,6 +1595,29 @@ fn at_compound_point(
   {
     return Ok(unevaluated(head, args));
   }
+  // A point of several dimensions is a list of that length, and a list of
+  // such points has a value for each.
+  if let [dist, x] = args
+    && let Some(dimension) = dimension_of_lists(dist)
+  {
+    let is_point = |e: &Expr| {
+      matches!(e, Expr::List(items) if items.len() == dimension
+        && !items.iter().any(|i| matches!(i, Expr::List(_))))
+    };
+    match x {
+      x if is_point(x) => {}
+      Expr::List(points)
+        if !points.is_empty() && points.iter().all(is_point) =>
+      {
+        return points
+          .iter()
+          .map(|p| at_compound_point(head, compute, &[dist.clone(), p.clone()]))
+          .collect::<Result<Vec<_>, _>>()
+          .map(|values| Expr::List(values.into()));
+      }
+      _ => return Ok(unevaluated(head, args)),
+    }
+  }
   let value = compute(args)?;
   let [dist @ Expr::FunctionCall { name, .. }, x] = args else {
     return Ok(value);
@@ -1610,6 +1637,29 @@ fn at_compound_point(
     return Ok(value);
   }
   eval(&crate::syntax::substitute_variable(&at_symbol, point, x))
+}
+
+/// The dimension of a distribution given by lists of parameters.
+fn dimension_of_lists(dist: &Expr) -> Option<usize> {
+  let Expr::FunctionCall { name, args } = dist else {
+    return None;
+  };
+  let ((
+    "MultinomialDistribution"
+    | "NegativeMultinomialDistribution"
+    | "MultivariatePoissonDistribution"
+    | "MultivariateHypergeometricDistribution",
+    [_, list],
+  )
+  | ("MultivariateTDistribution", [list, _] | [_, list, _])) =
+    (name.as_str(), &args[..])
+  else {
+    return None;
+  };
+  match list {
+    Expr::List(items) => Some(items.len()),
+    _ => None,
+  }
 }
 
 /// `HazardFunction[dist, x] = PDF[dist, x] / SurvivalFunction[dist, x]`.
@@ -4058,6 +4108,8 @@ fn is_multivariate_distribution(name: &str) -> bool {
       | "DirichletDistribution"
       | "ProductDistribution"
       | "CopulaDistribution"
+      | "MultivariateTDistribution"
+      | "MultivariateHypergeometricDistribution"
   )
 }
 
@@ -13714,6 +13766,139 @@ fn pdf_multivariate_poisson(
   );
 
   eval(&piecewise(vec![(pdf_val, cond)], int(0)))
+}
+
+/// Location, scale matrix and degrees of freedom of a multivariate Student
+/// distribution.
+pub fn multivariate_t_parameters(
+  dargs: &[Expr],
+) -> Option<(Vec<Expr>, Expr, Expr)> {
+  let (location, scale, freedom) = match dargs {
+    [scale @ Expr::List(rows), freedom] => {
+      (vec![int(0); rows.len()], scale, freedom)
+    }
+    [Expr::List(location), scale @ Expr::List(rows), freedom]
+      if rows.len() == location.len() =>
+    {
+      (location.to_vec(), scale, freedom)
+    }
+    _ => return None,
+  };
+  let Expr::List(rows) = scale else {
+    return None;
+  };
+  (!rows.is_empty()
+    && rows
+      .iter()
+      .all(|r| matches!(r, Expr::List(row) if row.len() == rows.len())))
+  .then(|| (location, scale.clone(), freedom.clone()))
+}
+
+/// `Gamma[(p + n)/2] (1 + y.S^-1.y/n)^(-(p + n)/2)/(Gamma[n/2] (n Pi)^(p/2)
+/// Sqrt[Det[S]])` with `y` the distance from the location.
+fn pdf_multivariate_t(
+  dargs: &[Expr],
+  x: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let unevaluated = || {
+    Ok(call(
+      "PDF",
+      vec![unevaluated("MultivariateTDistribution", dargs), x.clone()],
+    ))
+  };
+  let (Some((location, scale, n)), Expr::List(point)) =
+    (multivariate_t_parameters(dargs), x)
+  else {
+    return unevaluated();
+  };
+  let p = int(location.len() as i128);
+  let half = |e: Expr| div2(e, int(2));
+  let y = Expr::List(
+    point
+      .iter()
+      .zip(location)
+      .map(|(x, m)| eval(&minus2(x.clone(), m)))
+      .collect::<Result<Vec<_>, _>>()?
+      .into(),
+  );
+  let inverse = eval(&call1("Inverse", scale.clone()))?;
+  let weighted = eval(&call("Dot", vec![inverse, y.clone()]))?;
+  let square = eval(&call("Dot", vec![y, weighted]))?;
+  let order = plus2(p.clone(), n.clone());
+  eval(&times(vec![
+    eval(&div2(
+      call1("Gamma", half(order.clone())),
+      times(vec![
+        pow2(n.clone(), half(p.clone())),
+        pow2(const_expr("Pi"), half(p)),
+        call1("Gamma", half(n.clone())),
+        call1("Sqrt", call1("Det", scale)),
+      ]),
+    ))?,
+    pow2(plus2(int(1), div2(square, n)), half(neg1(order))),
+  ]))
+}
+
+/// The product of `Binomial[mi, xi]` over `Binomial[M, n]` where the counts
+/// add up to `n` and none is above its `mi`.
+fn pdf_multivariate_hypergeometric(
+  dargs: &[Expr],
+  x: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let ([n, Expr::List(sizes)], Expr::List(counts)) = (dargs, x) else {
+    return Ok(call(
+      "PDF",
+      vec![
+        unevaluated("MultivariateHypergeometricDistribution", dargs),
+        x.clone(),
+      ],
+    ));
+  };
+  if counts.iter().any(|c| {
+    crate::functions::predicate_ast::is_numeric_q(c)
+      && !matches!(c, Expr::Integer(0..))
+  }) {
+    return Ok(int(0));
+  }
+  let choose = |m: Expr, k: Expr| call("Binomial", vec![m, k]);
+  let chain = |operands: Vec<Expr>, op: ComparisonOp| Expr::Comparison {
+    operators: vec![op; operands.len() - 1],
+    operands,
+  };
+  let mut conditions = vec![chain(
+    vec![plus(counts.to_vec()), n.clone()],
+    ComparisonOp::Equal,
+  )];
+  // (The least of two numbers is the one bound.)
+  let known = |e: &Expr| match e {
+    Expr::Integer(k) => Some(*k),
+    _ => None,
+  };
+  let bounds: Option<Vec<i128>> = known(n)
+    .and_then(|n| sizes.iter().map(|m| known(m).map(|m| m.min(n))).collect());
+  for (i, count) in counts.iter().enumerate() {
+    let upper = bounds.as_ref().map_or_else(|| n.clone(), |b| int(b[i]));
+    conditions.push(chain(
+      vec![int(0), count.clone(), upper],
+      ComparisonOp::LessEqual,
+    ));
+  }
+  if bounds.is_none() {
+    for (count, size) in counts.iter().zip(sizes) {
+      conditions.push(chain(
+        vec![count.clone(), size.clone()],
+        ComparisonOp::LessEqual,
+      ));
+    }
+  }
+  let ways = counts
+    .iter()
+    .zip(sizes)
+    .map(|(x, m)| choose(m.clone(), x.clone()))
+    .collect();
+  let value =
+    eval(&div2(times(ways), choose(plus(sizes.to_vec()), n.clone())))?;
+  eval(&piecewise(vec![(value, call("And", conditions))], int(0)))
 }
 
 /// `(Mean, Variance)` of `MultivariateHypergeometricDistribution[n, {m1, …}]`

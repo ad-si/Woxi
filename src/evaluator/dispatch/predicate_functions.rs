@@ -2674,6 +2674,7 @@ pub fn builtin_default_options(func_name: &str) -> Vec<Expr> {
     // each transcribed from wolframscript. Options carrying a `$…` global are
     // delayed there, so they are delayed here too.
     "D" => vec![make_rule("NonConstants", list(vec![]))],
+    "Residue" => vec![make_rule_delayed("Assumptions", id("$Assumptions"))],
     "LaplaceTransform" => vec![
       make_rule("AccuracyGoal", id("Infinity")),
       make_rule("Analytic", id("True")),

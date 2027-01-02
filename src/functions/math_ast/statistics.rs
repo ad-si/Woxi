@@ -1155,6 +1155,15 @@ pub fn mean_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall {
       name: dist_name,
       args: dargs,
+    } if dist_name == "MultivariateTDistribution" => {
+      Ok(match multivariate_t_moment(dargs, "Mean")? {
+        Some(value) => value,
+        None => unevaluated("Mean", args),
+      })
+    }
+    Expr::FunctionCall {
+      name: dist_name,
+      args: dargs,
     } if dist_name == "NegativeMultinomialDistribution" => {
       let (mean, _) = negative_multinomial_mean_variance(dargs)?;
       Ok(mean)
@@ -1661,6 +1670,15 @@ pub fn variance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } if dist_name == "MultivariateHypergeometricDistribution" => {
       Ok(match multivariate_hypergeometric_mean_variance(dargs)? {
         Some((_, variance)) => variance,
+        None => unevaluated("Variance", args),
+      })
+    }
+    Expr::FunctionCall {
+      name: dist_name,
+      args: dargs,
+    } if dist_name == "MultivariateTDistribution" => {
+      Ok(match multivariate_t_moment(dargs, "Variance")? {
+        Some(value) => value,
         None => unevaluated("Variance", args),
       })
     }
@@ -2717,6 +2735,50 @@ pub fn covariance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && name == "DirichletDistribution"
   {
     return dirichlet_covariance(dargs);
+  }
+
+  if let [Expr::FunctionCall { name, args: dargs }] = args
+    && name == "MultivariateTDistribution"
+  {
+    return Ok(match multivariate_t_moment(dargs, "Covariance")? {
+      Some(value) => value,
+      None => unevaluated()?,
+    });
+  }
+
+  // Covariance[MultivariateHypergeometricDistribution[n, {m1, …}]] with M
+  // the sum of the mi: n (M - n) (M mi - mi^2)/((M - 1) M^2) on the diagonal
+  // and -n (M - n) mi mj/((M - 1) M^2) off it.
+  if let [Expr::FunctionCall { name, args: dargs }] = args
+    && name == "MultivariateHypergeometricDistribution"
+    && let [n, Expr::List(sizes)] = &dargs[..]
+    && !sizes.is_empty()
+  {
+    let total = plus(sizes.to_vec());
+    let entry = |i: usize, j: usize| {
+      let product = times2(sizes[i].clone(), sizes[j].clone());
+      let part = if i == j {
+        plus2(times2(total.clone(), sizes[i].clone()), neg(product))
+      } else {
+        neg(product)
+      };
+      crate::evaluator::evaluate_expr_to_expr(&div2(
+        times(vec![n.clone(), plus2(total.clone(), neg(n.clone())), part]),
+        times2(
+          plus2(Expr::Integer(-1), total.clone()),
+          pow2(total.clone(), Expr::Integer(2)),
+        ),
+      ))
+    };
+    return (0..sizes.len())
+      .map(|i| {
+        (0..sizes.len())
+          .map(|j| entry(i, j))
+          .collect::<Result<Vec<_>, _>>()
+          .map(|row| Expr::List(row.into()))
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(|rows| Expr::List(rows.into()));
   }
 
   // Covariance[MultivariatePoissonDistribution[μ, {μ1, …}]]: the common
@@ -4308,6 +4370,9 @@ fn machine_real_quotient(sum: f64, n: usize) -> Result<Expr, InterpreterError> {
 }
 
 pub fn central_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(moment) = normal_moment_of_symbolic_order(args, true) {
+    return crate::evaluator::evaluate_expr_to_expr(&moment);
+  }
   // A SparseArray data argument is handled via its dense form. (This also
   // fixes Kurtosis/Skewness, which are computed from CentralMoment.)
   if let Some(first) = args.first()
@@ -5586,6 +5651,119 @@ fn quantile_parametric(
 
 // ─── Moment ──────────────────────────────────────────────────────────
 
+/// `Mean`, `Variance` or `Covariance` of a multivariate Student distribution:
+/// the location above one degree of freedom, and `n/(n - 2)` times the scale
+/// matrix above two.
+fn multivariate_t_moment(
+  dargs: &[Expr],
+  which: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e);
+  let Some((location, scale, n)) =
+    super::distributions::multivariate_t_parameters(dargs)
+  else {
+    return Ok(None);
+  };
+  let (value, least) = if which == "Mean" {
+    (Expr::List(location.into()), 1)
+  } else {
+    let of = if which == "Variance" {
+      call1("Diagonal", scale)
+    } else {
+      scale
+    };
+    let factor = div2(n.clone(), plus2(Expr::Integer(-2), n.clone()));
+    let value = if crate::functions::math_ast::try_eval_to_f64(&n)
+      .is_some_and(|n| n <= 2.0)
+    {
+      id_expr("Indeterminate")
+    } else {
+      eval(&times2(factor, of))?
+    };
+    (value, 2)
+  };
+  eval(&call(
+    "Piecewise",
+    vec![
+      Expr::List(
+        vec![Expr::List(
+          vec![
+            value,
+            Expr::Comparison {
+              operands: vec![n, Expr::Integer(least)],
+              operators: vec![ComparisonOp::Greater],
+            },
+          ]
+          .into(),
+        )]
+        .into(),
+      ),
+      id_expr("Indeterminate"),
+    ],
+  ))
+  .map(Some)
+}
+
+/// The moments of a normal distribution of an order that is no number: one
+/// form for even orders, another for the rest.
+fn normal_moment_of_symbolic_order(
+  args: &[Expr],
+  central: bool,
+) -> Option<Expr> {
+  let [dist, r] = args else {
+    return None;
+  };
+  if matches!(r, Expr::List(_) | Expr::String(_))
+    || matches!(r, Expr::Identifier(s)
+      if matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate"))
+    || crate::functions::predicate_ast::is_numeric_q(r)
+  {
+    return None;
+  }
+  let (m, s) = two_params_of(dist, "NormalDistribution")?;
+  let int = Expr::Integer;
+  let half = |e: Expr| div2(e, int(2));
+  let double_factorial = |e: Expr| call1("Factorial2", e);
+  let even = Expr::Comparison {
+    operands: vec![call("Mod", vec![r.clone(), int(2)]), int(0)],
+    operators: vec![ComparisonOp::Equal],
+  };
+  let at_even = times2(
+    pow2(s.clone(), r.clone()),
+    double_factorial(plus2(int(-1), r.clone())),
+  );
+  let (piece, condition, rest) = if central {
+    let nonnegative = Expr::Comparison {
+      operands: vec![r.clone(), int(0)],
+      operators: vec![ComparisonOp::GreaterEqual],
+    };
+    (at_even, call("And", vec![even, nonnegative]), int(0))
+  } else if matches!(m, Expr::Integer(0)) {
+    (at_even, even, int(0))
+  } else {
+    let z = neg1(half(div2(pow2(m.clone(), int(2)), pow2(s.clone(), int(2)))));
+    let confluent =
+      |a: Expr, b: Expr| call("Hypergeometric1F1", vec![a, b, z.clone()]);
+    (
+      times2(at_even, confluent(neg1(half(r.clone())), half(int(1)))),
+      even,
+      times(vec![
+        m,
+        pow2(s, plus2(int(-1), r.clone())),
+        double_factorial(r.clone()),
+        confluent(half(plus2(int(1), neg1(r.clone()))), half(int(3))),
+      ]),
+    )
+  };
+  Some(call(
+    "Piecewise",
+    vec![
+      Expr::List(vec![Expr::List(vec![piece, condition].into())].into()),
+      rest,
+    ],
+  ))
+}
+
 /// Moment[data, r] — the r-th raw moment: Sum[x_i^r] / n.
 pub fn moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
@@ -5609,6 +5787,9 @@ pub fn moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .map(|(c, order)| moment_ast(&[c, order.clone()]))
       .collect::<Result<Vec<_>, _>>()?;
     return crate::evaluator::evaluate_function_call_ast("Times", &factors);
+  }
+  if let Some(moment) = normal_moment_of_symbolic_order(args, false) {
+    return crate::evaluator::evaluate_expr_to_expr(&moment);
   }
   // The moments of a chi-square distribution are rising factorials.
   if let Some(k) = one_param_of(&args[0], "ChiSquareDistribution")

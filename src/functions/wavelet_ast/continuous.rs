@@ -362,11 +362,13 @@ pub fn continuous_wavelet_transform_ast(
     Some(w @ Expr::FunctionCall { .. })
       if parse_continuous_wavelet(w).is_none() =>
     {
-      crate::emit_message(&crate::syntax::format_message_with_expr(
-        &format!("{fname}::bbdwave: The specification "),
-        w,
-        " is not a valid wavelet specification recognized by the system.",
-      ));
+      if !super::data::report_wavelet_order(w) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("{fname}::bbdwave: The specification "),
+          w,
+          " is not a valid wavelet specification recognized by the system.",
+        ));
+      }
       return Ok(unevaluated(fname, args));
     }
     _ => {}

@@ -98,9 +98,35 @@ pub fn with_square_free_radicands(
       if terms.len() < 2
         || crate::syntax::contains_inexact(&base)
         || crate::functions::predicate_ast::is_numeric_q(&base)
-        || !super::simplify::polynomial_like(&base)
       {
         return None;
+      }
+      if !super::simplify::polynomial_like(&base) {
+        // A sum with fractions is brought over one denominator.
+        let fraction = factor_ast(std::slice::from_ref(&base)).ok()?;
+        let (above, below) = super::together::extract_num_den(&fraction);
+        // (One that would be left with a sign stays as it is.)
+        let expanded = expand_expr(&above);
+        let negative = |t: &Expr| {
+          collect_multiplicative_factors(t).iter().any(|f| {
+            crate::functions::math_ast::expr_to_rational(f)
+              .is_some_and(|(n, _)| n < 0)
+          })
+        };
+        let terms = collect_additive_terms(&expanded);
+        let turned =
+          terms.last().is_some_and(negative) && !terms.iter().all(negative);
+        if matches!(below, Expr::Integer(_))
+          || turned
+          || !super::simplify::polynomial_like(&above)
+          || !super::simplify::polynomial_like(&below)
+        {
+          return None;
+        }
+        return crate::evaluator::evaluate_expr_to_expr(&pow2(
+          fraction, exponent,
+        ))
+        .ok();
       }
       let factored = crate::evaluator::evaluate_function_call_ast(
         "FactorSquareFree",

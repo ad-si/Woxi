@@ -1030,8 +1030,23 @@ pub fn dispatch_calculus_functions(
     "Limit" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::limit_call_ast(args));
     }
-    "Residue" if args.len() == 2 => {
-      return Some(crate::functions::calculus_ast::residue_ast(args));
+    // (Assumptions, in place or in a list, do not change a residue.)
+    "Residue"
+      if args.len() >= 2
+        && args[2..].iter().all(|a| match a {
+          Expr::List(options) => {
+            options.iter().all(crate::syntax::is_rule_expr)
+          }
+          option => crate::syntax::is_rule_expr(option),
+        }) =>
+    {
+      let result = crate::functions::calculus_ast::residue_ast(&args[..2]);
+      return Some(result.map(|r| match &r {
+        Expr::FunctionCall { name, .. } if name == "Residue" => {
+          unevaluated("Residue", args)
+        }
+        _ => r,
+      }));
     }
     "InverseSeries" if (1..=2).contains(&args.len()) => {
       return Some(crate::functions::calculus_ast::inverse_series_ast(args));

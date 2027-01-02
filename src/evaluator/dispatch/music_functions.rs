@@ -21,6 +21,9 @@ pub(super) fn dispatch_music_functions(
     "MusicInterval" if args.len() == 1 => {
       crate::functions::music_ast::music_interval(&args[0]).map(Ok)
     }
+    "MusicInterval" if args.len() == 2 => {
+      crate::functions::music_ast::with_new_value(name, args).map(Ok)
+    }
     // MusicNote[pitch[, duration]] / MusicDuration[number] /
     // MusicChord[spec[, duration]] /
     // MusicTimeSignature[n, d] / MusicRest[[duration]] canonicalize to their

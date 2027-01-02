@@ -681,9 +681,11 @@ pub fn is_numeric_q(expr: &Expr) -> bool {
     Expr::FunctionCall { name, args, .. } => {
       // A built-in numeric function also takes a list of numbers as a
       // parameter (the invariants of `WeierstrassP[u, {g2, g3}]`); a
-      // user's function does not.
-      let builtin = crate::evaluator::get_builtin_attributes(name)
-        .contains(Attributes::NumericFunction)
+      // user's function does not, and arithmetic threads over its lists:
+      // `{1, 2} + {1, 2, 3}` is no number.
+      let builtin = !matches!(name.as_str(), "Plus" | "Times" | "Power")
+        && crate::evaluator::get_builtin_attributes(name)
+          .contains(Attributes::NumericFunction)
         && !crate::func_attrs_removed_contains(
           name,
           Attributes::NumericFunction,

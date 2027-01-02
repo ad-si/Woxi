@@ -12454,7 +12454,13 @@ fn to_expression_syntax_error(
       &escape,
     ));
   }
+  for text in codes_in_strings(&normalized) {
+    crate::emit_message(text);
+  }
   let misplaced = scan_for_syntax_error(&normalized);
+  if let Some(ScannedError::Code(text)) = misplaced {
+    return Some(text.to_string());
+  }
   // (The reader reports the digits themselves.)
   if let Some(ScannedError::Number(end)) = misplaced {
     return Some(invalid_syntax_message(symbol, &normalized, end));
@@ -12527,8 +12533,55 @@ enum ScannedError {
   Token(usize),
   /// A number whose digits do not fit its base, by the position after it.
   Number(usize),
+  /// A character given by too few digits, with its message.
+  Code(&'static str),
   OpenString,
   OpenBracket,
+}
+
+/// The message for a character code at the start of `src` (after the
+/// backslash) with too few digits: `\:6`.
+fn short_character_code(src: &[u8]) -> Option<&'static str> {
+  let (digits, text) = match src.first()? {
+    b':' => (
+      4,
+      "Syntax::snthex: 4 hexadecimal digits are required after \\: to \
+       construct a 16-bit character.",
+    ),
+    b'.' => (
+      2,
+      "Syntax::sntoct2: 2 hexadecimal digits are required after \\. to \
+       construct an 8-bit character.",
+    ),
+    _ => return None,
+  };
+  let given = src[1..]
+    .iter()
+    .take(digits)
+    .take_while(|b| b.is_ascii_hexdigit())
+    .count();
+  (given < digits).then_some(text)
+}
+
+/// The messages for the character codes with too few digits in the strings
+/// of `src`, where they stay as they are written.
+fn codes_in_strings(src: &str) -> Vec<&'static str> {
+  let bytes = src.as_bytes();
+  let (mut inside, mut i, mut found) = (false, 0, Vec::new());
+  while i < bytes.len() {
+    match bytes[i] {
+      b'"' => inside = !inside,
+      b'\\' => {
+        i += 1;
+        if inside {
+          found.extend(short_character_code(&bytes[i.min(bytes.len())..]));
+        }
+      }
+      _ => {}
+    }
+    i += 1;
+  }
+  found
 }
 
 /// Whether `src` has a number with digits its base does not have.
@@ -12573,6 +12626,9 @@ fn scan_for_syntax_error(src: &str) -> Option<ScannedError> {
       // (Linear syntax and named characters have brackets of their own.)
       b'\\' => {
         i += 1;
+        if let Some(text) = short_character_code(&bytes[i.min(bytes.len())..]) {
+          return Some(ScannedError::Code(text));
+        }
         if bytes.get(i) == Some(&b'[') {
           while i < bytes.len() && bytes[i] != b']' {
             i += 1;

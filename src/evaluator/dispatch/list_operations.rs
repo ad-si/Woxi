@@ -5323,14 +5323,10 @@ pub fn dispatch_list_operations(
         return Some(list_helpers_ast::sparse_array_ast(sa_args));
       }
       // Normal[Dataset[data, ...]] extracts the data
-      if let Expr::FunctionCall {
-        name,
-        args: ds_args,
-      } = &args[0]
-        && name == "Dataset"
-        && !ds_args.is_empty()
+      if let Some(data) =
+        crate::functions::dataset_ast::dataset_contents(&args[0])
       {
-        return Some(Ok(ds_args[0].clone()));
+        return Some(Ok(data));
       }
       // Normal[Tabular[data, ...]] extracts the data
       if let Expr::FunctionCall {
@@ -5374,6 +5370,20 @@ pub fn dispatch_list_operations(
           return Some(Ok(Expr::List(rows.into())));
         }
         return Some(Ok(tab_args[0].clone()));
+      }
+      // A list of structured matrices has each made dense.
+      if let Expr::List(items) = &args[0]
+        && items
+          .iter()
+          .any(crate::functions::linear_algebra_ast::is_structured_matrix)
+      {
+        return Some(
+          items
+            .iter()
+            .map(|e| evaluate_expr_to_expr(&call1("Normal", e.clone())))
+            .collect::<Result<Vec<_>, _>>()
+            .map(|items| Expr::List(items.into())),
+        );
       }
       // Every series inside an expression becomes its polynomial:
       // `E^SeriesData[…] * SeriesData[…]` (Stirling's series for Gamma).
@@ -5597,9 +5607,19 @@ pub fn dispatch_list_operations(
       let heads = normal_head_spec_names(&args[1]);
       // No head to convert leaves the expression as it is.
       if heads.is_empty() {
-        // (A sparse array is made dense whatever the second argument.)
-        if matches!(&args[0], Expr::FunctionCall { name, .. }
-          if name == "SparseArray")
+        // (Arrays are made dense and series their values whatever the second
+        // argument, but for an array.)
+        fn holds_array(e: &Expr) -> bool {
+          match e {
+            Expr::FunctionCall { name, .. } => name == "SparseArray",
+            Expr::List(items) => items.iter().any(holds_array),
+            _ => false,
+          }
+        }
+        if !holds_array(&args[1])
+          && (holds_array(&args[0])
+            || crate::functions::timeseries_ast::series_pairs_of(&args[0])
+              .is_some())
         {
           return Some(crate::evaluator::evaluate_function_call_ast(
             "Normal",

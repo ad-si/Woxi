@@ -248,6 +248,9 @@ fn midi_number_pitch(midi: i128) -> Expr {
 /// the canonical object and is left untouched (`None`), which keeps the result
 /// idempotent under re-evaluation.
 pub fn music_pitch(args: &[Expr]) -> Option<Expr> {
+  if let Some(pitch) = with_new_value("MusicPitch", args) {
+    return Some(pitch);
+  }
   let spec = match args {
     [spec] => spec,
     [spec, Expr::List(properties)] if properties.is_empty() => spec,
@@ -645,6 +648,98 @@ fn axes_to_music_interval(dia: i128, semi: i128) -> Expr {
       ("CompoundOctaves", Expr::Integer(compound)),
     ],
   )
+}
+
+/// The properties of the pitch or interval that `head[object, value]` gives a
+/// new value.
+fn own_properties(head: &str, object: &Expr) -> Option<Vec<(Expr, Expr)>> {
+  let object = match object {
+    Expr::FunctionCall { name, args }
+      if name == "MusicNote" && head == "MusicPitch" =>
+    {
+      match args.first()? {
+        Expr::Association(note) => assoc_get(note, "Pitch")?,
+        _ => return None,
+      }
+    }
+    object => object,
+  };
+  match object {
+    Expr::FunctionCall { name, args } if name == head => match &args[..] {
+      [Expr::Association(properties)] => Some(properties.clone()),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// `MusicPitch[pitch, value]`: the pitch of the value where that says all
+/// there is (`"A4"`), or where `pitch` is a number like it.
+pub fn with_new_value(head: &str, args: &[Expr]) -> Option<Expr> {
+  let [object, value] = args else {
+    return None;
+  };
+  let properties = own_properties(head, object)?;
+  let spelled = match value {
+    Expr::String(name) => {
+      head == "MusicPitch"
+        && parse_pitch_spelled(name)
+          .is_some_and(|(.., octave)| octave.is_some())
+    }
+    Expr::Integer(_) => assoc_get(&properties, "Name").is_none(),
+    _ => false,
+  };
+  if !spelled {
+    return None;
+  }
+  match head {
+    "MusicPitch" => music_pitch(std::slice::from_ref(value)),
+    _ => music_interval(value),
+  }
+}
+
+/// The message for a `value` in `MusicPitch[pitch, value]` that contradicts
+/// what the pitch already has, or that is the value of no property.
+pub fn conflicting_property(head: &str, args: &[Expr]) -> Option<String> {
+  let [object, value] = args else {
+    return None;
+  };
+  let properties = own_properties(head, object)?;
+  let has = |key: &str| assoc_get(&properties, key).is_some();
+  if with_new_value(head, args).is_some() {
+    return None;
+  }
+  let conflict = |new: &str, own: &str| {
+    Some(format!(
+      "{head}::pvcnf: {head} called with conflicting values for the \
+       \"{new}\" and \"{own}\" properties."
+    ))
+  };
+  let (number, symbol) = match head {
+    "MusicPitch" => ("MIDINumber", "Accidental"),
+    _ => ("Semitones", "Semitones"),
+  };
+  match value {
+    Expr::List(_) | Expr::Association(_) => None,
+    Expr::String(name)
+      if head == "MusicPitch" && parse_pitch_spelled(name).is_some() =>
+    {
+      conflict("Key", if has("Name") { "Name" } else { "MIDINumber" })
+    }
+    Expr::String(_) => Some(format!(
+      "{head}::args: {head} called with invalid parameters."
+    )),
+    value if crate::functions::predicate_ast::is_numeric_q(value) => {
+      if has("Name") {
+        conflict(number, "Name")
+      } else {
+        None
+      }
+    }
+    _ => Some(format!(
+      "{head}::pvinv2: {{}} is not a valid value for the \"{symbol}\" property."
+    )),
+  }
 }
 
 /// `MusicInterval[size]` for a number of semitones, whose fraction is given

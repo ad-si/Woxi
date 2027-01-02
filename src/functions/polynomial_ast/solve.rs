@@ -2543,7 +2543,7 @@ fn roots_of_equation(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if !is_polynomial(&numerator) || !is_polynomial(&part("Denominator")?) {
         crate::emit_message(&crate::syntax::format_message_slots(
           "Roots::neq: {} is expected to be a polynomial in the variable {}.",
-          &[&difference, &args[1]],
+          &[&numerator, &args[1]],
         ));
         return Ok(unevaluated("Roots", args));
       }
@@ -2870,6 +2870,11 @@ fn roots_with_options(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if modulus > 0 {
+    // (What is no polynomial is reported.)
+    let plain = roots_ast(&args[..2])?;
+    if matches!(&plain, Expr::FunctionCall { name, .. } if name == "Roots") {
+      return Ok(unevaluated("Roots", args));
+    }
     let solved = crate::quietly(|| {
       eval(call(
         "Reduce",
@@ -2892,6 +2897,9 @@ fn roots_with_options(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut conditions: Vec<Expr> = match &result {
     Expr::FunctionCall { name, args: cs } if name == "Or" => cs.to_vec(),
     Expr::Comparison { .. } => vec![result.clone()],
+    Expr::FunctionCall { name, .. } if name == "Roots" => {
+      return Ok(unevaluated("Roots", args));
+    }
     _ => return Ok(result),
   };
 
@@ -4849,12 +4857,58 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(solved)
 }
 
+/// Whether `e` sets an argument equal to a number that is none: those are
+/// real, above `-Pi` and up to `Pi`.
+pub(super) fn equates_argument_out_of_range(e: &Expr) -> bool {
+  let Expr::Comparison {
+    operands,
+    operators,
+  } = e
+  else {
+    return false;
+  };
+  let ([ComparisonOp::Equal], [left, right]) = (&operators[..], &operands[..])
+  else {
+    return false;
+  };
+  let (argument, value) = match (left, right) {
+    (Expr::FunctionCall { name, .. }, value) if name == "Arg" => (left, value),
+    (value, Expr::FunctionCall { name, .. }) if name == "Arg" => (right, value),
+    _ => return false,
+  };
+  fn holds_unknown(e: &Expr) -> bool {
+    is_undefined_call(e)
+      || crate::syntax::expr_children(e)
+        .into_iter()
+        .any(holds_unknown)
+  }
+  if crate::functions::predicate_ast::is_numeric_q(argument)
+    || holds_unknown(argument)
+    || !crate::functions::predicate_ast::is_numeric_q(value)
+  {
+    return false;
+  }
+  match try_eval_to_f64(value) {
+    Some(v) => {
+      use std::f64::consts::PI;
+      v > PI * (1.0 + 1e-15) || v <= -PI
+    }
+    None => crate::functions::math_ast::try_extract_complex_float(value)
+      .is_some_and(|(_, im)| im != 0.0),
+  }
+}
+
 fn solve_ast_general(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if unknown_within_head(args) {
     return Ok(Expr::List(vec![].into()));
   }
   if let Some(result) = solve_conjugated(args) {
     return result;
+  }
+  if let [equation, ..] = args
+    && equates_argument_out_of_range(equation)
+  {
+    return Ok(Expr::List(vec![].into()));
   }
   // `Re[x] == 1` leaves a line of the plane.
   if let [
@@ -16668,7 +16722,7 @@ fn try_solve_exponential_polynomial(
 }
 
 /// Solve `g == 0` for `var` with the Lambert W function when `g` is
-/// `a x^p E^(b x + c) + d` (p a positive integer) or
+/// `a x^p E^(b x + c) + d` or
 /// `β E^(b x + c) + α x + d`, the shapes wolframscript answers with
 /// `ProductLog`. Every root gets the principal branch, and a real argument
 /// in (-1/e, 0) the `-1` branch as well. Machine-real input gives numbers.
@@ -16729,7 +16783,7 @@ fn try_solve_lambert(
 
   // `t` as `a x^p E^(b x + c)`: (a, p, b, c).
   let split_exp_term =
-    |t: &Expr| -> Result<Option<(Expr, i128, Expr, Expr)>, InterpreterError> {
+    |t: &Expr| -> Result<Option<(Expr, Expr, Expr, Expr)>, InterpreterError> {
       let factors: Vec<Expr> =
         match ev(&call("Apply", vec![id_expr("List"), t.clone()]))? {
           Expr::List(ref items)
@@ -16795,17 +16849,55 @@ fn try_solve_lambert(
       if !free(&b) || !free(&c) || matches!(b, Expr::Integer(0)) {
         return Ok(None);
       }
-      let rest = ev(&times(rest))?;
-      let p = match ev(&call("Exponent", vec![rest.clone(), x.clone()]))? {
-        Expr::Integer(p) if p >= 0 => p,
-        _ => return Ok(None),
-      };
-      let a = ev(&times(vec![rest, pow(x.clone(), Expr::Integer(-p))]))?;
-      if !free(&a) {
-        return Ok(None);
+      let (coefficient, powers): (Vec<Expr>, Vec<Expr>) =
+        rest.into_iter().partition(|f| free(f));
+      let mut p = vec![Expr::Integer(0)];
+      for power in &powers {
+        match crate::functions::symbolic_sums::as_power(power) {
+          _ if matches!(power, Expr::Identifier(v) if v == var) => {
+            p.push(Expr::Integer(1));
+          }
+          Some((Expr::Identifier(ref v), exponent))
+            if v == var && free(&exponent) =>
+          {
+            p.push(exponent);
+          }
+          _ => return Ok(None),
+        }
       }
-      Ok(Some((a, p, b, c)))
+      Ok(Some((ev(&times(coefficient))?, ev(&plus(p))?, b, c)))
     };
+
+  // `a x^p == β E^(b x + c)` is `a x^p E^(-b x - c) == β`.
+  if let [t1, t2] = var_terms.as_slice()
+    && matches!(d, Expr::Integer(0))
+  {
+    let pair = match (split_exp_term(t1)?, split_exp_term(t2)?) {
+      (Some(e), None) => Some((e, t2)),
+      (None, Some(e)) => Some((e, t1)),
+      _ => None,
+    };
+    if let Some(((beta, p, b, c), other)) = pair
+      && matches!(p, Expr::Integer(0))
+      && crate::functions::polynomial_ast::collect_multiplicative_factors(other)
+        .iter()
+        .any(|f| {
+          crate::functions::symbolic_sums::as_power(f).is_some_and(
+            |(base, exponent)| {
+              matches!(&base, Expr::Identifier(v) if v == var)
+                && free(&exponent)
+                && !matches!(exponent, Expr::Integer(_))
+            },
+          )
+        })
+    {
+      let moved = ev(&times2(
+        other.clone(),
+        pow(const_expr("E"), neg1(plus2(times2(b, x.clone()), c))),
+      ))?;
+      return try_solve_lambert(&ev(&plus2(moved, beta))?, var);
+    }
+  }
 
   // The roots `(scale, z, shift)`: solutions `scale W(z) + shift`.
   let mut roots: Vec<(Expr, Expr, Expr)> = Vec::new();
@@ -16816,8 +16908,14 @@ fn try_solve_lambert(
       let Some((a, p, b, c)) = split_exp_term(t)? else {
         return Ok(None);
       };
-      if p == 0 {
+      if matches!(p, Expr::Integer(0)) {
         return Ok(None);
+      }
+      // No finite number solves `x^a E^x == 0`, and a negative power of `x`
+      // leaves none either.
+      if matches!(d, Expr::Integer(0)) && !matches!(p, Expr::Integer(1..)) {
+        report_inverse_function_use();
+        return Ok(Some(Expr::List(vec![].into())));
       }
       let k = ev(&times(vec![
         Expr::Integer(-1),
@@ -16825,15 +16923,28 @@ fn try_solve_lambert(
         pow(a, Expr::Integer(-1)),
         pow(const_expr("E"), neg(c)),
       ]))?;
-      let rs: Vec<Expr> = if p == 1 {
+      let mut turned = false;
+      let mut rs: Vec<Expr> = if matches!(p, Expr::Integer(1)) {
         vec![k]
+      } else if matches!(p, Expr::Integer(-1)) {
+        vec![ev(&pow(k, Expr::Integer(-1)))?]
+      } else if !matches!(p, Expr::Integer(_)) {
+        // The principal root only.
+        vec![ev(&pow(k, pow(p.clone(), Expr::Integer(-1))))?]
       } else {
+        let (p, k) = match p {
+          Expr::Integer(n) if n < 0 => {
+            turned = true;
+            (Expr::Integer(-n), ev(&pow(k, Expr::Integer(-1)))?)
+          }
+          _ => (p.clone(), k),
+        };
         let y = id_expr("Solve$lambertRoot");
         match ev(&call(
           "Solve",
           vec![
             Expr::Comparison {
-              operands: vec![pow(y.clone(), Expr::Integer(p)), k],
+              operands: vec![pow(y.clone(), p), k],
               operators: vec![ComparisonOp::Equal],
             },
             y.clone(),
@@ -16854,14 +16965,14 @@ fn try_solve_lambert(
           _ => return Ok(None),
         }
       };
-      let pb = ev(&times(vec![
-        Expr::Integer(p),
-        pow(b.clone(), Expr::Integer(-1)),
-      ]))?;
+      if turned {
+        rs.reverse();
+      }
+      let pb = ev(&times(vec![p.clone(), pow(b.clone(), Expr::Integer(-1))]))?;
       for r in rs {
         let z = ev(&times(vec![
           b.clone(),
-          pow(Expr::Integer(p), Expr::Integer(-1)),
+          pow(p.clone(), Expr::Integer(-1)),
           r,
         ]))?;
         roots.push((pb.clone(), z, Expr::Integer(0)));
@@ -16877,13 +16988,15 @@ fn try_solve_lambert(
           // (p x + q) E^(b x + c) = -d. With y = x + q/p:
           //   y E^(b y) = -d/p E^(b q/p - c)  ⇒  y = W(b …)/b
           (Some(first), Some(second)) => {
-            let (linear, constant) = if first.1 == 1 {
+            let is =
+              |e: &Expr, n: i128| matches!(e, Expr::Integer(k) if *k == n);
+            let (linear, constant) = if is(&first.1, 1) {
               (first, second)
             } else {
               (second, first)
             };
-            if linear.1 != 1
-              || constant.1 != 0
+            if !is(&linear.1, 1)
+              || !is(&constant.1, 0)
               || expr_to_string(&linear.2) != expr_to_string(&constant.2)
             {
               return Ok(None);
@@ -16908,7 +17021,7 @@ fn try_solve_lambert(
           _ => return Ok(None),
         };
       let (beta, p, b, c) = exp_term;
-      if p != 0 {
+      if !matches!(p, Expr::Integer(0)) {
         return Ok(None);
       }
       let alpha = ev(&call(
@@ -16966,7 +17079,9 @@ fn lambert_solutions(
   let inexact =
     crate::functions::math_ast::numeric_utils::contains_inexact_real(g);
   let inv_e = -1.0 / std::f64::consts::E;
+  // (Those of the principal branch come first.)
   let mut solutions: Vec<Expr> = Vec::new();
+  let mut others: Vec<Expr> = Vec::new();
   for (scale, z, shift) in roots {
     let mut branches = vec![call("ProductLog", vec![z.clone()])];
     if let Some(zv) = try_eval_to_f64(&z)
@@ -16975,7 +17090,7 @@ fn lambert_solutions(
     {
       branches.push(call("ProductLog", vec![Expr::Integer(-1), z.clone()]));
     }
-    for w in branches {
+    for (branch, w) in branches.into_iter().enumerate() {
       let mut sol =
         ev(&plus(vec![times(vec![scale.clone(), w]), shift.clone()]))?;
       if !matches!(shift, Expr::Integer(0)) {
@@ -16984,9 +17099,15 @@ fn lambert_solutions(
       if inexact {
         sol = ev(&call("N", vec![sol]))?;
       }
-      solutions.push(Expr::List(vec![rule_expr(x.clone(), sol)].into()));
+      let solution = Expr::List(vec![rule_expr(x.clone(), sol)].into());
+      if branch == 0 {
+        solutions.push(solution);
+      } else {
+        others.push(solution);
+      }
     }
   }
+  solutions.extend(others);
   report_inverse_function_use();
   Ok(Some(Expr::List(solutions.into())))
 }

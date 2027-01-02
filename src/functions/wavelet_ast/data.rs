@@ -48,6 +48,27 @@ pub(super) fn report_wavelet_order(wavelet: &Expr) -> bool {
   let Some(order) = args.first() else {
     return false;
   };
+  if let (
+    "BiorthogonalSplineWavelet" | "ReverseBiorthogonalSplineWavelet",
+    [n, m],
+  ) = (name.as_str(), &args[..])
+  {
+    let bad = [n, m]
+      .into_iter()
+      .find(|o| !matches!(o, Expr::Integer(1..)));
+    let message = match (bad, n, m) {
+      (Some(bad), ..) => crate::syntax::format_message_slots(
+        &format!("{name}::ord: -- Message text not found -- ({{}})"),
+        &[bad],
+      ),
+      (None, Expr::Integer(n), Expr::Integer(m)) if (n + m) % 2 != 0 => {
+        format!("{name}::odd: The orders should be both odd or both even.")
+      }
+      _ => return false,
+    };
+    crate::emit_message(&message);
+    return true;
+  }
   let text = match (name.as_str(), order) {
     ("SymletWavelet", Expr::Integer(1..=20))
     | ("CoifletWavelet", Expr::Integer(1..=5))

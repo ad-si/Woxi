@@ -22744,10 +22744,90 @@ fn exponent_textbox(exp: &Expr) -> TextBox {
     return expr_to_textbox(exp);
   }
   if has_fraction(exp) {
-    TextBox::atom(&exponent_linear_form(exp))
+    let text = exponent_linear_form(exp);
+    fn has_string(e: &Expr) -> bool {
+      matches!(e, Expr::String(_) | Expr::Raw(_))
+        || expr_children(e).into_iter().any(has_string)
+    }
+    if has_string(exp) {
+      TextBox::atom(&text)
+    } else {
+      with_raised_exponents(&text)
+    }
   } else {
     expr_to_textbox(exp)
   }
+}
+
+/// The linear `text` of an exponent with the exponents in it raised:
+/// `-3/x^2` has its `2` a line higher.
+fn with_raised_exponents(text: &str) -> TextBox {
+  let chars: Vec<char> = text.chars().collect();
+  // The end of the operand that starts at `from`, calls and groups whole.
+  let operand_end = |from: usize| {
+    let mut i = from + usize::from(chars.get(from) == Some(&'-'));
+    while i < chars.len() {
+      match chars[i] {
+        '(' | '[' | '{' => {
+          let mut depth = 0;
+          while i < chars.len() {
+            match chars[i] {
+              '(' | '[' | '{' => depth += 1,
+              ')' | ']' | '}' => depth -= 1,
+              _ => {}
+            }
+            i += 1;
+            if depth == 0 {
+              break;
+            }
+          }
+        }
+        // (A power of a power is raised as a whole.)
+        '^' => i += 1,
+        c if c.is_alphanumeric() || matches!(c, '$' | '`' | '.') => i += 1,
+        _ => break,
+      }
+    }
+    i
+  };
+  let mut row = TextBox::atom("");
+  let mut flat = String::new();
+  let mut i = 0;
+  while i < chars.len() {
+    if chars[i] != '^' {
+      flat.push(chars[i]);
+      i += 1;
+      continue;
+    }
+    let end = operand_end(i + 1);
+    let exponent: String = chars[i + 1..end].iter().collect();
+    let inner = exponent
+      .strip_prefix('(')
+      .and_then(|e| e.strip_suffix(')'))
+      .filter(|e| {
+        // (The brackets are one pair.)
+        let mut depth = 0i32;
+        e.chars().all(|c| {
+          depth += i32::from(c == '(') - i32::from(c == ')');
+          depth >= 0
+        })
+      })
+      .unwrap_or(&exponent);
+    let inner = match inner.strip_prefix('-') {
+      Some(fraction)
+        if fraction.contains('/')
+          && fraction.chars().all(|c| c.is_ascii_digit() || c == '/') =>
+      {
+        format!("-({fraction})")
+      }
+      _ => inner.to_string(),
+    };
+    let base =
+      TextBox::hconcat(&[row, TextBox::atom(&std::mem::take(&mut flat))]);
+    row = TextBox::superscript(&base, &with_raised_exponents(&inner));
+    i = end;
+  }
+  TextBox::hconcat(&[row, TextBox::atom(&flat)])
 }
 
 fn exponent_linear_form(exp: &Expr) -> String {
@@ -23185,6 +23265,20 @@ fn imaginary_coefficient_textbox(
 }
 
 fn render_times_textbox(args: &[Expr]) -> TextBox {
+  // The sign of a negative power alone keeps it a power: `-x^-2` (a plain
+  // reciprocal or one of a square root is a fraction, `-(1/x)`).
+  if let [Expr::Integer(-1), power] = args
+    && let Some((_, exponent)) = negative_power_parts(power)
+    && !matches!(exponent, Expr::Integer(1))
+    && !matches!(
+      crate::functions::math_ast::expr_to_rational(&exponent),
+      Some((1, 2))
+    )
+  {
+    let mut boxes = vec![TextBox::atom("-")];
+    boxes.extend(factor_boxes(&[power], 1));
+    return TextBox::hconcat(&boxes);
+  }
   // Split into: exact numeric coefficient p/q, numerator factors, and
   // denominator factors (bases of negative powers, with |exp|).
   let mut coeff_num: Option<Expr> = None; // p (Integer or BigInteger)
@@ -23289,6 +23383,20 @@ fn render_times_textbox(args: &[Expr]) -> TextBox {
   }
 
   if p_is_minus_one {
+    // A unit fraction stands before the fraction of the other factors:
+    // `-(1/2) y/x`.
+    if coeff_den.is_some() && !denom_factors.is_empty() {
+      let unit = TextBox::fraction(&TextBox::atom("1"), &den_boxes[0]);
+      let num_box = if num_boxes.is_empty() {
+        TextBox::atom("1")
+      } else {
+        product_row(&factor_boxes(&num_refs, 0))
+      };
+      return product_row(&[
+        TextBox::hconcat(&[TextBox::atom("-"), parenthesize(&unit)]),
+        TextBox::fraction(&num_box, &product_row(&factor_boxes(&den_refs, 0))),
+      ]);
+    }
     // The sign pulls out in front of a parenthesized fraction. With
     // numerator factors and a rational coefficient the factors stay
     // OUTSIDE the parens (`-x/3` → `-(1/3) x`); with an integer
