@@ -9443,8 +9443,23 @@ pub(crate) fn expr_to_svg(expr: &Expr) -> String {
   }
 }
 
-/// [`expr_to_svg`] for an expression whose `StyleForm`s are already
-/// respelled as `Style`.
+/// The drawing of a `Pane`'s `content`. A magnified text layout
+/// (`Magnify[Grid[…], s]`) gets a canvas of the size it is shown at: its own,
+/// scaled one marks a picture, which a pane too small for it shrinks to fit
+/// rather than cuts off.
+fn pane_content_svg(content: &Expr) -> String {
+  let svg = expr_to_svg(content);
+  let is_magnified_layout = matches!(
+    crate::functions::graphics::strip_style_wrappers(content),
+    Expr::FunctionCall { name, .. } if name == "Magnify"
+  ) && !lays_out_a_graphic(content);
+  if !is_magnified_layout || !svg.starts_with("<svg") {
+    return svg;
+  }
+  let (w, h) = crate::functions::graphics::parse_svg_wh(&svg);
+  crate::functions::graphics::resize_svg_root(&svg, w, h)
+}
+
 /// Whether `expr` is a `Pane[content, …]`, possibly under further
 /// `Style[…, directives…]` wrappers: the directives of each level are merged
 /// onto the pane's content.
@@ -9460,6 +9475,8 @@ fn is_styled_pane(expr: &Expr) -> bool {
   }
 }
 
+/// [`expr_to_svg`] for an expression whose `StyleForm`s are already
+/// respelled as `Style`.
 fn styled_expr_to_svg(expr: &Expr) -> String {
   // A `Graphics3D[…]` still in its symbolic form is drawn as the picture
   // it evaluates to.
@@ -9796,7 +9813,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             })
             .flatten()
         });
-        let inner_svg = expr_to_svg(wrapped.as_ref().unwrap_or(&args[0]));
+        let inner_svg = pane_content_svg(wrapped.as_ref().unwrap_or(&args[0]));
         if inner_svg.starts_with("<svg") {
           let inner_svg = if wrapped
             .as_ref()
@@ -9832,7 +9849,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             expr_to_svg(&args[0])
           })
         }
-        None => expr_to_svg(wrapped.as_ref().unwrap_or(&args[0])),
+        None => pane_content_svg(wrapped.as_ref().unwrap_or(&args[0])),
       };
       let inner_svg = if flush_lines && inner_svg.starts_with("<svg") {
         crate::functions::graphics::without_text_column_inset(&inner_svg)

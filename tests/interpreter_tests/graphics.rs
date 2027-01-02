@@ -102002,7 +102002,7 @@ fn pane_clips_magnified_content_at_its_scale() {
       export_svg(&format!("Pane[Magnify[{grid}, 0.5], {{60, 50}}{options}]"));
     assert_eq!(root_svg_size(&svg), (60.0, 50.0), "{svg}");
     let nested = format!(
-      "<svg width=\"{}\" height=\"{}\" viewBox=\"0 0 {w} {h}\"",
+      "width=\"{:.1}\" height=\"{:.1}\" viewBox=\"0 0 {w} {h}\"",
       w / 2.0,
       h / 2.0
     );
