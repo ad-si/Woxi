@@ -24752,7 +24752,7 @@ mod plot3d {
     /// disk, each as its `<polyline …>` tag.
     fn red_boundary_lines(body: &str) -> Vec<String> {
       export_svg(&format!(
-        "ContourPlot[{body}, {{x, -1, 1}}, {{y, -1, 1}}, \
+        "ContourPlot[{body}, {{x, -1.5, 1.5}}, {{y, -1.5, 1.5}}, \
          RegionFunction -> (#1^2 + #2^2 <= 1 &), BoundaryStyle -> Red, \
          ContourStyle -> Blue, ContourShading -> None]"
       ))
@@ -50063,7 +50063,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       for plot in ["DensityPlot", "ContourPlot"] {
         let style = |opts: &str| {
           interpret(&format!(
-            "g = {plot}[x y, {{x, 0, 1}}, {{y, 0, 1}}, Mesh -> 2{opts}]; \
+            "g = {plot}[x y, {{x, 0, 1}}, {{y, 0, 1}}, Mesh -> 2, \
+             MeshFunctions -> {{#1 &, #2 &}}{opts}]; \
              Union[Cases[g, {{s_, __Line}} :> s, Infinity]]"
           ))
           .unwrap()
