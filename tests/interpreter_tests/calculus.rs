@@ -6372,7 +6372,7 @@ mod bessel_second_kind_series {
   fn order_zero() {
     assert_eq!(
       interpret("Series[BesselY[0, x], {x, 0, 2}]").unwrap(),
-      "SeriesData[x, 0, {(2*EulerGamma - 2*Log[2] + 2*Log[x])/Pi, 0, \
+      "SeriesData[x, 0, {(2*(EulerGamma - Log[2] + Log[x]))/Pi, 0, \
        (1 - EulerGamma + Log[2] - Log[x])/(2*Pi)}, 0, 3, 1]"
     );
     assert_eq!(
@@ -6415,7 +6415,7 @@ mod bessel_second_kind_series {
     );
     assert_eq!(
       interpret("Series[BesselY[0, x - 1], {x, 1, 0}]").unwrap(),
-      "SeriesData[x, 1, {(2*EulerGamma - 2*Log[2] + 2*Log[-1 + x])/Pi}, \
+      "SeriesData[x, 1, {(2*(EulerGamma - Log[2] + Log[-1 + x]))/Pi}, \
        0, 1, 1]"
     );
   }
