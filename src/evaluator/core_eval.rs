@@ -5056,7 +5056,10 @@ fn evaluate_expr_to_expr_uncached(
           // Like FindRoot, the Find* optimizers name a variable that has a
           // value by that value in the solution rules
           // (`th = 0.3; FindMinimum[…, {th, 0}]` is `{…, {0.3 -> 1.}}`).
-          if name == "NIntegrate" {
+          if name == "NIntegrate"
+            && !matches!(&result, Expr::FunctionCall { name: h, .. }
+              if h == name)
+          {
             return Ok(result);
           }
           // A search that stays unevaluated shows its arguments as written

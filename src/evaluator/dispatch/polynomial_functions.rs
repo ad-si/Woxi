@@ -2702,6 +2702,13 @@ pub fn dispatch_polynomial_functions(
           },
           other => other.clone(),
         };
+        // The third argument is to be eliminated.
+        let shown = match args.get(2) {
+          Some(eliminated @ Expr::List(items)) if !items.is_empty() => {
+            call("Exists", vec![eliminated.clone(), shown])
+          }
+          _ => shown,
+        };
         crate::emit_message(&crate::syntax::format_message_with_expr(
           &format!(
             "{}::naqs: ",
@@ -3007,6 +3014,14 @@ pub fn dispatch_polynomial_functions(
     }
     "Cyclotomic" if args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::cyclotomic_ast(args));
+    }
+    "Reduce"
+      if let Some(ranges) =
+        crate::functions::polynomial_ast::reduce::integers_within_bounds(
+          args,
+        ) =>
+    {
+      return Some(Ok(ranges));
     }
     // `Backsubstitution -> True` substitutes each solved variable into the
     // equations of the ones after it; `False` is the default form.

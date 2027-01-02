@@ -1658,6 +1658,20 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         &[axis],
       ))
     }
+    ("Map" | "Apply", [_, _, rest @ ..])
+      if let Some(option) = rest.iter().find(|e| {
+        matches!(
+          crate::functions::expr_form::rule_parts(e),
+          Some((Expr::Identifier(o) | Expr::String(o), ..)) if o != "Heads"
+        )
+      }) && rest.len() <= 2 =>
+    {
+      let (option, ..) = crate::functions::expr_form::rule_parts(option)?;
+      Some(format_message_slots(
+        &format!("{name}::optx: Unknown option {{}} in {{}}."),
+        &[option, &unevaluated(name, args)],
+      ))
+    }
     ("NRoots", [equation, variable])
       if matches!(variable, Expr::FunctionCall { name, .. }
         if !crate::evaluator::functions::is_builtin_symbol(name))
@@ -2277,10 +2291,22 @@ pub(crate) fn argument_message(name: &str, args: &[Expr]) -> Option<String> {
         )
       })
     }
-    ("BSplineBasis", [Expr::List(spec), _, ..]) if spec.len() == 2 => {
+    ("BSplineBasis", [Expr::List(spec), index, ..]) if spec.len() == 2 => {
       let Expr::List(knots) = &spec[1] else {
         return None;
       };
+      // There are as many functions as knots less the degree and one.
+      if let (Expr::Integer(degree @ 0..), Expr::Integer(i)) = (&spec[0], index)
+        && let last = knots.len() as i128 - degree - 2
+        && last >= 0
+        && *i > last
+      {
+        return Some(format_message_slots(
+          "BSplineBasis::invidx2: Index {} should be a machine-sized integer \
+           between 0 and {}.",
+          &[index, &Expr::Integer(last)],
+        ));
+      }
       let values: Vec<Option<f64>> =
         knots.iter().map(try_eval_to_f64).collect();
       let numeric = knots.iter().zip(&values).any(|(k, v)| {

@@ -1588,6 +1588,20 @@ pub fn dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return product;
   }
 
+  // Incompatible shapes emit ::dotsh and return the unevaluated form.
+  let dotsh = || {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("Dot::dotsh: Tensors ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(" and ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(
+        " have incompatible shapes.".to_string(),
+      ),
+    ]));
+    Ok(unevaluated("Dot", args))
+  };
+
   // Densify any SparseArray or structured-matrix operand to its Normal
   // (dense nested-list) form and retry, so `SparseArray[...] . vec` and
   // `LowerTriangularMatrix[...] . UpperTriangularMatrix[...]` behave like
@@ -1628,6 +1642,14 @@ pub fn dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || structured_matrix_to_dense(&b).is_some()
     {
       return Ok(unevaluated("Dot", args));
+    }
+    // (Operands that do not fit are reported as they are.)
+    if let (Some(da), Some(db)) = (tensor_dims(&a), tensor_dims(&b))
+      && !da.is_empty()
+      && !db.is_empty()
+      && da.last() != db.first()
+    {
+      return dotsh();
     }
     let product = dot_ast(&[a, b])?;
     // The product of two SparseArrays is a SparseArray again (a scalar
@@ -1672,20 +1694,6 @@ pub fn dot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let product = dot_ast(&[ma, mb])?;
     return Ok(call1("TransformationFunction", product));
   }
-
-  // Incompatible shapes emit ::dotsh and return the unevaluated form.
-  let dotsh = || {
-    crate::emit_message(&crate::syntax::format_message_pieces(&[
-      crate::syntax::MessagePiece::Text("Dot::dotsh: Tensors ".to_string()),
-      crate::syntax::MessagePiece::Expr(&args[0]),
-      crate::syntax::MessagePiece::Text(" and ".to_string()),
-      crate::syntax::MessagePiece::Expr(&args[1]),
-      crate::syntax::MessagePiece::Text(
-        " have incompatible shapes.".to_string(),
-      ),
-    ]));
-    Ok(unevaluated("Dot", args))
-  };
 
   // A tensor of rank three or more contracts its last index with the
   // other operand's first, which is ArrayDot at depth 1. (The matrix code

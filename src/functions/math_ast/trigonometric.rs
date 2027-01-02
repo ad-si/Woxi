@@ -3765,6 +3765,20 @@ pub fn log_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(id_expr("Indeterminate"));
   }
+  if matches!(args, [Expr::Integer(0), Expr::Integer(0)]) {
+    return Ok(id_expr("Indeterminate"));
+  }
+  if matches!(args, [Expr::Integer(1), Expr::Integer(1)]) {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Divide::indet: Indeterminate expression {} encountered.",
+      &[&Expr::BinaryOp {
+        op: BinaryOperator::Divide,
+        left: Box::new(Expr::Integer(0)),
+        right: Box::new(Expr::Integer(0)),
+      }],
+    ));
+    return Ok(id_expr("Indeterminate"));
+  }
   // A quotient of intervals does not complain about its ends.
   if let [base, value] = args
     && [base, value].iter().any(

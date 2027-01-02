@@ -942,7 +942,9 @@ pub fn try_threaded_op(
       &shown,
       ".",
     ));
-    return Some(Ok(shown));
+    let mut sorted = args.to_vec();
+    sorted.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+    return Some(Ok(unevaluated(name, &sorted)));
   }
   // The threaded array must match the lowest-level dimensions of every
   // array it is combined with.
@@ -13279,6 +13281,19 @@ fn try_series_data_times_var_power(
     _ => return None,
   };
 
+  // At infinity the series is one in 1/x; about another point than 0 the
+  // power is a series itself.
+  let at_infinity = crate::functions::calculus_ast::is_infinity(&x0)
+    || is_neg_infinity(&x0)
+    || matches!(&x0, Expr::Identifier(s) if s == "ComplexInfinity");
+  if !at_infinity
+    && crate::functions::math_ast::try_eval_to_f64(&x0)
+      .is_some_and(|center| center != 0.0)
+  {
+    return None;
+  }
+  let p = if at_infinity { -p } else { p };
+
   // Lift to the common denominator d = lcm(denom, q).
   let g = gcd_i128(denom, q);
   if g == 0 {
@@ -13295,7 +13310,7 @@ fn try_series_data_times_var_power(
   // truncates exactly at the new slot of the original's last
   // coefficient, dropping it. So `len(coefs)` shrinks by one and
   // `nmax = (orig_nmax - 1) * scale + new-denom shift`.
-  let (new_nmax, new_coeffs) = if q == 1 {
+  let (new_nmax, new_coeffs) = if q == 1 || at_infinity {
     let mut out: Vec<Expr> = Vec::new();
     for (i, c) in coeffs.iter().enumerate() {
       if i > 0 {
@@ -18021,7 +18036,7 @@ fn infinite_power(base: &Expr, exp: &Expr) -> Option<Expr> {
         emit_power_indet(
           "Infinity",
           &expr_to_string(base),
-          &expr_to_string(exp),
+          &crate::syntax::expr_to_message_form(exp),
         );
         return Some(indet());
       }
@@ -18414,7 +18429,7 @@ fn zero_power_message_exponent(exp: &Expr) -> String {
     }
   }
   if !symbolic(exp) || super::numeric_utils::contains_inexact_real(exp) {
-    return expr_to_string(exp);
+    return crate::syntax::expr_to_message_form(exp);
   }
   crate::evaluator::evaluate_function_call_ast(
     "N",

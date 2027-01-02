@@ -3009,6 +3009,30 @@ pub fn nroots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  let no_equation = || {
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "NRoots::nnumeq: {} is expected to be a polynomial equation in the \
+       variable {} with numeric coefficients.",
+      &[&args[0], &args[1]],
+    ));
+    unevaluated("NRoots", args)
+  };
+  let sides = match &args[0] {
+    Expr::Comparison { operands, .. } => &operands[..],
+    one => std::slice::from_ref(one),
+  };
+  if sides.iter().any(|side| {
+    !matches!(
+      crate::evaluator::evaluate_function_call_ast(
+        "PolynomialQ",
+        &[side.clone(), args[1].clone()],
+      ),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  }) {
+    return Ok(no_equation());
+  }
+
   // Extract `lhs - rhs`
   let poly = match &args[0] {
     Expr::Comparison {
@@ -3025,14 +3049,12 @@ pub fn nroots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       minus2(fargs[0].clone(), fargs[1].clone())
     }
-    // A bare polynomial stands for `poly == 0`, as in wolframscript.
     Expr::Comparison { .. } => {
-      return Ok(unevaluated("NRoots", args));
+      return Ok(no_equation());
     }
+    // A bare polynomial stands for `poly == 0`, as in wolframscript.
     poly => poly.clone(),
   };
-
-  let unevaluated = || unevaluated("NRoots", args);
 
   // Expand and pull out polynomial coefficients in x.
   let expanded_raw = expand_and_combine(&poly);
@@ -3065,14 +3087,14 @@ pub fn nroots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(build_or_of_roots(&var, roots));
       }
     }
-    return Ok(unevaluated());
+    return Ok(no_equation());
   };
   let degree = coeffs.len() - 1;
   if degree == 0 {
-    return Ok(unevaluated());
+    return Ok(no_equation());
   }
   if coeffs[degree].abs() < 1e-300 {
-    return Ok(unevaluated());
+    return Ok(no_equation());
   }
 
   // A repeated root stalls Durand-Kerner a few digits short. With exact
@@ -4712,7 +4734,112 @@ pub(crate) fn solve_without_variables(
   Ok(None)
 }
 
+/// The solutions of a periodic equation within a disk about 0, with a
+/// condition `Abs[z] < r` beside it: those of its families of solutions that
+/// are numbers in the disk.
+fn solve_periodic_in_disk(args: &[Expr]) -> Option<Expr> {
+  let [Expr::FunctionCall { name, args: parts }, unknown] = args else {
+    return None;
+  };
+  let (Expr::Identifier(_), [first, second]) = (unknown, parts.as_slice())
+  else {
+    return None;
+  };
+  if name != "And" {
+    return None;
+  }
+  let radius = |e: &Expr| match e {
+    Expr::Comparison {
+      operands,
+      operators,
+    } => match (operands.as_slice(), operators.as_slice()) {
+      (
+        [Expr::FunctionCall { name, args }, bound],
+        [op @ (ComparisonOp::Less | ComparisonOp::LessEqual)],
+      ) if name == "Abs"
+        && matches!(args.as_slice(), [z]
+          if crate::evaluator::expr_equal(z, unknown)) =>
+      {
+        try_eval_to_f64(bound)
+          .map(|r| (r, matches!(op, ComparisonOp::LessEqual)))
+      }
+      _ => None,
+    },
+    _ => None,
+  };
+  let (equation, (radius, closed)) = match (radius(first), radius(second)) {
+    (None, Some(r)) => (first, r),
+    (Some(r), None) => (second, r),
+    _ => return None,
+  };
+  if !(0.0..=1e3).contains(&radius) {
+    return None;
+  }
+  let solved =
+    crate::quietly(|| solve_ast(&[equation.clone(), unknown.clone()])).ok()?;
+  let mut values = Vec::new();
+  for family in super::solve_periodic::rule_values(&solved)? {
+    let value = match &family {
+      Expr::FunctionCall { name, args }
+        if name == "ConditionalExpression" && args.len() == 2 =>
+      {
+        args[0].clone()
+      }
+      _ => return None,
+    };
+    let member = |k: i128| {
+      crate::evaluator::evaluate_expr_to_expr(
+        &crate::functions::string_ast::map_expr_tree(&value, &|e| {
+          matches!(e, Expr::FunctionCall { name, args }
+            if name == "C" && matches!(args.as_slice(), [Expr::Integer(1)]))
+          .then_some(Expr::Integer(k))
+        }),
+      )
+      .ok()
+    };
+    let size = |e: &Expr| {
+      let n =
+        crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone())).ok()?;
+      let (re, im) = crate::functions::math_ast::try_extract_complex_float(&n)?;
+      Some(re.hypot(im))
+    };
+    // The members lie on a line, `period` apart.
+    let (zeroth, next) = (size(&member(0)?)?, member(1)?);
+    let period = size(&minus2(next, member(0)?))?;
+    if period < 1e-3 {
+      return None;
+    }
+    let reach = ((radius + zeroth) / period).ceil() as i128;
+    for k in -reach..=reach {
+      let solution = member(k)?;
+      let distance = size(&solution)?;
+      if distance < radius || closed && distance == radius {
+        values.push(solution);
+      }
+    }
+  }
+  values.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+  Some(Expr::List(
+    values
+      .into_iter()
+      .map(|v| Expr::List(vec![rule_expr(unknown.clone(), v)].into()))
+      .collect::<Vec<_>>()
+      .into(),
+  ))
+}
+
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let solved = solve_ast_general(args)?;
+  // Without real solutions there may be complex ones.
+  if matches!(&solved, Expr::List(none) if none.is_empty())
+    && let Some(solutions) = solve_periodic_in_disk(args)
+  {
+    return Ok(solutions);
+  }
+  Ok(solved)
+}
+
+fn solve_ast_general(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if unknown_within_head(args) {
     return Ok(Expr::List(vec![].into()));
   }
@@ -5737,15 +5864,17 @@ fn solve_inequalities(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
       operators: vec![ComparisonOp::GreaterEqual],
     }));
   }
-  let reduced = crate::quietly(|| {
-    crate::evaluator::evaluate_function_call_ast(
-      "Reduce",
-      &[
-        call("And", parts),
-        Expr::List(names.clone().into()),
-        id_expr(if integral { "Integers" } else { "Reals" }),
-      ],
-    )
+  let reduced = super::reduce::listing_integers(|| {
+    crate::quietly(|| {
+      crate::evaluator::evaluate_function_call_ast(
+        "Reduce",
+        &[
+          call("And", parts),
+          Expr::List(names.clone().into()),
+          id_expr(if integral { "Integers" } else { "Reals" }),
+        ],
+      )
+    })
   })?;
   let answer = |solutions: Vec<Expr>| Ok(Some(Expr::List(solutions.into())));
   let empty = || Expr::List(vec![].into());

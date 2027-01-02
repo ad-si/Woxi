@@ -6689,7 +6689,8 @@ mod nintegrate {
   fn non_numeric_integrand() {
     let result =
       interpret_with_stdout("NIntegrate[Abs[g[x] - 1], {x, -10, 10}]").unwrap();
-    assert_eq!(result.result, "NIntegrate[Abs[-1 + g[x]], {x, -10, 10}]");
+    // (The integrand is held.)
+    assert_eq!(result.result, "NIntegrate[Abs[g[x] - 1], {x, -10, 10}]");
     assert_eq!(
       result.warnings,
       vec![

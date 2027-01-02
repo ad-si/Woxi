@@ -3264,6 +3264,13 @@ pub fn factor_terms_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(expanded);
   }
 
+  if let Some(Expr::List(variables)) = args.get(1)
+    && let Some(Expr::List(parts)) =
+      &factor_terms_in_variables(&expanded, variables)?
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&times(parts.to_vec()));
+  }
+
   // First, factor out the numeric GCD from all terms
   let numeric_factored = factor_terms_numeric(&expanded, &terms);
 
@@ -5320,6 +5327,64 @@ fn split_integer_power(e: &Expr) -> Option<(Expr, i128)> {
   }
 }
 
+/// `FactorTermsList[p, {x1, …, xn}]`: the number, and then the factors of `p`
+/// without any of the variables, those without `x1, …, x(n-1)`, and so on, up
+/// to the factors with `x1`. `None` if `p` is no polynomial in them.
+fn factor_terms_in_variables(
+  expanded: &Expr,
+  variables: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let mut names = Vec::with_capacity(variables.len());
+  for variable in variables {
+    let Expr::Identifier(name) = variable else {
+      return Ok(None);
+    };
+    names.push(name.as_str());
+  }
+  let list = Expr::List(variables.to_vec().into());
+  let polynomial = crate::evaluator::evaluate_function_call_ast(
+    "PolynomialQ",
+    &[expanded.clone(), list],
+  )?;
+  if names.is_empty()
+    || !matches!(&polynomial, Expr::Identifier(t) if t == "True")
+  {
+    return Ok(None);
+  }
+  let content_and_rest = factor_terms_list_ast(std::slice::from_ref(expanded))?;
+  let Expr::List(parts) = &content_and_rest else {
+    return Ok(None);
+  };
+  let [content, primitive] = parts.as_slice() else {
+    return Ok(None);
+  };
+  let factored = factor_ast(std::slice::from_ref(primitive))?;
+  let mut groups: Vec<Vec<Expr>> = vec![Vec::new(); names.len() + 1];
+  let mut content = content.clone();
+  for factor in collect_times_factors(&factored) {
+    if matches!(factor, Expr::Integer(_)) {
+      content =
+        crate::evaluator::evaluate_expr_to_expr(&times2(content, factor))?;
+      continue;
+    }
+    // The group is the one of the first variable in the factor.
+    let first = names
+      .iter()
+      .position(|name| contains_var(&factor, name))
+      .unwrap_or(names.len());
+    groups[names.len() - first].push(factor);
+  }
+  let mut result = vec![content];
+  result.extend(groups.into_iter().map(|group| {
+    if group.is_empty() {
+      Expr::Integer(1)
+    } else {
+      expand_and_combine(&times(group))
+    }
+  }));
+  Ok(Some(Expr::List(result.into())))
+}
+
 pub fn factor_terms_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -5375,6 +5440,12 @@ pub fn factor_terms_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     find_single_variable(&expanded)
   };
+
+  if let Some(Expr::List(variables)) = args.get(1)
+    && let Some(parts) = factor_terms_in_variables(&expanded, variables)?
+  {
+    return Ok(parts);
+  }
 
   let Some(var) = var else {
     // Multi-variable polynomial — extract the integer GCD content of the

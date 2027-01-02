@@ -592,6 +592,224 @@ fn single_variable(args: &[Expr]) -> Option<String> {
   }
 }
 
+thread_local! {
+  /// Whether ranges of integers are to be listed value by value.
+  static LISTING_INTEGERS: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with every bounded range of integers in the answers of `Reduce`
+/// listed value by value, as `Solve` needs them.
+pub(super) fn listing_integers<T>(f: impl FnOnce() -> T) -> T {
+  let before = LISTING_INTEGERS.with(|l| l.replace(true));
+  let result = f();
+  LISTING_INTEGERS.with(|l| l.set(before));
+  result
+}
+
+/// The integers that meet the conditions `x op bound`, as intervals in
+/// ascending order; `None` stands for no end.
+fn integer_intervals(
+  bounds: &[(ComparisonOp, f64)],
+) -> Option<Vec<(Option<i128>, Option<i128>)>> {
+  let mut intervals: Vec<(Option<i128>, Option<i128>)> = vec![(None, None)];
+  for (op, bound) in bounds {
+    if bound.abs() > 1e15 {
+      return None;
+    }
+    let (below, above) = (bound.floor() as i128, bound.ceil() as i128);
+    let whole = below == above;
+    // The complement of `x != bound` or what the relation allows.
+    let allowed: Vec<(Option<i128>, Option<i128>)> = match op {
+      ComparisonOp::Less => vec![(None, Some(above - 1))],
+      ComparisonOp::LessEqual => vec![(None, Some(below))],
+      ComparisonOp::Greater => vec![(Some(below + 1), None)],
+      ComparisonOp::GreaterEqual => vec![(Some(above), None)],
+      ComparisonOp::Equal if whole => vec![(Some(below), Some(below))],
+      ComparisonOp::Equal => vec![],
+      ComparisonOp::NotEqual if whole => {
+        vec![(None, Some(below - 1)), (Some(below + 1), None)]
+      }
+      ComparisonOp::NotEqual => vec![(None, None)],
+      _ => return None,
+    };
+    let mut cut = Vec::new();
+    for (low, high) in &intervals {
+      for (a, b) in &allowed {
+        let low = (*low).max(*a);
+        let high = match (high, b) {
+          (Some(x), Some(y)) => Some(*x.min(y)),
+          (x, y) => x.or(*y),
+        };
+        if !matches!((low, high), (Some(l), Some(h)) if l > h) {
+          cut.push((low, high));
+        }
+      }
+    }
+    intervals = cut;
+  }
+  Some(intervals)
+}
+
+/// `a x + b op c` with numbers `a`, `b`, `c` as a condition on `x`.
+fn bound_of_linear(
+  left: &Expr,
+  op: ComparisonOp,
+  right: &Expr,
+) -> Option<(String, ComparisonOp, f64)> {
+  let difference = minus2(left.clone(), right.clone());
+  let unknowns = crate::evaluator::evaluate_expr_to_expr(&call(
+    "Variables",
+    vec![Expr::List(vec![left.clone(), right.clone()].into())],
+  ))
+  .ok()?;
+  let Expr::List(unknowns) = &unknowns else {
+    return None;
+  };
+  let [Expr::Identifier(name)] = unknowns.as_slice() else {
+    return None;
+  };
+  if crate::syntax::contains_inexact(&difference) {
+    return None;
+  }
+  let (slope, offset) =
+    crate::functions::symbolic_sums::linear(&difference, name)?;
+  let bound =
+    crate::evaluator::evaluate_expr_to_expr(&div2(neg1(offset), slope.clone()))
+      .ok()?;
+  let op = if try_eval_to_f64(&slope)? > 0.0 {
+    op
+  } else {
+    match op {
+      ComparisonOp::Less => ComparisonOp::Greater,
+      ComparisonOp::LessEqual => ComparisonOp::GreaterEqual,
+      ComparisonOp::Greater => ComparisonOp::Less,
+      ComparisonOp::GreaterEqual => ComparisonOp::LessEqual,
+      other => other,
+    }
+  };
+  Some((name.clone(), op, try_eval_to_f64(&bound)?))
+}
+
+/// Inequalities over the integers that each bound one unknown: the integers
+/// among them are named once, `Element[x | y, Integers]`, after the variables
+/// without any condition. Unknowns that are no variables come first.
+pub(crate) fn integers_within_bounds(args: &[Expr]) -> Option<Expr> {
+  let [condition, variables, domain @ Expr::Identifier(d)] = args else {
+    return None;
+  };
+  if d != "Integers" || LISTING_INTEGERS.with(std::cell::Cell::get) {
+    return None;
+  }
+  let variables: Vec<Expr> = match variables {
+    Expr::List(vs) => vs.to_vec(),
+    one => vec![one.clone()],
+  };
+  if !variables.iter().all(|v| matches!(v, Expr::Identifier(_))) {
+    return None;
+  }
+  let conditions: Vec<Expr> = match condition {
+    Expr::FunctionCall { name, args } if name == "And" => args.to_vec(),
+    one => vec![one.clone()],
+  };
+  // The conditions on each unknown.
+  let mut bounds: Vec<(String, Vec<(ComparisonOp, f64)>)> = Vec::new();
+  for part in &conditions {
+    let Expr::Comparison {
+      operands,
+      operators,
+    } = part
+    else {
+      return None;
+    };
+    for (pair, op) in operands.windows(2).zip(operators) {
+      let (name, op, bound) = bound_of_linear(&pair[0], *op, &pair[1])?;
+      match bounds.iter_mut().find(|(n, _)| *n == name) {
+        Some((_, all)) => all.push((op, bound)),
+        None => bounds.push((name, vec![(op, bound)])),
+      }
+    }
+  }
+  let position = |name: &str| {
+    variables
+      .iter()
+      .position(|v| matches!(v, Expr::Identifier(n) if n == name))
+  };
+  let free: Vec<Expr> = variables
+    .iter()
+    .filter(|v| {
+      !matches!(v, Expr::Identifier(n) if bounds.iter().any(|(b, _)| b == n))
+    })
+    .cloned()
+    .collect();
+  // Parameters alone come last one first.
+  if bounds.iter().all(|(name, _)| position(name).is_none()) {
+    bounds.reverse();
+  }
+  bounds.sort_by_key(|(name, _)| position(name).map_or(0, |i| i + 1));
+  let mut unbounded = Vec::new();
+  let mut ranges = Vec::new();
+  for (name, conditions) in bounds {
+    let intervals = integer_intervals(&conditions)?;
+    let unknown = Expr::Identifier(name);
+    let compare = |op: ComparisonOp, n: i128| Expr::Comparison {
+      operands: vec![unknown.clone(), Expr::Integer(n)],
+      operators: vec![op],
+    };
+    let mut alternatives = Vec::new();
+    let mut listed = true;
+    for interval in intervals {
+      match interval {
+        (Some(low), Some(high)) if high - low < 10 => alternatives
+          .extend((low..=high).map(|n| compare(ComparisonOp::Equal, n))),
+        (Some(low), Some(high)) => {
+          listed = false;
+          alternatives.push(call(
+            "Inequality",
+            vec![
+              Expr::Integer(low),
+              id_expr("LessEqual"),
+              unknown.clone(),
+              id_expr("LessEqual"),
+              Expr::Integer(high),
+            ],
+          ));
+        }
+        (Some(low), None) => {
+          listed = false;
+          alternatives.push(compare(ComparisonOp::GreaterEqual, low));
+        }
+        (None, Some(high)) => {
+          listed = false;
+          alternatives.push(compare(ComparisonOp::LessEqual, high));
+        }
+        (None, None) => return None,
+      }
+    }
+    if !listed {
+      unbounded.push(unknown);
+    }
+    ranges.push(match alternatives.len() {
+      0 => return Some(bool_expr(false)),
+      1 => alternatives.pop()?,
+      _ => call("Or", alternatives),
+    });
+  }
+  unbounded.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+  let member = |e: Expr| call("Element", vec![e, domain.clone()]);
+  let mut all: Vec<Expr> = free.into_iter().map(member).collect();
+  match unbounded.len() {
+    0 => {}
+    1 => all.extend(unbounded.pop().map(member)),
+    _ => all.push(member(call("Alternatives", unbounded))),
+  }
+  all.extend(ranges);
+  if all.len() == 1 {
+    return all.pop();
+  }
+  Some(call("And", all))
+}
+
 /// What always holds, over the integers: the variables are any integers.
 fn whole_domain(args: &[Expr]) -> Option<Expr> {
   let [condition, variables, domain @ Expr::Identifier(d)] = args else {

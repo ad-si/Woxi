@@ -2781,6 +2781,60 @@ pub fn string_position_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       max_results = Some(n as usize);
     }
   }
+  // Every pattern of a list matches for itself; at one start the matches come
+  // in the order of the patterns, and equal ones are all listed.
+  if let Expr::List(patterns) = &args[1]
+    && patterns.len() > 1
+  {
+    let mut found: Vec<(i128, Expr)> = Vec::new();
+    for pattern in patterns {
+      let mut call = vec![args[0].clone(), pattern.clone()];
+      call.extend(
+        args[2..]
+          .iter()
+          .filter(|a| {
+            crate::syntax::is_rule_expr(a)
+              && (overlaps != Overlaps::No
+                || !matches!(crate::functions::expr_form::rule_parts(a),
+                  Some((Expr::Identifier(o), ..)) if o == "Overlaps"))
+          })
+          .cloned(),
+      );
+      let Expr::List(ref spans) = string_position_ast(&call)? else {
+        return Ok(unevaluated("StringPosition", args));
+      };
+      for span in spans {
+        if let Expr::List(ends) = span
+          && let Some(Expr::Integer(start)) = ends.first()
+        {
+          found.push((*start, span.clone()));
+        }
+      }
+    }
+    found.sort_by_key(|(start, _)| *start);
+    if overlaps == Overlaps::No {
+      // The first match at each start that is past the one before.
+      let mut next = 1;
+      found.retain(|(start, span)| {
+        let keep = *start >= next;
+        if keep
+          && let Expr::List(ends) = span
+          && let Some(Expr::Integer(end)) = ends.get(1)
+        {
+          next = end + 1;
+        }
+        keep
+      });
+    }
+    found.truncate(max_results.unwrap_or(usize::MAX));
+    return Ok(Expr::List(
+      found
+        .into_iter()
+        .map(|(_, span)| span)
+        .collect::<Vec<_>>()
+        .into(),
+    ));
+  }
   // IgnoreCase -> True makes the pattern match regardless of case: the regex
   // path gets the `(?i)` flag and the literal path compares case-folded.
   let ignore_case = has_ignore_case_option(args);

@@ -2351,7 +2351,14 @@ pub fn dispatch_complex_and_special(
           if dname.ends_with("Distribution") =>
         {
           use crate::functions::math_ast::is_discrete_distribution;
-          if is_discrete_distribution(&args[0]) {
+          let invalid = crate::quietly(|| {
+            crate::evaluator::evaluate_expr_to_expr(&call1(
+              "DistributionParameterQ",
+              args[0].clone(),
+            ))
+          })
+          .is_ok_and(|q| matches!(&q, Expr::Identifier(f) if f == "False"));
+          if invalid || is_discrete_distribution(&args[0]) {
             return unevaluated();
           }
           // A symmetric distribution has its mean and standard deviation.

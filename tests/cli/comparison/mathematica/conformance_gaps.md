@@ -18548,6 +18548,28 @@ Found with seed 1168:
 - `MusicDuration[1/8, {14, 17}]` is refused with `MusicDuration::pvinv2`.
 - Quotients of polynomials in `FullSimplify` keep the expanded form where the nested one is as long.
 
+Found with seed 2001:
+
+- `Limit` of a call with too many arguments (`Limit[Sin[x, 2], x -> 0]`) stays unevaluated and reports the count at every step.
+- `Not[a, b]` is a tautology test's `Not` of its first argument: `BooleanTable[Not[a, b]]` is `{True, False}`, and `Not::argx` comes once.
+- `Integrate` of `Gamma` with a half-integer order is written with `Erf`, and from 0 on it has the condition `Re[a] > -1`.
+- `Integrate[x Gamma[a, 1, x], x]` is `Gamma[2 + a, x]/2 + (x^2*Gamma[a, 1, x])/2`.
+- `Reduce` over the integers parametrizes half-planes: `x + y > 2` and `x > 2 && y > x` are given with nonnegative `C[i]`.
+- `Reduce[k^2 == 4, x, Integers]` names the free `x` and has `k == 2` first; alternatives are made disjoint: `(x <= 2 && y >= 5) || x >= 3`.
+- `Reduce` over `PositiveIntegers` and `NonNegativeIntegers` gives long ranges as inequalities.
+- `Refine[ArcTan[Tan[x]], x == 1]` is 1.
+
+Found with seed 2002:
+
+- `FrobeniusSolve` with a number of solutions picks others: the first of `FrobeniusSolve[{2, 3, 4}, 10, 1]` is `{5, 0, 0}`.
+- `FindInstance` with a number of instances spreads them over a range of integers.
+- `HypergeometricU` at numbers and sums is written with `BesselK`.
+- `InverseLaplaceTransform` with a list as variable takes all but one factor out.
+- `MaxValue::ivar` names the first part of a list; `NMaximize::lvar` is missing.
+- `Solve[Exp[z] == 2 && Abs[z] < 7, z]` has the complex solutions too.
+- `Together[1/x + 1/y, Modulus -> 3]` stays unevaluated in Woxi.
+- `a x Series[1/x, {x, Infinity, 2}]` takes `a` into the coefficients, and `x Series[1/(x - 1), {x, 1, 2}]` is known one order further.
+
 `Sqrt[1/(3 (1 + Sqrt[5]))]` stays one radical in Woxi; WL gives the
 reciprocal radical `1/Sqrt[3*(1 + Sqrt[5])]`, as it does for
 `Sqrt[4/(3 (1 + Sqrt[5]))]` (`2/Sqrt[3*(1 + Sqrt[5])]`). The collection of a

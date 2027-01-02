@@ -4374,9 +4374,29 @@ crate::syntax::MessagePiece::Text("].".to_string()),
         args,
       ));
     }
-    // Coefficient[…, Modulus -> m] / CoefficientList[…, Modulus -> m]:
-    // the coefficients reduced modulo m.
-    "Coefficient" | "CoefficientList"
+    // CoefficientList[…, Modulus -> m]: those of the polynomial modulo m.
+    "CoefficientList"
+      if args.len() >= 3
+        && let Some(m) = modulus_option(&args[args.len() - 1])
+        && m > 0 =>
+    {
+      let call = call1("Expand", args[0].clone());
+      let reduced = match crate::evaluator::evaluate_expr_to_expr(&call)
+        .and_then(|p| {
+          crate::evaluator::evaluate_function_call_ast(
+            "PolynomialMod",
+            &[p, Expr::Integer(m)],
+          )
+        }) {
+        Ok(p) => p,
+        Err(e) => return Some(Err(e)),
+      };
+      let mut rest = args[..args.len() - 1].to_vec();
+      rest[0] = reduced;
+      return Some(crate::evaluator::evaluate_function_call_ast(name, &rest));
+    }
+    // Coefficient[…, Modulus -> m]: the coefficients reduced modulo m.
+    "Coefficient"
       if args.len() >= 3 && modulus_option(&args[args.len() - 1]).is_some() =>
     {
       let m = modulus_option(&args[args.len() - 1]).unwrap_or(1);
@@ -4403,22 +4423,7 @@ crate::syntax::MessagePiece::Text("].".to_string()),
           Expr::List(vec![Expr::Integer(-1)].into()),
         ],
       );
-      // A one-variable list loses the leading coefficients that vanish.
-      return Some(reduced.map(|r| match &r {
-        Expr::List(items)
-          if name == "CoefficientList"
-            && items.iter().all(|i| !matches!(i, Expr::List(_))) =>
-        {
-          let mut items = items.to_vec();
-          while items.len() > 1
-            && matches!(items.last(), Some(Expr::Integer(0)))
-          {
-            items.pop();
-          }
-          Expr::List(items.into())
-        }
-        _ => r,
-      }));
+      return Some(reduced);
     }
     "CoefficientList" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::polynomial_ast::coefficient_list_ast(

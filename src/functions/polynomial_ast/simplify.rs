@@ -1273,7 +1273,9 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
   if let Some(value) = refine_at_integer_poles(expr, info) {
     return value;
   }
-  if let Some(value) = refine_inverse_trig_on_interval(expr, assumption) {
+  if let Some(value) = refine_inverse_trig_on_interval(expr, assumption)
+    .or_else(|| refine_inverse_hyperbolic(expr, info, assumption))
+  {
     return value;
   }
   if let Some(value) = refine_multi_arg_step(expr, info) {
@@ -1815,26 +1817,6 @@ fn refine_expr(expr: &Expr, info: &AssumptionInfo, assumption: &Expr) -> Expr {
       }
       let refined_arg = refine_expr(&args[0], info, assumption);
       call1("Tan", refined_arg)
-    }
-
-    // ArcTan[Tan[x]] → x when -Pi/2 < Re[x] < Pi/2
-    Expr::FunctionCall { name, args }
-      if name == "ArcTan" && args.len() == 1 =>
-    {
-      if let Expr::FunctionCall {
-        name: inner_name,
-        args: inner_args,
-      } = &args[0]
-        && inner_name == "Tan"
-        && inner_args.len() == 1
-      {
-        // Check if -Pi/2 < Re[x] < Pi/2 is in assumptions
-        if is_in_arctan_range(&inner_args[0], assumption) {
-          return inner_args[0].clone();
-        }
-      }
-      let refined_arg = refine_expr(&args[0], info, assumption);
-      call1("ArcTan", refined_arg)
     }
 
     // Log[x] with x < 0 → I*Pi + Log[-x]
@@ -3827,6 +3809,139 @@ fn confined_to(
   lower_ok && upper_ok
 }
 
+/// As `confined_to`, for a linear function of one symbol and with conditions
+/// on the real part or the absolute value of the symbol.
+fn linear_confined_to(
+  e: &Expr,
+  assumption: &Expr,
+  a: f64,
+  a_closed: bool,
+  b: f64,
+  b_closed: bool,
+) -> bool {
+  let Some(var) = first_symbol(e) else {
+    return false;
+  };
+  let number = crate::functions::math_ast::try_eval_to_f64;
+  let Some((slope, offset)) = crate::functions::symbolic_sums::linear(e, &var)
+  else {
+    return false;
+  };
+  let (Some(slope), Some(offset)) = (number(&slope), number(&offset)) else {
+    return false;
+  };
+  if slope == 0.0 {
+    return false;
+  }
+  let assumption = about_real_part(assumption, &var);
+  let (mut from, mut to) = (
+    ((a - offset) / slope, a_closed),
+    ((b - offset) / slope, b_closed),
+  );
+  if slope < 0.0 {
+    std::mem::swap(&mut from, &mut to);
+  }
+  confined_to(
+    &Expr::Identifier(var),
+    &assumption,
+    from.0,
+    from.1,
+    to.0,
+    to.1,
+  )
+}
+
+/// The assumption with the symbol `var` for `Re[var]`, and the bounds
+/// `-c < var < c` for `Abs[var] < c`.
+fn about_real_part(assumption: &Expr, var: &str) -> Expr {
+  let is_part = |e: &Expr, part: &str| {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == part
+        && matches!(args.as_slice(), [Expr::Identifier(v)] if v == var))
+  };
+  crate::functions::string_ast::map_expr_tree(assumption, &|e| match e {
+    Expr::Comparison {
+      operands,
+      operators,
+    } if let ([size, bound], [op]) =
+      (operands.as_slice(), operators.as_slice())
+      && is_part(size, "Abs")
+      && matches!(op, ComparisonOp::Less | ComparisonOp::LessEqual) =>
+    {
+      Some(Expr::Comparison {
+        operands: vec![
+          neg1(bound.clone()),
+          Expr::Identifier(var.to_string()),
+          bound.clone(),
+        ],
+        operators: vec![*op, *op],
+      })
+    }
+    _ if is_part(e, "Re") => Some(Expr::Identifier(var.to_string())),
+    _ => None,
+  })
+}
+
+/// Inverse hyperbolic functions of their own function: the argument itself if
+/// it is real (and not negative for `ArcCosh` and `ArcSech`), or if its
+/// imaginary part is less than `Pi/2` in size.
+fn refine_inverse_hyperbolic(
+  expr: &Expr,
+  info: &AssumptionInfo,
+  assumption: &Expr,
+) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  let [
+    Expr::FunctionCall {
+      name: inner,
+      args: inner_args,
+    },
+  ] = args.as_slice()
+  else {
+    return None;
+  };
+  let [z] = inner_args.as_slice() else {
+    return None;
+  };
+  if name.strip_prefix("Arc") != Some(inner.as_str()) {
+    return None;
+  }
+  let inverts = match inner.as_str() {
+    "Sinh" | "Tanh" | "Coth" | "Csch" => {
+      is_real_under_assumptions(z, info)
+        || matches!(z, Expr::Identifier(var) if {
+          let about_imaginary_part =
+            crate::functions::string_ast::map_expr_tree(assumption, &|e| {
+              match e {
+                Expr::FunctionCall { name, args }
+                  if name == "Im"
+                    && matches!(args.as_slice(),
+                      [Expr::Identifier(v)] if v == var) =>
+                {
+                  Some(Expr::Identifier(format!("Im[{var}]")))
+                }
+                _ => None,
+              }
+            });
+          let half_pi = std::f64::consts::FRAC_PI_2;
+          confined_to(
+            &Expr::Identifier(format!("Im[{var}]")),
+            &about_imaginary_part,
+            -half_pi,
+            false,
+            half_pi,
+            false,
+          )
+        })
+    }
+    "Cosh" | "Sech" => is_known_nonnegative(z, info),
+    _ => false,
+  };
+  inverts.then(|| z.clone())
+}
+
 /// Inverse trigonometric functions of their own trigonometric function, or
 /// of the complementary root, on an interval where they invert:
 ///   ArcSin[Sin[z]] → z for -Pi/2 <= z <= Pi/2 (ArcCsc likewise, z != 0),
@@ -3857,6 +3972,9 @@ fn refine_inverse_trig_on_interval(
     return None;
   }
   let half_pi = std::f64::consts::FRAC_PI_2;
+  let confined_to = |z: &Expr, a, a_closed, b, b_closed| {
+    linear_confined_to(z, assumption, a, a_closed, b, b_closed)
+  };
   // ArcF[F[z]] → z (radian forms only).
   if !degrees
     && let Expr::FunctionCall {
@@ -3868,17 +3986,17 @@ fn refine_inverse_trig_on_interval(
   {
     let z = &inner_args[0];
     let inside = match base {
-      "ArcSin" => confined_to(z, assumption, -half_pi, true, half_pi, true),
+      "ArcSin" => confined_to(z, -half_pi, true, half_pi, true),
       "ArcCsc" => {
-        confined_to(z, assumption, -half_pi, true, 0.0, false)
-          || confined_to(z, assumption, 0.0, false, half_pi, true)
+        confined_to(z, -half_pi, true, 0.0, false)
+          || confined_to(z, 0.0, false, half_pi, true)
       }
-      "ArcCos" => confined_to(z, assumption, 0.0, true, 2.0 * half_pi, true),
-      "ArcTan" => confined_to(z, assumption, -half_pi, false, half_pi, false),
-      "ArcCot" => confined_to(z, assumption, -half_pi, false, half_pi, true),
+      "ArcCos" => confined_to(z, 0.0, true, 2.0 * half_pi, true),
+      "ArcTan" => confined_to(z, -half_pi, false, half_pi, false),
+      "ArcCot" => confined_to(z, -half_pi, false, half_pi, true),
       _ => {
-        confined_to(z, assumption, 0.0, true, half_pi, false)
-          || confined_to(z, assumption, half_pi, false, 2.0 * half_pi, true)
+        confined_to(z, 0.0, true, half_pi, false)
+          || confined_to(z, half_pi, false, 2.0 * half_pi, true)
       }
     };
     return inside.then(|| z.clone());
@@ -3934,7 +4052,7 @@ fn refine_inverse_trig_on_interval(
     } if matches!(right.as_ref(), Expr::Integer(2)) => left.as_ref().clone(),
     _ => return None,
   };
-  if !confined_to(&x, assumption, 0.0, true, 1.0, true) {
+  if !self::confined_to(&x, assumption, 0.0, true, 1.0, true) {
     return None;
   }
   let target = match base {
@@ -4144,117 +4262,6 @@ fn extract_pi_integer_coefficient(
     return None;
   }
   Some(build_times_product(coeff_factors))
-}
-
-/// Check if -Pi/2 < Re[x] < Pi/2 is stated in assumptions.
-fn is_in_arctan_range(x: &Expr, assumption: &Expr) -> bool {
-  match assumption {
-    // -Pi/2 < x < Pi/2 or -Pi/2 < Re[x] < Pi/2
-    Expr::Comparison {
-      operands,
-      operators,
-    } if operands.len() == 3 && operators.len() == 2 => {
-      let is_x = |e: &Expr| {
-        crate::syntax::expr_to_string(e) == crate::syntax::expr_to_string(x)
-      };
-      let about_x = match &operands[1] {
-        Expr::FunctionCall { name, args }
-          if name == "Re" && args.len() == 1 =>
-        {
-          is_x(&args[0])
-        }
-        other => is_x(other),
-      };
-      about_x
-        && matches!(
-          (&operators[0], &operators[1]),
-          (ComparisonOp::Less, ComparisonOp::Less)
-        )
-        && is_negative_pi_over_2(&operands[0])
-        && is_pi_over_2(&operands[2])
-    }
-    Expr::FunctionCall { name, args } if name == "And" => {
-      args.iter().any(|a| is_in_arctan_range(x, a))
-    }
-    Expr::List(items) => items.iter().any(|a| is_in_arctan_range(x, a)),
-    _ => false,
-  }
-}
-
-fn is_pi_over_2(expr: &Expr) -> bool {
-  match expr {
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => {
-      (is_pi(left) && is_rational_half(right))
-        || (is_rational_half(left) && is_pi(right))
-    }
-    Expr::FunctionCall { name, args } if name == "Times" && args.len() == 2 => {
-      (is_pi(&args[0]) && is_rational_half(&args[1]))
-        || (is_rational_half(&args[0]) && is_pi(&args[1]))
-    }
-    _ => false,
-  }
-}
-
-fn is_negative_pi_over_2(expr: &Expr) -> bool {
-  match expr {
-    Expr::UnaryOp {
-      op: UnaryOperator::Minus,
-      operand,
-    } => is_pi_over_2(operand),
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => {
-      // Check for patterns like Rational[-1,2]*Pi or -1*Pi/2
-      if is_pi(right) && is_neg_rational_half(left) {
-        return true;
-      }
-      if is_pi(left) && is_neg_rational_half(right) {
-        return true;
-      }
-      false
-    }
-    Expr::FunctionCall { name, args } if name == "Times" && args.len() == 2 => {
-      if is_pi(&args[1]) && is_neg_rational_half(&args[0]) {
-        return true;
-      }
-      if is_pi(&args[0]) && is_neg_rational_half(&args[1]) {
-        return true;
-      }
-      false
-    }
-    _ => false,
-  }
-}
-
-fn is_rational_half(expr: &Expr) -> bool {
-  matches!(
-    expr,
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2
-        && matches!(&args[0], Expr::Integer(1))
-        && matches!(&args[1], Expr::Integer(2))
-  )
-}
-
-fn is_neg_rational_half(expr: &Expr) -> bool {
-  match expr {
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
-    {
-      matches!((&args[0], &args[1]), (Expr::Integer(-1), Expr::Integer(2)))
-    }
-    Expr::UnaryOp {
-      op: UnaryOperator::Minus,
-      operand,
-    } => is_rational_half(operand),
-    _ => false,
-  }
 }
 
 /// Refine Log[x] under assumptions.

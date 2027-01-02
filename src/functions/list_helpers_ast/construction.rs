@@ -228,6 +228,16 @@ pub fn table_evaluate_iterators(iters: &[Expr]) -> Vec<Expr> {
       // a list (`Range[2]`) is reported as `::nliter`.
       other => match eval(other) {
         Expr::List(_) if !written_as_evaluated(other) => other.clone(),
+        value
+          if !written_as_evaluated(other)
+            && crate::functions::math_ast::try_eval_to_f64(&value)
+              .is_none()
+            && !matches!(&value, Expr::Identifier(s) if s == "Infinity")
+            && !matches!(&value, Expr::FunctionCall { name, .. }
+              if name == "Quantity") =>
+        {
+          other.clone()
+        }
         value => value,
       },
     })

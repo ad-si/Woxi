@@ -5595,6 +5595,31 @@ fn rescale_symbolic(
   if crate::functions::boolean_ast::same_q_pair(x, b) {
     return Ok(d.clone());
   }
+  // Over a single point the quotients are infinite, and so is what they are
+  // multiplied by, unless it is a number.
+  if crate::functions::boolean_ast::same_q_pair(a, b) {
+    let over_zero = |numerator: Expr| Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left: Box::new(numerator),
+      right: Box::new(Expr::Integer(0)),
+    };
+    let span =
+      crate::evaluator::evaluate_expr_to_expr(&minus2(d.clone(), c.clone()))?;
+    for (head, numerator) in [("Divide", span), ("Power", Expr::Integer(1))] {
+      crate::emit_message(&crate::syntax::format_message_slots(
+        &format!("{head}::infy: Infinite expression {{}} encountered."),
+        &[&over_zero(numerator)],
+      ));
+    }
+    if crate::functions::predicate_ast::is_numeric_q(x) {
+      return Ok(id_expr("ComplexInfinity"));
+    }
+    crate::emit_message(
+      "Infinity::indet: Indeterminate expression ComplexInfinity + \
+       ComplexInfinity encountered.",
+    );
+    return Ok(id_expr("Indeterminate"));
+  }
   let inv_span = pow(plus(vec![b.clone(), neg(a.clone())]), Expr::Integer(-1));
   let constant = times(vec![
     Expr::Integer(-1),

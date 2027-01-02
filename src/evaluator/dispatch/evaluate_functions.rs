@@ -1869,6 +1869,34 @@ fn user_overloads(
   Some(defs)
 }
 
+/// The arguments with only the first of several rules for the same option at
+/// their end, or `None` if none is repeated.
+fn with_options_once(args: &[Expr]) -> Option<Vec<Expr>> {
+  fn option_name(e: &Expr) -> Option<&str> {
+    match crate::functions::expr_form::rule_parts(e) {
+      Some((Expr::Identifier(o), ..)) => Some(o),
+      _ => None,
+    }
+  }
+  let first = args.len()
+    - args
+      .iter()
+      .rev()
+      .take_while(|a| option_name(a).is_some())
+      .count();
+  if first == 0 {
+    return None;
+  }
+  let mut once = args[..first].to_vec();
+  for (i, option) in args.iter().enumerate().skip(first) {
+    let name = option_name(option);
+    if !args[first..i].iter().any(|o| option_name(o) == name) {
+      once.push(option.clone());
+    }
+  }
+  (once.len() < args.len()).then_some(once)
+}
+
 fn evaluate_function_call_ast_inner(
   name: &str,
   args: &[Expr],
@@ -3223,6 +3251,28 @@ fn evaluate_function_call_ast_inner(
     });
   }
 
+  // Of an option given more than once the first counts.
+  if matches!(
+    name,
+    "Factor"
+      | "FactorList"
+      | "FactorSquareFree"
+      | "FactorSquareFreeList"
+      | "FactorTerms"
+      | "Expand"
+      | "ExpandAll"
+      | "Together"
+      | "Cancel"
+      | "Apart"
+      | "PolynomialGCD"
+      | "PolynomialLCM"
+      | "Resultant"
+      | "Discriminant"
+  ) && let Some(once) = with_options_once(args)
+  {
+    return evaluate_function_call_ast(name, &once);
+  }
+
   // `All` as a level specification means every level, `{0, Infinity}`.
   // Rewriting it once here saves each head parsing it, and each head
   // below already understands `{0, Infinity}`. Only heads whose argument
@@ -3260,7 +3310,26 @@ fn evaluate_function_call_ast_inner(
   // Any other level specification must be `n`, `{n}` or `{m, n}` (an
   // option such as `Heads -> True`, or a list of options, may stand in its
   // place).
-  let is_option = arg_count::is_option_arg;
+  // (The name of an option is a symbol or a string, so `1 -> 2` is none.)
+  let is_option = |e: &Expr| {
+    arg_count::is_option_arg(e)
+      && !matches!(
+        crate::functions::expr_form::rule_parts(e),
+        Some((
+          Expr::Integer(_) | Expr::Real(_) | Expr::FunctionCall { .. },
+          ..
+        ))
+      )
+  };
+  // `Heads -> True` changes nothing about the default level.
+  if name == "Apply"
+    && let [f, e, option] = args
+    && let Some((Expr::Identifier(o), ..)) =
+      crate::functions::expr_form::rule_parts(option)
+    && o == "Heads"
+  {
+    return evaluate_function_call_ast(name, &[f.clone(), e.clone()]);
+  }
   // FirstCase and FirstPosition hold their arguments; their level is
   // checked as it evaluates.
   let evaluated_level = match level_position.and_then(|p| args.get(p)) {
@@ -5117,7 +5186,7 @@ fn evaluate_function_call_ast_inner(
           {
             !(da.len() == 1 && matches!(&da[0], Expr::Integer(1)))
           }
-          other => crate::functions::predicate_ast::is_complex_number(other),
+          other => crate::functions::predicate_ast::is_numeric_q(other),
         };
         if invalid {
           crate::emit_message(&crate::syntax::format_message_with_expr(
@@ -20364,10 +20433,10 @@ fn argument_shape_message(name: &str, args: &[Expr]) -> Option<String> {
         );
       }
       if !pair(bounds) {
-        return Some(format!(
+        return Some(crate::syntax::format_message_slots(
           "Clip::rtwo: The argument {} at position 2 is expected to be a list \
            of a lower clip bound and an upper clip bound.",
-          shown(bounds)
+          &[bounds],
         ));
       }
       if let [values] = rest

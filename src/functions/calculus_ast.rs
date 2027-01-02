@@ -19522,6 +19522,74 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
             slope,
           )))
         }
+        // ∫ Gamma[s, u, z1] dx = x Gamma[s, u, z1]
+        //   - (Gamma[1 + s, u] - b Gamma[s, u])/a for u = a x + b, likewise
+        // for Gamma[s, u]; the sign changes for Gamma[s, z0, u], which is
+        // Gamma[s] - Gamma[s, u] from z0 = 0 on.
+        "Gamma"
+          if matches!(args.len(), 2 | 3) && is_constant_wrt(&args[0], var) =>
+        {
+          let s = &args[0];
+          let (u, sign) = match &args[1..] {
+            [u] => (u, -1),
+            [z0, u] if is_constant_wrt(z0, var) => (u, 1),
+            [u, z1] if is_constant_wrt(z1, var) => (u, -1),
+            _ => return None,
+          };
+          let (slope, offset) =
+            crate::functions::symbolic_sums::linear(u, var)?;
+          let centered = matches!(offset, Expr::Integer(0));
+          let upper = |s: Expr| call("Gamma", vec![s, u.clone()]);
+          let over_slope =
+            |e: Expr| div2(times2(Expr::Integer(sign), e), slope.clone());
+          // For a natural number it is a polynomial times E^-u.
+          let next = match s {
+            Expr::Integer(n @ 0..=30) if centered && args.len() == 3 => {
+              let mut coefficient = Expr::Integer(1);
+              let mut terms = vec![];
+              for k in (0..=*n).rev() {
+                terms.push(div2(
+                  times2(
+                    coefficient.clone(),
+                    pow2(u.clone(), Expr::Integer(k)),
+                  ),
+                  slope.clone(),
+                ));
+                coefficient = crate::evaluator::evaluate_expr_to_expr(&times2(
+                  coefficient,
+                  Expr::Integer(k),
+                ))
+                .ok()?;
+              }
+              vec![times2(
+                times2(Expr::Integer(sign), plus(terms)),
+                pow2(const_expr("E"), neg1(u.clone())),
+              )]
+            }
+            _ if centered => {
+              vec![over_slope(upper(plus2(Expr::Integer(1), s.clone())))]
+            }
+            _ if crate::functions::predicate_ast::is_numeric_q(s) => {
+              return None;
+            }
+            _ => vec![
+              over_slope(upper(plus2(Expr::Integer(1), s.clone()))),
+              neg1(times2(offset, over_slope(upper(s.clone())))),
+            ],
+          };
+          let x = id_expr(var);
+          let mut terms =
+            if args.len() == 3 && matches!(args[1], Expr::Integer(0)) {
+              vec![
+                times2(x.clone(), call1("Gamma", s.clone())),
+                neg1(times2(x, upper(s.clone()))),
+              ]
+            } else {
+              vec![times2(x, call_expr("Gamma", args))]
+            };
+          terms.extend(next);
+          Some(plus(terms))
+        }
         // ∫ Beta[u, a, b] dx = (u Beta[u, a, b] - Beta[u, 1 + a, b])/c for
         // u = c x + d; a number for the slope is divided out.
         "Beta"
@@ -38960,29 +39028,6 @@ pub fn dt_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return dt_with_constants(args, consts);
   }
 
-  // Dt threads over an equation: Dt[a == b, x] is Dt[a, x] == Dt[b, x].
-  if let Expr::Comparison {
-    operands,
-    operators,
-  } = &args[0]
-    && operators
-      .iter()
-      .all(|op| matches!(op, crate::syntax::ComparisonOp::Equal))
-  {
-    let operands = operands
-      .iter()
-      .map(|o| {
-        let mut sides = vec![o.clone()];
-        sides.extend_from_slice(&args[1..]);
-        dt_ast(&sides)
-      })
-      .collect::<Result<Vec<_>, _>>()?;
-    return crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
-      operands,
-      operators: operators.clone(),
-    });
-  }
-
   // The specs are checked first: `{}` is the total differential, `{x}` is
   // `x`; a spec that is no variable (Dt::ivar) or no `{x, n}` (D::dvar)
   // stops the chain there, the specs before it applied. Wolfram reports
@@ -39025,6 +39070,40 @@ pub fn dt_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     rest.extend_from_slice(&args[k + 1..]);
     return Ok(unevaluated("Dt", &rest));
   }
+  if let Expr::List(items) = &args[0] {
+    return items
+      .iter()
+      .map(|item| {
+        let mut call = vec![item.clone()];
+        call.extend_from_slice(&args[1..]);
+        crate::evaluator::evaluate_function_call_ast("Dt", &call)
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(|items| Expr::List(items.into()));
+  }
+  // Dt threads over an equation: Dt[a == b, x] is Dt[a, x] == Dt[b, x].
+  if let Expr::Comparison {
+    operands,
+    operators,
+  } = &args[0]
+    && operators
+      .iter()
+      .all(|op| matches!(op, crate::syntax::ComparisonOp::Equal))
+  {
+    let operands = operands
+      .iter()
+      .map(|o| {
+        let mut sides = vec![o.clone()];
+        sides.extend_from_slice(&args[1..]);
+        dt_ast(&sides)
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    return crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
+      operands,
+      operators: operators.clone(),
+    });
+  }
+
   if rewritten {
     // `{}` specs are total differentials; `{x}` specs were unwrapped.
     let mut result = args[0].clone();
@@ -41199,13 +41278,33 @@ pub fn discrete_ratio_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         _ => false,
       }
   };
+  if let Expr::List(items) = &args[0] {
+    return items
+      .iter()
+      .map(|item| {
+        let mut call = vec![item.clone()];
+        call.extend_from_slice(&args[1..]);
+        discrete_ratio_ast(&call)
+      })
+      .collect::<Result<Vec<_>, _>>()
+      .map(|ratios| Expr::List(ratios.into()));
+  }
   if args[1..].iter().any(is_compound) {
     return Ok(Expr::Integer(1));
   }
   for spec in &args[1..] {
     match parse_spec(spec) {
       SpecResult::Ok(v, o, s) => specs.push((v, o, s)),
-      SpecResult::Symbolic => return unevaluated(),
+      SpecResult::Symbolic => {
+        // (A constant has the ratio 1, however often it is taken.)
+        let constant = matches!(spec, Expr::List(items)
+          if matches!(items.first(), Some(Expr::Identifier(v))
+            if is_constant_wrt(&args[0], v)));
+        if constant {
+          return Ok(Expr::Integer(1));
+        }
+        return unevaluated();
+      }
       SpecResult::Ivar(sp) => {
         crate::emit_message(&crate::syntax::format_message_with_expr(
           "General::ivar: ",

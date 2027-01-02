@@ -3245,6 +3245,14 @@ fn infinite_mod_quotient(
     return None;
   }
   if m_inf {
+    // Of an unknown divisor nothing is subtracted.
+    if !quotient
+      && !n_inf
+      && !matches!(m, Expr::Identifier(s) if s == "ComplexInfinity")
+      && !crate::functions::predicate_ast::is_numeric_q(n)
+    {
+      return Some(Ok(m.clone()));
+    }
     // An infinite divisor as well leaves nothing determined either way.
     if n_inf || !quotient {
       let endless = crate::functions::calculus_ast::is_infinity(n);
@@ -3701,15 +3709,17 @@ pub fn quotient_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       is_literal_zero(&args[0])
     };
-    let call = expr_to_string(&unevaluated("Quotient", args));
+    let call = unevaluated("Quotient", args);
     if numerator_is_zero {
-      crate::emit_message(&format!(
-        "Quotient::indet: Indeterminate expression {call} encountered."
+      crate::emit_message(&crate::syntax::format_message_slots(
+        "Quotient::indet: Indeterminate expression {} encountered.",
+        &[&call],
       ));
       return Ok(id_expr("Indeterminate"));
     }
-    crate::emit_message(&format!(
-      "Quotient::infy: Infinite expression {call} encountered."
+    crate::emit_message(&crate::syntax::format_message_slots(
+      "Quotient::infy: Infinite expression {} encountered.",
+      &[&call],
     ));
     return Ok(id_expr("ComplexInfinity"));
   }

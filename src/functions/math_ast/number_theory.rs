@@ -4809,10 +4809,8 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   };
 
-  if n < 0 {
-    return Ok(Expr::List(vec![].into()));
-  }
-  let n = n as u64;
+  let negative = n < 0;
+  let n = n.max(0) as u64;
 
   // Positive infinity, either the symbol Infinity or DirectedInfinity[1].
   let is_pos_inf = |e: &Expr| {
@@ -4884,6 +4882,9 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     (1, n.max(1), 1)
   };
+  if negative {
+    return Ok(Expr::List(vec![].into()));
+  }
   // At least as many partitions as there are of n into exactly
   // k = min(max_len, n) parts, about n^(k-1) / (k! (k-1)!) while k is
   // small next to √n and never more than p(n) ~ e^(π √(2n/3)) / (4 √3 n):
